@@ -23,6 +23,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
+import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TASK_ID } from "@/data/fixtures";
 import { isApiTrialId } from "@/data/client";
@@ -33,8 +34,13 @@ import {
 } from "@/data/hooks";
 import { trialReviewLayout } from "@/data/layouts";
 import {
+  judgeConfigurationRefusal,
+  judgeSelectionEnvironment,
+} from "@/data/run-setup";
+import {
   fetchTrialTrace,
   fetchTrialRetryState,
+  type GradingRetryRequest,
   fetchTrialTraceDownload,
   fetchTrialTraces,
   fetchTrialVerifier,
@@ -75,13 +81,16 @@ export function TrialGradingRetryControl({
   devUserId: string;
 }) {
   const queryClient = useQueryClient();
+  const [pickingJudge, setPickingJudge] = useState(false);
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
     queryFn: () => fetchTrialRetryState(trialId),
   });
   const retry = useMutation({
-    mutationFn: () => retryTrialGrading(trialId),
+    mutationFn: (request: GradingRetryRequest) =>
+      retryTrialGrading(trialId, request),
     onSuccess: async () => {
+      setPickingJudge(false);
       await queryClient.invalidateQueries({
         queryKey: ["trial", trialId, "grading-retry", devUserId],
       });
@@ -95,39 +104,64 @@ export function TrialGradingRetryControl({
       </span>
     );
   }
-  if (state.data?.replacementJobId) {
-    const active =
-      state.data.replacementStatus === "pending" ||
-      state.data.replacementStatus === "running";
+  if (!state.data) return null;
+  const { replacementJobId, replacementStatus, attemptFailure } = state.data;
+  const active = replacementStatus === "pending" || replacementStatus === "running";
+  const replacement = replacementJobId ? (
+    <Link href={`/runs?q=${encodeURIComponent(replacementJobId)}`} className="inline-flex">
+      <Chip tone={active ? "accent" : replacementStatus === "succeeded" ? "ok" : "err"}>
+        {active ? "retrying grading" : `grading retry ${replacementStatus ?? "unknown"}`}
+      </Chip>
+    </Link>
+  ) : null;
+  if (!state.data.retryable) {
+    // Any retained trial is regradable (2026-09-15); a reason here is a real
+    // gap (no evidence, task changed, replacement active), so show it.
     return (
-      <Link
-        href={`/runs?q=${encodeURIComponent(state.data.replacementJobId)}`}
-        className="inline-flex"
-      >
-        <Chip tone={active ? "accent" : state.data.replacementStatus === "succeeded" ? "ok" : "err"}>
-          {active
-            ? "retrying grading"
-            : `grading retry ${state.data.replacementStatus ?? "unknown"}`}
-        </Chip>
-      </Link>
+      <>
+        {replacement}
+        {state.data.reason && !active ? (
+          <span className="font-mono text-[10.5px] text-faint" title={state.data.reason}>
+            grading retry unavailable
+          </span>
+        ) : null}
+      </>
     );
   }
-  if (!state.data?.retryable) {
-    return state.data?.reason &&
-      state.data.reason !== "trial has no retryable grading failure" ? (
-      <span
-        className="font-mono text-[10.5px] text-faint"
-        title={state.data.reason}
-      >
-        grading retry unavailable
-      </span>
-    ) : null;
-  }
+  const repeats = attemptFailure?.phase === "verifier" && !attemptFailure.retryable;
   return (
     <>
-      <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
-        {retry.isPending ? "Retrying…" : "Retry grading"}
-      </Button>
+      {replacement}
+      {repeats ? (
+        <span
+          className="font-mono text-[10.5px] text-warn"
+          title={attemptFailure.message ?? attemptFailure.code}
+        >
+          {attemptFailure.message ?? attemptFailure.code} · retrying with the
+          same judge will fail again
+        </span>
+      ) : null}
+      {pickingJudge ? (
+        <JudgeRegradePicker
+          devUserId={devUserId}
+          pending={retry.isPending}
+          onSubmit={(request) => retry.mutate(request)}
+          onCancel={() => setPickingJudge(false)}
+        />
+      ) : (
+        <>
+          <Button disabled={retry.isPending} onClick={() => retry.mutate({})}>
+            {retry.isPending ? "Retrying…" : "Retry grading"}
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={retry.isPending}
+            onClick={() => setPickingJudge(true)}
+          >
+            Change judge
+          </Button>
+        </>
+      )}
       {retry.error ? (
         <span className="font-mono text-[10.5px] text-err">
           {retry.error.message}
@@ -136,6 +170,81 @@ export function TrialGradingRetryControl({
     </>
   );
 }
+
+/** The launcher's judge picker, mounted only while a regrade is being
+ *  configured so a trial view does not fetch the vault and catalog by default. */
+function JudgeRegradePicker({
+  devUserId,
+  pending,
+  onSubmit,
+  onCancel,
+}: {
+  devUserId: string;
+  pending: boolean;
+  onSubmit: (request: GradingRetryRequest) => void;
+  onCancel: () => void;
+}) {
+  const judge = useJudgeSetup(devUserId);
+  const refusal =
+    judge.judgeCatalogRefusal ??
+    judgeConfigurationRefusal(
+      judge.judgeSources,
+      judge.judgeBackend,
+      judge.judgeModel,
+      judge.judgeEffort,
+      judge.judgeCredentialId,
+    );
+  return (
+    <div
+      className="flex flex-wrap items-end gap-2"
+      role="group"
+      aria-label="Regrade judge"
+    >
+      <JudgeControls
+        judgeCredentialId={judge.judgeCredentialId}
+        onPickJudgeCredential={judge.setJudgeCredentialId}
+        judgeBackend={judge.judgeBackend}
+        onPickJudgeBackend={judge.pickJudgeBackend}
+        judgeModel={judge.judgeModel}
+        onPickJudgeModel={judge.pickJudgeModel}
+        judgeEffort={judge.judgeEffort}
+        onPickJudgeEffort={judge.setJudgeEffort}
+        judgeChoices={judge.judgeChoices}
+        judgeSources={judge.judgeSources}
+        judgeCatalogLoading={judge.judgeCatalogLoading}
+        judgeCatalogError={judge.judgeCatalogError}
+        onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
+        judgeCredentialsLoading={judge.judgeCredentialsLoading}
+        judgeCredentialsError={judge.judgeCredentialsError}
+        onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
+        disabled={pending}
+      />
+      {refusal ? (
+        <span className="font-mono text-[10.5px] text-faint">{refusal}</span>
+      ) : null}
+      <Button
+        disabled={pending || !judge.judgeBackend || Boolean(refusal)}
+        onClick={() =>
+          onSubmit({
+            judgeCredentialId: judge.judgeCredentialId || undefined,
+            env: judgeSelectionEnvironment(
+              judge.judgeSources,
+              judge.judgeBackend,
+              judge.judgeModel,
+              judge.judgeEffort,
+            ),
+          })
+        }
+      >
+        {pending ? "Retrying…" : "Regrade with this judge"}
+      </Button>
+      <Button variant="ghost" disabled={pending} onClick={onCancel}>
+        Cancel
+      </Button>
+    </div>
+  );
+}
+
 
 export function TrialReview({ trialId }: { trialId: string }) {
   const router = useRouter();

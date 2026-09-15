@@ -3,7 +3,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { Transcript } from "@/contracts";
+import type { Credential, Transcript } from "@/contracts";
+import * as api from "@/data/client";
+import type { JudgeSourceCatalog } from "@/data/client";
 import { retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
 import type { ModuleCapabilities } from "@/modules/types";
 
@@ -89,6 +91,122 @@ it("retries only grading when the server marks retained evidence eligible", asyn
     expect.stringContaining(`/trials/${TRIAL}/retry-grading`),
     expect.objectContaining({ method: "POST" }),
   );
+});
+
+const JUDGE_CREDENTIAL_ID = "f170263d-a7da-4471-9eb4-97d1972ba455";
+const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
+  {
+    id: "codex",
+    state: "live",
+    models: [{ slug: "gpt-5.6-sol", efforts: ["low", "ultra"], defaultEffort: "low" }],
+    label: "codex — Codex CLI",
+    credentialProvider: "openai",
+    judgeSelector: "cli_name",
+    credentialRequired: true,
+  },
+];
+const JUDGE_CREDENTIAL: Credential = {
+  id: JUDGE_CREDENTIAL_ID,
+  provider: "openai",
+  kind: "oauth_subscription",
+  label: "chosen judge",
+  fingerprint: `sha256:${JUDGE_CREDENTIAL_ID}`,
+  hint: "auth.json",
+  credentialSource: "byo_oauth",
+  health: "valid",
+  usable: true,
+  isDefault: false,
+  createdAt: "2026-08-31T12:00:00Z",
+};
+
+it("names a judge failure that will repeat and regrades with a picked judge", async () => {
+  // Job fc49424d (2026-09-15): the provider refused the judge model for a
+  // ChatGPT-plan Codex credential; retrying as-is fails again, so the control
+  // says so and lets the user pick another judge.
+  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([JUDGE_CREDENTIAL]);
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === "POST"
+      ? Response.json({
+          job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+          status: "pending",
+          retry_of_trial_id: TRIAL,
+        })
+      : Response.json({
+          grading_retryable: true,
+          grading_retry_reason: null,
+          grading_retry_job_id: null,
+          attempt_failure: {
+            phase: "verifier",
+            code: "judge_model_unsupported",
+            message: "The 'gpt-5.4-mini' model is not supported",
+            retryable: false,
+          },
+        }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByText(/The 'gpt-5.4-mini' model is not supported/),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/same judge will fail again/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Change judge" }));
+  await screen.findByRole("option", { name: "codex — Codex CLI" });
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "judge" }),
+    "codex",
+  );
+  await userEvent.selectOptions(
+    await screen.findByRole("combobox", { name: /^judge model/ }),
+    "gpt-5.6-sol",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Regrade with this judge" }),
+  );
+
+  const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+  expect(post?.[0]).toEqual(expect.stringContaining(`/trials/${TRIAL}/retry-grading`));
+  expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+    judge_credential_id: JUDGE_CREDENTIAL_ID,
+    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol" },
+  });
+  vi.restoreAllMocks();
+});
+
+it("offers another regrade beside a finished replacement", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+        grading_retry_job_status: "failed",
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByRole("link", { name: "grading retry failed" }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
 });
 
 it("reports a failed retry-state request instead of hiding the control", async () => {

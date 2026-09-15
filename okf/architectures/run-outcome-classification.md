@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-15T16:40:00Z"
+timestamp: "2026-09-15T17:05:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-15T16:40:00Z"
-  method: "judge_model_unsupported classification (provider refused the judge model; not retryable as submitted) and batch attestation carrying verifier stdout detail; core and ingest suites green; then as before: ticket 415: workbench passes the boot-disk pick through unchanged; then as before; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
+  at: "2026-09-15T17:05:00Z"
+  method: "web regrade control: attempt_failure on the trial retry state, judge picker posts selectors and credential; trial-review, trial-stream, launcher and workbench vitest suites green (135); then as before: judge_model_unsupported classification (provider refused the judge model; not retryable as submitted) and batch attestation carrying verifier stdout detail; core and ingest suites green; then as before: ticket 415: workbench passes the boot-disk pick through unchanged; then as before; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -147,6 +147,13 @@ Rules that keep it honest:
   but never widen it. A job demoted by its own attempts keeps Harbor's
   attempt-level `retryable` bit verbatim -- a different vocabulary and trust
   boundary than a runner's infrastructure-failure reason.
+- **The trial page shows the failure beside the regrade control.** The
+  retry state read from `/trials/{id}` carries `attempt_failure`; when the
+  verifier failure is not retryable as submitted (a refused judge model or
+  credential), the control says the same judge will fail again and offers the
+  launcher's judge picker (`JudgeControls`), which posts the same
+  `judge_credential_id` and reviewed `env` selectors a launch would
+  (`judgeSelectionEnvironment`, one rule for both).
 
 ## Two axes, never summed
 

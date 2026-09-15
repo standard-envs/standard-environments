@@ -966,6 +966,13 @@ const trialExceptionSchema = z
   })
   .passthrough();
 
+const attemptFailureSchema = z.object({
+  phase: z.enum(["agent", "verifier"]),
+  code: z.string(),
+  message: z.string().nullable(),
+  retryable: z.boolean(),
+});
+
 const trialRetryStateSchema = z.object({
   grading_retryable: z.boolean().default(false),
   grading_retry_reason: z.string().nullable().default(null),
@@ -974,7 +981,17 @@ const trialRetryStateSchema = z.object({
     .enum(["pending", "running", "succeeded", "failed", "cancelled"])
     .nullable()
     .default(null),
+  attempt_failure: attemptFailureSchema.nullable().default(null),
 });
+
+export interface TrialAttemptFailure {
+  readonly phase: "agent" | "verifier";
+  readonly code: string;
+  readonly message: string | null;
+  /** False when the same inputs fail again (a refused judge model or
+   *  credential); the judge must change before a regrade can score. */
+  readonly retryable: boolean;
+}
 
 export interface TrialRetryState {
   readonly retryable: boolean;
@@ -987,6 +1004,14 @@ export interface TrialRetryState {
     | "failed"
     | "cancelled"
     | null;
+  readonly attemptFailure: TrialAttemptFailure | null;
+}
+
+/** What a regrade may change: the judge credential and the reviewed judge
+ *  selectors. Empty keeps the source job's judge. */
+export interface GradingRetryRequest {
+  readonly judgeCredentialId?: string;
+  readonly env?: Record<string, string>;
 }
 
 export async function fetchTrialRetryState(
@@ -1000,15 +1025,29 @@ export async function fetchTrialRetryState(
     reason: wire.grading_retry_reason,
     replacementJobId: wire.grading_retry_job_id,
     replacementStatus: wire.grading_retry_job_status,
+    attemptFailure: wire.attempt_failure,
   };
 }
 
 export async function retryTrialGrading(
   trialId: string,
+  request: GradingRetryRequest = {},
 ): Promise<string> {
+  const body = {
+    ...(request.judgeCredentialId
+      ? { judge_credential_id: request.judgeCredentialId }
+      : {}),
+    ...(request.env ? { env: request.env } : {}),
+  };
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/retry-grading`,
-    { method: "POST" },
+    Object.keys(body).length
+      ? {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : { method: "POST" },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
