@@ -220,3 +220,9 @@ Numeric repair imports use existing storage by default. The optional
 `GE_API_PROTECTED_EVIDENCE_STORAGE__*` override does not require a new bucket.
 Check task configuration and resolved sandbox mounts/injected credentials when
 assessing agent access; worker-level bucket permissions are not sufficient proof.
+
+## Native source recipe options
+
+Explicit `on_demand` tasks may retain a leading Dockerfile `# syntax=` directive. Its exact frontend reference is a separate required `metadata.ge.source_images` key alongside FROM/COPY dependencies; approve a fully qualified immutable digest. The task builder passes the approved digest (or a digest-preserving mirror) as `BUILDKIT_SYNTAX` without rewriting the recipe. Missing/mutable approvals and caller-supplied `BUILDKIT_SYNTAX` remain refused. A directive inside a heredoc or after an ordinary comment is not a frontend declaration.
+
+Compose `build.no_cache` accepts a boolean and is forwarded per recipe as BuildKit `--no-cache`; omission or `false` retains caching. These options do not infer source mode, change prebuilt tasks, or establish full build-network/download closure.

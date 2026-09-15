@@ -260,6 +260,20 @@ def dockerfile_dependencies(
     return tuple(dependencies)
 
 
+def dockerfile_frontend(text: str) -> str | None:
+    """Return a leading syntax directive, excluding instructions/heredoc content."""
+    frontend = None
+    for line in text.lstrip("\ufeff").splitlines():
+        directive = _DIRECTIVE.fullmatch(line.lstrip())
+        if directive is None:
+            break
+        if directive[1].lower() == "syntax":
+            if frontend is not None:
+                raise ImageSourceError("duplicate Dockerfile syntax directive")
+            frontend = directive[2]
+    return frontend
+
+
 @dataclass(frozen=True)
 class ImageRecipe:
     key: str
@@ -272,6 +286,8 @@ class ImageRecipe:
     args: dict[str, str] = field(default_factory=dict)
     target: str | None = None
     platform: str | None = None
+    no_cache: bool = False
+    frontend: str | None = None
 
 
 @dataclass(frozen=True)
@@ -284,14 +300,15 @@ class ImageSources:
 
     @property
     def base_images(self) -> tuple[str, ...]:
-        return tuple(
-            dict.fromkeys(
-                dep
-                for recipe in self.recipes
-                for dep in recipe.dependencies
-                if dep not in self.aliases
-            )
+        dependencies = (
+            dep
+            for recipe in self.recipes
+            for dep in recipe.dependencies
+            if dep not in self.aliases
         )
+        frontends = (recipe.frontend for recipe in self.recipes if recipe.frontend)
+        # Frontends execute remotely and cannot come from ordinary local recipes.
+        return tuple(dict.fromkeys((*dependencies, *frontends)))
 
     @property
     def aliases(self) -> dict[str, ImageRecipe]:
@@ -418,11 +435,14 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                 continue
             if isinstance(build, str):
                 build = {"context": build}
-            allowed = {"context", "dockerfile", "args", "target"}
+            allowed = {"context", "dockerfile", "args", "target", "no_cache"}
             if not isinstance(build, dict) or set(build) - allowed:
                 raise ImageSourceError(
                     f"{role}/{service}: unsupported Compose build options"
                 )
+            no_cache = build.get("no_cache", False)
+            if not isinstance(no_cache, bool):
+                raise ImageSourceError("Compose no_cache must be a boolean")
             context = contained(directory, directory / build.get("context", "."))
             dockerfile = contained(
                 directory, context / build.get("dockerfile", "Dockerfile")
@@ -467,6 +487,10 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                     args=args,
                     target=build.get("target"),
                     platform=platform,
+                    no_cache=no_cache,
+                    frontend=dockerfile_frontend(
+                        dockerfile.read_text(encoding="utf-8")
+                    ),
                 )
             )
     if not recipes:
