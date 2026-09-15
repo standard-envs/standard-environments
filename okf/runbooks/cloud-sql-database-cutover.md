@@ -13,8 +13,6 @@ tags:
 timestamp: "2026-09-04T00:00:00Z"
 status: draft
 sources:
-  - resource: "infra/control-plane/dev/protected_evidence.tf"
-  - resource: "infra/control-plane/dev/tests/protected_evidence.tftest.hcl"
   - resource: "infra/control-plane/README.md"
   - resource: "infra/control-plane/scripts/verify_database_copy.sh"
   - resource: "infra/control-plane/scripts/restore_database_snapshot.sh"
@@ -24,7 +22,7 @@ covers:
 verified:
   by: "terraform/1.16.0, PostgreSQL 18 clients, and shell guard tests"
   at: "2026-09-04T18:20:00Z"
-  method: "mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  method: "Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -374,14 +372,10 @@ verified rehearsal may set `DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1` when no
 rollback artifact needs to survive.
 
 
-## Protected CLI evidence bucket
+## Retained CLI evidence storage
 
-The dev control-plane configuration additionally defines a durable private
-bucket for protected CLI evidence originals. Its authoritative bucket IAM grants
-only the API runtime identity; no Batch runner/worker identity is granted access.
-This is separate from task CAS and Batch staging, with public access prevention.
-The change does not alter database ownership, migrations, or cutover sequencing.
-Deployment remains pending: audit effective inherited IAM and API impersonation,
-configure `GE_API_PROTECTED_EVIDENCE_STORAGE__*`, and explicitly migrate historical
-shared-CAS originals with exact-byte/provenance verification before treating them
-as isolated. No cloud apply or historical evidence deletion is claimed here.
+Retained CLI originals use the existing configured object storage by default.
+An optional `GE_API_PROTECTED_EVIDENCE_STORAGE__*` override can select an existing
+store. No additional bucket or database migration is required. Worker storage
+permissions do not establish agent access: sandbox mounts, injected credentials,
+and task configuration determine what an agent receives.

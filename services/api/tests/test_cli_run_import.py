@@ -1469,8 +1469,9 @@ async def test_cli_grade_admission_preserves_grade_and_provenance_guards(
     assert trial.job_id not in {row.job.job_id for row in rows}
 
 
+@pytest.mark.parametrize("separate_storage", [False, True])
 async def test_protected_import_retains_private_provenance_and_sanitizes_db(
-    session, users, tmp_path
+    session, users, tmp_path, separate_storage
 ):
     from ge_api.services.cli_evidence_policy import PROJECTION_KEY
     from ge_api.services.cli_run_artifacts import _artifact_digest
@@ -1546,10 +1547,11 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
     (tmp_path / "private-objects").mkdir(mode=0o700)
     kwargs = dict(
         storage=LocalFileStorage(tmp_path / "objects"),
-        private_storage=LocalFileStorage(tmp_path / "private-objects"),
         artifact_cache_root=tmp_path / "cache",
         evidence_policy="numeric-grading-v1",
     )
+    if separate_storage:
+        kwargs["private_storage"] = LocalFileStorage(tmp_path / "private-objects")
     first = await apply_cli_run_import(session, inventory, ADMIN, **kwargs)
     assert first.created_runs == first.created_analyses == 3
     analyses = list((await session.scalars(sa.select(TrialAnalysis))).all())
@@ -1578,8 +1580,21 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
             )
             / "agent"
         ).exists()
+    # Older projections did not bind the storage namespace. Replay must preserve
+    # their provenance without imposing an isolated-store migration.
+    for imported in (await session.scalars(sa.select(JobSubmission))).all():
+        config = imported.harbor_job_config or {}
+        if PROJECTION_KEY in config:
+            metadata = dict(config[PROJECTION_KEY])
+            metadata.pop("private_storage_scope", None)
+            imported.harbor_job_config = {**config, PROJECTION_KEY: metadata}
+    await session.flush()
     again = await apply_cli_run_import(session, inventory, ADMIN, **kwargs)
     assert again.created_runs == again.created_analyses == 0
+    for imported in (await session.scalars(sa.select(JobSubmission))).all():
+        metadata = (imported.harbor_job_config or {}).get(PROJECTION_KEY)
+        if metadata is not None:
+            assert "private_storage_scope" not in metadata
 
     class NoWriteStorage(LocalFileStorage):
         writes = 0
@@ -1640,3 +1655,21 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
             )
         ).all()
     )
+    if not separate_storage:
+        from ge_api.services.trial_artifacts import resolve_trial_artifacts
+
+        resolved = await resolve_trial_artifacts(
+            session,
+            ADMIN,
+            inventory.trials[0].analysis.source_analysis_trial_id,
+            storage=kwargs["storage"],
+            artifact_cache_root=tmp_path / "cache",
+        )
+        assert resolved is not None
+        try:
+            assert (
+                "REFERENCE_DIAGNOSTICS"
+                in (resolved.trial_dir / "analysis.json").read_text()
+            )
+        finally:
+            resolved.close()

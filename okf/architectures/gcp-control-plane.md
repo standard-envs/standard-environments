@@ -12,8 +12,6 @@ tags:
 timestamp: "2026-09-10T22:26:00Z"
 status: draft
 sources:
-  - resource: "infra/control-plane/dev/protected_evidence.tf"
-  - resource: "infra/control-plane/dev/tests/protected_evidence.tftest.hcl"
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
   - resource: "infra/control-plane/dev/github_migrations.tf"
   - resource: ".github/workflows/migrate-database.yml"
@@ -25,7 +23,7 @@ covers:
 verified:
   by: "terraform/1.16.0"
   at: "2026-09-10T22:26:00Z"
-  method: "provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
+  method: "Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -140,14 +138,10 @@ land separately and consume the database outputs without changing its ownership
 boundary.
 
 
-## Protected CLI evidence bucket
+## Retained CLI evidence storage
 
-The dev control-plane configuration additionally defines a durable private
-bucket for protected CLI evidence originals. Its authoritative bucket IAM grants
-only the API runtime identity; no Batch runner/worker identity is granted access.
-This is separate from task CAS and Batch staging, with public access prevention.
-The change does not alter database ownership, migrations, or cutover sequencing.
-Deployment remains pending: audit effective inherited IAM and API impersonation,
-configure `GE_API_PROTECTED_EVIDENCE_STORAGE__*`, and explicitly migrate historical
-shared-CAS originals with exact-byte/provenance verification before treating them
-as isolated. No cloud apply or historical evidence deletion is claimed here.
+Retained CLI originals use the existing configured object storage by default.
+An optional `GE_API_PROTECTED_EVIDENCE_STORAGE__*` override can select an existing
+store. No additional bucket or database migration is required. Worker storage
+permissions do not establish agent access: sandbox mounts, injected credentials,
+and task configuration determine what an agent receives.

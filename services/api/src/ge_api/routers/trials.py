@@ -42,6 +42,7 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     ImageLivenessDep,
+    OriginalArtifactStorage,
 )
 from ge_api.schemas import (
     GradingRetryRead,
@@ -854,6 +855,7 @@ async def list_trial_artifacts(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> list[TrialArtifactRead]:
@@ -869,7 +871,13 @@ async def list_trial_artifacts(
     public task; rulings 7, 13-14).
     """
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -892,13 +900,20 @@ async def get_trial_projected_transcript(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> ProjectedTranscriptRead:
     """A retained trial's raw transcript re-folded when the sealed trajectory is
     one agent step, any size (181). Declared before the greedy `{name:path}` route."""
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -932,13 +947,20 @@ async def download_trial_output(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> StreamingResponse:
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -970,13 +992,20 @@ async def get_trial_output(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> TrialOutputMemberContent:
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -1003,6 +1032,7 @@ async def download_trial_artifact(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
     name: str,
@@ -1013,7 +1043,13 @@ async def download_trial_artifact(
     would otherwise swallow `/download` into the artifact name.
     """
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -1045,6 +1081,7 @@ async def get_trial_artifact(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
     name: str,
@@ -1058,7 +1095,13 @@ async def get_trial_artifact(
     runs.
     """
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -1103,6 +1146,7 @@ async def _resolve_trial_artifacts(
     principal: Principal,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> ResolvedTrialArtifacts | None:
@@ -1111,6 +1155,7 @@ async def _resolve_trial_artifacts(
         principal,
         trial_id,
         storage=artifact_storage,
+        original_storage=original_artifact_storage,
         artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
         max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
         max_cache_bytes=settings.trial_artifact_cache_max_bytes,
