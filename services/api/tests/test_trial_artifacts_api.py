@@ -924,6 +924,8 @@ async def test_imported_trial_rematerialises_snapshot_from_object_storage(
 @pytest.mark.parametrize("separate_store", [False, True])
 @pytest.mark.parametrize("original_present", [False, True])
 @pytest.mark.parametrize("probe_failure", [False, True])
+@pytest.mark.parametrize("recovery_failure", [False, True])
+@pytest.mark.parametrize("original_trial_missing", [False, True])
 async def test_legacy_numeric_projection_reads_available_original(
     client,
     session,
@@ -934,6 +936,8 @@ async def test_legacy_numeric_projection_reads_available_original(
     separate_store: bool,
     original_present: bool,
     probe_failure: bool,
+    recovery_failure: bool,
+    original_trial_missing: bool,
 ) -> None:
     from ge_core.adapters.local_storage import LocalFileStorage
 
@@ -945,6 +949,7 @@ async def test_legacy_numeric_projection_reads_available_original(
     assert job is not None and job.output_dir is not None
     source = Path(job.output_dir)
     public = api_app.state.services.storage
+    monkeypatch.setattr(api_app.state.services.settings, "data_dir", tmp_path / "cache")
     monkeypatch.setattr(api_app.state, "artifact_storage", public, raising=False)
     original_store = (
         LocalFileStorage(tmp_path / "original-objects") if separate_store else public
@@ -958,6 +963,8 @@ async def test_legacy_numeric_projection_reads_available_original(
         "projection only\n"
     )
     projected = await public.put_dir_layered(projection)
+    if original_trial_missing:
+        (source / trial.trial_name).rename(source / "other-trial")
     original = (
         await original_store.put_dir_layered(source) if original_present else None
     )
@@ -979,13 +986,80 @@ async def test_legacy_numeric_projection_reads_available_original(
             "exists",
             AsyncMock(side_effect=ConnectionError("store unavailable")),
         )
+    from ge_api.deps import get_session
+
+    closed = False
+
+    class AuthorizedSession:
+        def __getattr__(self, name):
+            return getattr(session, name)
+
+        async def close(self):
+            nonlocal closed
+            closed = True
+
+    async def session_override():
+        yield AuthorizedSession()
+
+    api_app.dependency_overrides[get_session] = session_override
+    exists = original_store.exists
+
+    async def checked_exists(digest):
+        assert closed, "authorized DB session must close before object probes"
+        return await exists(digest)
+
+    monkeypatch.setattr(original_store, "exists", checked_exists)
+    get_prefix = original_store.get_prefix
+
+    async def checked_prefix(digest, max_bytes):
+        if recovery_failure and original is not None and digest == original.digest:
+            raise ConnectionError("original download unavailable")
+        return await get_prefix(digest, max_bytes)
+
+    monkeypatch.setattr(original_store, "get_prefix", checked_prefix)
+    rejected_lease = None
+    if original is not None and recovery_failure and original_trial_missing:
+        from ge_api.services import trial_artifacts
+
+        class RejectedLease:
+            closed = False
+
+            def close(self):
+                self.closed = True
+
+        rejected_lease = RejectedLease()
+        resolve_lease = trial_artifacts.resolve_retained_output_lease
+
+        async def unusable_cache(reference, **kwargs):
+            if original.digest.replace(":", "-") in str(reference):
+                path = Path(reference)
+                path.mkdir(parents=True, exist_ok=True)
+                (path / "unadmitted-cache-marker").write_text("not admitted")
+                return path, None, None, rejected_lease
+            return await resolve_lease(reference, **kwargs)
+
+        monkeypatch.setattr(
+            trial_artifacts, "resolve_retained_output_lease", unusable_cache
+        )
     response = await client.get(
         f"/trials/{trial.trial_id}/artifacts/agent/antigravity-cli.txt",
         headers=as_user(RUNNER),
     )
+    if rejected_lease is not None and not probe_failure:
+        assert rejected_lease.closed
+    if (
+        original_present
+        and not probe_failure
+        and not recovery_failure
+        and original_trial_missing
+    ):
+        # A materialized original missing this trial is authoritative, not a
+        # storage outage to hide by switching back to the old projection.
+        assert response.status_code == 404, response.text
+        return
     assert response.status_code == 200, response.text
     text = response.json()["text"]
-    if original_present and not probe_failure:
+    if original_present and not probe_failure and not recovery_failure:
         assert text != "projection only\n"
         assert LEAKED not in text
     else:

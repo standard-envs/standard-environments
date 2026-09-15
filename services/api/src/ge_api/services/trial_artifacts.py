@@ -976,8 +976,12 @@ async def resolve_trial_artifacts(
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
-    output_reference = job.output_dir
+    projection_reference = job.output_dir
+    trial_name = trial.trial_name
+    agent_name = trial.agent_name
+    output_reference = projection_reference
     output_storage = storage
+    selected_original = False
     # Previously imported numeric projections retain the complete original.
     # Serve it under the same trial authorization, without rewriting provenance.
     projection = (job.harbor_job_config or {}).get("_cli_evidence_projection")
@@ -992,6 +996,8 @@ async def resolve_trial_artifacts(
         original = projection.get("private_snapshot_digest")
         scope = projection.get("private_storage_scope")
         if isinstance(original, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", original):
+            # Authorization and needed ORM values are retained before object I/O.
+            await session.close()
             candidates = [original_storage or storage]
             if candidates[0] is not storage:
                 candidates.append(storage)
@@ -1010,6 +1016,7 @@ async def resolve_trial_artifacts(
                 if original_exists:
                     output_reference = str(bundle_path(artifact_cache_root, original))
                     output_storage = candidate
+                    selected_original = True
                     break
     (
         output_path,
@@ -1026,8 +1033,30 @@ async def resolve_trial_artifacts(
         max_snapshot_files=max_snapshot_files,
         max_cache_files=max_cache_files,
     )
+    if selected_original and (
+        retained_digest is None or not _populated_directory(output_path)
+    ):
+        # Presence does not guarantee materialization: transport/cache limits may
+        # refuse the original. Release its lease before recovering the projection.
+        if snapshot_lease is not None:
+            snapshot_lease.close()
+        (
+            output_path,
+            retained_cache_root,
+            retained_digest,
+            snapshot_lease,
+        ) = await resolve_retained_output_lease(
+            projection_reference,
+            storage=storage,
+            artifact_cache_root=artifact_cache_root,
+            before_recovery=session.close,
+            max_snapshot_bytes=max_snapshot_bytes,
+            max_cache_bytes=max_cache_bytes,
+            max_snapshot_files=max_snapshot_files,
+            max_cache_files=max_cache_files,
+        )
     try:
-        trial_dir = safe_trial_directory(output_path, trial.trial_name)
+        trial_dir = safe_trial_directory(output_path, trial_name)
     except (OSError, ValueError):
         if snapshot_lease is not None:
             snapshot_lease.close()
@@ -1049,7 +1078,7 @@ async def resolve_trial_artifacts(
         trial_id=trial_id,
         trial_dir=trial_dir,
         job_dir=job_dir,
-        agent_name=trial.agent_name,
+        agent_name=agent_name,
         cache_root=retained_cache_root,
         snapshot_digest=retained_digest,
         snapshot_lease=snapshot_lease,
