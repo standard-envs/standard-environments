@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-15T14:23:35Z"
+timestamp: "2026-09-15T16:40:00Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-15T14:23:35Z"
-  method: "PR 391 r3: admission re-enumerates with the launching credential when the sibling key is rejected; then as before; then as before: launch-options layer 3 restacked on PR 387 r5; then as before; then as before: PR 387 r5: one spelled_scalar rule for admission and digests; int options bounded by policy int_range; then as before; then as before: PR 387 r4: digest option normalisation is a fixed JSON rule, not option discovery; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r2: launch options admitted on one exact target too (browser walkthrough gap); API suites green; then as before: PR 387 r1: canonical run intent folds the effort alias into the digest; replay test green; then as before: launch-options layer 2: agent_options generic admission, model_effort alias, digest omission; API suites green; then as before: PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
+  at: "2026-09-15T16:40:00Z"
+  method: "trial-level regrade opened to any retained trial on any lane (judge selectors, cas regrade for Batch sources, active-replacement gate); API regrade suites and worker durability green; then as before: PR 391 r3: admission re-enumerates with the launching credential when the sibling key is rejected; then as before; then as before: launch-options layer 3 restacked on PR 387 r5; then as before; then as before: PR 387 r5: one spelled_scalar rule for admission and digests; int options bounded by policy int_range; then as before; then as before: PR 387 r4: digest option normalisation is a fixed JSON rule, not option discovery; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r2: launch options admitted on one exact target too (browser walkthrough gap); API suites green; then as before: PR 387 r1: canonical run intent folds the effort alias into the digest; replay test green; then as before: launch-options layer 2: agent_options generic admission, model_effort alias, digest omission; API suites green; then as before: PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -217,6 +217,24 @@ do not become retryable. This adds no credential substitution or budget authorit
   instead of cloning the agent config. The GCP Batch adapter's `submit()`
   detects the marker and starts the replacement handle already in the
   grader phase.
+- **Any retained trial is regradable** (`POST /trials/{trial_id}/retry-grading`,
+  principal 2026-09-15). The only gates are evidence and concurrency: the trial
+  must carry an `agent_result`, its source must be an ordinary Harbor run whose
+  evidence is still reachable, the task digest must still match, and no
+  replacement may be queued or running (`grading_replacement_is_active`; a
+  finished one, however it ended, is history). What went wrong last time is
+  reported on the trial's `attempt_failure`, not used as a gate. The request
+  may name a `judge_credential_id` and reviewed `env` selectors; selectors go
+  through the same `build_job_env` rule a submission uses, a changed
+  `REWARDKIT_JUDGE` starts from the request alone so the old backend's
+  model/effort rows cannot leak, and a CLI judge is refused a credential from
+  another provider by its registry row. Lane follows the source: a docker
+  source symlinks the worker-local trial tree (`prepare_grading_retry`); a
+  Batch source builds the same agent-less `cas:` `source_jobs` config the
+  run-group grader retry builds and keeps the source's sandbox placement.
+  Harbor's cas regrade reprocesses every trial in the retained tree, so a
+  remote source is accepted only when it is single-slot (one agent, one
+  attempt); a multi-trial remote source is refused with that reason.
 - **Operator "retry retryable failures"** (`POST /run-groups/{id}/retry`
   with `reason_codes` omitted) auto-selects every registry-retryable reason
   currently present among the group's failed current slots, rather than

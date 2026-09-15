@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-14T22:02:21Z"
+timestamp: "2026-09-15T16:40:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -20,8 +20,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "controller"
-  at: "2026-09-14T22:02:21Z"
-  method: "launch-options layer 3 restacked on PR 387 r2; then as before: PR 387 r2: request validators allow options on one exact target; dataset contract unchanged; then as before: launch-options layer 2: schemas.py adds LaunchOptionRead and agent_options; dataset contract unchanged; then as before: hooks.ts start() forwards modelEffort; run outcome and dataset publication paths unchanged, web suites 1030 green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: useVault agentRoster opt-in restored for the settings module; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Re-attested after the shared web hook separated stored-credential authority from optional provider discovery. Dataset taxonomy, filters, and publication behavior are unchanged; the PR348 touched-surface gate passed 6,393 Python and 1,416 web tests."
+  at: "2026-09-15T16:40:00Z"
+  method: "GradingRetryRequest gains reviewed judge selectors (schemas.py); dataset schemas unchanged; then as before: launch-options layer 3 restacked on PR 387 r2; then as before: PR 387 r2: request validators allow options on one exact target; dataset contract unchanged; then as before: launch-options layer 2: schemas.py adds LaunchOptionRead and agent_options; dataset contract unchanged; then as before: hooks.ts start() forwards modelEffort; run outcome and dataset publication paths unchanged, web suites 1030 green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: useVault agentRoster opt-in restored for the settings module; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Re-attested after the shared web hook separated stored-credential authority from optional provider discovery. Dataset taxonomy, filters, and publication behavior are unchanged; the PR348 touched-surface gate passed 6,393 Python and 1,416 web tests."
   status: pass
 stale_after: "2027-08-29"
 related:

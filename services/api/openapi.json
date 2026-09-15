@@ -5898,6 +5898,20 @@
       "GradingRetryRequest": {
         "additionalProperties": false,
         "properties": {
+          "env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Env"
+          },
           "judge_credential_id": {
             "anyOf": [
               {

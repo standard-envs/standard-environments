@@ -522,6 +522,46 @@ async def test_a_batch_grader_attested_incomplete_ingests_as_a_verifier_failure(
     assert failure["retryable"] is True
 
 
+async def test_a_batch_grader_refused_a_judge_model_names_it_and_is_not_retryable(
+    session, users
+) -> None:
+    """Job fc49424d (2026-09-15): the grader VM's judge CLI was refused its model.
+    The attestation carries the provider's own words and says as-is retry fails."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = None
+    stdout = (
+        "[verifier] grading\n"
+        "    | ValueError: Agent CLI 'codex' exited with code 1: model: gpt-5.4-mini\n"
+        '    | ERROR: {"type":"error","status":400,"error":{"type":'
+        '"invalid_request_error","message":"The \'gpt-5.4-mini\' model is not '
+        'supported when using Codex with a ChatGPT account."}}\n'
+        "[verifier] NOT SCORED: rewardkit exited 1\n"
+    )
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reason="batch_grader_incomplete",
+            authority="invalid",
+            verifier_stdout=stdout,
+        ),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["phase"] == "verifier"
+    assert failure["code"] == "judge_model_unsupported"
+    assert failure["retryable"] is False
+    assert "'gpt-5.4-mini' model is not supported" in failure["message"]
+
+
 async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
     session, users
 ) -> None:
