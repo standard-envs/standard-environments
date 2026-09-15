@@ -37,7 +37,32 @@ def digest_bytes(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
 
 
-def tree_entries(root: Path) -> list[LayerEntry]:
+_HASH_CHUNK = 1024 * 1024
+#: Largest encoded layer manifest any reader or writer accepts (32 MiB).
+MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
+#: Upper bound on the encoded bytes one entry adds beyond its quoted path
+#: (digest, mode, size, keys, braces) with the document envelope absorbed.
+_MANIFEST_ENTRY_OVERHEAD = 160
+
+
+def _stream_digest(path: Path) -> tuple[str, int]:
+    """Content digest and size without holding the file in memory."""
+    hasher = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(_HASH_CHUNK):
+            hasher.update(chunk)
+            size += len(chunk)
+    return f"sha256:{hasher.hexdigest()}", size
+
+
+def tree_entries(
+    root: Path,
+    *,
+    max_bytes: int | None = None,
+    max_entries: int | None = None,
+    max_manifest_bytes: int | None = None,
+) -> list[LayerEntry]:
     """The layer entries `LocalManifestReader.snapshot_tree` would produce.
 
     Same rule the reader applies: directories carry no metadata, files carry
@@ -50,7 +75,35 @@ def tree_entries(root: Path) -> list[LayerEntry]:
     the description would no longer be the tree anyone could reconstruct.
     """
     entries: list[LayerEntry] = []
-    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root)):
+    total = 0
+    manifest_bytes = 0
+    paths: list[Path] = []
+    # Bound on stat alone, before a single byte is read or the path list is
+    # sorted; empty files bypass the byte bound, hence the entry and manifest
+    # bounds (Codex PR 397 r2/r3: path metadata is unbounded by file size).
+    for path in root.rglob("*"):
+        if max_entries is not None and len(paths) >= max_entries:
+            raise LayerManifestError(f"tree exceeds {max_entries} entries")
+        if max_manifest_bytes is not None:
+            # Charged as `_encode` will write it: JSON-escaped, quotes included
+            # (Codex PR 397 r4: a control character expands sixfold).
+            relative_bytes = len(json.dumps(path.relative_to(root).as_posix()))
+            manifest_bytes += relative_bytes + _MANIFEST_ENTRY_OVERHEAD
+            if manifest_bytes > max_manifest_bytes:
+                raise LayerManifestError(
+                    f"tree manifest exceeds {max_manifest_bytes} bytes"
+                )
+        if max_bytes is not None:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+                if total > max_bytes:
+                    raise LayerManifestError(
+                        f"tree exceeds {max_bytes} bytes before digesting"
+                    )
+        paths.append(path)
+    paths.sort(key=lambda item: item.relative_to(root))
+    for path in paths:
         relative = path.relative_to(root).as_posix()
         mode = path.lstat().st_mode
         if stat.S_ISDIR(mode):
@@ -58,12 +111,12 @@ def tree_entries(root: Path) -> list[LayerEntry]:
             continue
         if not stat.S_ISREG(mode):
             raise LayerManifestError(f"tree entry is not a regular file: {relative!r}")
-        payload = path.read_bytes()
+        digest, size = _stream_digest(path)
         entries.append(
             LayerEntry(
                 path=relative,
-                digest=digest_bytes(payload),
-                size=len(payload),
+                digest=digest,
+                size=size,
                 mode=EXECUTABLE_MODE if mode & 0o111 else REGULAR_MODE,
             )
         )

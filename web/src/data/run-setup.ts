@@ -51,6 +51,29 @@ export function judgeEnvironment(
   };
 }
 
+/** The reviewed selectors one judge pick means; a launch and a regrade
+ *  build them the same way. */
+export function judgeSelectionEnvironment(
+  judgeSources: readonly JudgeSourceCatalog[],
+  judgeBackend: string,
+  judgeModel: string,
+  judgeEffort: string,
+): Record<string, string> | undefined {
+  const agyEffort =
+    judgeBackend === "agy"
+      ? judgeSources
+          .find((source) => source.id === "agy")
+          ?.models.find((model) => model.slug === judgeModel)?.efforts[0]
+      : undefined;
+  return judgeEnvironment(
+    judgeBackend,
+    judgeModel,
+    agyEffort,
+    judgeEffort,
+    judgeSources.find((source) => source.id === judgeBackend)?.judgeRoutePrefix,
+  );
+}
+
 export function judgeConfigurationRefusal(
   judgeSources: readonly JudgeSourceCatalog[],
   backend: string,
@@ -242,18 +265,11 @@ export function configuredRunRequest({
   const cliModel = agent?.modelCatalog.models?.find(
     (model) => model.providerModelId === first.providerModelId,
   )?.harborModelName;
-  const agyEffort =
-    judgeBackend === "agy"
-      ? judgeSources
-          .find((source) => source.id === "agy")
-          ?.models.find((model) => model.slug === judgeModel)?.efforts[0]
-      : undefined;
-  const judgeEnv = judgeEnvironment(
+  const judgeEnv = judgeSelectionEnvironment(
+    judgeSources,
     judgeBackend,
     judgeModel,
-    agyEffort,
     judgeEffort,
-    judgeSources.find((source) => source.id === judgeBackend)?.judgeRoutePrefix,
   );
   return gatewayRouted
     ? {
