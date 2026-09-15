@@ -152,5 +152,8 @@ whose name turns private is a follow-up.
 - Cost provenance for self-hosted spend is derived today from the route's
   alias shape (`job_gateway_routes.model LIKE 'sh-%'`); a dedicated
   provenance column is recorded as debt in ticket 144.
-- Harness proofs for the self-hosted route must be retained one harness at
-  a time with real runs; none are inherited from the OpenRouter proofs.
+- Self-hosted route admission accepts either a retained self-hosted proof or
+  an inherited platform-gateway proof for the same current Harbor pin, harness
+  source hash and protocol. A retained self-hosted model identifies an actual
+  self-hosted run; inherited admission does not claim one. Harnesses with
+  neither proof remain unproven.
