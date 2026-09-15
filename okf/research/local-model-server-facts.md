@@ -13,7 +13,7 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-09-10T19:50:00Z"
+timestamp: "2026-09-15T18:43:30Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
@@ -21,7 +21,7 @@ sources:
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T19:10:00Z"
+  at: "2026-09-15T18:43:30Z"
   method: "Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass
 stale_after: "2027-09-10"

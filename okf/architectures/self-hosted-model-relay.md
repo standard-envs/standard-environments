@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-10T19:50:00Z"
+timestamp: "2026-09-15T18:43:30Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,7 +23,7 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T19:10:00Z"
+  at: "2026-09-15T18:43:30Z"
   method: "Unsloth Studio kind from /v1/status with quant/loaded per model, llamacpp kind on /props, declared quantization (recorded Studio bodies 2026-09-15; probe, API and web suites green); then as before: automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
