@@ -1578,9 +1578,6 @@ class TrialRead(ORMModel):
     grading_retry_reason: str | None = None
     grading_retry_job_id: UUID | None = None
     grading_retry_job_status: str | None = None
-    #: False when the source judge is a self-hosted route a regrade can only
-    #: clone; the web hides the judge picker then.
-    grading_judge_switchable: bool = True
     can_analyze: bool = False
     #: The trial's summary score, embedded in the list projection (ticket
     #: 139-A item 2). `TrialRead` is built from a `Trial` row and the scores
@@ -1628,6 +1625,13 @@ class TrialDetail(TrialRead):
     """
 
     rewards: list[TrialRewardRead] = Field(default_factory=list)
+    #: False when the source judge is a self-hosted route a regrade can only
+    #: clone; the web hides the judge picker then. Detail-only: it needs the
+    #: source job, which the list projection never loads.
+    grading_judge_switchable: bool = True
+    #: The source job's `REWARDKIT_JUDGE`; None when it ran without a judge,
+    #: so a judge-graded task regraded as-is finishes unscored again.
+    grading_source_judge: str | None = None
     criterion_results: list[TrialCriterionResultRead] = Field(default_factory=list)
     harbor_payload: dict = Field(default_factory=dict)
 

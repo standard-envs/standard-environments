@@ -121,8 +121,8 @@ def tree_digest(root: Path) -> str | None:
         return None
 
 
-def strict_tree_digest(root: Path) -> str:
-    return digest_bytes(encode_layer_manifest(tree_entries(root)))
+def strict_tree_digest(root: Path, *, max_bytes: int | None = None) -> str:
+    return digest_bytes(encode_layer_manifest(tree_entries(root, max_bytes=max_bytes)))
 
 
 def _shim_state_dir(phase_root: Path) -> Path | None:

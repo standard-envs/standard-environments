@@ -68,7 +68,9 @@ from ge_api.services.jobs import (
     grading_judge_switchable,
     grading_replacement_is_active,
     grading_replacement_order,
+    grading_source_judge,
     grading_source_refusal,
+    regrade_root_trial,
     retry_grading_job,
 )
 from ge_api.services.regrade import (
@@ -572,12 +574,25 @@ async def get_trial(
         and source_job.output_dir is not None
     )
     if trial.submitted_by == principal.user_id:
-        detail.grading_judge_switchable = await grading_judge_switchable(
-            session, source_job
+        # A replacement trial regrades the attempt at its lineage root, so
+        # its eligibility and replacement history are the root's.
+        root = await regrade_root_trial(session, trial)
+        root_job = (
+            source_job
+            if root is trial
+            else (
+                await session.get(JobSubmission, root.job_id)
+                if root.job_id is not None
+                else None
+            )
+        )
+        detail.grading_source_judge = await grading_source_judge(session, root_job)
+        detail.grading_judge_switchable = grading_judge_switchable(
+            detail.grading_source_judge
         )
         retry_job = await session.scalar(
             sa.select(JobSubmission)
-            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+            .where(JobSubmission.retry_of_trial_id == root.trial_id)
             .order_by(*grading_replacement_order())
             .limit(1)
         )
@@ -589,21 +604,21 @@ async def get_trial(
         if detail.grading_retry_reason is None:
             # Any retained trial is regradable (principal, 2026-09-15); what
             # went wrong last time is on `attempt_failure`, not a gate here.
-            if trial.harbor_payload.get("agent_result") is None:
+            if root.harbor_payload.get("agent_result") is None:
                 detail.grading_retry_reason = "agent execution did not complete"
-            elif (refusal := grading_source_refusal(source_job)) is not None:
+            elif (refusal := grading_source_refusal(root_job)) is not None:
                 detail.grading_retry_reason = refusal
             else:
                 task = (
                     await session.scalar(
                         sa.select(Task).where(
-                            Task.task_id == trial.task_id, visible_to(principal)
+                            Task.task_id == root.task_id, visible_to(principal)
                         )
                     )
-                    if trial.task_id is not None
+                    if root.task_id is not None
                     else None
                 )
-                if task is None or trial.task_digest != task.digest:
+                if task is None or root.task_digest != task.digest:
                     detail.grading_retry_reason = "task evidence is unavailable"
                 else:
                     try:

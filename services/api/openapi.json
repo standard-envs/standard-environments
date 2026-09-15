@@ -12093,6 +12093,17 @@
             "title": "Grading Retryable",
             "type": "boolean"
           },
+          "grading_source_judge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grading Source Judge"
+          },
           "harbor_payload": {
             "additionalProperties": true,
             "title": "Harbor Payload",
@@ -12491,11 +12502,6 @@
               }
             ],
             "title": "Finished At"
-          },
-          "grading_judge_switchable": {
-            "default": true,
-            "title": "Grading Judge Switchable",
-            "type": "boolean"
           },
           "grading_retry_job_id": {
             "anyOf": [

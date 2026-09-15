@@ -37,7 +37,21 @@ def digest_bytes(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
 
 
-def tree_entries(root: Path) -> list[LayerEntry]:
+_HASH_CHUNK = 1024 * 1024
+
+
+def _stream_digest(path: Path) -> tuple[str, int]:
+    """Content digest and size without holding the file in memory."""
+    hasher = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(_HASH_CHUNK):
+            hasher.update(chunk)
+            size += len(chunk)
+    return f"sha256:{hasher.hexdigest()}", size
+
+
+def tree_entries(root: Path, *, max_bytes: int | None = None) -> list[LayerEntry]:
     """The layer entries `LocalManifestReader.snapshot_tree` would produce.
 
     Same rule the reader applies: directories carry no metadata, files carry
@@ -50,7 +64,19 @@ def tree_entries(root: Path) -> list[LayerEntry]:
     the description would no longer be the tree anyone could reconstruct.
     """
     entries: list[LayerEntry] = []
-    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root)):
+    total = 0
+    paths = sorted(root.rglob("*"), key=lambda item: item.relative_to(root))
+    if max_bytes is not None:
+        # Bound on stat alone, before a single byte is read (Codex PR 397).
+        for path in paths:
+            mode = path.lstat().st_mode
+            if stat.S_ISREG(mode):
+                total += path.lstat().st_size
+                if total > max_bytes:
+                    raise LayerManifestError(
+                        f"tree exceeds {max_bytes} bytes before digesting"
+                    )
+    for path in paths:
         relative = path.relative_to(root).as_posix()
         mode = path.lstat().st_mode
         if stat.S_ISDIR(mode):
@@ -58,12 +84,12 @@ def tree_entries(root: Path) -> list[LayerEntry]:
             continue
         if not stat.S_ISREG(mode):
             raise LayerManifestError(f"tree entry is not a regular file: {relative!r}")
-        payload = path.read_bytes()
+        digest, size = _stream_digest(path)
         entries.append(
             LayerEntry(
                 path=relative,
-                digest=digest_bytes(payload),
-                size=len(payload),
+                digest=digest,
+                size=size,
                 mode=EXECUTABLE_MODE if mode & 0o111 else REGULAR_MODE,
             )
         )

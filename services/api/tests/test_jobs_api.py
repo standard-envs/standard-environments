@@ -3242,6 +3242,74 @@ async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
     assert refused.json()["detail"] == expected
 
 
+async def test_regrading_a_replacement_trial_links_to_the_lineage_root(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r1: a regrade of a replacement trial must attach to the
+    original attempt, or two successful regrades could both count."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="lineage"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert first.status_code == 202, first.text
+    replacement = await session.get(JobSubmission, first.json()["job_id"])
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime.now(UTC)
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}, n_total_trials=1))
+    regraded = Trial(
+        trial_id=uuid4(),
+        job_id=replacement.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(regraded)
+    await session.flush()
+
+    second = await client.post(
+        f"/trials/{regraded.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    detail = await client.get(
+        f"/trials/{regraded.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert second.status_code == 202, second.text
+    lineage = await session.get(JobSubmission, second.json()["job_id"])
+    assert lineage is not None
+    assert lineage.retry_of_trial_id == trial.trial_id
+    assert detail.json()["grading_retry_job_id"] == second.json()["job_id"]
+    assert detail.json()["grading_retry_reason"] == "grading replacement is active"
+
+
+async def test_a_regrade_refuses_retained_outputs_over_the_evidence_bound(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 security review: the API digests a worker-local tree;
+    it must bound the bytes on stat before reading any of them."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="oversized"
+    )
+    (trial_dir / "agent" / "big.bin").write_bytes(b"x" * 64)
+    monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_BYTES", 32)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "retained agent outputs exceed the regrade evidence bound"
+    )
+
+
 async def test_trial_detail_reports_whether_the_judge_can_be_switched(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -3263,7 +3331,14 @@ async def test_trial_detail_reports_whether_the_judge_can_be_switched(
     )
 
     assert before.json()["grading_judge_switchable"] is True
+    assert before.json()["grading_source_judge"] is None
     assert after.json()["grading_judge_switchable"] is False
+    assert after.json()["grading_source_judge"] == "openai/sh-0123abcd-judge-7b"
+    listed = await client.get(
+        f"/trials?task_id={task.task_id}", headers=as_user("dev-contributor")
+    )
+    assert listed.status_code == 200, listed.text
+    assert all("grading_judge_switchable" not in row for row in listed.json()["items"])
 
 
 def _remote_ref(job_id: UUID) -> str:

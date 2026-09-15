@@ -166,6 +166,10 @@ GRADING_REMOTE_MULTI_REFUSAL = (
     "this run has more than one"
 )
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
+GRADING_OUTPUTS_TOO_LARGE = "retained agent outputs exceed the regrade evidence bound"
+#: Most bytes a worker-local regrade will digest in the API process; matches
+#: the trial artifact snapshot default (Codex PR 397 security review).
+REGRADE_EVIDENCE_MAX_BYTES = 2 * 1024**3
 #: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
 #: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
 WORKER_LOCAL_ENVIRONMENTS = frozenset(
@@ -1088,9 +1092,17 @@ async def retry_grading_job(
     submitted_by = principal.user_id
     if trial is None or trial.submitted_by != submitted_by:
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    root = await regrade_root_trial(session, trial)
+    if root is not trial:
+        # Regrading a replacement regrades the attempt it stands for: one
+        # lineage root, so no two successful regrades can both count.
+        trial = await session.scalar(
+            sa.select(Trial).where(Trial.trial_id == root.trial_id).with_for_update()
+        )
+        assert trial is not None
     replacement = await session.scalar(
         sa.select(JobSubmission)
-        .where(JobSubmission.retry_of_trial_id == source_trial_id)
+        .where(JobSubmission.retry_of_trial_id == trial.trial_id)
         .order_by(*grading_replacement_order())
         .limit(1)
     )
@@ -1263,12 +1275,16 @@ async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) ->
     )
     if trial_dir.exists():
         try:
-            evidence_digest = await asyncio.to_thread(strict_tree_digest, trial_dir)
+            evidence_digest = await asyncio.to_thread(
+                strict_tree_digest, trial_dir, max_bytes=REGRADE_EVIDENCE_MAX_BYTES
+            )
         except OSError as exc:
             raise JobSubmissionRefused(
                 "retained agent outputs are temporarily unavailable"
             ) from exc
         except LayerManifestError as exc:
+            if "exceeds" in str(exc):
+                raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE) from exc
             raise JobSubmissionRefused("retained agent outputs are invalid") from exc
         if not (trial_dir / "agent").is_dir() or not all(
             path.is_file() for path in required_files
@@ -1358,18 +1374,39 @@ def _judge_credential_refusal(
     )
 
 
-async def grading_judge_switchable(
+async def regrade_root_trial(session: AsyncSession, trial: Trial) -> Trial:
+    """The retained attempt a trial stands for: itself, or the trial its
+    grading-replacement job regraded, followed to the root of the lineage."""
+    current = trial
+    for _ in range(32):
+        if current.job_id is None:
+            return current
+        job = await session.get(JobSubmission, current.job_id)
+        if job is None or job.retry_of_trial_id is None:
+            return current
+        parent = await session.get(Trial, job.retry_of_trial_id)
+        if parent is None:
+            return current
+        current = parent
+    return current
+
+
+async def grading_source_judge(
     session: AsyncSession, source: JobSubmission | None
-) -> bool:
-    """False when the source judge is a self-hosted route: a regrade clones
-    the gateway route and cannot rebuild it for another judge."""
+) -> str | None:
+    """The source job's `REWARDKIT_JUDGE` selector, None when it ran no judge."""
     if source is None:
-        return True
-    selector = await session.scalar(
+        return None
+    return await session.scalar(
         sa.select(JobEnv.value).where(
             JobEnv.job_id == source.job_id, JobEnv.name == "REWARDKIT_JUDGE"
         )
     )
+
+
+def grading_judge_switchable(selector: str | None) -> bool:
+    """False when the source judge is a self-hosted route: a regrade clones
+    the gateway route and cannot rebuild it for another judge."""
     return not is_self_hosted_judge_route(selector or "")
 
 
