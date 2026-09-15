@@ -5984,6 +5984,16 @@ def test_canonical_intent_folds_exact_target_aliases_and_coerced_values() -> Non
     assert run_groups_service._legacy_default_retry_digest(
         typed
     ) == run_groups_service._legacy_default_retry_digest(spelled)
+    # Codex (PR 387 r4): the digest is a stable JSON rule, never option discovery.
+    flagged = request(
+        {"agents": ["claude-code"], "agent_options": {"stream": "false", "note": "12"}}
+    )
+    assert run_groups_service._canonical_run_intent(flagged)["run"][
+        "agent_options"
+    ] == {"stream": False, "note": 12}
+    import ge_api.services.run_groups as module
+
+    assert not hasattr(module, "admit_launch_options")
 
 
 async def test_group_freezes_resolved_credential_target_and_sandbox(
