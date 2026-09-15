@@ -1391,19 +1391,25 @@ def _judge_credential_refusal(
     )
 
 
+GRADING_LINEAGE_CYCLIC = "regrade lineage is cyclic; this trial cannot be regraded"
+
+
 async def regrade_root_trial(session: AsyncSession, trial: Trial) -> Trial:
     """The retained attempt a trial stands for: itself, or the trial its
-    grading-replacement job regraded, followed to the root of the lineage."""
+    grading-replacement job regraded, followed to the root of the lineage.
+    Never truncated (Codex PR 397 r5); a cycle is refused, not walked."""
     current = trial
-    for _ in range(32):
-        if current.job_id is None:
-            return current
+    seen = {trial.trial_id}
+    while current.job_id is not None:
         job = await session.get(JobSubmission, current.job_id)
         if job is None or job.retry_of_trial_id is None:
             return current
+        if job.retry_of_trial_id in seen:
+            raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
         parent = await session.get(Trial, job.retry_of_trial_id)
         if parent is None:
             return current
+        seen.add(parent.trial_id)
         current = parent
     return current
 

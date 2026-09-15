@@ -3357,6 +3357,117 @@ async def test_a_regrade_refuses_retained_outputs_with_an_oversized_manifest(
     )
 
 
+def _replacement_trial(task, job_id, trial_name):
+    return Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name=trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+
+
+async def test_a_long_regrade_lineage_still_resolves_to_its_root(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r5: the root walk must not truncate; a chain of forty
+    finished replacements regrades the original attempt, not hop 32."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="long-lineage"
+    )
+    parent = trial
+    shape = (source.kind, source.environment, source.harbor_job_config)
+    for hop in range(40):
+        job = JobSubmission(
+            job_id=uuid4(),
+            kind=shape[0],
+            submitted_by="dev-contributor",
+            task_id=task.task_id,
+            retry_of_trial_id=parent.trial_id,
+            status=RunStatus.SUCCEEDED,
+            finished_at=datetime.now(UTC),
+            environment=shape[1],
+            harbor_job_config=shape[2],
+            estimated_usd=0.0,
+            max_attempts=1,
+            credential_source=CredentialSource.UNKNOWN,
+            credentials=[],
+            env=[],
+            sandbox_images=[],
+            gateway_route=None,
+        )
+        session.add(job)
+        await session.flush()
+        session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+        parent = _replacement_trial(task, job.job_id, f"{trial.trial_name}-{hop}")
+        session.add(parent)
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{parent.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["retry_of_trial_id"] == str(trial.trial_id)
+
+
+async def test_a_cyclic_regrade_lineage_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r5: two jobs that regrade each other's trials must be
+    refused, on the retry and on the detail, rather than walked forever."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="cycle"
+    )
+    other = JobSubmission(
+        job_id=uuid4(),
+        kind=source.kind,
+        submitted_by="dev-contributor",
+        task_id=task.task_id,
+        retry_of_trial_id=trial.trial_id,
+        status=RunStatus.SUCCEEDED,
+        finished_at=datetime.now(UTC),
+        environment=source.environment,
+        harbor_job_config=source.harbor_job_config,
+        estimated_usd=0.0,
+        max_attempts=1,
+        credential_source=source.credential_source,
+        credentials=[],
+        env=[],
+        sandbox_images=[],
+        gateway_route=None,
+    )
+    session.add(other)
+    await session.flush()
+    session.add(Job(job_id=other.job_id, harbor_payload={}, n_total_trials=1))
+    looped = _replacement_trial(task, other.job_id, f"{trial.trial_name}-loop")
+    session.add(looped)
+    source.retry_of_trial_id = looped.trial_id
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{looped.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    detail = await client.get(
+        f"/trials/{looped.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "regrade lineage is cyclic; this trial cannot be regraded"
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == (
+        "regrade lineage is cyclic; this trial cannot be regraded"
+    )
+
+
 async def test_regrading_a_replacement_keeps_its_own_judge(
     client, api_app, session, users, task, tmp_path
 ) -> None:

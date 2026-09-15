@@ -576,7 +576,11 @@ async def get_trial(
     if trial.submitted_by == principal.user_id:
         # A replacement trial regrades the attempt at its lineage root, so
         # its eligibility and replacement history are the root's.
-        root = await regrade_root_trial(session, trial)
+        try:
+            root = await regrade_root_trial(session, trial)
+        except JobSubmissionRefused as exc:
+            root = trial
+            detail.grading_retry_reason = str(exc)
         root_job = (
             source_job
             if root is trial
