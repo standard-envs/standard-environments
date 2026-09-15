@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-15T23:36:04Z"
+timestamp: "2026-09-15T23:38:03Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T23:36:04Z"
-  method: "PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
+  at: "2026-09-15T23:38:03Z"
+  method: "PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -169,7 +169,9 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    lock with a recheck so a refresh that re-registered the alias wins. An edit
    that changes no routing (same URL, clearing an absent token) keeps the dated
    catalog and does not probe; an edit superseded by a newer one skips its
-   cleanup. `label: null` is 422 like `public_url: null`.
+   cleanup. `label: null` is 422 like `public_url: null`. A routing change also
+   clears every judge certification on the endpoint: a certified judge was
+   proven against the old route, not the new server behind it.
 6. **Revoke** — delete every LiteLLM deployment, release the slot, delete
    the secrets, status `revoked`; the row stays for receipts. Revocation
    proceeds when the gateway is unreachable: the deployments stay marked

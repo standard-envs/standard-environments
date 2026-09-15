@@ -543,6 +543,14 @@ async def update_endpoint(
     if reprobe:
         endpoint.last_probe_at = None
         endpoint.probe_reason = "edited; refresh models"
+        # A new URL or token is a different server; a judge certified against
+        # the old route must not keep grading through the new one.
+        for model in endpoint.models:
+            if model.judge_certified_at is not None:
+                model.judge_certified_at = None
+                model.judge_certification_reason = (
+                    "the endpoint route changed; certify again"
+                )
     await session.flush()
     await session.refresh(endpoint, ["slot", "models"])
     return endpoint, old_ref

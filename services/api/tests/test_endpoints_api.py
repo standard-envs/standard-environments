@@ -1326,6 +1326,42 @@ async def test_the_detach_sweep_rechecks_a_row_under_the_endpoint_lock(
     assert alias not in deleted
 
 
+async def test_a_route_change_revokes_the_judge_certification(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 security review: a new URL or token is a different server; a judge
+    certified against the old route must not keep grading through the new one."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.json()["judge_certified"] is True
+
+    api_app.state.endpoint_resolver = FakeResolver(
+        {"models.example.com": ("1.1.1.1",), "moved.example.com": ("1.1.1.2",)}
+    )
+    moved = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://moved.example.com"},
+        headers=headers,
+    )
+    assert moved.status_code == 200, moved.text
+    (row,) = [m for m in moved.json()["models"] if m["gateway_alias"] == alias]
+    assert row["judge_certified"] is False
+    assert "route changed" in row["judge_certification_reason"]
+
+
 async def test_endpoint_and_judge_catalogs_are_private_reads(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
