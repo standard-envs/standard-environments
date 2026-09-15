@@ -1321,16 +1321,12 @@ def single_slot_config(config: Mapping[str, Any]) -> bool:
 def _regrade_env(
     rows: Sequence[JobEnv], override: Mapping[str, str] | None
 ) -> list[JobEnv]:
-    """The source's selectors with *override* applied; a new judge backend
-    starts clean so the old backend's model/effort rows cannot leak into it."""
+    """A request that names `REWARDKIT_JUDGE` is the whole judge selection and
+    replaces the source's rows; otherwise the source's rows are kept, with any
+    other selector applied over them (Codex PR 395 r2: a blank model must clear)."""
     current = {row.name: row.value for row in rows}
     requested = dict(override or {})
-    if requested.get("REWARDKIT_JUDGE", current.get("REWARDKIT_JUDGE")) != current.get(
-        "REWARDKIT_JUDGE"
-    ):
-        merged = requested
-    else:
-        merged = {**current, **requested}
+    merged = requested if "REWARDKIT_JUDGE" in requested else {**current, **requested}
     return _copy_env(merged)
 
 

@@ -2890,6 +2890,37 @@ async def test_grading_retry_applies_requested_judge_selectors(
     assert refused.json()["job_id"] == response.json()["job_id"]
 
 
+async def test_picking_a_backend_default_clears_the_source_model_and_effort(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 395 r2: the picker sends `REWARDKIT_JUDGE=codex` alone for the
+    CLI default model; merging over the source would keep the refused model."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="judge-default"
+    )
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="codex"),
+        JobEnv(name="REWARDKIT_MODEL", value="gpt-5.4-mini"),
+    ]
+    await session.flush()
+    credential = await _openai_key(client, "judge-default-key")
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "codex"}, "judge_credential_id": credential},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert {row.name: row.value for row in replacement.env} == {
+        "REWARDKIT_JUDGE": "codex"
+    }
+
+
 async def test_grading_retry_refuses_an_unreviewed_judge_selector(
     client, api_app, session, users, task, tmp_path
 ) -> None:

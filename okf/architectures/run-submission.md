@@ -230,10 +230,13 @@ do not become retryable. This adds no credential substitution or budget authorit
   finished one, however it ended, is history). What went wrong last time is
   reported on the trial's `attempt_failure`, not used as a gate. The request
   may name a `judge_credential_id` and reviewed `env` selectors; selectors go
-  through the same `build_job_env` rule a submission uses, a changed
-  `REWARDKIT_JUDGE` starts from the request alone so the old backend's
-  model/effort rows cannot leak, and a CLI judge is refused a credential from
-  another provider by its registry row. Lane follows the source: a docker
+  through the same `build_job_env` rule a submission uses; a request that
+  names `REWARDKIT_JUDGE` is the whole judge selection and replaces the
+  source's judge rows (so a picked default model clears a refused pinned one),
+  a CLI judge is refused a credential from another provider by its registry
+  row, a credential-required judge with no credential is refused before
+  enqueue, and a switch to or from a self-hosted judge is refused because the
+  gateway route is cloned, never rebuilt. Lane follows the source: a docker
   source symlinks the worker-local trial tree (`prepare_grading_retry`); a
   Batch source builds the same agent-less `cas:` `source_jobs` config the
   run-group grader retry builds and keeps the source's sandbox placement.
