@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T23:38:17.671434+00:00",
+    "extracted_at": "2026-09-15T23:47:27.210843+00:00",
     "root_path": ".",
     "node_count": 356,
     "edge_count": 882,
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c99e61d07048f2f1ab7ea4d98a356bdc92ecd2de035e9c13b83187e88c5e7c4d",
+        "sha256": "f846d480b04808b1e8b07601ef4b08c38fa5a92fbdcc3daf45b15f555cef86a1",
         "word_count": 3882,
         "verified_count": 1
       }
@@ -812,13 +812,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-15T23:38:03Z",
+      "timestamp": "2026-09-15T23:47:26Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4f58f11d638a790076172cc4ad0e4f0ff556e136dcd40f23d7e75fd1063ea83e",
-        "word_count": 2650,
+        "sha256": "6190150b0d1faaf30c74017397ae52d266a2568dae02e3efcb08b470cad7d272",
+        "word_count": 2758,
         "verified_count": 1
       }
     },
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e266fe3b8f3caa6fbfb4e664070ee4bcdd2233453240db816adae2be93828c47",
+        "sha256": "8d08ef6456cc758edeefda32c17d6b61c867452f96407bf55cbde662d94c937f",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1117,13 +1117,13 @@
       ],
       "description": "Verified interface facts for the self-hosted servers the platform probes and routes to, including llama.cpp runtimes launched by Unsloth Studio: ports, authentication, model schemas, metadata, dialects, and loading behaviour.",
       "resource": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
-      "timestamp": "2026-09-10T19:50:00Z",
+      "timestamp": "2026-09-15T19:53:08Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "66dff7ac2602e1441fce799bec95f2495e7aecbd694ec763eb952a9c7c30c6ff",
-        "word_count": 1194,
+        "sha256": "9ce1b7061f18cc2269ba2bdc4981a280907e9b87bfba1ea536093c6618535906",
+        "word_count": 1375,
         "verified_count": 1
       }
     },
@@ -1530,15 +1530,15 @@
         "relay",
         "frpc"
       ],
-      "description": "User-facing steps to register LM Studio, Ollama, vLLM, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
+      "description": "User-facing steps to register LM Studio, Ollama, vLLM, llama.cpp, Unsloth Studio, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
       "resource": "web/src/modules/self-hosted-servers/module.tsx",
-      "timestamp": "2026-09-15T23:36:04Z",
+      "timestamp": "2026-09-15T23:47:26Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8773dba3ab0ef0f969d637f7610727da009ed09a5cd28081551d0e9805223f12",
-        "word_count": 1071,
+        "sha256": "b6a3b8598c5d1e4122a0b2c1a75b3a587ed5279197304e3d780826099d279efa",
+        "word_count": 1079,
         "verified_count": 1
       }
     },
@@ -13397,7 +13397,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 294,
+        "line_number": 305,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13411,7 +13411,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 294,
+        "line_number": 305,
         "raw_target": "security-threat-model.md"
       }
     },

@@ -500,9 +500,9 @@ async def update_endpoint(
     public_url: str | None = None,
     upstream_api_key: str | None = None,
     clear_upstream_api_key: bool = False,
-) -> tuple[ModelEndpoint, str | None]:
-    """Edit label/URL/token in place; every input is validated before any row
-    or secret changes. Returns the replaced secret ref for the caller to destroy."""
+) -> tuple[ModelEndpoint, str | None, bool]:
+    """Edit label/URL/token in place; every input is validated before any row or
+    secret changes. Returns the replaced secret ref and whether routing changed."""
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("endpoint is revoked")
@@ -555,7 +555,7 @@ async def update_endpoint(
                 )
     await session.flush()
     await session.refresh(endpoint, ["slot", "models"])
-    return endpoint, old_ref
+    return endpoint, old_ref, reprobe
 
 
 def routing_snapshot(endpoint: ModelEndpoint) -> tuple[str | None, str | None]:

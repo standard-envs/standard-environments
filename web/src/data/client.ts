@@ -1711,6 +1711,7 @@ export async function updateEndpoint(
   return endpointFromWire(
     endpointWireSchema.parse(await endpointResponse(response)),
   );
+}
 
 /** Declare (or clear, with null) the GGUF quantization of a model the server
     did not describe; a probed value keeps precedence on the next refresh. */

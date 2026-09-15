@@ -248,7 +248,7 @@ async def update_user_endpoint(
     fields = body.model_fields_set
     clear_token = "upstream_api_key" in fields and body.upstream_api_key is None
     try:
-        endpoint, old_ref = await update_endpoint(
+        endpoint, old_ref, routing_changed = await update_endpoint(
             session,
             services.secrets,
             services.settings,
@@ -271,8 +271,8 @@ async def update_user_endpoint(
     await _commit(session)
     if old_ref is not None:
         await _destroy_refs(session, services.secrets, [old_ref])
-    if endpoint.last_probe_at is not None:
-        # Nothing about routing changed; the dated catalog stands.
+    if not routing_changed:
+        # A metadata-only edit never probes, dated catalog or not.
         return _read(endpoint)
     installed = routing_snapshot(endpoint)
     try:
