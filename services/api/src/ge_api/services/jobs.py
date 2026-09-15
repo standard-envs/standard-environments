@@ -1135,6 +1135,18 @@ async def retry_grading_job(
     judge_selector = next(
         (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
     )
+    source_selector = next(
+        (row.value for row in source.env if row.name == "REWARDKIT_JUDGE"), None
+    )
+    if judge_selector != source_selector and (
+        is_self_hosted_judge_route(judge_selector or "")
+        or is_self_hosted_judge_route(source_selector or "")
+    ):
+        # The gateway route is cloned, never rebuilt, on a regrade (Codex r2).
+        raise JobSubmissionRefused(
+            "a regrade keeps the source's gateway route; switching to or from a "
+            "self-hosted judge needs a new run"
+        )
     source_judge = source.credential_for(CredentialRole.JUDGE)
     if (
         judge_credential_id is not None
@@ -1213,6 +1225,7 @@ async def retry_grading_job(
         sandbox_region=source.sandbox_region,
         sandbox_machine_type=source.sandbox_machine_type,
         sandbox_provisioning_model=source.sandbox_provisioning_model,
+        sandbox_disk_gib=source.sandbox_disk_gib,
         harbor_job_config=config,
         retained_output_ref=source.retained_output_ref,
         estimated_usd=grading_estimate,

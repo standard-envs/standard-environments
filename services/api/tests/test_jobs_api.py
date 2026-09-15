@@ -3022,6 +3022,30 @@ async def test_a_provider_route_judge_is_paired_with_its_provider_credential(
     )
 
 
+async def test_a_regrade_refuses_to_switch_to_or_from_a_self_hosted_judge(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 394 r2: a self-hosted judge grades through the source's gateway
+    route, which a regrade only clones; picking one where none existed (or
+    dropping one) would queue a grader whose route disagrees with its selector."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="self-hosted-judge"
+    )
+    assert source.gateway_route is None
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/sh-0123abcd-judge-7b"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "a regrade keeps the source's gateway route; switching to or from a "
+        "self-hosted judge needs a new run"
+    )
+
+
 async def test_the_latest_finished_grading_replacement_is_the_one_reported(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -3153,6 +3177,7 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
     source.sandbox_project_id = "ge-sandbox"
     source.sandbox_region = "us-central1"
     source.sandbox_machine_type = "e2-standard-4"
+    source.sandbox_disk_gib = 120
     source.harbor_job_config = {
         **source.harbor_job_config,
         "agents": [{"name": "nop"}],
@@ -3180,6 +3205,7 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
     assert replacement.sandbox_project_id == "ge-sandbox"
     assert replacement.sandbox_region == "us-central1"
     assert replacement.sandbox_machine_type == "e2-standard-4"
+    assert replacement.sandbox_disk_gib == 120  # CodeRabbit PR 394 r2
     assert "agents" not in replacement.harbor_job_config
     assert "n_attempts" not in replacement.harbor_job_config
     assert replacement.harbor_job_config["source_jobs"] == [
