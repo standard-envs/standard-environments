@@ -497,6 +497,7 @@ async def store_cli_trial_artifacts(
     expected_analysis_report_digest: str | None = None,
     expected_trial_digest: str | None = None,
     expected_job_digest: str | None = None,
+    expected_trajectory_digest: str | None = None,
     expected_projection: dict | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
@@ -521,6 +522,14 @@ async def store_cli_trial_artifacts(
     private_staging = None
     try:
         _copy_regular_tree(source_trial_dir, staging / trial_name, budget)
+        if expected_trajectory_digest is not None:
+            from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
+
+            _, copied_digest = collect_agent_model_call_evidence(staging / trial_name)
+            if copied_digest != expected_trajectory_digest:
+                raise ValueError(
+                    "retained typed model-call evidence changed during copy"
+                )
         private_snapshot_digest = None
         scope = None
         if evidence_policy != "full":

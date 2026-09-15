@@ -2352,3 +2352,21 @@ def test_typed_subscription_calls_do_not_override_interrupted_trial(tmp_path):
         issue.code == "publication_evidence_incomplete"
         for issue in _publication_inventory(catalog, jobs).issues
     )
+
+
+def test_admin_typed_call_binding_rejects_same_byte_symlink(tmp_path):
+    from ge_api.services.cli_run_import import (
+        CliRunImportConflict,
+        _validate_typed_call_source,
+    )
+
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    agent = jobs / ref / "task-a__trial/agent"
+    agent.mkdir(exist_ok=True)
+    target = tmp_path / "trajectory.json"
+    target.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
+    (agent / "trajectory.json").symlink_to(target)
+    artifact = _publication_inventory(catalog, jobs).datasets[0].trials[0]
+    assert artifact.trial_candidate.evidence.agent_model_calls == 1
+    with pytest.raises(CliRunImportConflict, match="typed model-call evidence changed"):
+        _validate_typed_call_source(artifact)

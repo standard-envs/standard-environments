@@ -406,6 +406,24 @@ def _resolve_evidence_policy(
     raise CliRunImportConflict("unknown evidence policy")
 
 
+def _validate_typed_call_source(artifact) -> str | None:
+    evidence = artifact.trial_candidate.evidence
+    if evidence.authority != "legacy_unverified" or not evidence.agent_model_calls:
+        return None
+    from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
+
+    trajectory_path = artifact.source_trial_dir / "agent" / "trajectory.json"
+    if trajectory_path.is_symlink():
+        raise CliRunImportConflict("retained typed model-call evidence changed")
+    actual = collect_agent_model_call_evidence(artifact.source_trial_dir)
+    if not evidence.agent_model_calls_digest or actual != (
+        evidence.agent_model_calls,
+        evidence.agent_model_calls_digest,
+    ):
+        raise CliRunImportConflict("retained typed model-call evidence changed")
+    return evidence.agent_model_calls_digest
+
+
 async def _plan(
     session: AsyncSession,
     inventory: DatasetRunInventory,
@@ -459,6 +477,8 @@ async def _plan(
             raise CliRunImportConflict("source trial identity disagrees with payload")
         if artifact.analysis.target_trial_name != artifact.trial_name:
             raise CliRunImportConflict("analyzer target mismatch")
+        _validate_typed_call_source(artifact)
+        _validate_typed_call_source(artifact.analysis)
         analysis_payload = _candidate_payload(artifact.analysis)
         if (
             _payload_uuid(analysis_payload, "id")
@@ -1018,6 +1038,7 @@ async def _preserve_artifacts(
     expected_analysis_report_digest: str | None = None,
     expected_trial_digest: str | None = None,
     expected_job_digest: str | None = None,
+    expected_trajectory_digest: str | None = None,
     storage: ObjectStorage,
     artifact_cache_root: Path,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
@@ -1055,6 +1076,7 @@ async def _preserve_artifacts(
             expected_analysis_report_digest=expected_analysis_report_digest,
             expected_trial_digest=expected_trial_digest,
             expected_job_digest=expected_job_digest,
+            expected_trajectory_digest=expected_trajectory_digest,
             expected_projection=(job.harbor_job_config or {}).get(PROJECTION_KEY)
             if evidence_policy != "full"
             else None,
@@ -1156,6 +1178,9 @@ async def apply_cli_run_import(
                     evidence_role="real_agent",
                     expected_trial_digest=item.artifact.trial_digest,
                     expected_job_digest=item.artifact.job_digest,
+                    expected_trajectory_digest=_validate_typed_call_source(
+                        item.artifact
+                    ),
                     agent_name=_safe_job_config(_candidate_payload(item.artifact))[
                         "agents"
                     ][0]["name"],
@@ -1188,6 +1213,9 @@ async def apply_cli_run_import(
                     evidence_role="analysis",
                     expected_trial_digest=item.artifact.analysis.trial_digest,
                     expected_job_digest=item.artifact.analysis.job_digest,
+                    expected_trajectory_digest=_validate_typed_call_source(
+                        item.artifact.analysis
+                    ),
                     analysis_report=item.artifact.analysis.report,
                     source_analysis_report_path=item.artifact.analysis.source_report_path,
                     expected_analysis_report_digest=item.artifact.analysis.report_digest,

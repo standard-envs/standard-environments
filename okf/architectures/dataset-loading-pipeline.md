@@ -343,6 +343,10 @@ This does not promote filesystem evidence authority or rewrite recorded usage;
 ordinary filesystem ingestion continues to require its existing trust boundary.
 The same admin authorization applies to paired analyzers, including numeric
 projections that keep typed call counts internally for classification only.
+When retained typed calls authorize zero-counter legacy evidence, their count is
+bound to the exact ATIF SHA. Apply rechecks the source binding and verifies the
+copied snapshot bytes before any CAS upload; drift is refused without inventing
+usage or changing the original trajectory.
 
 Original source job, trial lock/result, and analysis report hashes remain in
 `CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata

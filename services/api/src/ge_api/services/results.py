@@ -85,7 +85,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_score_reason,
     classify_verifier_phase,
     collect_agent_final_message,
-    collect_agent_model_calls,
+    collect_agent_model_call_evidence,
     collect_verifier_stdout,
 )
 from ge_core.harbor.batch_evidence import (
@@ -228,6 +228,7 @@ class _TrialEvidence:
     agent_model_calls: int | None = None
     #: Whether the phase tree or an explicit admin CLI import vouches for them.
     agent_model_calls_trusted: bool = False
+    agent_model_calls_digest: str | None = None
     #: Tail of the verifier's stdout; names a judge that could not grade (166).
     verifier_stdout: str | None = None
     #: The agent VM's own trial record when this is a regrade trial (166).
@@ -425,6 +426,7 @@ def _read_trial_results(
         resolved_model_name = None
         agent_final_message = None
         agent_model_calls = None
+        agent_model_calls_digest = None
         verifier_stdout = None
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         if evidence.sidecars_allowed:
@@ -446,7 +448,9 @@ def _read_trial_results(
                 else result_path.parent
             )
             if model_call_trial is not None:
-                agent_model_calls = collect_agent_model_calls(model_call_trial)
+                agent_model_calls, agent_model_calls_digest = (
+                    collect_agent_model_call_evidence(model_call_trial)
+                )
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         elif evidence.reason == "batch_grader_incomplete":
             # Diagnosis only: names why the judge did not score; never a score.
@@ -464,6 +468,7 @@ def _read_trial_results(
                     resolved_model_name=resolved_model_name,
                     agent_final_message=agent_final_message,
                     agent_model_calls=agent_model_calls,
+                    agent_model_calls_digest=agent_model_calls_digest,
                     agent_model_calls_trusted=(evidence.authority == "batch_attested"),
                     verifier_stdout=verifier_stdout,
                     agent_record=agent_record,

@@ -1417,3 +1417,42 @@ def test_attach_rejects_changed_outer_snapshot_with_same_trial_tree(
 
     with pytest.raises(RuntimeError, match="artifact snapshot changed"):
         attach_stored_cli_artifacts(job, trial, stored)
+
+
+async def test_typed_call_copy_drift_is_rejected_before_upload(tmp_path, monkeypatch):
+    from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
+
+    job, trial, name = _write_source(tmp_path)
+    path = trial / "agent/trajectory.json"
+    path.write_text(
+        json.dumps({"steps": [{"source": "agent", "model_name": "openai/gpt-oss"}]})
+    )
+    _, digest = collect_agent_model_call_evidence(trial)
+    original_copy = artifact_storage._copy_regular_tree
+
+    def changed_copy(source, target, budget):
+        original_copy(source, target, budget)
+        (target / "agent/trajectory.json").write_text('{"steps": []}')
+
+    monkeypatch.setattr(artifact_storage, "_copy_regular_tree", changed_copy)
+    storage = LocalFileStorage(tmp_path / "objects")
+    writes = []
+
+    async def unexpected_write(*args, **kwargs):
+        writes.append(args)
+        raise AssertionError("storage must not be written")
+
+    monkeypatch.setattr(storage, "put_dir_layered", unexpected_write)
+    with pytest.raises(
+        ValueError, match="typed model-call evidence changed during copy"
+    ):
+        await store_cli_trial_artifacts(
+            storage,
+            tmp_path / "cache",
+            projected_job_id=uuid4(),
+            trial_name=name,
+            source_job_dir=job,
+            source_trial_dir=trial,
+            expected_trajectory_digest=digest,
+        )
+    assert writes == []

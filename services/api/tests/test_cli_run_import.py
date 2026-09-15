@@ -57,6 +57,18 @@ from ge_core.ports.runner import RunStatus
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
 
 
+def _typed_calls_evidence(trial: Path) -> _TrialEvidence:
+    from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
+
+    agent = trial / "agent"
+    agent.mkdir(exist_ok=True)
+    (agent / "trajectory.json").write_text(
+        json.dumps({"steps": [{"source": "agent", "model_name": "openai/gpt-oss"}] * 3})
+    )
+    count, digest = collect_agent_model_call_evidence(trial)
+    return _TrialEvidence(agent_model_calls=count, agent_model_calls_digest=digest)
+
+
 async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1312,6 +1324,7 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
     await _publication(session)
     inventory = _inventory(tmp_path)
     first = inventory.trials[0]
+    typed_evidence = _typed_calls_evidence(first.source_trial_dir)
     failed_payload = {
         **first.trial_candidate.result,
         "agent_result": {
@@ -1348,9 +1361,7 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
         initially_misclassified.trials[0],
         trial_candidate=replace(
             initially_misclassified.trials[0].trial_candidate,
-            evidence=_TrialEvidence(
-                agent_final_message="real answer", agent_model_calls=3
-            ),
+            evidence=typed_evidence,
         ),
     )
     replay = await _apply(
@@ -1701,7 +1712,7 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
             trial_candidate=replace(
                 analysis.trial_candidate,
                 result=payload,
-                evidence=_TrialEvidence(agent_model_calls=3),
+                evidence=_typed_calls_evidence(analysis.source_trial_dir),
             ),
         )
         for artifact in (trial, analysis):
@@ -1779,3 +1790,48 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
             == "legacy_unverified"
         )
         assert reward is not None and reward.status == "scored" and reward.value == 1.0
+
+
+@pytest.mark.parametrize("mutation", ["remove", "change", "symlink"])
+async def test_typed_call_drift_refuses_before_any_storage_write(
+    session, users, tmp_path, mutation
+):
+    from ge_api.services.cli_run_import import _validate_typed_call_source
+
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    first = replace(
+        first,
+        trial_candidate=replace(
+            first.trial_candidate,
+            evidence=_typed_calls_evidence(first.source_trial_dir),
+        ),
+    )
+    _validate_typed_call_source(first)
+    path = first.source_trial_dir / "agent/trajectory.json"
+    if mutation == "change":
+        path.write_text('{"steps": []}')
+    else:
+        path.unlink()
+        if mutation == "symlink":
+            target = tmp_path / "alternate-trajectory.json"
+            target.write_text('{"steps": []}')
+            path.symlink_to(target)
+    storage = LocalFileStorage(tmp_path / "objects")
+    writes = []
+
+    async def unexpected_write(*args, **kwargs):
+        writes.append(args)
+        raise AssertionError("storage must not be written")
+
+    storage.put_dir_layered = unexpected_write
+    with pytest.raises(CliRunImportConflict, match="typed model-call evidence changed"):
+        await apply_cli_run_import(
+            session,
+            replace(inventory, trials=(first, *inventory.trials[1:])),
+            ADMIN,
+            storage=storage,
+            artifact_cache_root=tmp_path / "cache",
+        )
+    assert writes == []
