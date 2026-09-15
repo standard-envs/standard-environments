@@ -85,6 +85,7 @@ from ge_api.services.job_log_redaction import (
 )
 from ge_api.services.jobs import (
     WORKER_LOCAL_ENVIRONMENTS,
+    bounded_tree_digest,
     prepare_grading_retry,
     prepare_task_job,
 )
@@ -119,7 +120,6 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     classify_agent_record,
 )
-from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.layer_manifest import LayerManifestError
@@ -2513,8 +2513,9 @@ class JobService:
             ):
                 continue
             try:
+                # The API's admission bounds apply here too (Codex PR 397 r7).
                 trial.artifacts_digest = await asyncio.to_thread(
-                    strict_tree_digest, trial_dir
+                    bounded_tree_digest, trial_dir
                 )
             except (OSError, LayerManifestError):
                 logger.warning(

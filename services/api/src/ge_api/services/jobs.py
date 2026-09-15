@@ -1137,7 +1137,7 @@ async def retry_grading_job(
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
     source = await session.get(JobSubmission, trial.job_id)
-    source_refusal = grading_source_refusal(source)
+    source_refusal = grading_evidence_refusal(source, trial)
     if source_refusal is not None or source is None:
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)
     refusal = task_regrade_refusal_reason(
@@ -1277,6 +1277,35 @@ async def retry_grading_job(
     return replacement
 
 
+def bounded_tree_digest(trial_dir: Path) -> str:
+    """`strict_tree_digest` under the regrade evidence bounds; one rule for
+    the API's admission, the worker's retention and its pre-launch rehash."""
+    return strict_tree_digest(
+        trial_dir,
+        max_bytes=REGRADE_EVIDENCE_MAX_BYTES,
+        max_entries=REGRADE_EVIDENCE_MAX_ENTRIES,
+        max_manifest_bytes=REGRADE_EVIDENCE_MAX_MANIFEST_BYTES,
+    )
+
+
+def grading_evidence_refusal(source: JobSubmission | None, trial: Trial) -> str | None:
+    """`grading_source_refusal`, plus: a worker-local tree this host cannot
+    see needs the worker's retained digest (Codex PR 397 r7: legacy gke rows)."""
+    refusal = grading_source_refusal(source)
+    if refusal is not None or source is None:
+        return refusal
+    if source.environment not in WORKER_LOCAL_ENVIRONMENTS:
+        return None
+    assert source.output_dir is not None  # grading_source_refusal checked
+    try:
+        visible = _retained_trial_dir(source.output_dir, trial.trial_name).is_dir()
+    except JobSubmissionRefused as exc:
+        return str(exc)
+    if visible or trial.artifacts_digest is not None:
+        return None
+    return GRADING_OUTPUTS_UNAVAILABLE
+
+
 async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) -> str:
     """The digest of the worker-local trial tree a docker regrade will symlink."""
     assert source.output_dir is not None  # grading_source_refusal checked
@@ -1288,13 +1317,7 @@ async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) ->
     )
     if trial_dir.exists():
         try:
-            evidence_digest = await asyncio.to_thread(
-                strict_tree_digest,
-                trial_dir,
-                max_bytes=REGRADE_EVIDENCE_MAX_BYTES,
-                max_entries=REGRADE_EVIDENCE_MAX_ENTRIES,
-                max_manifest_bytes=REGRADE_EVIDENCE_MAX_MANIFEST_BYTES,
-            )
+            evidence_digest = await asyncio.to_thread(bounded_tree_digest, trial_dir)
         except OSError as exc:
             raise JobSubmissionRefused(
                 "retained agent outputs are temporarily unavailable"
@@ -1469,12 +1492,14 @@ async def prepare_grading_retry(
         raise JobSubmissionRefused("grading retry source outputs are unavailable")
     trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
     try:
-        evidence_digest = await asyncio.to_thread(strict_tree_digest, trial_dir)
+        evidence_digest = await asyncio.to_thread(bounded_tree_digest, trial_dir)
     except OSError as exc:
         raise JobSubmissionRefused(
             "grading retry source outputs are temporarily unavailable"
         ) from exc
     except LayerManifestError as exc:
+        if "exceeds" in str(exc):
+            raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE) from exc
         raise JobSubmissionRefused("grading retry source evidence is invalid") from exc
     if evidence_digest != job.source_evidence_digest:
         raise JobSubmissionRefused("grading retry source evidence changed")

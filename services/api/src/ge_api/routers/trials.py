@@ -65,11 +65,11 @@ from ge_api.services.credentials import (
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
     JobSubmissionRefused,
+    grading_evidence_refusal,
     grading_judge_switchable,
     grading_replacement_is_active,
     grading_replacement_order,
     grading_source_judge,
-    grading_source_refusal,
     regrade_root_trial,
     retry_grading_job,
 )
@@ -612,7 +612,7 @@ async def get_trial(
             # went wrong last time is on `attempt_failure`, not a gate here.
             if root.harbor_payload.get("agent_result") is None:
                 detail.grading_retry_reason = "agent execution did not complete"
-            elif (refusal := grading_source_refusal(root_job)) is not None:
+            elif (refusal := grading_evidence_refusal(root_job, root)) is not None:
                 detail.grading_retry_reason = refusal
             else:
                 task = (

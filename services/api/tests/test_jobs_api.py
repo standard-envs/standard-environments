@@ -49,6 +49,7 @@ from ge_api.services.credentials import register_credential
 from ge_api.services.endpoints import SelfHostedAliasFacts
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
+    GRADING_OUTPUTS_UNAVAILABLE,
     JobSubmissionRefused,
     estimate_task_job_usd,
     prepare_grading_retry,
@@ -3466,6 +3467,62 @@ async def test_a_cyclic_regrade_lineage_is_refused(
     assert detail.json()["grading_retry_reason"] == (
         "regrade lineage is cyclic; this trial cannot be regraded"
     )
+
+
+async def test_a_legacy_gke_trial_without_a_digest_is_not_reported_retryable(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r7: a gke row whose tree this host cannot see and whose
+    worker never retained a digest must say so up front, not 409 on POST."""
+    source, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="legacy-gke"
+    )
+    source.environment = "gke"
+    source.output_dir = str(tmp_path / "on-the-worker-only")
+    await session.flush()
+    assert trial.artifacts_digest is None
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == GRADING_OUTPUTS_UNAVAILABLE
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == GRADING_OUTPUTS_UNAVAILABLE
+
+    trial.artifacts_digest = tree_digest(trial_dir)
+    await session.flush()
+    with_digest = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert with_digest.json()["grading_retryable"] is True
+
+
+async def test_prepare_grading_retry_applies_the_evidence_bounds(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 r7: the worker's pre-launch rehash walks the same tree
+    under the same bounds as admission."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="prepare-bounds"
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    (trial_dir / "agent" / "big.bin").write_bytes(b"x" * 64)
+    monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_BYTES", 32)
+
+    with pytest.raises(JobSubmissionRefused, match="exceed the regrade evidence bound"):
+        await prepare_grading_retry(
+            session, retry, bundle_root=api_app.state.services.settings.bundle_root
+        )
 
 
 async def test_regrading_a_replacement_keeps_its_own_judge(
