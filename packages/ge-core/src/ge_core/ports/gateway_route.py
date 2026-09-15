@@ -55,6 +55,14 @@ class GatewayChannel:
             return gateway_model
         return f"{self.harbor_model_prefix}/{gateway_model}"
 
+    def reported_providers(self, gateway_model: str) -> frozenset[str | None]:
+        """Providers Harbor's AgentInfo may record: the channel's own, or for a
+        verbatim model the prefix the harness sees (none for a slash-free alias)."""
+        if self.harbor_model_prefix is not None:
+            return frozenset({self.harbor_provider})
+        provider, separator, _ = gateway_model.partition("/")
+        return frozenset({self.harbor_provider, provider if separator else None})
+
     def reported_model(self, gateway_model: str) -> str:
         """What Harbor's AgentInfo names: the Harbor model minus its provider."""
         harbor_model = self.harbor_model(gateway_model)

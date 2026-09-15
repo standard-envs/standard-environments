@@ -158,3 +158,17 @@ async def test_registry_tag_repoint_cannot_replace_reviewed_dependency(
             await docker("rm", "--force", "--volumes", registry)
         if network_created:
             await docker("network", "rm", network)
+
+
+def test_the_docker_default_platform_reaches_harbor(monkeypatch) -> None:
+    """An amd64-only verifier image on an arm64 host builds only when the
+    client's default platform travels with the other Docker client settings."""
+    from ge_core import harbor_plugin_shim as shim
+    from ge_core.harbor import provider_liveness
+
+    monkeypatch.setenv("DOCKER_DEFAULT_PLATFORM", "linux/amd64")
+    # The snapshot is process-global; other tests depend on who took it first.
+    monkeypatch.setattr(provider_liveness, "_environment_snapshot", None)
+    env = docker_client_environment()
+    assert env["DOCKER_DEFAULT_PLATFORM"] == "linux/amd64"
+    assert shim._DOCKER_CLIENT_ENV_NAMES == provider_liveness.DOCKER_CLIENT_ENV_NAMES  # noqa: SLF001

@@ -137,8 +137,12 @@ The process should run as the `management_client_service_account` output.
 Members explicitly listed in `control_plane_impersonator_members` may create a
 local ADC file with
 `gcloud auth application-default login --impersonate-service-account=<management-client-sa>`.
-Set `GOOGLE_APPLICATION_CREDENTIALS` to that file. Additional deployed service
-accounts may instead be listed in `management_invoker_members`.
+Name that file in `GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE`; the API, worker
+and CLI mint the token from it and ambient ADC stays the operator's user
+credentials for storage. Do not set `GOOGLE_APPLICATION_CREDENTIALS` to it: the
+worker's CAS bucket check then runs as the gateway account and fails (2026-09-15).
+Additional deployed service accounts may instead be listed in
+`management_invoker_members`.
 
 Restart only when `job_submissions` has no non-terminal rows: virtual keys are
 minted on the control plane a job started on, and a key minted on the laptop

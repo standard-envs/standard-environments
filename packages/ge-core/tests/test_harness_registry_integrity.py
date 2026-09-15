@@ -791,6 +791,36 @@ def test_claude_trial_result_preserves_exact_gateway_identity() -> None:
     assert proof.trial_id == "1424e193-46c1-4d22-9722-90176ee07ae8"
 
 
+def test_a_verbatim_model_harness_reports_no_provider_for_a_self_hosted_alias() -> None:
+    """Recorded from the live kimi-code smoke (2026-09-15): the CLI receives the
+    slash-free alias verbatim and Harbor records `provider: null`."""
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    payload = json.dumps(
+        {
+            "id": "b4f9d2c1-6b1e-4d64-9f0a-1d2e3f4a5b6c",
+            "finished_at": "2026-09-15T21:20:11Z",
+            "exception_info": None,
+            "verifier_result": {"rewards": {"reward": 1.0}},
+            "agent_info": {
+                "name": "kimi-code",
+                "version": "0.43.1",
+                "model_info": {"name": alias, "provider": None},
+            },
+            "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
+            "config": {"agent": {"name": "kimi-code", "model_name": alias}},
+        }
+    ).encode()
+
+    proof = gateway_smoke_proof_from_trial_result(
+        payload,
+        harness="kimi-code",
+        gateway_model=alias,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+    )
+
+    assert proof.harbor_model == alias and proof.provider == "self-hosted"
+
+
 def test_refresh_reloads_proofs_after_acquiring_registry_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -998,3 +1028,35 @@ def test_copilot_gateway_preserves_namespaced_model_and_scoped_credentials() -> 
     }
     with pytest.raises(ValueError, match="smoke"):
         view.platform_litellm_plan(("copilot-cli",), _LING)
+
+
+def test_a_schema_six_snapshot_is_rebuilt_so_inherited_self_hosted_proofs_apply(
+    tmp_path: Path, fresh_registry_time: datetime
+) -> None:
+    """PR 398 review: a fresh v6 snapshot must not outlive the derivation change."""
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
+        "goose"
+    ].source_sha256
+    record_gateway_smoke_proof(
+        proof_path, _goose_smoke_proof(source_sha256=source_sha256)
+    )
+    ledger_digest = json.loads(proof_path.read_text(encoding="utf-8"))["digest"]
+    now = fresh_registry_time
+    snapshot = discover_harness_registry(generated_at=now)
+    snapshot["schema_version"] = 6
+    snapshot["smoke_proofs_digest"] = ledger_digest
+    for row in snapshot["harnesses"]:
+        if row["name"] == "goose":
+            row["gateway_smoke_proven"] = True
+            row["gateway_smoke_model"] = _LING
+    snapshot["digest"] = harness_registry._snapshot_digest(snapshot)
+    write_harness_registry(path, snapshot)
+
+    result = refresh_harness_registry(path, smoke_proof_path=proof_path, now=now)
+
+    assert result.refreshed is True
+    goose = next(row for row in result.snapshot["harnesses"] if row["name"] == "goose")
+    assert goose["self_hosted_smoke_proven"] is True
+    assert result.snapshot["schema_version"] == harness_registry.SCHEMA_VERSION

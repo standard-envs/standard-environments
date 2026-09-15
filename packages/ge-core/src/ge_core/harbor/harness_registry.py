@@ -49,7 +49,8 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 
-SCHEMA_VERSION = 6
+# 7: self_hosted_smoke_proven may be inherited from a platform proof (2026-09-15).
+SCHEMA_VERSION = 7
 SMOKE_PROOF_SCHEMA_VERSION = 1
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
@@ -185,7 +186,8 @@ class HarnessRegistryRow:
     gateway_blocker: str | None
     gateway_smoke_proven: bool
     gateway_smoke_model: str | None = None
-    #: A retained real run against a self-hosted alias (ticket 144).
+    #: A retained self-hosted run, or an inherited platform proof of the same
+    #: protocol (2026-09-15); the model is set only by a self-hosted run.
     self_hosted_smoke_proven: bool = False
     self_hosted_smoke_model: str | None = None
     external_cli: bool = False
@@ -356,7 +358,8 @@ class HarnessRegistryView:
             row = rows.get(harness)
             if row is None or not row.self_hosted_smoke_proven:
                 raise ValueError(
-                    f"{harness} is awaiting a retained self-hosted gateway smoke run"
+                    f"{harness} is awaiting a retained platform-gateway "
+                    "or self-hosted smoke run"
                 )
         return plan
 
@@ -603,7 +606,7 @@ def gateway_smoke_proof_from_trial_result(
         or configured.get("name") != harness
         or configured.get("model_name") != expected_harbor_model
         or not isinstance(model_info, dict)
-        or model_info.get("provider") != channel.harbor_provider
+        or model_info.get("provider") not in channel.reported_providers(gateway_model)
         or model_info.get("name") != channel.reported_model(gateway_model)
     ):
         raise ValueError("gateway smoke trial model identity does not match")
@@ -681,6 +684,10 @@ def _apply_gateway_smoke_proofs(
             newest = max(self_hosted, key=lambda proof: proof.recorded_at)
             row["self_hosted_smoke_proven"] = True
             row["self_hosted_smoke_model"] = newest.gateway_model
+        elif matches:
+            # Same gateway, same wire protocol: a platform proof admits
+            # self-hosted aliases too (principal ruling, 2026-09-15).
+            row["self_hosted_smoke_proven"] = True
 
 
 def discover_harness_registry(
