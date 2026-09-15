@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T18:43:34.226546+00:00",
+    "extracted_at": "2026-09-15T19:53:11.928493+00:00",
     "root_path": ".",
     "node_count": 358,
     "edge_count": 890,
@@ -812,12 +812,12 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-15T18:43:30Z",
+      "timestamp": "2026-09-15T19:53:08Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "58cb8ed7e7ff9fed953022cb8df9d1d67e6d01b39a44ce42efcf9fe682c79955",
+        "sha256": "af3c430a5711940b088b22089e2dc3f5130cf510bccd0e0eba950b4fbf03ec80",
         "word_count": 2529,
         "verified_count": 1
       }
@@ -1117,12 +1117,12 @@
       ],
       "description": "Verified interface facts for the self-hosted servers the platform probes and routes to, including llama.cpp runtimes launched by Unsloth Studio: ports, authentication, model schemas, metadata, dialects, and loading behaviour.",
       "resource": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
-      "timestamp": "2026-09-15T18:43:30Z",
+      "timestamp": "2026-09-15T19:53:08Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7f25b0e2c84dca6af76bbed27ae89966bd1ac96212285ff30b608bbd603dbe2c",
+        "sha256": "9ce1b7061f18cc2269ba2bdc4981a280907e9b87bfba1ea536093c6618535906",
         "word_count": 1375,
         "verified_count": 1
       }

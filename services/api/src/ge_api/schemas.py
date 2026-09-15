@@ -1910,8 +1910,8 @@ class EndpointModelDeclare(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: Null clears the declaration; a probed value always takes precedence.
-    declared_quantization: str | None = Field(default=None, max_length=100)
+    #: Required so an omitted field never clears; null clears explicitly.
+    declared_quantization: str | None = Field(max_length=100)
 
 
 class EndpointRead(BaseModel):

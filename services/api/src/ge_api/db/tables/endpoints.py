@@ -149,6 +149,11 @@ class EndpointModel(Base):
             "parallel_slots IS NULL OR parallel_slots > 0",
             name="parallel_slots_positive",
         ),
+        sa.CheckConstraint(
+            "declared_quantization IS NULL OR "
+            "length(declared_quantization) BETWEEN 1 AND 100",
+            name="declared_quantization_bounded",
+        ),
     )
 
     endpoint_id: Mapped[UUID] = mapped_column(

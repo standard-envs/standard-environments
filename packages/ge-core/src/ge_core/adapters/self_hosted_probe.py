@@ -25,6 +25,7 @@ __all__ = [
     "ProbeResult",
     "ProbedModel",
     "parse_quantization",
+    "parse_unsloth_studio_models",
     "probe_endpoint",
 ]
 
@@ -296,10 +297,6 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         model_id = _clean_id(item.get("id"))
         if model_id is None:
             continue
-        task = item.get("task")
-        # Unsloth Studio lists speech models under ``task``; they cannot chat.
-        if isinstance(task, str) and task != "text-generation":
-            continue
         meta = item.get("meta")
         meta = meta if isinstance(meta, dict) else {}
         details = item.get("details")
@@ -401,6 +398,24 @@ def _flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def parse_unsloth_studio_models(body: bytes) -> tuple[ProbedModel, ...]:
+    """Studio's ``/v1/models``: OpenAI shape plus a ``task`` on speech models."""
+    payload = _json(body)
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    speech = {
+        _clean_id(item.get("id"))
+        for item in items
+        if isinstance(item, dict)
+        and isinstance(item.get("task"), str)
+        and item["task"] != "text-generation"
+    }
+    return tuple(
+        model for model in parse_openai_models(body) if model.model_id not in speech
+    )
+
+
 def _detect_unsloth_status(body: bytes) -> tuple[ProbedModel, ...]:
     """Unsloth Studio's ``/v1/status`` (fixture recorded 2026-09-15)."""
     payload = _json(body)
@@ -471,7 +486,10 @@ KIND_PROBES: tuple[KindProbe, ...] = (
     KindProbe(ServerKind.LMSTUDIO, "/api/v1/models", "/api/v1/models", parse_lmstudio),
     KindProbe(ServerKind.OLLAMA, "/api/tags", "/api/tags", parse_ollama),
     KindProbe(
-        ServerKind.UNSLOTH_STUDIO, "/v1/status", "/v1/models", parse_openai_models
+        ServerKind.UNSLOTH_STUDIO,
+        "/v1/status",
+        "/v1/models",
+        parse_unsloth_studio_models,
     ),
     KindProbe(ServerKind.VLLM, "/version", "/v1/models", parse_openai_models),
     KindProbe(

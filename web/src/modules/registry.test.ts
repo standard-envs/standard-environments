@@ -147,6 +147,7 @@ describe("action capabilities", () => {
     "endpoints.revoke",
     "endpoints.refresh",
     "endpoints.certifyJudge",
+    "endpoints.declareQuantization",
   ];
 
   it("leaves navigation intents ungated and gates every mutation the host can gate", () => {

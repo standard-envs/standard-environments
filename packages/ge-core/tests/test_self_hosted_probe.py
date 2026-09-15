@@ -856,3 +856,22 @@ def test_declared_quantization_follows_the_probe_vocabulary() -> None:
     assert self_hosted_probe.parse_quantization("Q4_K_M") == "Q4_K_M"
     assert self_hosted_probe.parse_quantization("4bit") is None
     assert self_hosted_probe.parse_quantization("") is None
+
+
+async def test_a_generic_server_keeps_models_that_carry_a_vendor_task_value() -> None:
+    """PR 400 review: only Studio's speech rows are dropped, never a vendor task."""
+    catalog = {
+        "data": [
+            {"id": "served-chat", "object": "model", "task": "chat-completion"},
+            {"id": "served-conv", "object": "model", "task": "conversational"},
+        ]
+    }
+    server = FakeServer(
+        {
+            ("GET", "/v1/models"): (200, catalog),
+            ("POST", "/v1/messages"): (404, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    assert result.ok and result.server_kind is ServerKind.OPENAI_COMPATIBLE
+    assert {model.model_id for model in result.models} == {"served-chat", "served-conv"}

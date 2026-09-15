@@ -1581,3 +1581,45 @@ async def test_a_changed_declaration_revokes_the_judge_certification(
     )
     assert changed.json()["judge_certified"] is False
     assert "certify again" in changed.json()["judge_certification_reason"]
+
+
+async def test_declaring_a_quantization_requires_an_explicit_value(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 400 review: an omitted field must never clear a declaration."""
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, {"data": [UNSLOTH_STUDIO_MODELS["data"][1]]}),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    alias = model["gateway_alias"]
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert declared.json()["quantization"] == "Q4_K_M"
+
+    omitted = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}", json={}, headers=headers
+    )
+    assert omitted.status_code == 422
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    (kept,) = listed.json()["models"]
+    assert (
+        kept["quantization"] == "Q4_K_M" and kept["quantization_source"] == "declared"
+    )

@@ -5024,6 +5024,9 @@
             "title": "Declared Quantization"
           }
         },
+        "required": [
+          "declared_quantization"
+        ],
         "title": "EndpointModelDeclare",
         "type": "object"
       },
