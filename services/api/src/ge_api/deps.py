@@ -34,6 +34,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
+from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_object_storage, build_services
@@ -110,6 +111,19 @@ def get_artifact_storage(request: Request) -> ObjectStorage:
     if storage is None:
         storage = build_object_storage(get_services(request).settings)
         request.app.state.artifact_storage = storage
+    return cast(ObjectStorage, storage)
+
+
+def get_original_artifact_storage(request: Request) -> ObjectStorage:
+    """Use the configured retained-original store, defaulting to existing storage."""
+    storage = getattr(request.app.state, "original_artifact_storage", None)
+    if storage is None:
+        storage = build_private_evidence_storage(
+            get_services(request).settings,
+            get_api_config(request),
+            get_artifact_storage(request),
+        )
+        request.app.state.original_artifact_storage = storage
     return cast(ObjectStorage, storage)
 
 
@@ -261,6 +275,9 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
 ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_config)]
 ArtifactStorage = Annotated[ObjectStorage, Depends(get_artifact_storage)]
+OriginalArtifactStorage = Annotated[
+    ObjectStorage, Depends(get_original_artifact_storage)
+]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 HarnessRegistry = Annotated[HarnessRegistryView, Depends(get_harness_registry)]
 

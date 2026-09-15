@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-15T16:40:00Z"
+timestamp: "2026-09-15T18:05:00Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-15T16:40:00Z"
-  method: "trial-level regrade opened to any retained trial on any lane (judge selectors, cas regrade for Batch sources, active-replacement gate); API regrade suites and worker durability green; then as before: ticket 415: sandbox.disk_gb per-launch boot disk on jobs and run groups; then as before; then as before: PR 391 r3: admission re-enumerates with the launching credential when the sibling key is rejected; then as before; then as before: launch-options layer 3 restacked on PR 387 r5; then as before; then as before: PR 387 r5: one spelled_scalar rule for admission and digests; int options bounded by policy int_range; then as before; then as before: PR 387 r4: digest option normalisation is a fixed JSON rule, not option discovery; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r2: launch options admitted on one exact target too (browser walkthrough gap); API suites green; then as before: PR 387 r1: canonical run intent folds the effort alias into the digest; replay test green; then as before: launch-options layer 2: agent_options generic admission, model_effort alias, digest omission; API suites green; then as before: PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
+  at: "2026-09-15T20:05:00Z"
+  method: "PR 397 r7: one bounded_tree_digest for admission, worker retention and the pre-launch rehash; worker-local eligibility needs a host-visible tree or a retained digest; API and worker suites green; then as before: PR 397 r6: the worker records retained evidence digests for every worker-local lane (gke included) so a regrade resolves when the API cannot see the worker path; worker durability test green; then as before: PR 397 r5: regrade lineage root walk is untruncated and refuses cycles (retry 409, detail reason); forty-hop and cyclic lineage tests green; then as before: PR 397 r4: manifest bound charges JSON-escaped paths; retry response reports the stored lineage edge; core and jobs API suites green; then as before: web judge pick to reviewed selectors is one rule (judgeSelectionEnvironment) shared by launch and trial regrade; launcher and trial-review vitest suites green; then as before: trial-level regrade opened to any retained trial on any lane (judge selectors, cas regrade for Batch sources, active-replacement gate); API regrade suites and worker durability green; then as before: ticket 415: sandbox.disk_gb per-launch boot disk on jobs and run groups; then as before; then as before: PR 391 r3: admission re-enumerates with the launching credential when the sibling key is rejected; then as before; then as before: launch-options layer 3 restacked on PR 387 r5; then as before; then as before: PR 387 r5: one spelled_scalar rule for admission and digests; int options bounded by policy int_range; then as before; then as before: PR 387 r4: digest option normalisation is a fixed JSON rule, not option discovery; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r2: launch options admitted on one exact target too (browser walkthrough gap); API suites green; then as before: PR 387 r1: canonical run intent folds the effort alias into the digest; replay test green; then as before: launch-options layer 2: agent_options generic admission, model_effort alias, digest omission; API suites green; then as before: PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -236,10 +236,20 @@ do not become retryable. This adds no credential substitution or budget authorit
   a CLI judge is refused a credential from another provider by its registry
   row, a credential-required judge with no credential is refused before
   enqueue, and a switch to or from a self-hosted judge is refused because the
-  gateway route is cloned, never rebuilt. Lane follows the source: a docker
-  source symlinks the worker-local trial tree (`prepare_grading_retry`); a
-  Batch source builds the same agent-less `cas:` `source_jobs` config the
-  run-group grader retry builds and keeps the source's sandbox placement.
+  gateway route is cloned, never rebuilt. Lane follows the source: a worker-local
+  source (docker or gke) symlinks the retained trial tree
+  (`prepare_grading_retry`); a Batch source builds the same agent-less `cas:`
+  `source_jobs` config the run-group grader retry builds and keeps the
+  source's sandbox placement; a lane the registry does not list, or lists
+  without `grader_only_regrade`, is refused with a reason rather than an
+  error. The trial detail also says whether the judge can be switched
+  (`grading_judge_switchable`: false for a self-hosted source judge; detail
+  only, since the list projection never loads the source job). Regrading a
+  replacement trial regrades the attempt at its lineage root
+  (`regrade_root_trial`), so every regrade of one attempt shares one
+  `retry_of_trial_id` and only the newest successful one is authoritative. A
+  worker-local tree is digested with a stat-first byte bound
+  (`REGRADE_EVIDENCE_MAX_BYTES`) and a streamed hash, never a whole-file read.
   Harbor's cas regrade reprocesses every trial in the retained tree, so a
   remote source is accepted only when it is single-slot (one agent, one
   attempt); a multi-trial remote source is refused with that reason.

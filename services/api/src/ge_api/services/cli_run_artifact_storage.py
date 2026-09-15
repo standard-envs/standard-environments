@@ -30,6 +30,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.layer_manifest import (
+    MAX_LAYER_MANIFEST_BYTES,
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
@@ -71,7 +72,7 @@ _READ_EVIDENCE_PATHS = (
 )
 _STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
 _SAFE_AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-_MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
+_MAX_LAYER_MANIFEST_BYTES = MAX_LAYER_MANIFEST_BYTES
 
 
 def _is_historical_aggregate_details(path: Path) -> bool:
@@ -507,6 +508,8 @@ async def store_cli_trial_artifacts(
         raise ValueError("unknown evidence policy")
     if evidence_policy != "full" and evidence_role not in {"real_agent", "analysis"}:
         raise ValueError("protected evidence requires explicit projection role")
+    if evidence_policy != "full" and private_storage is None:
+        private_storage = storage
     artifact_cache_root = Path(artifact_cache_root)
     artifact_cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging_root = artifact_cache_root.parent / f".{artifact_cache_root.name}-staging"
@@ -561,6 +564,22 @@ async def store_cli_trial_artifacts(
             private_snapshot_digest = digest_bytes(
                 encode_layer_manifest(tree_entries(private_staging))
             )
+            if (
+                evidence_role == "analysis"
+                and expected_projection is not None
+                and "private_storage_scope" not in expected_projection
+                and expected_projection.get("private_snapshot_digest")
+                != private_snapshot_digest
+            ):
+                # Pre-393 originals did not include this additional root file.
+                # Keep their exact layout; the source report was verified above.
+                extra_report = private_staging / "source-analysis-report.json"
+                budget.logical_bytes -= extra_report.stat().st_size
+                budget.entries -= 1
+                extra_report.unlink()
+                private_snapshot_digest = digest_bytes(
+                    encode_layer_manifest(tree_entries(private_staging))
+                )
             staging = Path(
                 tempfile.mkdtemp(
                     prefix=f"cli-public-{projected_job_id}-", dir=staging_root
@@ -601,6 +620,11 @@ async def store_cli_trial_artifacts(
                 "private_snapshot_digest": private_snapshot_digest,
                 "public_snapshot_digest": public_digest,
             }
+            if (
+                expected_projection is not None
+                and "private_storage_scope" not in expected_projection
+            ):
+                actual_projection.pop("private_storage_scope")
             if (
                 expected_projection is not None
                 and expected_projection != actual_projection

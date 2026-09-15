@@ -42,6 +42,7 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     ImageLivenessDep,
+    OriginalArtifactStorage,
 )
 from ge_api.schemas import (
     GradingRetryRead,
@@ -65,9 +66,12 @@ from ge_api.services.credentials import (
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
     JobSubmissionRefused,
+    grading_evidence_refusal,
+    grading_judge_switchable,
     grading_replacement_is_active,
     grading_replacement_order,
-    grading_source_refusal,
+    grading_source_judge,
+    regrade_root_trial,
     retry_grading_job,
 )
 from ge_api.services.regrade import (
@@ -571,9 +575,31 @@ async def get_trial(
         and source_job.output_dir is not None
     )
     if trial.submitted_by == principal.user_id:
+        # A replacement trial regrades the attempt at its lineage root, so
+        # its eligibility and replacement history are the root's.
+        try:
+            root = await regrade_root_trial(session, trial)
+        except JobSubmissionRefused as exc:
+            root = trial
+            detail.grading_retry_reason = str(exc)
+        root_job = (
+            source_job
+            if root is trial
+            else (
+                await session.get(JobSubmission, root.job_id)
+                if root.job_id is not None
+                else None
+            )
+        )
+        # Evidence and eligibility are the root's; the grading settings a
+        # regrade keeps are this trial's own job (Codex PR 397 r2).
+        detail.grading_source_judge = await grading_source_judge(session, source_job)
+        detail.grading_judge_switchable = grading_judge_switchable(
+            detail.grading_source_judge
+        )
         retry_job = await session.scalar(
             sa.select(JobSubmission)
-            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+            .where(JobSubmission.retry_of_trial_id == root.trial_id)
             .order_by(*grading_replacement_order())
             .limit(1)
         )
@@ -585,21 +611,21 @@ async def get_trial(
         if detail.grading_retry_reason is None:
             # Any retained trial is regradable (principal, 2026-09-15); what
             # went wrong last time is on `attempt_failure`, not a gate here.
-            if trial.harbor_payload.get("agent_result") is None:
+            if root.harbor_payload.get("agent_result") is None:
                 detail.grading_retry_reason = "agent execution did not complete"
-            elif (refusal := grading_source_refusal(source_job)) is not None:
+            elif (refusal := grading_evidence_refusal(root_job, root)) is not None:
                 detail.grading_retry_reason = refusal
             else:
                 task = (
                     await session.scalar(
                         sa.select(Task).where(
-                            Task.task_id == trial.task_id, visible_to(principal)
+                            Task.task_id == root.task_id, visible_to(principal)
                         )
                     )
-                    if trial.task_id is not None
+                    if root.task_id is not None
                     else None
                 )
-                if task is None or trial.task_digest != task.digest:
+                if task is None or root.task_digest != task.digest:
                     detail.grading_retry_reason = "task evidence is unavailable"
                 else:
                     try:
@@ -667,10 +693,13 @@ async def retry_trial_grading(
         ) from exc
     except CredentialNotFound as exc:
         raise HTTPException(status_code=404, detail=f"no credential {exc}") from exc
+    # The stored edge, not the URL: a replacement trial regrades its lineage
+    # root (Codex PR 397 r4).
+    assert job.retry_of_trial_id is not None
     return GradingRetryRead(
         job_id=job.job_id,
         status=str(job.status),
-        retry_of_trial_id=trial_id,
+        retry_of_trial_id=job.retry_of_trial_id,
     )
 
 
@@ -826,6 +855,7 @@ async def list_trial_artifacts(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> list[TrialArtifactRead]:
@@ -841,7 +871,13 @@ async def list_trial_artifacts(
     public task; rulings 7, 13-14).
     """
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -864,13 +900,20 @@ async def get_trial_projected_transcript(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> ProjectedTranscriptRead:
     """A retained trial's raw transcript re-folded when the sealed trajectory is
     one agent step, any size (181). Declared before the greedy `{name:path}` route."""
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -904,13 +947,20 @@ async def download_trial_output(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> StreamingResponse:
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -942,13 +992,20 @@ async def get_trial_output(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> TrialOutputMemberContent:
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -975,6 +1032,7 @@ async def download_trial_artifact(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
     name: str,
@@ -985,7 +1043,13 @@ async def download_trial_artifact(
     would otherwise swallow `/download` into the artifact name.
     """
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -1017,6 +1081,7 @@ async def get_trial_artifact(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
     name: str,
@@ -1030,7 +1095,13 @@ async def get_trial_artifact(
     runs.
     """
     resolved = await _resolve_trial_artifacts(
-        session, principal, services, artifact_storage, settings, trial_id
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
     )
     if resolved is None:
         raise HTTPException(
@@ -1075,6 +1146,7 @@ async def _resolve_trial_artifacts(
     principal: Principal,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> ResolvedTrialArtifacts | None:
@@ -1083,6 +1155,7 @@ async def _resolve_trial_artifacts(
         principal,
         trial_id,
         storage=artifact_storage,
+        original_storage=original_artifact_storage,
         artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
         max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
         max_cache_bytes=settings.trial_artifact_cache_max_bytes,

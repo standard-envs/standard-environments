@@ -3,17 +3,18 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-15T17:10:42Z"
+timestamp: "2026-09-15T17:05:00Z"
 tags: [workos, identity, sessions, security]
 verified:
   by: "controller"
-  at: "2026-09-15T15:55:33Z"
-  method: "ticket 415: sandbox.disk_gb per-launch boot disk on jobs and run groups; then as before; then as before: launch-options layer 2: OpenAPI regenerated for agent_options and launch_options; auth surface unchanged; then as before: trial-stream: refold single-step recorded trajectories through the projection route; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Re-attested after additive self-hosted endpoint-model OpenAPI fields; WorkOS authentication contracts and behavior are unchanged. OpenAPI contract and the 5,197-test pre-push gate passed. Prior evidence: Reviewed shared Settings diff for AWS-only schema isolation; IdentitySettings validation and the local-only dev-header boundary are unchanged. Focused config regressions passed. No live WorkOS acceptance claimed. Prior evidence: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  at: "2026-09-15T19:40:00Z"
+  method: "Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation from merged main: trial-stream.ts regrade request body (judge_credential_id, env); auth paths unchanged; then as before: ticket 415: sandbox.disk_gb per-launch boot disk on jobs and run groups; then as before; then as before: launch-options layer 2: OpenAPI regenerated for agent_options and launch_options; auth surface unchanged; then as before: trial-stream: refold single-step recorded trajectories through the projection route; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Re-attested after additive self-hosted endpoint-model OpenAPI fields; WorkOS authentication contracts and behavior are unchanged. OpenAPI contract and the 5,197-test pre-push gate passed. Prior evidence: Reviewed shared Settings diff for AWS-only schema isolation; IdentitySettings validation and the local-only dev-header boundary are unchanged. Focused config regressions passed. No live WorkOS acceptance claimed. Prior evidence: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
+covers:
+  - "infra/control-plane/dev/protected_evidence.tf"
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
-  - resource: "infra/control-plane/dev/protected_evidence.tf"
   - resource: "services/api/src/ge_api/cli.py"
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "services/api/src/ge_api/services/identity.py"
@@ -336,15 +337,16 @@ check, not additional evidence for the outstanding hosted authentication gates.
 ## Existing-publication evidence CLI authorization
 
 The shared `ge-ingest cli-runs` CLI adds explicit existing-publication evidence
-repair, defaulting that mode to `numeric-grading-v1` public projection; ordinary
-imports retain their `full` default, and explicit policy selection is supported. Apply
+repair. All imports default to `full`; explicit legacy numeric policy selection
+remains supported. Apply
 continues to require a persisted GE administrator identity. Publication/run
 selectors and projection options do not grant a role, adopt another account,
 or replace WorkOS/API-key authentication or GE permission resolution.
 
-Protected imports retain complete original evidence privately, attach numeric
-grading and canonical analysis outcomes publicly, and preserve genuine
-real-agent traces while withholding rich judge and analysis diagnostics.
+Imports retain complete original evidence in existing object storage by default.
+Authorized artifact routes expose available originals, including rich judge and
+analysis diagnostics, even for older explicit numeric projections. Missing or
+unavailable originals leave the retained projection readable.
 Trial-artifact access continues to use the existing trial visibility predicate
 and credential scrubber. A private CAS digest in host-owned import provenance
 is not a capability to read arbitrary objects; the bundle digest lookup still
@@ -353,13 +355,12 @@ live WorkOS-login or deployment evidence, and default CLI admission and full
 snapshot policy remain unchanged.
 
 
-## Protected evidence storage authorization
+## Retained evidence authorization
 
-Protected CLI originals use a separately ACLed bucket with API runtime access,
-not task CAS or Batch staging. `infra/control-plane/dev/protected_evidence.tf`
-grants no Batch runner/worker access; deployment must audit inherited IAM and
-API impersonation. Public run routes still use only the public derivative;
-private namespace/digest provenance is not a capability for the separate store.
-Missing private configuration fails closed. Old shared-CAS originals require
-explicit verified migration; no WorkOS/session or ordinary full-import behavior
-changes, and no cloud deployment or deletion is claimed.
+Retained originals use existing object storage by default; an optional storage
+override remains available. Authorized public run routes resolve available
+retained originals, including for legacy numeric imports, and fall back to their
+projection when the original is unavailable. Agent access is determined by sandbox
+mounts and injected credentials,
+not by worker-level bucket access. No new bucket, WorkOS/session change, or
+historical evidence migration is required solely to enable numeric repair imports.

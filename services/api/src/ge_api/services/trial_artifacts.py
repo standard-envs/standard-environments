@@ -953,6 +953,7 @@ async def resolve_trial_artifacts(
     trial_id: UUID,
     *,
     storage: ObjectStorage | None = None,
+    original_storage: ObjectStorage | None = None,
     artifact_cache_root: Path | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
@@ -975,14 +976,56 @@ async def resolve_trial_artifacts(
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
+    projection_reference = job.output_dir
+    trial_name = trial.trial_name
+    agent_name = trial.agent_name
+    output_reference = projection_reference
+    output_storage = storage
+    selected_original = False
+    # Previously imported numeric projections retain the complete original.
+    # Serve it under the same trial authorization, without rewriting provenance.
+    projection = (job.harbor_job_config or {}).get("_cli_evidence_projection")
+    if (
+        isinstance(projection, dict)
+        and projection.get("policy") == "numeric-grading-v1"
+        and storage is not None
+        and artifact_cache_root is not None
+    ):
+        from ge_api.services.cli_evidence_storage import private_storage_scope
+
+        original = projection.get("private_snapshot_digest")
+        scope = projection.get("private_storage_scope")
+        if isinstance(original, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", original):
+            # Authorization and needed ORM values are retained before object I/O.
+            await session.close()
+            candidates = [original_storage or storage]
+            if candidates[0] is not storage:
+                candidates.append(storage)
+            for candidate in candidates:
+                if scope is not None and scope != private_storage_scope(
+                    candidate, None
+                ):
+                    continue
+                # Missing legacy scope does not identify the original's store.
+                # Keep the valid projection unless the original is actually present.
+                try:
+                    original_exists = await candidate.exists(original)
+                except Exception:  # noqa: BLE001 -- keep available projected evidence
+                    logger.warning("retained original lookup failed")
+                    continue
+                if original_exists:
+                    output_reference = str(bundle_path(artifact_cache_root, original))
+                    output_storage = candidate
+                    selected_original = True
+                    break
     (
         output_path,
         retained_cache_root,
         retained_digest,
         snapshot_lease,
     ) = await resolve_retained_output_lease(
-        job.output_dir,
-        storage=storage,
+        output_reference,
+        storage=output_storage,
         artifact_cache_root=artifact_cache_root,
         before_recovery=session.close,
         max_snapshot_bytes=max_snapshot_bytes,
@@ -990,8 +1033,30 @@ async def resolve_trial_artifacts(
         max_snapshot_files=max_snapshot_files,
         max_cache_files=max_cache_files,
     )
+    if selected_original and (
+        retained_digest is None or not _populated_directory(output_path)
+    ):
+        # Presence does not guarantee materialization: transport/cache limits may
+        # refuse the original. Release its lease before recovering the projection.
+        if snapshot_lease is not None:
+            snapshot_lease.close()
+        (
+            output_path,
+            retained_cache_root,
+            retained_digest,
+            snapshot_lease,
+        ) = await resolve_retained_output_lease(
+            projection_reference,
+            storage=storage,
+            artifact_cache_root=artifact_cache_root,
+            before_recovery=session.close,
+            max_snapshot_bytes=max_snapshot_bytes,
+            max_cache_bytes=max_cache_bytes,
+            max_snapshot_files=max_snapshot_files,
+            max_cache_files=max_cache_files,
+        )
     try:
-        trial_dir = safe_trial_directory(output_path, trial.trial_name)
+        trial_dir = safe_trial_directory(output_path, trial_name)
     except (OSError, ValueError):
         if snapshot_lease is not None:
             snapshot_lease.close()
@@ -1013,7 +1078,7 @@ async def resolve_trial_artifacts(
         trial_id=trial_id,
         trial_dir=trial_dir,
         job_dir=job_dir,
-        agent_name=trial.agent_name,
+        agent_name=agent_name,
         cache_root=retained_cache_root,
         snapshot_digest=retained_digest,
         snapshot_lease=snapshot_lease,
@@ -1045,6 +1110,24 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             filename="reward-details.json",
         ),
     ]
+    entries.extend(
+        [
+            _Entry(
+                name="analysis.json",
+                kind="analysis-report",
+                root=resolved.trial_dir,
+                segments=(),
+                filename="analysis.json",
+            ),
+            _Entry(
+                name="source-analysis-report.json",
+                kind="analysis-report",
+                root=resolved.trial_dir.parent,
+                segments=(),
+                filename="source-analysis-report.json",
+            ),
+        ]
+    )
     if _AGENT_NAME.fullmatch(resolved.agent_name):
         entries.insert(
             0,

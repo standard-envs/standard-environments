@@ -9,12 +9,11 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-15T17:10:42Z"
+timestamp: "2026-09-15T17:50:00Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
-  - resource: "infra/control-plane/dev/protected_evidence.tf"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
@@ -24,8 +23,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-15T16:40:00Z"
-  method: "judge_model_unsupported classification (provider refused the judge model; not retryable as submitted) and batch attestation carrying verifier stdout detail; core and ingest suites green; then as before: ticket 415: workbench passes the boot-disk pick through unchanged; then as before; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
+  at: "2026-09-15T19:40:00Z"
+  method: "Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation from merged main: PR 397 r2: outranked ranks tied submitted_at by job_id so exactly one successful replacement is authoritative; dataset-reads regression test green; then as before: web regrade control: attempt_failure on the trial retry state, judge picker posts selectors and credential; trial-review, trial-stream, launcher and workbench vitest suites green (135); then as before: judge_model_unsupported classification (provider refused the judge model; not retryable as submitted) and batch attestation carrying verifier stdout detail; core and ingest suites green; then as before: ticket 415: workbench passes the boot-disk pick through unchanged; then as before; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -35,6 +34,7 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "infra/control-plane/dev/protected_evidence.tf"
   - "web/src/components/job-logs.tsx"
   - "web/src/modules/host.tsx"
   - "web/src/app/(app)/tasks/[[]id]/job-logs.tsx"
@@ -74,11 +74,17 @@ as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run
 list, the run-group panel, the trial page and the persisted rows all agree.
 
-The task workbench has a Logs tab alongside Transcript and Grades. It selects
+The task workbench has Transcript, Grades, Logs, and Outputs tabs. It selects
 Logs when either the job failed or the transcript reports an error, showing
 retained stdout/stderr or its availability explanation without needing an agent
-trajectory. Readers mount only while the tab is selected; credential-redaction
-protections still apply.
+trajectory. Outputs lists every retained file and archive member the agent's
+run left behind, previewing Markdown inline — the trial page's own component
+(`TrialOutputs`), shared rather than duplicated, so a workbench reader sees the
+same collected answer a reviewer sees on the trial page. Readers mount only
+while their tab is selected; credential-redaction protections still apply. A
+grading-retry control sits in the run toolbar beside the agent and model
+chips, offering "Retry grading" when the server marks the trial's grading
+failure retryable and naming why not otherwise.
 
 The published task file preview is catalog inspection only. Reading a bundle
 file creates no execution, trial evidence, grading event, or outcome projection.
@@ -151,6 +157,11 @@ Rules that keep it honest:
   but never widen it. A job demoted by its own attempts keeps Harbor's
   attempt-level `retryable` bit verbatim -- a different vocabulary and trust
   boundary than a runner's infrastructure-failure reason.
+- **One authoritative trial per retained attempt.** `authoritative_trial`
+  excludes a trial once a successful replacement of it exists, and excludes a
+  replacement trial once a later successful replacement of the same original
+  exists, so repeated regrades never double-count one agent attempt in run or
+  dataset grade queries.
 
 ## Two axes, never summed
 
@@ -235,8 +246,8 @@ selected source analysis report, are retained.
 The public grading derivative contains recognized numeric headline rewards and
 an explicit diagnostics-withheld marker, with no invented clause-level results.
 The durable public `TrialAnalysis.report` contains the two supported check
-outcomes without summary, explanations, or rich reference diagnostics. Analysis
-agent traces and final messages remain private; genuine real-agent traces remain
+outcomes without summary, explanations, or rich reference diagnostics. Authorized artifact routes recover available original analysis traces and final
+messages; the derivative alone omits them. Genuine real-agent traces remain
 available with the ordinary credential scrubber. Replay must retain the same
 policy, role, and actual private/public layered-manifest digests; drift is
 rejected before upload rather than silently rewriting existing projection data.
@@ -462,6 +473,6 @@ with a required AGY_MODEL_EFFORT error despite producing zero trials.
 Completed evidence requires a finite primary `reward` and must pass ordinary
 agent/verifier attempt classifiers before sanitization. A no-model-calls or
 incomplete grader attempt cannot become scored by dropping execution diagnostics.
-Protected originals use a separate private store; immutable provenance includes
-its namespace SHA. Missing isolation provenance requires explicit historical
-repair, not a silent replay upgrade. Ordinary full ingestion stays unchanged.
+Retained originals use existing storage by default, with an optional storage
+override. Immutable provenance includes the store namespace SHA; that identity
+is not an assertion about sandbox access. Ordinary full ingestion stays unchanged.

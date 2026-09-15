@@ -101,8 +101,8 @@ class ApiSettings(BaseSettings):
         Path.home() / "HDD14TB/envelopes/.import-snapshots"
     )
     #: Bound each cold imported-trial restore and the host-local shared cache.
-    #: Protected CLI originals must use separately ACLed operator/API storage.
-    #: No implicit public CAS fallback is permitted.
+    #: Optional override for retained CLI originals; defaults to existing storage.
+    #: Agent access is determined by sandbox mounts and injected credentials.
     protected_evidence_storage: StorageSettings | None = None
     trial_artifact_snapshot_max_bytes: int = Field(default=2 * 1024**3, gt=0)
     trial_artifact_cache_max_bytes: int = Field(default=8 * 1024**3, gt=0)

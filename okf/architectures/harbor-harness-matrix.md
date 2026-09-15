@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-15T12:53:00Z"
+timestamp: "2026-09-15T20:19:28Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-15T18:30:00Z"
-  method: "self-hosted admission inherits a platform gateway proof of the same protocol (test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness; core, roster and CLI registry suites green); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
+  at: "2026-09-15T20:19:28Z"
+  method: "self-hosted admission inherits a platform gateway proof of the same protocol (test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness; core, roster and CLI registry suites green); then as before: PR399 artifact-storage dependency wiring: API startup reuses the existing public store by default or builds one configured original-store adapter; artifact routes receive that adapter and preserve projected fallback on failed original probes. No harness/provider selector or explicit on-demand image policy changes. The 3,667-test affected gate passed before main integration, and both current-head API CI shards passed. Prior attestation: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:
