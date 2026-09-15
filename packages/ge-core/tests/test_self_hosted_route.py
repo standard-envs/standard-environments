@@ -92,7 +92,13 @@ def test_a_retained_self_hosted_proof_admits_any_alias_for_that_harness(
     assert plan.gateway_model == other_alias
     assert plan.harbor_model == f"openai/{other_alias}"
     assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
-    with pytest.raises(ValueError, match="awaiting a retained self-hosted"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "claude-code is awaiting a retained platform-gateway "
+            "or self-hosted smoke run"
+        ),
+    ):
         view.self_hosted_plan(("claude-code",), other_alias)
     with pytest.raises(ValueError, match="reviewed alias"):
         view.self_hosted_plan(("goose",), "openrouter/openai/gpt-4.1")
@@ -220,5 +226,11 @@ def test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness(
     assert plan.gateway_model == ALIAS
     assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
     # An unproven harness still waits for its own gateway proof.
-    with pytest.raises(ValueError, match="awaiting a retained self-hosted"):
+    with pytest.raises(
+        ValueError,
+        match=(
+            "claude-code is awaiting a retained platform-gateway "
+            "or self-hosted smoke run"
+        ),
+    ):
         view.self_hosted_plan(("claude-code",), ALIAS)

@@ -358,7 +358,8 @@ class HarnessRegistryView:
             row = rows.get(harness)
             if row is None or not row.self_hosted_smoke_proven:
                 raise ValueError(
-                    f"{harness} is awaiting a retained self-hosted gateway smoke run"
+                    f"{harness} is awaiting a retained platform-gateway "
+                    "or self-hosted smoke run"
                 )
         return plan
 
