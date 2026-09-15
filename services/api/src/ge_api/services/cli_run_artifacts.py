@@ -1061,11 +1061,11 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
             final_message=evidence.agent_final_message,
-            trajectory_model_calls=(
-                evidence.agent_model_calls
-                if evidence.agent_model_calls_trusted
-                else None
-            ),
+            # This explicit admin inventory uses the same retained typed ATIF
+            # evidence as _ingest_run after its immutable source/publication
+            # checks. Authority and recorded usage remain unchanged; ordinary
+            # filesystem ingestion still does not trust this diagnostic count.
+            trajectory_model_calls=evidence.agent_model_calls,
         )
         or classify_verifier_phase(payload, evidence.verifier_stdout)
         or classify_grader_attestation(evidence.reason)

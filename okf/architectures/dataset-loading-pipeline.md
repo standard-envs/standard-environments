@@ -337,6 +337,10 @@ those omissions. Authorized artifact routes recover the available original,
 including analysis trajectories, explanations and reference-bearing reports;
 if the original is missing or its store is unavailable, the derivative remains
 readable. All imports default to `full`, including existing-publication repairs.
+The explicit admin evidence inventory and final import both recognize retained
+typed ATIF agent/model steps when subscription harness usage counters remain zero.
+This does not promote filesystem evidence authority or rewrite recorded usage;
+ordinary filesystem ingestion continues to require its existing trust boundary.
 
 Original source job, trial lock/result, and analysis report hashes remain in
 `CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata

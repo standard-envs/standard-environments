@@ -117,7 +117,10 @@ Rules that keep it honest:
   reads the attested source agent trial's trajectory, never the grader trial's
   model activity. Ordinary filesystem ingestion may retain a trajectory count
   for diagnostics but cannot use it for classification: the Batch phase-tree
-  digest or an explicit admin CLI import must authorize that evidence.
+  digest or an explicit admin CLI import must authorize that evidence. The explicit
+  existing-publication inventory uses that same admin import rule during its
+  completed-grade preflight, before uploads; typed calls can refute zero usage,
+  while absent/tool-only steps and interrupted trials still fail their gates.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with
