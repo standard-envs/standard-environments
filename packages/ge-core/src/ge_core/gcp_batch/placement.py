@@ -445,6 +445,7 @@ async def group_eligible_candidates(
     requested_machine_type: str | None,
     vm_count: int,
     provisioning_model: str = "STANDARD",
+    boot_disk_gb: int | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by available_vm_count descending (183); each candidate carries the
     try-list machine type that fits most there, ties in try-list order."""
@@ -457,6 +458,7 @@ async def group_eligible_candidates(
             machine_type=machine_type,
             vm_count=vm_count,
             provisioning_model=provisioning_model,
+            boot_disk_gb=boot_disk_gb,
         )
         by_type[machine_type] = {e.index: e for e in found}
     out: list[EligibleCandidate] = []
@@ -475,6 +477,7 @@ async def eligible_candidates(
     machine_type: str,
     vm_count: int,
     provisioning_model: str = "STANDARD",
+    boot_disk_gb: int | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by capacity (183), filtered to zones offering `machine_type` with room
     for one VM or more (180: partial fits are eligible)."""
@@ -534,7 +537,9 @@ async def eligible_candidates(
                 BOOT_DISK_METRIC,
                 disk_limit - disk_usage,
                 disk_limit,
-                _fit_count(disk_limit - disk_usage, settings.boot_disk_gb),
+                _fit_count(
+                    disk_limit - disk_usage, boot_disk_gb or settings.boot_disk_gb
+                ),
             ),
         ]
         if global_fit is not None:
@@ -679,6 +684,7 @@ async def binding_metric(
     *,
     requested_machine_type: str | None,
     provisioning_model: str = "STANDARD",
+    boot_disk_gb: int | None = None,
 ) -> BindingMetric:
     """The metric holding every candidate at zero (183, fpFEO): a real metric means
     raise it, `UNKNOWN_METRIC` means wait, None means stockout with quota to spare."""
@@ -747,7 +753,9 @@ async def binding_metric(
                     BOOT_DISK_METRIC,
                     disk_limit - disk_usage,
                     disk_limit,
-                    _fit_count(disk_limit - disk_usage, settings.boot_disk_gb),
+                    _fit_count(
+                        disk_limit - disk_usage, boot_disk_gb or settings.boot_disk_gb
+                    ),
                 ),
             ]
             binding = min(fits, key=lambda f: f.fit)

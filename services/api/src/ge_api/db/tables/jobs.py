@@ -459,6 +459,8 @@ class JobSubmission(Base):
             kwargs["machine_type"] = self.sandbox_machine_type
         if self.sandbox_provisioning_model:
             kwargs["provisioning_model"] = self.sandbox_provisioning_model
+        if self.sandbox_disk_gib:
+            kwargs["disk_gb"] = self.sandbox_disk_gib
         if self.sandbox_images:
             kwargs["images"] = {
                 row.reference: row.registry_reference for row in self.sandbox_images

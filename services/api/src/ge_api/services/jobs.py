@@ -2446,8 +2446,9 @@ async def submit_task_job(
         sandbox_memory_mib=((environment_kwargs or {}).get("resources") or {}).get(
             "memory_mib"
         ),
-        sandbox_disk_gib=((environment_kwargs or {}).get("resources") or {}).get(
-            "disk_gib"
+        sandbox_disk_gib=(
+            ((environment_kwargs or {}).get("resources") or {}).get("disk_gib")
+            or (environment_kwargs or {}).get("disk_gb")
         ),
         sandbox_images=[
             JobSandboxImage(reference=reference, registry_reference=registry)

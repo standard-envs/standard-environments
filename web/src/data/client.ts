@@ -97,10 +97,23 @@ export type StartRunInput = RunSubject & {
   readonly env?: Record<string, string>;
   /** Execution lane (121): the worker's own lane, or a GCP Batch VM pair. */
   readonly sandbox?: SandboxProvider;
+  /** GCP Batch boot disk in GB (415); the worker default applies when absent. */
+  readonly sandboxDiskGb?: number;
 };
 
 /** A lane provider from the server registry (`fetchRunGroupLaneReadiness`). */
 export type SandboxProvider = string;
+
+/** The `sandbox` request body: a lane, plus a boot disk only when named (415). */
+export function sandboxBody(
+  provider: SandboxProvider,
+  diskGb?: number,
+): { provider: string; disk_gb?: number } {
+  return {
+    provider,
+    ...(diskGb !== undefined ? { disk_gb: diskGb } : {}),
+  };
+}
 
 export class ApiRequestError extends Error {
   constructor(
@@ -609,7 +622,9 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         ? { judge_credential_id: input.judgeCredentialId }
         : {}),
       ...(input.env ? { env: input.env } : {}),
-      ...(input.sandbox ? { sandbox: { provider: input.sandbox } } : {}),
+      ...(input.sandbox
+        ? { sandbox: sandboxBody(input.sandbox, input.sandboxDiskGb) }
+        : {}),
     }),
   });
 }

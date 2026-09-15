@@ -8811,6 +8811,11 @@
             "title": "Rebuild Required",
             "type": "boolean"
           },
+          "sizes_boot_disk": {
+            "default": false,
+            "title": "Sizes Boot Disk",
+            "type": "boolean"
+          },
           "supports_parallelism": {
             "title": "Supports Parallelism",
             "type": "boolean"
@@ -10029,6 +10034,19 @@
         "additionalProperties": false,
         "description": "Where the trial runs (121): a registered execution lane by provider.\nNames only, never credentials; estate names default from configuration.",
         "properties": {
+          "disk_gb": {
+            "anyOf": [
+              {
+                "maximum": 2000.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Gb"
+          },
           "machine_type": {
             "anyOf": [
               {

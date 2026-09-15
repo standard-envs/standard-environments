@@ -227,6 +227,8 @@ class ExecutionLane:
     #: False while the lane's runner has no grader-only path over a retained
     #: `cas:` output (AwsBatchRunner.submit always starts an agent phase).
     grader_only_regrade: bool = True
+    #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
+    sizes_boot_disk: bool = False
 
 
 EXECUTION_LANES: tuple[ExecutionLane, ...] = (
@@ -245,6 +247,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         supports_parallelism=False,
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
+        sizes_boot_disk=True,
     ),
     ExecutionLane(
         RunnerEnvironment.AWSBATCH.value,

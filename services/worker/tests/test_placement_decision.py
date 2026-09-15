@@ -1510,3 +1510,28 @@ async def test_every_sibling_submits_the_machine_type_the_group_was_sized_on(
         "n2-standard-4",
         "n2-standard-4",
     ]
+
+
+async def test_group_placement_fits_the_jobs_boot_disk_not_the_default(
+    session,
+) -> None:
+    """Codex (PR 392): SSD_TOTAL_GB 500 fits ten default 50 GB VMs but only five
+    100 GB ones; group sizing must use the launch's disk, not the default."""
+    from ge_worker.service import _requested_boot_disk
+
+    assert _requested_boot_disk({"disk_gb": "100"}) == 100
+    assert _requested_boot_disk({}) is None
+
+    capacity = FakeCapacity(
+        {c.region: {BOOT_DISK_METRIC: 500.0} for c in DEFAULT_US_PLACEMENTS}
+    )
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner)
+    sized = await service._first_eligible_placement(
+        runner, requested_machine_type=None, vm_count=12, boot_disk_gb=100
+    )
+    plain = await service._first_eligible_placement(
+        runner, requested_machine_type=None, vm_count=12
+    )
+    assert sized.available_vm_count == 5
+    assert plain.available_vm_count == 10

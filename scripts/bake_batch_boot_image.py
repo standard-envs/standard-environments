@@ -49,7 +49,7 @@ def main() -> int:
     p.add_argument("--service-account", required=True, help="runner SA email")
     p.add_argument("--registry-host", default="us-east1-docker.pkg.dev")
     p.add_argument("--family", required=True, help="ge-batch-<dataset>")
-    p.add_argument("--disk-gb", type=int, default=100)
+    p.add_argument("--disk-gb", type=int, default=50)
     p.add_argument("--machine-type", default="e2-standard-4")
     p.add_argument("--keep-vm", action="store_true")
     p.add_argument("refs", nargs="+", help="registry refs, digest-pinned")

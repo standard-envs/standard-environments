@@ -373,6 +373,80 @@ it("submits the launch selection and rounds through the run-groups contract", as
   expect(group).toMatchObject({ groupId: GROUP_ID, nAttempts: 4 });
 });
 
+it("names the gcpbatch boot disk on the run sandbox (ticket 415)", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        group_id: GROUP_ID,
+        dataset_id: DATASET_ID,
+        dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+        task_set_digest: `sha256:${"b".repeat(64)}`,
+        comparison_fingerprint: null,
+        selected_task_count: 1,
+        total_task_count: 1,
+        target_count: 1,
+        n_attempts: 4,
+        planned_trial_count: 4,
+        submitted_by: "dev-contributor",
+        created_at: "2026-08-31T15:00:00Z",
+        environment: "docker",
+        targets: [{ harness: "aider", model_name: "openrouter/vendor/model" }],
+        children: [],
+        progress: {
+          queued_count: 1,
+          running_count: 0,
+          terminal_count: 0,
+          succeeded_count: 0,
+          failed_count: 0,
+          cancelled_count: 0,
+        },
+        attempts: {
+          complete_count: 0,
+          scored_count: 0,
+          void_count: 0,
+          unscored_count: 0,
+          total_count: 4,
+        },
+        elapsed_seconds: null,
+        cost_usd: null,
+        harbor_aggregates: [],
+      }),
+      { status: 202, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const group = await submitRunGroup({
+    datasetId: DATASET_ID,
+    selection: { mode: "subset", taskIds: [TASK_ID] },
+    idempotencyKey: "stable-browser-intent",
+    run: {
+      targets: [{ harness: "aider", providerModelId: "vendor/model" }],
+      credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      nAttempts: 4,
+      sandbox: "gcpbatch",
+      sandboxDiskGb: 80,
+    },
+  });
+
+  const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe(apiUrl("/run-groups"));
+  expect(init.headers).toMatchObject({ "content-type": "application/json" });
+  expect(JSON.parse(init.body as string)).toEqual({
+    dataset_id: DATASET_ID,
+    selection: { mode: "subset", task_ids: [TASK_ID] },
+    idempotency_key: "stable-browser-intent",
+    run: {
+      targets: [{ harness: "aider", provider_model_id: "vendor/model" }],
+      credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      n_attempts: 4,
+      automatic_retry: { max_retries: 1 },
+      sandbox: { provider: "gcpbatch", disk_gb: 80 },
+    },
+  });
+  expect(group).toMatchObject({ groupId: GROUP_ID, nAttempts: 4 });
+});
+
 it("sends launch options as agent_options on a run group launch (layer 3)", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(
@@ -487,6 +561,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
         description: "this worker (docker or gke)",
         supportsParallelism: false,
         acceptsDrafts: true,
+        sizesBootDisk: false,
         ready: false,
         rebuildRequired: false,
         reason: "Docker daemon is not running",
@@ -497,6 +572,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
         description: "AWS Batch (private host pair)",
         supportsParallelism: true,
         acceptsDrafts: false,
+        sizesBootDisk: false,
         ready: true,
         rebuildRequired: false,
         reason: null,
