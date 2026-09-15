@@ -23,7 +23,7 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T18:26:47Z"
+  at: "2026-09-15T19:45:00Z"
   method: "automated-schema-check; unit and API suites; edit-in-place (label/URL/token, re-probe) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
