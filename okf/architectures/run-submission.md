@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-14T20:00:56Z"
+timestamp: "2026-09-15T13:57:26Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-14T20:00:56Z"
-  method: "PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
+  at: "2026-09-15T13:57:26Z"
+  method: "PR 387 r5: one spelled_scalar rule for admission and digests; int options bounded by policy int_range; then as before; then as before: PR 387 r4: digest option normalisation is a fixed JSON rule, not option discovery; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r2: launch options admitted on one exact target too (browser walkthrough gap); API suites green; then as before: PR 387 r1: canonical run intent folds the effort alias into the digest; replay test green; then as before: launch-options layer 2: agent_options generic admission, model_effort alias, digest omission; API suites green; then as before: PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -139,6 +139,36 @@ only and admits only flat scalar kwargs. The launcher offers the tiers of the
 picked model with the model default first, refuses an effort on a
 platform-gateway target, and drops the effort when the model changes. The task
 workbench does not offer it yet.
+
+## Launch options (2026-09-14, layer 2)
+
+`agent_options: {kwarg: value}` on `JobSubmitRequest` and
+`RunGroupLaunchRequest` is the generic form of the effort field above. The
+service admits it with `admit_launch_options` from
+`ge_core.harbor.launch_options`: the option must be declared by the pinned
+agent, allowed by the policy table, fit its kind (enum choice, int, bool; JSON
+strings coerce by the one `spelled_scalar` rule: unpadded `true`/`false`,
+`-?[0-9]+`), sit inside the policy's `int_range` (`0..10_000_000`, so a
+`max_turns` cannot stretch a run without bound), and, when bound to the catalog (`efforts`), be offered by
+every picked catalog model (a present model with no tiers offers none). The
+options ride one agent with at most one model, or exactly one exact target
+(an OpenRouter-routed harness such as junie submits that way; PR 388's
+browser walkthrough found the gap), never a gateway route: 422 from the
+schema, 409 from the service. An exact target carries no catalog row into
+admission, so a catalog-bound option (codex `reasoning_effort`) is refused
+there rather than admitted against the vocabulary; a Harbor import or
+descriptor failure while admitting options is a 409, never a 500. `model_effort` stays for one release as an alias for
+`agent_options[<the row's effort kwarg>]`; the two disagreeing is refused.
+Admitted values are written to `harbor_job_config.agents[].kwargs`, so they
+enter the run-group cohort fingerprint. Both request digests hash one
+canonical intent (`_canonical_run_intent`): the single harness comes from
+`agents` or the sole exact target, option values are normalised by the same
+`spelled_scalar` rule admission uses (`"12"` and `12`, `"false"` and `false`
+hash alike; `" false "` and `"--5"` stay strings, never raise; independent of
+which Harbor agents are importable), a generic effort option folds back into the
+PR 384 `model_effort` digest key, and empty `agent_options` / absent
+`model_effort` stay absent, so a replay in either syntax returns the original
+group and pre-existing groups still match.
 
 ## Retry-policy registry (ticket 182)
 

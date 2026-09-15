@@ -3786,6 +3786,75 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
         assert choice.model_catalog.choices == ["openrouter/openai/gpt-4.1"]
 
 
+async def test_roster_publishes_launch_options_from_harbor_declarations(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Launch options (layer 2): each item lists the pinned agent's user-facing
+    tunables read from Harbor's own flag declarations; denied names never appear."""
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    codex = {o["name"]: o for o in by_name["codex"]["launch_options"]}
+    assert codex["reasoning_effort"]["kind"] == "enum"
+    assert codex["reasoning_effort"]["catalog_field"] == "efforts"
+    assert {"low", "xhigh"} <= set(codex["reasoning_effort"]["choices"])
+    assert codex["web_search"] == {
+        "name": "web_search",
+        "kind": "enum",
+        "choices": ["disabled", "cached", "live"],
+        "default": None,
+        "source": "cli_flag",
+        "catalog_field": None,
+    }
+    claude = {o["name"]: o for o in by_name["claude-code"]["launch_options"]}
+    assert claude["reasoning_effort"]["catalog_field"] is None
+    assert "ultracode" in claude["reasoning_effort"]["choices"]
+    assert claude["max_turns"]["kind"] == "int"
+    assert by_name["oracle"]["launch_options"] == []
+    denied = {"test_cmd", "config_file", "permission_mode", "max_budget_usd"}
+    for item in by_name.values():
+        names = {o["name"] for o in item["launch_options"]}
+        assert denied.isdisjoint(names), (item["name"], names)
+
+
+def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
+    """Codex (PR 387): a degraded definition skips option discovery, and a loader
+    failure yields no options instead of turning `/agents` into a 500."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+
+    degraded = NativeAgentDefinition(
+        name="codex",
+        credential_provider=None,
+        credential_kinds=(),
+        model_catalog_state=ModelCatalogState.UNKNOWN,
+        error="ImportError while loading the pinned Harbor agent class",
+    )
+    healthy = NativeAgentDefinition(
+        name="codex",
+        credential_provider=CredentialProvider.OPENAI,
+        credential_kinds=(CredentialKind.API_KEY,),
+        model_catalog_state=ModelCatalogState.RUNTIME_DEFAULT,
+    )
+    calls: list[str] = []
+
+    def must_not_load(harness: str):
+        calls.append(harness)
+        raise RuntimeError("a degraded definition must not retry the import")
+
+    monkeypatch.setattr(agents_service, "user_facing_launch_options", must_not_load)
+    assert agents_service._launch_options(degraded) == []
+    assert calls == []
+    for failure in (ModuleNotFoundError("harbor"), ValueError("custom class missing")):
+
+        def loader_fails(harness: str, failure=failure):
+            raise failure
+
+        monkeypatch.setattr(agents_service, "user_facing_launch_options", loader_fails)
+        assert agents_service._launch_options(healthy) == []
+
+
 async def test_roster_says_which_agents_accept_a_model_effort(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

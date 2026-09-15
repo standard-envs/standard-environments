@@ -1119,6 +1119,8 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     body = RunGroupSubmitRequest.model_validate(request)
     pre_pr_intent = body.model_dump(mode="json")
     del pre_pr_intent["run"]["model_effort"]
+    # Layer 2 of the launch-options stack added `agent_options`; same rule.
+    del pre_pr_intent["run"]["agent_options"]
     if body.run.parallelism is None:
         pre_pr_intent["run"].pop("parallelism", None)
     pre_pr_intent["selection"]["task_ids"] = sorted(
@@ -1155,6 +1157,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     legacy_intent["run"].pop("parallelism")
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
     legacy_intent["run"].pop("model_effort")
+    legacy_intent["run"].pop("agent_options")
     legacy_intent["selection"]["task_ids"] = sorted(
         legacy_intent["selection"]["task_ids"]
     )
@@ -5807,6 +5810,198 @@ async def test_reasoning_effort_separates_run_group_fingerprints(
     assert child is not None
     assert child.harbor_job_config["agents"][0]["kwargs"] == {
         "reasoning_effort": "xhigh"
+    }
+
+
+async def test_agent_options_separate_fingerprints_and_alias_the_effort(
+    client, session, users, fake_catalogs
+) -> None:
+    """Launch options (layer 2): a differing option is a different cohort, while
+    `model_effort` and `agent_options` naming the same kwarg share one."""
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    dataset_id, tasks = await _benchmark(session, count=1)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "option cohorts",
+            "secret": "sk-proj-" + "V4nRk2p" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+
+    def request(key: str, run: dict) -> dict:
+        return {
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": key,
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "sandbox": {"provider": "docker"},
+                **run,
+            },
+        }
+
+    low = await client.post(
+        "/run-groups",
+        json=request("low", {"agent_options": {"reasoning_effort": "low"}}),
+        headers=as_user(USER),
+    )
+    high = await client.post(
+        "/run-groups",
+        json=request("xhigh", {"agent_options": {"reasoning_effort": "xhigh"}}),
+        headers=as_user(USER),
+    )
+    alias = await client.post(
+        "/run-groups",
+        json=request("alias", {"model_effort": "xhigh"}),
+        headers=as_user(USER),
+    )
+    denied = await client.post(
+        "/run-groups",
+        json=request("denied", {"agent_options": {"test_cmd": "make test"}}),
+        headers=as_user(USER),
+    )
+
+    assert low.status_code == 202, low.text
+    assert high.status_code == 202, high.text
+    assert alias.status_code == 202, alias.text
+    assert denied.status_code == 409, denied.text
+    assert "codex does not accept launch option test_cmd" in denied.text
+    assert low.json()["comparison_fingerprint"] != high.json()["comparison_fingerprint"]
+    assert (
+        high.json()["comparison_fingerprint"] == alias.json()["comparison_fingerprint"]
+    )
+    child = await session.get(JobSubmission, UUID(high.json()["children"][0]["job_id"]))
+    assert child is not None
+    assert child.harbor_job_config["agents"][0]["kwargs"] == {
+        "reasoning_effort": "xhigh"
+    }
+
+
+async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
+    client, session, users, fake_catalogs
+) -> None:
+    """Devin (PR 387): `model_effort` and `agent_options[<effort kwarg>]` are one
+    intent, so a replay in the other syntax returns the same group, not 409."""
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    dataset_id, tasks = await _benchmark(session, count=1)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "alias replay",
+            "secret": "sk-proj-" + "W8kDn3s" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+
+    def request(run: dict) -> dict:
+        return {
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": "alias-replay",
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "sandbox": {"provider": "docker"},
+                **run,
+            },
+        }
+
+    alias = RunGroupSubmitRequest.model_validate(request({"model_effort": "xhigh"}))
+    generic = RunGroupSubmitRequest.model_validate(
+        request({"agent_options": {"reasoning_effort": "xhigh"}})
+    )
+    both = RunGroupSubmitRequest.model_validate(
+        request(
+            {
+                "model_effort": "xhigh",
+                "agent_options": {"reasoning_effort": "xhigh", "web_search": "live"},
+            }
+        )
+    )
+    assert run_groups_service.request_intent_digest(
+        alias
+    ) == run_groups_service.request_intent_digest(generic)
+    assert run_groups_service._legacy_default_retry_digest(
+        alias
+    ) == run_groups_service._legacy_default_retry_digest(generic)
+    # An extra generic option is a different intent.
+    assert run_groups_service.request_intent_digest(
+        both
+    ) != run_groups_service.request_intent_digest(alias)
+
+    created = await client.post(
+        "/run-groups", json=request({"model_effort": "xhigh"}), headers=as_user(USER)
+    )
+    replay = await client.post(
+        "/run-groups",
+        json=request({"agent_options": {"reasoning_effort": "xhigh"}}),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == created.json()["group_id"]
+
+
+def test_canonical_intent_folds_exact_target_aliases_and_coerced_values() -> None:
+    """Devin / Codex (PR 387 r3): the sole exact target names the harness for the
+    effort alias fold, and option values hash by declared kind, not JSON spelling."""
+
+    dataset_id = str(uuid4())
+
+    def request(run: dict) -> RunGroupSubmitRequest:
+        return RunGroupSubmitRequest.model_validate(
+            {
+                "dataset_id": dataset_id,
+                "selection": {"mode": "all"},
+                "idempotency_key": "canonical",
+                "run": {"sandbox": {"provider": "docker"}, **run},
+            }
+        )
+
+    target = [{"harness": "codex", "provider_model_id": "openai/gpt-5.4"}]
+    alias = request({"targets": target, "model_effort": "high"})
+    generic = request(
+        {"targets": target, "agent_options": {"reasoning_effort": "high"}}
+    )
+    assert run_groups_service.request_intent_digest(
+        alias
+    ) == run_groups_service.request_intent_digest(generic)
+
+    typed = request({"agents": ["claude-code"], "agent_options": {"max_turns": 12}})
+    spelled = request({"agents": ["claude-code"], "agent_options": {"max_turns": "12"}})
+    assert run_groups_service.request_intent_digest(
+        typed
+    ) == run_groups_service.request_intent_digest(spelled)
+    assert run_groups_service._legacy_default_retry_digest(
+        typed
+    ) == run_groups_service._legacy_default_retry_digest(spelled)
+    # Codex (PR 387 r4): the digest is a stable JSON rule, never option discovery.
+    flagged = request(
+        {"agents": ["claude-code"], "agent_options": {"stream": "false", "note": "12"}}
+    )
+    assert run_groups_service._canonical_run_intent(flagged)["run"][
+        "agent_options"
+    ] == {"stream": False, "note": 12}
+    import ge_api.services.run_groups as module
+
+    assert not hasattr(module, "admit_launch_options")
+    # CodeRabbit / Codex (PR 387 r5): malformed signs never raise, padded
+    # booleans stay strings, exactly as admission would treat them.
+    odd = request(
+        {"agents": ["claude-code"], "agent_options": {"a": "--5", "b": " false "}}
+    )
+    assert run_groups_service._canonical_run_intent(odd)["run"]["agent_options"] == {
+        "a": "--5",
+        "b": " false ",
     }
 
 

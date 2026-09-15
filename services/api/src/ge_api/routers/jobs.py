@@ -291,6 +291,7 @@ async def create_job(
             env=body.env.as_mapping(),
             models=body.models,
             model_effort=body.model_effort,
+            agent_options=body.agent_options,
             model_catalogs=settings.credential_model_catalogs,
             n_attempts=body.n_attempts,
             submitted_by=principal.user_id,

@@ -3153,14 +3153,15 @@ async def test_submission_persists_allowed_model_with_exact_credential(
     assert str(binding.credential_id) == credential_id
 
 
-def test_model_effort_kwargs_follow_the_provider_row_and_catalog_model() -> None:
-    """Agent model effort (2026-09-14): the provider row names the Harbor kwarg
-    and vocabulary; every present catalog model must list the tier, none means none."""
-    from ge_api.services.jobs import model_effort_kwargs
+def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> None:
+    """Launch options (layer 2): kwargs are admitted against the pinned agent's
+    declared options; `model_effort` is an alias for the row's effort kwarg."""
+    from ge_api.services.jobs import launch_option_kwargs
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogModel
 
     codex = MODEL_PROVIDERS["codex"]
+    claude = MODEL_PROVIDERS["claude-code"]
     spark = CatalogModel(
         provider_model_id="gpt-5.3-codex-spark",
         harbor_model_name="openai/gpt-5.3-codex-spark",
@@ -3179,39 +3180,55 @@ def test_model_effort_kwargs_follow_the_provider_row_and_catalog_model() -> None
         harbor_model_name="openai/gpt-basic",
         display_name="Basic",
     )
-    assert (
-        model_effort_kwargs(
-            codex, agent="codex", model_effort=None, catalog_models=[spark]
+
+    def kwargs(row, agent, options=None, **extra):
+        return launch_option_kwargs(
+            row, agent=agent, agent_options=options or {}, **extra
         )
-        == {}
-    )
-    assert model_effort_kwargs(
-        codex, agent="codex", model_effort="xhigh", catalog_models=[spark, astra]
+
+    assert kwargs(codex, "codex", catalog_models=[spark]) == {}
+    # The alias and the generic key land on the same Harbor kwarg.
+    assert kwargs(
+        codex, "codex", model_effort="xhigh", catalog_models=[spark, astra]
     ) == {"reasoning_effort": "xhigh"}
-    # No catalog match (runtime-default model): the vocabulary is the only rule.
-    assert model_effort_kwargs(codex, agent="codex", model_effort="ultra") == {
-        "reasoning_effort": "ultra"
-    }
-    # Devin (PR 384): a later fanned-out model must offer the tier too.
+    assert kwargs(
+        codex,
+        "codex",
+        {"reasoning_effort": "xhigh", "web_search": "live"},
+        catalog_models=[spark],
+    ) == {"reasoning_effort": "xhigh", "web_search": "live"}
+    # No catalog match (runtime-default model): the row vocabulary is the only rule.
+    assert kwargs(codex, "codex", model_effort="ultra") == {"reasoning_effort": "ultra"}
+    with pytest.raises(JobSubmissionRefused, match="disagrees with agent_options"):
+        kwargs(codex, "codex", {"reasoning_effort": "low"}, model_effort="high")
+    # Every fanned-out model must offer a catalog-bound value; no tiers means none.
+    with pytest.raises(JobSubmissionRefused, match="not offered for the picked model"):
+        kwargs(
+            codex, "codex", {"reasoning_effort": "ultra"}, catalog_models=[astra, spark]
+        )
+    with pytest.raises(JobSubmissionRefused, match="not offered for the picked model"):
+        kwargs(codex, "codex", model_effort="high", catalog_models=[tierless])
+    with pytest.raises(JobSubmissionRefused, match="reasoning_effort does not accept"):
+        kwargs(codex, "codex", model_effort="turbo")
     with pytest.raises(
-        JobSubmissionRefused, match="not offered for gpt-5.3-codex-spark"
+        JobSubmissionRefused, match="does not accept launch option test_cmd"
     ):
-        model_effort_kwargs(
-            codex, agent="codex", model_effort="ultra", catalog_models=[astra, spark]
-        )
-    # Devin (PR 384): a present model with no tiers offers none.
-    with pytest.raises(JobSubmissionRefused, match="not offered for gpt-basic"):
-        model_effort_kwargs(
-            codex, agent="codex", model_effort="high", catalog_models=[tierless]
-        )
-    with pytest.raises(JobSubmissionRefused, match="not a supported codex level"):
-        model_effort_kwargs(codex, agent="codex", model_effort="turbo")
-    with pytest.raises(JobSubmissionRefused, match="claude-code does not accept"):
-        model_effort_kwargs(
-            MODEL_PROVIDERS["claude-code"], agent="claude-code", model_effort="high"
-        )
-    with pytest.raises(JobSubmissionRefused, match="nop does not accept"):
-        model_effort_kwargs(None, agent="nop", model_effort="high")
+        kwargs(codex, "codex", {"test_cmd": "make test"})
+    with pytest.raises(
+        JobSubmissionRefused, match="claude-code does not accept a model"
+    ):
+        kwargs(claude, "claude-code", model_effort="high")
+    with pytest.raises(
+        JobSubmissionRefused, match="nop does not accept a model effort"
+    ):
+        kwargs(None, "nop", model_effort="high")
+    # Declared kinds coerce JSON strings; policy-denied names never admit.
+    assert kwargs(
+        claude, "claude-code", {"max_turns": "12", "reasoning_effort": "ultracode"}
+    ) == {"max_turns": 12, "reasoning_effort": "ultracode"}
+    assert kwargs(None, "aider", {"cache_prompts": "true"}) == {"cache_prompts": True}
+    with pytest.raises(JobSubmissionRefused, match="launch option max_budget_usd"):
+        kwargs(claude, "claude-code", {"max_budget_usd": 3})
 
 
 async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
@@ -3246,19 +3263,23 @@ async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
         headers=as_user("dev-contributor"),
     )
     assert refused.status_code == 409, refused.text
-    assert "not a supported codex level" in refused.text
+    assert "launch option reasoning_effort does not accept this value" in refused.text
     unlisted = await client.post(
         "/jobs",
         json={**body, "model_effort": "ultra"},
         headers=as_user("dev-contributor"),
     )
     assert unlisted.status_code == 409, unlisted.text
-    assert "not offered for gpt-5.4-mini" in unlisted.text
+    assert "reasoning_effort is not offered for the picked model" in unlisted.text
+    # One exact target may carry options since PR 388's walkthrough; two cannot.
     malformed = await client.post(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+            "targets": [
+                {"harness": "codex", "provider_model_id": "openai/gpt-4.1"},
+                {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
+            ],
             "model_effort": "high",
         },
         headers=as_user("dev-contributor"),
@@ -3290,6 +3311,192 @@ async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
             "name": "codex",
             "model_name": "openai/gpt-5.4-mini",
             "kwargs": {"reasoning_effort": "xhigh"},
+        }
+    ]
+
+
+async def test_submission_admits_generic_agent_options_against_the_declared_schema(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """Launch options (layer 2): `agent_options` ride to Harbor kwargs through the
+    pinned agent's declared schema and the policy; the effort alias shares the kwarg."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "codex options",
+            "secret": "sk-proj-" + "Q2wLm7Z" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    body = {
+        "task_id": str(task.task_id),
+        "agents": ["codex"],
+        "credential_id": created.json()["credential_id"],
+        "models": ["openai/gpt-5.4-mini"],
+    }
+
+    for options, needle in (
+        ({"test_cmd": "make test"}, "codex does not accept launch option test_cmd"),
+        ({"web_search": "sometimes"}, "launch option web_search does not accept"),
+        ({"reasoning_effort": "ultra"}, "not offered for the picked model"),
+    ):
+        refused = await client.post(
+            "/jobs",
+            json={**body, "agent_options": options},
+            headers=as_user("dev-contributor"),
+        )
+        assert refused.status_code == 409, refused.text
+        assert needle in refused.text, refused.text
+    disagree = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "agent_options": {"reasoning_effort": "low"},
+            "model_effort": "high",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert disagree.status_code == 409, disagree.text
+    assert "disagrees with agent_options" in disagree.text
+    for extra in (
+        {"agents": ["codex", "aider"]},
+        {"gateway": "litellm"},
+        {"models": ["openai/gpt-5.4-mini", "openai/gpt-5.4"]},
+    ):
+        malformed = await client.post(
+            "/jobs",
+            json={**body, **extra, "agent_options": {"web_search": "live"}},
+            headers=as_user("dev-contributor"),
+        )
+        assert malformed.status_code == 422, malformed.text
+
+    response = await client.post(
+        "/jobs",
+        json={**body, "agent_options": {"web_search": "live"}, "model_effort": "xhigh"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {
+            "name": "codex",
+            "model_name": "openai/gpt-5.4-mini",
+            "kwargs": {"reasoning_effort": "xhigh", "web_search": "live"},
+        }
+    ]
+
+
+async def test_a_launch_option_loader_failure_refuses_instead_of_500(
+    client, api_app, task, tmp_path, monkeypatch
+) -> None:
+    """Devin / Codex (PR 387 r3): a Harbor import or descriptor failure while
+    admitting options is a 409 refusal, never an internal server error."""
+    from ge_api.services import jobs as jobs_service
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    def broken(*args, **kwargs):
+        raise ImportError("harbor.agents.factory is not importable")
+
+    monkeypatch.setattr(jobs_service, "admit_launch_options", broken)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "agent_options": {"web_search": "live"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "launch options are unavailable for codex" in response.text
+
+
+async def test_an_exact_single_target_carries_agent_options(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """UI walkthrough (PR 388): an OpenRouter-routed harness is submitted as one
+    exact target, so its launch options must ride that path too; two targets and
+    a gateway route still refuse."""
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = _PreparedOpenRouterGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route key",
+            "secret": "sk-or-v1-production-shaped-B7y_Ld4Rx9Fy3nRx9Fy3n",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    body = {
+        "task_id": str(task.task_id),
+        "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+        "credential_id": created.json()["credential_id"],
+        "n_attempts": 1,
+    }
+
+    for extra in (
+        {
+            "targets": [
+                {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
+                {"harness": "goose", "provider_model_id": "openai/gpt-4.1"},
+            ]
+        },
+        {"gateway": "litellm"},
+    ):
+        refused = await client.post(
+            "/jobs",
+            json={**body, **extra, "agent_options": {"map_tokens": 1024}},
+            headers=as_user("dev-contributor"),
+        )
+        assert refused.status_code == 422, refused.text
+    undeclared = await client.post(
+        "/jobs",
+        json={**body, "agent_options": {"test_cmd": "make"}},
+        headers=as_user("dev-contributor"),
+    )
+    assert undeclared.status_code == 409, undeclared.text
+    assert "aider does not accept launch option test_cmd" in undeclared.text
+    # Devin / Codex (PR 387 r3): no catalog evidence rides an exact target, so a
+    # catalog-bound option is refused there instead of taking the vocabulary.
+    bound = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-5.4"}],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert bound.status_code == 409, bound.text
+    assert "reasoning_effort is not offered for the picked model" in bound.text
+
+    response = await client.post(
+        "/jobs",
+        json={**body, "agent_options": {"map_tokens": "1024", "auto_test": "false"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {
+            "name": "aider",
+            "model_name": "openrouter/openai/gpt-4.1",
+            "kwargs": {"map_tokens": 1024, "auto_test": False},
         }
     ]
 
