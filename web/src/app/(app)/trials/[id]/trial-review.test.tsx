@@ -559,7 +559,10 @@ it("says when the source ran without a judge and keeps both actions", async () =
     await screen.findByRole("button", { name: "Retry grading" }),
   ).toBeEnabled();
   expect(screen.getByRole("button", { name: "Change judge" })).toBeEnabled();
-  expect(screen.getByText(/this run had no judge/)).toBeInTheDocument();
+  const hint = screen.getByText(/this run had no judge/);
+  // Codex PR 395 r8: the header is a fixed 45px row; the hint stays one line.
+  expect(hint).toHaveClass("truncate");
+  expect(hint).toHaveAttribute("title", expect.stringMatching(/change the judge$/));
 });
 
 it("offers another regrade beside a finished replacement", async () => {

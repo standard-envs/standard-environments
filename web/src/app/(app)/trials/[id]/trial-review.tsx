@@ -81,6 +81,9 @@ export function shouldOfferTrialAnalysis(
   );
 }
 
+const NO_JUDGE_HINT =
+  "this run had no judge; a judge-graded task stays unscored unless you change the judge";
+
 function isActiveStatus(status: PlatformJobStatus | null | undefined): boolean {
   return status === "pending" || status === "running";
 }
@@ -213,9 +216,11 @@ export function TrialGradingRetryControl({
       ) : sourceJudge === null ? (
         // A deterministic verifier regrades fine without a judge; a
         // judge-graded task finishes unscored again, so say which risk applies.
-        <span className="font-mono text-[10.5px] text-faint">
-          this run had no judge; a judge-graded task stays unscored unless you
-          change the judge
+        <span
+          className="block max-w-[28rem] truncate font-mono text-[10.5px] text-faint"
+          title={NO_JUDGE_HINT}
+        >
+          {NO_JUDGE_HINT}
         </span>
       ) : null}
       {repeats ? null : (
