@@ -205,6 +205,22 @@ class _CachedCliCatalog:
     async def _enumerate(self) -> ModelCatalog:
         raise NotImplementedError
 
+    async def _reap(self, proc: Any, tasks: Sequence[asyncio.Task[Any]]) -> None:
+        """Kill the child, let the pipe readers drain to EOF (bounded), then reap:
+        an asyncio pipe can hold `wait()` until its buffered output is consumed."""
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True), timeout=5
+            )
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(proc.wait(), timeout=5)
+
     async def _read_bounded(self, stream: asyncio.StreamReader) -> bytes:
         chunks: list[bytes] = []
         size = 0
@@ -307,13 +323,7 @@ class CodexCliCatalog(_CachedCliCatalog):
         except (Exception, asyncio.CancelledError):
             # A timeout or a cancelled warm-up must not leave the child running
             # (Devin, PR 99; Codex, PR 391): kill, drain, reap, then re-raise.
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            await proc.wait()
+            await self._reap(proc, tasks)
             raise
         if proc.returncode != 0:
             # stderr may carry account identifiers; report the class, not text.
@@ -408,13 +418,7 @@ class ClaudeCliCatalog(_CachedCliCatalog):
                 asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
             )
         except (Exception, asyncio.CancelledError):
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            await proc.wait()
+            await self._reap(proc, tasks)
             raise
         if proc.returncode != 0:
             raise RuntimeError("claude /model did not return a usable catalog")
@@ -600,13 +604,18 @@ class CodexModelsCatalog(OpenAIModelsCatalog):
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
+        # Only this account's own key enumerates; the operator catalog key is
+        # another account and an OAuth-only caller keeps the CLI list (Codex, r2).
         key_supplied = (
             credential is not None
             and credential.kind in self._provider.catalog_credential_kinds
         )
-        if not key_supplied and self._platform_key is None:
+        if not key_supplied:
             return await self._cli.list_models(credential, freshness)
         api = await super().list_models(credential, freshness)
+        if api.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE:
+            # A rejected key is the caller's problem to see, not to paper over.
+            return api
         cli = await self._cli.list_models(credential, freshness)
         if api.freshness is CatalogFreshness.UNAVAILABLE:
             return cli if cli.freshness is CatalogFreshness.FRESH else api

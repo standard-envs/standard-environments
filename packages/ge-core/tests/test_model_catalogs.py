@@ -636,3 +636,74 @@ async def test_cancelling_codex_catalog_kills_and_reaps_process(monkeypatch) -> 
         await task
     assert process.killed
     assert process.reaped
+
+
+def _oauth_ref():
+    from uuid import uuid4
+
+    from ge_core.models.credential import (
+        CredentialHealth,
+        CredentialKind,
+        CredentialProvider,
+    )
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import ModelCredentialRef
+
+    return ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="dev-admin",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret_ref="vault/oauth",
+        health=CredentialHealth.VALID,
+        source=CredentialSource.BYO_OAUTH,
+    )
+
+
+async def test_codex_api_catalog_ignores_the_operator_key_for_an_oauth_caller(
+    monkeypatch,
+) -> None:
+    """Codex (PR 391 r2): an operator catalog key is not this account's key; an
+    OAuth-only caller keeps the CLI list instead of the operator's API models."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("the operator key must not enumerate for this account")
+
+    _codex_cli(monkeypatch, _CLI_PAYLOAD)
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        platform_key="sk-operator",
+    )
+
+    result = await catalog.list_models(
+        _oauth_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert result.endpoint == "codex debug models"
+    assert [m.provider_model_id for m in result.models] == ["gpt-6-astra", "gpt-5.5"]
+
+
+async def test_codex_api_catalog_keeps_a_rejected_key_unavailable(monkeypatch) -> None:
+    """Codex (PR 391 r2): a key `/v1/models` rejects stays CREDENTIAL_UNUSABLE; the
+    CLI list must not mask a launch credential that will fail."""
+    import httpx
+
+    _codex_cli(monkeypatch, _CLI_PAYLOAD)
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(401, content=b"{}"))
+        ),
+    )
+
+    result = await catalog.list_models(
+        _openai_key_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert result.freshness is CatalogFreshness.UNAVAILABLE
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.models == ()
