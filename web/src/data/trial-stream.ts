@@ -985,6 +985,9 @@ const trialRetryStateSchema = z.object({
   /** False when the source judge is a self-hosted route a regrade can only
    *  clone, never replace (absent on older servers: assume switchable). */
   grading_judge_switchable: z.boolean().default(true),
+  /** The source job's judge selector; null when it ran without a judge.
+   *  Absent on older servers: unknown, and no hint is shown. */
+  grading_source_judge: z.string().nullable().optional(),
 });
 
 /** Verifier failure codes that name the judge itself (attempt_outcome.py):
@@ -1016,6 +1019,8 @@ export interface TrialRetryState {
     | null;
   readonly attemptFailure: TrialAttemptFailure | null;
   readonly judgeSwitchable: boolean;
+  /** undefined: server did not say; null: the source ran with no judge. */
+  readonly sourceJudge: string | null | undefined;
 }
 
 /** What a regrade may change: the judge credential and the reviewed judge
@@ -1038,6 +1043,7 @@ export async function fetchTrialRetryState(
     replacementStatus: wire.grading_retry_job_status,
     attemptFailure: wire.attempt_failure,
     judgeSwitchable: wire.grading_judge_switchable,
+    sourceJudge: wire.grading_source_judge,
   };
 }
 

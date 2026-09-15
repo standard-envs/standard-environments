@@ -127,8 +127,13 @@ export function TrialGradingRetryControl({
     );
   }
   if (!state.data) return null;
-  const { replacementJobId, replacementStatus, attemptFailure, judgeSwitchable } =
-    state.data;
+  const {
+    replacementJobId,
+    replacementStatus,
+    attemptFailure,
+    judgeSwitchable,
+    sourceJudge,
+  } = state.data;
   const active = replacementStatus === "pending" || replacementStatus === "running";
   const replacement = replacementJobId ? (
     <Link href={`/runs?q=${encodeURIComponent(replacementJobId)}`} className="inline-flex">
@@ -175,6 +180,13 @@ export function TrialGradingRetryControl({
         >
           {attemptFailure.message ?? attemptFailure.code} · not a judge problem;
           a regrade repeats it until the task is fixed
+        </span>
+      ) : sourceJudge === null ? (
+        // A deterministic verifier regrades fine without a judge; a
+        // judge-graded task finishes unscored again, so say which risk applies.
+        <span className="font-mono text-[10.5px] text-faint">
+          this run had no judge; a judge-graded task stays unscored unless you
+          change the judge
         </span>
       ) : null}
       {repeats ? null : (

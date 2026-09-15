@@ -409,6 +409,37 @@ it("refreshes the trial when the first state seen after a retry is already termi
   );
 });
 
+it("says when the source ran without a judge and keeps both actions", async () => {
+  // Codex PR 395 r5: a deterministic verifier regrades fine without a judge;
+  // a judge-graded task stays unscored, so the control says so rather than
+  // hiding the retry it cannot know is wrong.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: null,
+        grading_source_judge: null,
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  ).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Change judge" })).toBeEnabled();
+  expect(screen.getByText(/this run had no judge/)).toBeInTheDocument();
+});
+
 it("offers another regrade beside a finished replacement", async () => {
   vi.stubGlobal(
     "fetch",
