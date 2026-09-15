@@ -44,6 +44,7 @@ import sys
 import tempfile
 from dataclasses import asdict, replace
 from pathlib import Path, PurePosixPath
+from typing import TypedDict
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -63,6 +64,8 @@ from ge_api.schemas import SandboxSelection
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
+from ge_api.services.cli_evidence_policy import EvidencePolicy
+from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.cli_run_artifacts import (
     CliRunInventory,
     DatasetPublicationTarget,
@@ -187,6 +190,16 @@ from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
+
+
+class _EvidencePolicyKwargs(TypedDict, total=False):
+    evidence_policy: EvidencePolicy
+
+
+class _PrivateStorageKwargs(TypedDict, total=False):
+    private_storage: ObjectStorage
+
 
 #: Imports are platform actions, not contributions, so they are owned by an
 #: admin by default. `tasks.contributor_id` is a foreign key and something has
@@ -376,6 +389,25 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Pin retained evidence to one canonical publication. Repeatable; "
             "cannot be combined with --dataset or --follow-up."
+        ),
+    )
+    cli_runs.add_argument(
+        "--existing-publication-evidence",
+        action="store_true",
+        help=(
+            "Import exact completed evidence to --publication-id without "
+            "re-admitting mutable Task source; requires --run-id. "
+            "Default admission checks remain unchanged."
+        ),
+    )
+    cli_runs.add_argument(
+        "--evidence-policy",
+        choices=("full", "numeric-grading-v1"),
+        default=None,
+        help=(
+            "Public evidence policy (existing-publication evidence defaults to "
+            "numeric-grading-v1; ordinary imports default to full); "
+            "complete originals remain privately retained."
         ),
     )
     cli_runs.add_argument("--as-user", default=DEFAULT_OWNER)
@@ -1871,6 +1903,37 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         )
         return 2
 
+    existing_publication_evidence = getattr(
+        args, "existing_publication_evidence", False
+    )
+    raw_evidence_policy = getattr(args, "evidence_policy", None)
+    selected_policy = raw_evidence_policy or (
+        "numeric-grading-v1" if existing_publication_evidence else "full"
+    )
+    evidence_policy: EvidencePolicy
+    if selected_policy == "full":
+        evidence_policy = "full"
+    elif selected_policy == "numeric-grading-v1":
+        evidence_policy = "numeric-grading-v1"
+    else:
+        print("error: unknown evidence policy", file=sys.stderr)
+        return 2
+    policy_kwargs: _EvidencePolicyKwargs = (
+        {"evidence_policy": evidence_policy}
+        if evidence_policy != "full"
+        or existing_publication_evidence
+        and raw_evidence_policy is not None
+        else {}
+    )
+    if existing_publication_evidence and (
+        not args.publication_id or args.follow_up or args.dataset
+    ):
+        print(
+            "error: --existing-publication-evidence requires --publication-id "
+            "and cannot use --dataset or --follow-up",
+            file=sys.stderr,
+        )
+        return 2
     follow_up_candidates: tuple[DatasetPublicationTarget, ...] = ()
     try:
         run_ids = _parse_run_ids(args.run_id)
@@ -1889,6 +1952,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                 dataset_ids=tuple(args.dataset),
                 run_ids=run_ids,
                 publication_targets=follow_up_candidates or publication_targets,
+                existing_publication_evidence=existing_publication_evidence,
             )
     except (CatalogCheckoutRefused, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1913,7 +1977,9 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                     continue
                 try:
                     reports.append(
-                        await plan_cli_run_import(session, dataset, principal)
+                        await plan_cli_run_import(
+                            session, dataset, principal, **policy_kwargs
+                        )
                     )
                 except CliRunImportConflict as exc:
                     conflict_issue = CliRunImportIssue("import_conflict", str(exc))
@@ -1927,6 +1993,17 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         settings = get_settings()
         api_settings = get_api_settings()
         artifact_storage = build_object_storage(settings)
+        private_storage_kwargs: _PrivateStorageKwargs = {}
+        if evidence_policy != "full":
+            try:
+                private_storage_kwargs["private_storage"] = (
+                    build_private_evidence_storage(
+                        settings, api_settings, artifact_storage
+                    )
+                )
+            except (OSError, ValueError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
         artifact_cache_root = settings.bundle_root / "trial-artifacts"
 
         async def apply_one(
@@ -1955,6 +2032,8 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             persisted,
                             storage=artifact_storage,
                             artifact_cache_root=artifact_cache_root,
+                            **policy_kwargs,
+                            **private_storage_kwargs,
                             max_snapshot_bytes=(
                                 api_settings.trial_artifact_snapshot_max_bytes
                             ),
@@ -1992,6 +2071,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                                 verification_session,
                                 dataset,
                                 principal,
+                                **policy_kwargs,
                             )
                     except Exception as verification_error:
                         raise integrity_error from verification_error
@@ -2024,6 +2104,8 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         "catalog_root": str(args.catalog_root.resolve()),
         "jobs_root": str(args.jobs_root.resolve()),
         "follow_up": args.follow_up,
+        "existing_publication_evidence": existing_publication_evidence,
+        "evidence_policy": evidence_policy,
         "follow_up_candidates": [
             {
                 "catalog_dataset_id": candidate.catalog_dataset_id,

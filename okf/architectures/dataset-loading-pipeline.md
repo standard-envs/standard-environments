@@ -13,6 +13,9 @@ tags:
   - gcp-batch
 status: stable
 sources:
+  - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
+  - resource: "infra/control-plane/dev/protected_evidence.tf"
+  - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
   - resource: "services/api/src/ge_api/settings.py"
@@ -313,6 +316,41 @@ GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing
 
 ## Retained CLI Evidence Projection
 
+### Explicit repair of evidence for an existing publication
+
+`--existing-publication-evidence` requires both `--publication-id DATASET=UUID`
+and an exact `--run-id DATASET=RUN_ID`. It parses the catalog's schema and
+identity selectors without re-admitting the mutable Task source. It does not
+change catalog readiness, create an admission receipt, or publish Task bytes.
+The default inventory, unscoped imports, and `--follow-up` retain their source
+admission and maintenance checks. The importer still resolves the canonical
+publication UUID/name and each stored Task UUID/digest membership before any
+CAS upload. Selected trials and paired analyzer trials must be completed,
+nonerrored, and finitely graded; exact retained analyzer evidence must include
+supported outcomes for both `reward_hacking` and `task_specification`.
+
+The separate `--evidence-policy numeric-grading-v1` option preserves a complete
+private CAS snapshot and attaches a deterministic public derivative. Real-agent
+trajectory and transcript files remain in the public derivative. Judge logs,
+rich grading sidecars, analysis trajectories/logs, and reference-bearing report
+text remain private. Public grading exposes recognized numeric headline
+rewards; public analysis reports retain supported outcomes for both canonical
+checks without explanations. Metadata states diagnostics were withheld, rather
+than claiming they were originally absent or inventing criterion evidence.
+Ordinary imports default to `full`, with existing snapshot/report behavior;
+explicit existing-publication evidence defaults to `numeric-grading-v1`.
+
+Original source job, trial lock/result, and analysis report hashes remain in
+`CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata
+pins policy, explicit real-agent/analysis role, private snapshot digest, and
+public snapshot digest. Before uploading either snapshot, storage computes
+actual core layered-manifest digests from the staged original and derivative
+and checks any existing projection metadata. Changed rich diagnostics,
+tampered digests, policy changes, or role changes fail closed before CAS writes.
+Readers attach only the public snapshot; its cache path retains the normal
+lease, content verification, and credential-scrubbing protections. A private
+snapshot digest is provenance, not authorization to fetch arbitrary CAS data.
+
 `ge-ingest cli-runs` projects accepted historical Harbor trials into the same
 task-run model without re-executing them. The command is dry-run by default and
 can select a retained validation run with `--run-id DATASET=RUN_ID`. When a
@@ -506,3 +544,35 @@ backfill promote the marker into nullable `tasks.runtime_image_policy`.
 excludes those outputs. Image-only services still require registry mappings.
 Terminal Bench 2 verified is the first dataset handoff, followed by Terminal Bench 4.
 Cloud acceptance awaits the packaged bundles and compatible deployed runners.
+
+
+## Protected CLI evidence storage boundary
+
+Completed repair evidence must retain a finite primary `reward` dimension and
+must pass the ordinary agent/verifier attempt classifiers before diagnostic
+projection. Source job and selected analysis report JSON reads are capped at
+32 MiB (or the smaller snapshot cap), reject special files/symlinks, and verify
+frozen source SHA identities before any upload.
+
+Protected originals use an explicitly configured, separately ACLed object
+store, never the task CAS. `GE_API_PROTECTED_EVIDENCE_STORAGE__BACKEND=gcs`
+requires its own bucket, project, and signing service account settings. The
+reviewable `infra/control-plane/dev/protected_evidence.tf` bucket grants only
+API runtime access, with public access prevention and no Batch identity grant.
+Deployers must also audit inherited project IAM and ensure workload identities
+cannot impersonate the API identity. Local private roots must be explicit,
+owner-only (0700), and outside the public storage tree. Missing configuration,
+aliased/overlapping stores, or changed private-store provenance fails closed.
+Only the public derivative is attached to ordinary run routes; original digest
+provenance is not an access capability in the separate store.
+
+Deployment and historical repair remain pending: configure/apply the private
+bucket through the normal deployment process, audit its effective IAM, then
+migrate prior protected originals from the shared task CAS with exact-byte
+verification and controlled provenance repair. Existing shared-CAS originals
+are potentially readable by workload identities until that repair completes.
+This change neither deletes evidence nor silently rewrites imported rows;
+old protected rows without isolated-store provenance require explicit repair.
+Ordinary unscoped/full imports retain their existing behavior. Explicit
+existing-publication evidence defaults to numeric projection; `full` remains
+an intentional override.

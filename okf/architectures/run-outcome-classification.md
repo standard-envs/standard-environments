@@ -12,6 +12,10 @@ tags:
 timestamp: "2026-09-15T17:50:00Z"
 status: stable
 sources:
+  - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
+  - resource: "services/api/src/ge_api/settings.py"
+  - resource: "infra/control-plane/dev/protected_evidence.tf"
+  - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "services/api/src/ge_api/services/results.py"
@@ -219,6 +223,29 @@ shown as recorded trajectory playback; this recovery does not synthesize live
 events or alter outcome classification. Worker-side completed-trial analysis
 uses the same digest recovery before assembling its scrubbed analyzer input.
 
+### Protected historical evidence projections
+
+Explicit existing-publication inventory accepts completed finite grading only
+when exact paired analysis evidence retains both canonical checks,
+`reward_hacking` and `task_specification`, with Harbor-supported outcomes
+(`pass`, `fail`, or `not_applicable`). This condition is independent of whether
+snapshot policy is `full` or `numeric-grading-v1`; ordinary unscoped inventory
+keeps its existing admission behavior.
+
+`numeric-grading-v1` separates original evidence from display evidence without
+recomputing the retained headline reward or converting a failed verifier into a
+score. Non-aggregate reward errors are refused before diagnostic projection.
+The original source hashes and complete private snapshot, including the exact
+selected source analysis report, are retained.
+The public grading derivative contains recognized numeric headline rewards and
+an explicit diagnostics-withheld marker, with no invented clause-level results.
+The durable public `TrialAnalysis.report` contains the two supported check
+outcomes without summary, explanations, or rich reference diagnostics. Analysis
+agent traces and final messages remain private; genuine real-agent traces remain
+available with the ordinary credential scrubber. Replay must retain the same
+policy, role, and actual private/public layered-manifest digests; drift is
+rejected before upload rather than silently rewriting existing projection data.
+
 ## Backfill
 
 Trials ingested before the classification existed keep their stored document.
@@ -237,7 +264,6 @@ every historical row has been reclassified. Backfill scope and retained evidence
 remain explicit. Gateway attribution across trials/phases and harnesses that
 under-report usage remain follow-up work in private Tickets 174 and 177. A
 schema-check verification label does not prove a new live run.
-
 
 ## Benchmark completed-grade results (2026-09-07)
 
@@ -276,13 +302,11 @@ A read-only check on 2026-09-07 found 164 imported task attempts (158 succeeded,
 6 failed) and 164 attached analyses. The revised predicate admits all 158
 successful task imports, versus zero before the change, with no data rewrite.
 
-
 The dedicated Runs views keep their all-status activity and diagnostics. Their reward cells explicitly say `not graded` for missing grades and `error`
 for failed runs, including historical failures carrying a numeric reward. The
 new filter defaults off, and no launch, retry, ingest, or stored result behavior
 changes. Python integration tests exercise the shared predicate and counts;
 web tests exercise individual rows, zero grades, links, and paging.
-
 
 A read-only check of the ticket's Apex Agents task found three historical zero
 scores: one `batch_attested` result with seven criterion grades and two
@@ -295,7 +319,6 @@ graded-results page refresh every 30 seconds, including initially empty results.
 This opt-in polling stops on unmount and does not poll taxonomy, corpus, or other
 benchmark queries. The shared Runs hook retains its existing active-row polling
 for callers that do not opt in.
-
 
 ## Legacy no-answer repair
 
@@ -332,7 +355,6 @@ and nonzero aggregates keep their headline score. Exception-bearing void trials
 retain their dash even if stale structured or legacy no-answer evidence exists. The opt-in scan preserves the
 existing agent-failure candidate set; use `--job-id`, `--limit`, and `--after`
 to bound operator work. Known classifications and unattested trials skip file reads.
-
 
 The seven initial manual labels were removed after review found that their
 retained Batch phase trees no longer match the recorded digests. Their notes
@@ -438,3 +460,13 @@ and keeps agent/grader logs separate. The API authorizes submitter/admin access.
 Reading these logs does not synthesize trials, infer scores, or rewrite historical
 results. The GDP-PDF preflight failure reported in PR334 retained an agent log
 with a required AGY_MODEL_EFFORT error despite producing zero trials.
+
+
+## Protected repair outcomes
+
+Completed evidence requires a finite primary `reward` and must pass ordinary
+agent/verifier attempt classifiers before sanitization. A no-model-calls or
+incomplete grader attempt cannot become scored by dropping execution diagnostics.
+Protected originals use a separate private store; immutable provenance includes
+its namespace SHA. Missing isolation provenance requires explicit historical
+repair, not a silent replay upgrade. Ordinary full ingestion stays unchanged.

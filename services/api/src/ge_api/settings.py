@@ -25,7 +25,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ge_core.config import default_mcp_catalog_root
+from ge_core.config import StorageSettings, default_mcp_catalog_root
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
 
@@ -101,6 +101,9 @@ class ApiSettings(BaseSettings):
         Path.home() / "HDD14TB/envelopes/.import-snapshots"
     )
     #: Bound each cold imported-trial restore and the host-local shared cache.
+    #: Protected CLI originals must use separately ACLed operator/API storage.
+    #: No implicit public CAS fallback is permitted.
+    protected_evidence_storage: StorageSettings | None = None
     trial_artifact_snapshot_max_bytes: int = Field(default=2 * 1024**3, gt=0)
     trial_artifact_cache_max_bytes: int = Field(default=8 * 1024**3, gt=0)
     trial_artifact_snapshot_max_files: int = Field(default=100_000, gt=0)
