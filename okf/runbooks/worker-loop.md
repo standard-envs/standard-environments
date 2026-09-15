@@ -349,3 +349,7 @@ Local runner gateway detection is registry-driven. A model qualified by any
 entry in `PLATFORM_GATEWAY_PROVIDERS` receives the scoped LiteLLM runtime just
 as the historical `openrouter/*` route does. The CheaperInference change passed
 focused runner and gateway admission tests; no cloud worker run is claimed.
+
+## Per-recipe native build options
+
+For explicit `on_demand` tasks, the source inspector retains Compose `build.no_cache` and the leading Dockerfile frontend reference. The builder applies `--no-cache` only to the requesting recipe and selects a frontend only from the task's exact immutable source approvals (including digest-preserving provider mirrors). FROM dependencies remain independently approved. Existing prebuilt behavior and the source build cleanup/evidence lifecycle are unchanged.

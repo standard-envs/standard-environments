@@ -603,3 +603,36 @@ def test_image_only_platform_is_preserved_for_isolated_import(tmp_path):
     )
     sources = inspect_image_sources(root)
     assert sources.image_service_platforms == {"environment/helper": "linux/amd64"}
+
+
+@pytest.mark.parametrize("value", ["true", "false"])
+def test_native_compose_no_cache_is_retained(tmp_path, value):
+    root = source_task(tmp_path)
+    (root / "environment/docker-compose.yaml").write_text(
+        f"services:\n  main:\n    build:\n      context: .\n      no_cache: {value}\n"
+    )
+    sources = inspect_image_sources(root)
+    assert sources.recipes[0].no_cache is (value == "true")
+
+
+@pytest.mark.parametrize("value", ['"true"', "1", "null"])
+def test_compose_no_cache_requires_boolean(tmp_path, value):
+    root = source_task(tmp_path)
+    (root / "environment/docker-compose.yaml").write_text(
+        f"services:\n  main:\n    build:\n      context: .\n      no_cache: {value}\n"
+    )
+    with pytest.raises(ImageSourceError, match="no_cache must be a boolean"):
+        inspect_image_sources(root)
+
+
+@pytest.mark.parametrize("prefix", ["", "\n", "# ordinary comment\n"])
+def test_frontend_only_at_dockerfile_directive_position(tmp_path, prefix):
+    root = source_task(tmp_path)
+    (root / "environment/Dockerfile").write_text(
+        prefix + "# syntax=docker/dockerfile:1.6\nFROM alpine:3.22\n"
+    )
+    sources = inspect_image_sources(root)
+    frontend = "docker/dockerfile:1.6" if not prefix else None
+    assert sources.recipes[0].frontend == frontend
+    assert sources.recipes[0].dependencies == ("alpine:3.22",)
+    assert ("docker/dockerfile:1.6" in sources.base_images) is (frontend is not None)
