@@ -26,6 +26,10 @@ export interface OpenRouterModelOption {
   /** The freshest catalog that actually offered this option (PR 236,
    *  Greptile P1) -- carried through to the launch target as proof. */
   readonly sourceFreshness?: CatalogFreshness;
+  /** Catalog tiers of the offering model, so a pick beyond the embedded page
+   *  still drives catalog-bound launch options (Devin, PR 388). */
+  readonly efforts?: readonly string[];
+  readonly defaultEffort?: string;
 }
 
 const FRESHNESS_RANK: Record<CatalogFreshness, number> = {
@@ -67,6 +71,26 @@ export function catalogModelToOption(
       : {}),
     routes: [route],
     ...(sourceFreshness ? { sourceFreshness } : {}),
+    efforts: model.efforts,
+    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
+  };
+}
+
+/** The catalog model a live-search pick stands for; an id-only option has no tiers. */
+export function liveModelFromOption(option: OpenRouterModelOption): AgentCatalogModel {
+  return {
+    providerModelId: option.providerModelId,
+    harborModelName: option.providerModelId,
+    displayName: option.displayName,
+    contextLength: option.contextLength ?? null,
+    inputModalities: option.inputModalities ?? [],
+    outputModalities: option.outputModalities ?? [],
+    supportedParameters: option.supportedParameters ?? [],
+    price: option.price ?? null,
+    efforts: option.efforts ?? [],
+    ...(option.defaultEffort ? { defaultEffort: option.defaultEffort } : {}),
+    isFree: option.isFree ?? false,
+    available: option.available,
   };
 }
 

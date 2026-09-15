@@ -353,6 +353,22 @@ export interface AgentModelCatalog {
   readonly truncated?: boolean;
 }
 
+/** A launch option value as Harbor's flag kinds take it (str, int, bool, enum). */
+export type LaunchOptionValue = string | number | boolean;
+export type LaunchOptions = Readonly<Record<string, LaunchOptionValue>>;
+
+/** One user-facing agent tunable, as the pinned Harbor agent declares it and
+ *  the roster publishes it (launch-options layer 2). */
+export interface LaunchOption {
+  readonly name: string;
+  readonly kind: "str" | "int" | "bool" | "enum";
+  readonly choices: readonly string[];
+  readonly default?: LaunchOptionValue;
+  readonly source: "cli_flag" | "env_var";
+  /** Set when the choices come from the picked catalog model (`efforts`). */
+  readonly catalogField?: string;
+}
+
 /** One ordered browser intent. Credential fields are metadata identity only. */
 export interface RunTargetSelection {
   readonly harness: string;
@@ -360,9 +376,9 @@ export interface RunTargetSelection {
   readonly gateway?: "litellm";
   readonly credentialId?: string;
   readonly credentialSource?: CredentialSource;
-  /** Reasoning effort for the native route; absent means the model's default.
-   *  Offered only when the picked catalog model lists `efforts` (2026-09-14). */
-  readonly modelEffort?: string;
+  /** Launch options for the native route, keyed by Harbor kwarg; absent means
+   *  the agent's defaults. Offered from the roster's `launchOptions`. */
+  readonly options?: LaunchOptions;
   /** The pick's own source freshness (PR 236, Greptile P1): lets launch
    *  validation trust a live-fresh pick over a stale embedded snapshot. */
   readonly modelFreshness?: CatalogFreshness;
@@ -426,9 +442,9 @@ export interface AgentRosterEntry {
   readonly credentialChoiceRequired?: boolean;
   /** Runnable credentials the server left off `credentialChoices` (per-agent cap). */
   readonly credentialChoiceOverflow?: number;
-  /** The provider row names a Harbor reasoning-effort kwarg; the effort
-   *  control is offered only where launch honours it (2026-09-14). */
-  readonly acceptsModelEffort?: boolean;
+  /** The pinned agent's user-facing tunables from Harbor's own declarations;
+   *  the launcher renders one control per row (launch-options layer 3). */
+  readonly launchOptions?: readonly LaunchOption[];
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;

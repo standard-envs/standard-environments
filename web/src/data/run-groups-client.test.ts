@@ -373,7 +373,7 @@ it("submits the launch selection and rounds through the run-groups contract", as
   expect(group).toMatchObject({ groupId: GROUP_ID, nAttempts: 4 });
 });
 
-it("sends the reasoning effort as model_effort on a run group launch (2026-09-14)", async () => {
+it("sends launch options as agent_options on a run group launch (layer 3)", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(
       JSON.stringify({
@@ -423,7 +423,7 @@ it("sends the reasoning effort as model_effort on a run group launch (2026-09-14
     run: {
       agents: ["codex"],
       models: ["openai/gpt-6"],
-      modelEffort: "xhigh",
+      agentOptions: { reasoning_effort: "xhigh" },
       credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
       nAttempts: 1,
       sandbox: "docker",
@@ -434,7 +434,7 @@ it("sends the reasoning effort as model_effort on a run group launch (2026-09-14
   expect(JSON.parse(init.body as string).run).toEqual({
     agents: ["codex"],
     models: ["openai/gpt-6"],
-    model_effort: "xhigh",
+    agent_options: { reasoning_effort: "xhigh" },
     credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
     n_attempts: 1,
     automatic_retry: { max_retries: 1 },

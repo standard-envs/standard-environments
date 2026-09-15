@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { LaunchOptions } from "@/contracts";
 
 import { runStatusSchema, type RunStatus } from "./runs-client";
 import { requestErrorDetail } from "./client";
@@ -388,8 +389,8 @@ export interface SubmitRunGroupInput {
   readonly run: {
     readonly agents?: readonly string[];
     readonly models?: readonly string[];
-    /** Reasoning effort for the single native agent, applied to every child job. */
-    readonly modelEffort?: string;
+    /** Launch options for the single native agent, applied to every child job. */
+    readonly agentOptions?: LaunchOptions;
     readonly targets?: readonly {
       readonly harness: string;
       readonly providerModelId: string;
@@ -662,7 +663,9 @@ export async function submitRunGroup(
       run: {
         ...(input.run.agents ? { agents: input.run.agents } : {}),
         ...(input.run.models ? { models: input.run.models } : {}),
-        ...(input.run.modelEffort ? { model_effort: input.run.modelEffort } : {}),
+        ...(input.run.agentOptions && Object.keys(input.run.agentOptions).length > 0
+          ? { agent_options: input.run.agentOptions }
+          : {}),
         ...(input.run.targets
           ? {
               targets: input.run.targets.map((target) => ({

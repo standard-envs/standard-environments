@@ -157,3 +157,29 @@ def test_the_runner_admits_only_declared_user_facing_kwargs(tmp_path) -> None:
         render({"model_name_override": "gpt-99"})
     with pytest.raises(UnsafeModelRoute, match="reasoning_effort does not accept"):
         render({"reasoning_effort": "turbo"})
+
+
+def test_spelled_scalar_is_the_one_spelling_rule_for_admission_and_digests() -> None:
+    """CodeRabbit / Codex (PR 387 r5): one pure rule turns spellings into typed
+    values; malformed signs and padded booleans stay strings, never raise."""
+    from ge_core.harbor.launch_options import spelled_scalar
+
+    assert spelled_scalar("false") is False
+    assert spelled_scalar("TRUE") is True
+    assert spelled_scalar(" false ") == " false "
+    assert spelled_scalar(" 12 ") == 12
+    assert spelled_scalar("-5") == -5
+    assert spelled_scalar("--5") == "--5"
+    assert spelled_scalar("１２") == "１２"
+    assert spelled_scalar(7) == 7 and spelled_scalar(True) is True
+
+
+def test_int_options_stay_inside_the_policy_range() -> None:
+    """Codex security (PR 387 r5): an int option is bounded by the policy so a
+    caller cannot stretch a run with an arbitrary `max_turns`."""
+    from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
+
+    assert admit_launch_options("claude-code", {"max_turns": "12"}) == {"max_turns": 12}
+    for value in (-1, 10**9, "--5"):
+        with pytest.raises(LaunchOptionRefused):
+            admit_launch_options("claude-code", {"max_turns": value})

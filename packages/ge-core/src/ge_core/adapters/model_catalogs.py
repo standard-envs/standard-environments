@@ -13,16 +13,20 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any
+
+import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
+    OpenAIModelsCatalog,
 )
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import (
+    CODEX_EFFORT_ORDER,
     MODEL_PROVIDERS,
     AccessMode,
     CatalogSource,
@@ -45,6 +49,7 @@ __all__ = [
     "CLI_CATALOG_ADAPTERS",
     "ClaudeCliCatalog",
     "CodexCliCatalog",
+    "CodexModelsCatalog",
     "FrozenProviderCatalog",
     "GatewayCatalogSource",
     "ModelCatalogService",
@@ -200,6 +205,47 @@ class _CachedCliCatalog:
     async def _enumerate(self) -> ModelCatalog:
         raise NotImplementedError
 
+    async def _reap(self, proc: Any, tasks: Sequence[asyncio.Task[Any]]) -> None:
+        """Kill the child, drain both pipes to EOF with fresh bounded readers (the
+        callers' readers are already cancelled), then reap (Codex, PR 391 r2/r3)."""
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        drains = [
+            asyncio.create_task(self._drain(stream))
+            for stream in (proc.stdout, proc.stderr)
+            if stream is not None
+        ]
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(*drains, return_exceptions=True), timeout=5
+            )
+        for drain in drains:
+            drain.cancel()
+        await asyncio.gather(*drains, return_exceptions=True)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(proc.wait(), timeout=5)
+
+    @staticmethod
+    async def _drain(stream: asyncio.StreamReader) -> None:
+        while await stream.read(64 * 1024):
+            pass
+
+    async def _read_bounded(self, stream: asyncio.StreamReader) -> bytes:
+        chunks: list[bytes] = []
+        size = 0
+        while chunk := await stream.read(
+            min(64 * 1024, self.MAX_OUTPUT_BYTES - size + 1)
+        ):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > self.MAX_OUTPUT_BYTES:
+                raise RuntimeError("claude /model output exceeded the size limit")
+        return b"".join(chunks)
+
 
 class CodexCliCatalog(_CachedCliCatalog):
     """The codex account catalog via ``codex debug models``."""
@@ -276,17 +322,23 @@ class CodexCliCatalog(_CachedCliCatalog):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        if proc.stdout is None or proc.stderr is None:
+            raise RuntimeError("codex debug models pipes were not created")
+        tasks = (
+            asyncio.create_task(self._read_bounded(proc.stdout)),
+            asyncio.create_task(self._read_bounded(proc.stderr)),
+            asyncio.create_task(proc.wait()),
+        )
         try:
-            stdout, _ = await asyncio.wait_for(
-                proc.communicate(), timeout=self.TIMEOUT_SECONDS
+            stdout, _, _ = await asyncio.wait_for(
+                asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
             )
-        except TimeoutError:
-            # wait_for cancels the wait, not the child -- without a kill the
-            # codex process outlives every timed-out request (Devin, PR 99).
-            proc.kill()
-            await proc.communicate()
+        except (Exception, asyncio.CancelledError):
+            # A timeout or a cancelled warm-up must not leave the child running
+            # (Devin, PR 99; Codex, PR 391): kill, drain, reap, then re-raise.
+            await self._reap(proc, tasks)
             raise
-        if proc.returncode != 0 or len(stdout) > self.MAX_OUTPUT_BYTES:
+        if proc.returncode != 0:
             # stderr may carry account identifiers; report the class, not text.
             raise RuntimeError("codex debug models did not return a usable catalog")
         parsed = json.loads(stdout)
@@ -379,13 +431,7 @@ class ClaudeCliCatalog(_CachedCliCatalog):
                 asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
             )
         except (Exception, asyncio.CancelledError):
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            await proc.wait()
+            await self._reap(proc, tasks)
             raise
         if proc.returncode != 0:
             raise RuntimeError("claude /model did not return a usable catalog")
@@ -393,18 +439,6 @@ class ClaudeCliCatalog(_CachedCliCatalog):
         if not isinstance(parsed, list):
             raise ValueError("claude /model returned a non-list payload")
         return parsed
-
-    async def _read_bounded(self, stream: asyncio.StreamReader) -> bytes:
-        chunks: list[bytes] = []
-        size = 0
-        while chunk := await stream.read(
-            min(64 * 1024, self.MAX_OUTPUT_BYTES - size + 1)
-        ):
-            chunks.append(chunk)
-            size += len(chunk)
-            if size > self.MAX_OUTPUT_BYTES:
-                raise RuntimeError("claude /model output exceeded the size limit")
-        return b"".join(chunks)
 
 
 class GatewayCatalogSource:
@@ -542,10 +576,97 @@ class ModelCatalogService:
         }
 
 
+class CodexModelsCatalog(OpenAIModelsCatalog):
+    """Codex models from the OpenAI API with the CLI's measured tiers where it
+    knows the slug; no API key on the account falls back to the CLI list."""
+
+    _PREFER_SUPPLIED_CREDENTIAL = True
+    #: The direct chat filter plus codex's own family (`codex-mini-latest`).
+    _CHAT_PREFIXES = (*OpenAIModelsCatalog._CHAT_PREFIXES, "codex-")
+    #: `/v1/models` carries no capability field: only these families take a
+    #: reasoning effort, so only they get the vocabulary when the CLI has no tiers.
+    _REASONING_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4", "codex-")
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        secret_store: SecretStore,
+        *,
+        refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
+        transport: httpx.AsyncClient | None = None,
+        platform_key: str | None = None,
+        cli_catalog: ModelCatalogSource | None = None,
+    ) -> None:
+        # The operator OpenAI key is another account: never codex platform
+        # coverage, so no credentialless CLI exposure or warm-up (Codex, r3).
+        del platform_key
+        super().__init__(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            transport=transport,
+            platform_key=None,
+        )
+        self._cli = cli_catalog or CodexCliCatalog(provider)
+
+    def clear_cache(self) -> None:
+        super().clear_cache()
+        clear = getattr(self._cli, "clear_cache", None)
+        if callable(clear):
+            clear()
+
+    async def list_models(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        # Only this account's own key enumerates; the operator catalog key is
+        # another account and an OAuth-only caller keeps the CLI list (Codex, r2).
+        key_supplied = (
+            credential is not None
+            and credential.kind in self._provider.catalog_credential_kinds
+        )
+        if not key_supplied:
+            return await self._cli.list_models(credential, freshness)
+        api = await super().list_models(credential, freshness)
+        if api.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE:
+            # A rejected key is the caller's problem to see, not to paper over.
+            return api
+        cli = await self._cli.list_models(credential, freshness)
+        if api.freshness is CatalogFreshness.UNAVAILABLE:
+            return cli if cli.freshness is CatalogFreshness.FRESH else api
+        return self._merge(api, cli)
+
+    def _merge(self, api: ModelCatalog, cli: ModelCatalog) -> ModelCatalog:
+        measured = (
+            {model.provider_model_id: model for model in cli.models}
+            if cli.freshness is CatalogFreshness.FRESH
+            else {}
+        )
+        vocabulary = tuple(
+            level
+            for level in CODEX_EFFORT_ORDER
+            if level in self._provider.effort_values
+        )
+        # Measured slugs lead in CLI order; the API lists oldest first, so the
+        # rest follow newest first.
+        listed: list[CatalogModel] = list(measured.values())
+        for model in reversed(api.models):
+            if model.provider_model_id in measured:
+                continue
+            reasoning = model.provider_model_id.startswith(self._REASONING_PREFIXES)
+            listed.append(replace(model, efforts=vocabulary if reasoning else ()))
+        return replace(api, models=tuple(listed), provider_total=len(listed))
+
+
 #: Live host-CLI enumerators, by provider id. `claude-code` is not here --
 #: its catalog is a direct API-key fetch below (ticket 191).
 CLI_CATALOG_ADAPTERS: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
     MappingProxyType({"codex": CodexCliCatalog})
+)
+#: HTTP-backed rows; codex composes the OpenAI list with its CLI tiers (2026-09-14).
+DEFAULT_HTTP_CATALOG_ADAPTERS: Mapping[str, Callable[..., ModelCatalogSource]] = (
+    MappingProxyType({**HTTP_CATALOG_ADAPTERS, "codex": CodexModelsCatalog})
 )
 
 
@@ -558,7 +679,7 @@ def build_model_catalog_service(
     *,
     secret_store: SecretStore | None = None,
     http_adapters: Mapping[str, Callable[..., ModelCatalogSource]] = (
-        HTTP_CATALOG_ADAPTERS
+        DEFAULT_HTTP_CATALOG_ADAPTERS
     ),
     catalog_refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
     catalog_keys: Mapping[CredentialProvider, str] | None = None,

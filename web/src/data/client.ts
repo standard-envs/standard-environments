@@ -20,18 +20,19 @@ import type {
   Credential,
   CredentialDraft,
   CredentialOption,
+  CriteriaSet,
   EndpointCreated,
   EndpointDraft,
-  ModelEndpoint,
-  CriteriaSet,
   GradeReport,
+  LaunchOptions,
+  ModelEndpoint,
   Page,
+  RunTargetSelection,
   Task,
   TaskProvenance,
   TaskSummary,
   Transcript,
   TrialSummary,
-  RunTargetSelection,
 } from "@/contracts";
 
 import { MIN_CREDENTIAL_LENGTH } from "@/contracts";
@@ -78,9 +79,9 @@ export type StartRunInput = RunSubject & {
   /** Legacy single-agent path. */
   readonly agent?: string;
   readonly model?: string;
-  /** Reasoning effort for the single native agent; the server checks it
-   *  against the provider row and the live catalog model (2026-09-14). */
-  readonly modelEffort?: string;
+  /** Launch options for the single native agent, keyed by Harbor kwarg; the
+   *  server admits them against the agent's declared schema (layer 2). */
+  readonly agentOptions?: LaunchOptions;
   /** Ordered live-catalog path; credential identity is coherent at request level. */
   readonly targets?: readonly Pick<
     RunTargetSelection,
@@ -323,6 +324,14 @@ const agentCredentialChoiceWireSchema = z.object({
   preferred: z.boolean(),
   model_catalog: agentModelCatalogWireSchema,
 });
+const launchOptionWireSchema = z.object({
+  name: z.string().min(1),
+  kind: z.enum(["str", "int", "bool", "enum"]),
+  choices: z.array(z.string()).default([]),
+  default: z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
+  source: z.enum(["cli_flag", "env_var"]),
+  catalog_field: z.string().nullable().optional(),
+});
 const agentRosterWireSchema = z
   .object({
     name: z.string().min(1),
@@ -334,7 +343,7 @@ const agentRosterWireSchema = z
     credential_choices: z.array(agentCredentialChoiceWireSchema).default([]),
     credential_choice_required: z.boolean().default(false),
     credential_choice_overflow: z.number().int().nonnegative().default(0),
-    accepts_model_effort: z.boolean().default(false),
+    launch_options: z.array(launchOptionWireSchema).default([]),
     reason: z.string().min(1).nullable(),
     model_catalog: agentModelCatalogWireSchema,
     routing: harnessRoutingWireSchema,
@@ -590,8 +599,10 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         : {
             agents: [input.agent],
             ...(input.model ? { models: [input.model] } : {}),
-            ...(input.modelEffort ? { model_effort: input.modelEffort } : {}),
           }),
+      ...(input.agentOptions && Object.keys(input.agentOptions).length > 0
+        ? { agent_options: input.agentOptions }
+        : {}),
       ...(input.credentialId ? { credential_id: input.credentialId } : {}),
       ...(input.gateway ? { gateway: input.gateway } : {}),
       ...(input.judgeCredentialId
@@ -998,7 +1009,20 @@ export async function fetchAgentRoster(
       ...(agent.credential_choice_overflow > 0
         ? { credentialChoiceOverflow: agent.credential_choice_overflow }
         : {}),
-      ...(agent.accepts_model_effort ? { acceptsModelEffort: true } : {}),
+      ...(agent.launch_options.length > 0
+        ? {
+            launchOptions: agent.launch_options.map((option) => ({
+              name: option.name,
+              kind: option.kind,
+              choices: option.choices,
+              ...(option.default != null ? { default: option.default } : {}),
+              source: option.source,
+              ...(option.catalog_field
+                ? { catalogField: option.catalog_field }
+                : {}),
+            })),
+          }
+        : {}),
       ...(agent.reason ? { reason: agent.reason } : {}),
       routing: {
         classification: agent.routing.classification,

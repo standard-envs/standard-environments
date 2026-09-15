@@ -78,6 +78,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
+from ge_core.harbor.launch_options import provider_row_for_harness, spelled_scalar
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
@@ -185,18 +186,44 @@ def canonical_run_group_digest(value: object) -> str:
     return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
 
 
-def request_intent_digest(body: RunGroupSubmitRequest) -> str:
-    """Hash only caller intent so replay never depends on mutable catalog state."""
+def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
+    """Caller intent in the PR 384 digest shape: the effort alias and the generic
+    effort option hash alike, and absent keys stay absent for older groups."""
     intent = body.model_dump(mode="json")
+    run = intent["run"]
     if body.run.parallelism is None:
-        intent["run"].pop("parallelism", None)
-    if body.run.model_effort is None:
-        # Pre-PR groups were hashed without the key; keep their replays matching.
-        intent["run"].pop("model_effort", None)
+        run.pop("parallelism", None)
+    options = dict(run.get("agent_options") or {})
+    targets = body.run.targets or []
+    harness = (
+        body.run.agents[0]
+        if len(body.run.agents) == 1
+        else targets[0].harness
+        if len(targets) == 1
+        else None
+    )
+    # Hash by a fixed JSON rule, not by option discovery (Codex, PR 387 r4):
+    # "12" and 12, "false" and false are one intent whatever Harbor declares.
+    options = {name: spelled_scalar(value) for name, value in options.items()}
+    row = provider_row_for_harness(harness) if harness is not None else None
+    kwarg = row.effort_agent_kwarg if row is not None else None
+    if kwarg in options and run.get("model_effort") in (None, options[kwarg]):
+        run["model_effort"] = options.pop(kwarg)
+    if options:
+        run["agent_options"] = options
+    else:
+        run.pop("agent_options", None)
+    if run.get("model_effort") is None:
+        run.pop("model_effort", None)
     selection = intent["selection"]
     if selection["mode"] == "subset":
         selection["task_ids"] = sorted(selection["task_ids"])
-    return canonical_run_group_digest(intent)
+    return intent
+
+
+def request_intent_digest(body: RunGroupSubmitRequest) -> str:
+    """Hash only caller intent so replay never depends on mutable catalog state."""
+    return canonical_run_group_digest(_canonical_run_intent(body))
 
 
 def _group_comparison_fingerprint(
@@ -297,16 +324,8 @@ def _default_retry_spend_ceiling_usd(
 def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
     if body.run.automatic_retry != RunGroupAutomaticRetryPolicy():
         return None
-    intent = body.model_dump(mode="json")
-    if body.run.parallelism is None:
-        intent["run"].pop("parallelism", None)
-    if body.run.model_effort is None:
-        # Pre-PR groups were hashed without the key; keep their replays matching.
-        intent["run"].pop("model_effort", None)
+    intent = _canonical_run_intent(body)
     intent["run"].pop("automatic_retry")
-    selection = intent["selection"]
-    if selection["mode"] == "subset":
-        selection["task_ids"] = sorted(selection["task_ids"])
     return canonical_run_group_digest(intent)
 
 

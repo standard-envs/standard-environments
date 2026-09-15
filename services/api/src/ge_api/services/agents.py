@@ -24,6 +24,7 @@ from ge_api.schemas import (
     AgentModelRouteRead,
     AgentRosterRead,
     HarnessRoutingRead,
+    LaunchOptionRead,
 )
 from ge_api.services.credentials import (
     credential_health,
@@ -34,11 +35,16 @@ from ge_api.services.credentials import (
 from ge_api.services.model_catalogs import (
     credential_ref,
     credential_scope,
+    rejected_elsewhere,
     surface_catalogs,
 )
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+from ge_core.harbor.launch_options import (
+    LaunchOptionRefused,
+    user_facing_launch_options,
+)
 from ge_core.harbor.provider_support import (
     HARBOR_PINNED_VERSION,
     OPENROUTER_API_KEY_ENV,
@@ -46,7 +52,11 @@ from ge_core.harbor.provider_support import (
     harness_is_credentialless,
     harness_key_path_is_reachable,
 )
-from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
+from ge_core.models.agent_roster import (
+    AgentAvailability,
+    ModelCatalogState,
+    NativeAgentDefinition,
+)
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -250,6 +260,28 @@ def _openrouter_compatible(
     ]
 
 
+def _launch_options(definition: NativeAgentDefinition) -> list[LaunchOptionRead]:
+    """A degraded definition skips discovery and a loader failure yields none:
+    the roster degrades, it never turns into a 500 (Codex, PR 387)."""
+    if definition.error is not None or definition.discovery_fallback:
+        return []
+    try:
+        options = user_facing_launch_options(definition.name)
+    except (LaunchOptionRefused, ImportError, ValueError):
+        return []
+    return [
+        LaunchOptionRead(
+            name=option.name,
+            kind=option.kind,
+            choices=list(option.choices),
+            default=option.default,
+            source=option.source,
+            catalog_field=option.catalog_field,
+        )
+        for option in options
+    ]
+
+
 def _accepts_model_effort(catalogs: ModelCatalogService, harness: str) -> bool:
     """The provider row, not the harness name, says whether an effort kwarg exists."""
     row = catalogs.provider_for_harness(harness)
@@ -291,13 +323,22 @@ async def _native_catalog_for(
         cred_row = provider_by_credential_path.get((selected.provider, selected.kind))
         if cred_row is not None:
             row, served_row = cred_row, served.get(cred_row.id)
-    if (
-        row is not None
-        and selected.kind in row.catalog_credential_kinds
-        and (served_row is None or served_row.credential_id != selected.credential_id)
+    if row is not None and (
+        (
+            selected.kind in row.catalog_credential_kinds
+            and (
+                served_row is None or served_row.credential_id != selected.credential_id
+            )
+        )
+        or (
+            served_row is not None
+            and selected.kind in row.credential_kinds
+            and rejected_elsewhere(served_row, selected)
+        )
     ):
         # Account-scoped catalog (PR 379 review): enumerate with this credential,
-        # not with the one `credential_scope` picked for the whole path.
+        # not with the one `credential_scope` picked for the whole path; a sibling
+        # key the provider rejected never hides this choice's list (Codex, 391 r3).
         served_row = await catalogs.catalog(
             row.id,
             credential=credential_ref(selected),
@@ -751,6 +792,7 @@ async def list_agent_roster(
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
                 credential_choice_overflow=credential_choice_overflow,
+                launch_options=_launch_options(definition),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 reason=reason,
                 model_catalog=model_catalog,

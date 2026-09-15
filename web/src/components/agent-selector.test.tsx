@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -2180,7 +2180,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
   });
 });
 
-describe("AgentSelector reasoning effort (2026-09-14)", () => {
+describe("AgentSelector launch options (layer 3)", () => {
   const astra: AgentCatalogModel = {
     ...model("gpt-6-astra"),
     efforts: ["low", "high", "xhigh"],
@@ -2190,7 +2190,22 @@ describe("AgentSelector reasoning effort (2026-09-14)", () => {
   const base = openRouterAgent("codex");
   const codex: AgentRosterEntry = {
     ...base,
-    acceptsModelEffort: true,
+    launchOptions: [
+      {
+        name: "reasoning_effort",
+        kind: "enum",
+        choices: ["low", "medium", "high", "xhigh"],
+        source: "cli_flag",
+        catalogField: "efforts",
+      },
+      {
+        name: "web_search",
+        kind: "enum",
+        choices: ["disabled", "cached", "live"],
+        source: "cli_flag",
+      },
+      { name: "max_turns", kind: "int", choices: [], source: "cli_flag" },
+    ],
     modelCatalog: {
       ...base.modelCatalog,
       choices: ["gpt-6-astra", "gpt-5.5"],
@@ -2200,6 +2215,10 @@ describe("AgentSelector reasoning effort (2026-09-14)", () => {
   };
   const effort = () =>
     screen.queryByRole("combobox", { name: "codex reasoning effort" });
+  const webSearch = () =>
+    screen.queryByRole("combobox", { name: "codex web search" });
+  const maxTurns = () =>
+    screen.queryByRole("spinbutton", { name: "codex max turns" });
 
   it("offers the picked model's effort tiers with the model default first", async () => {
     const user = userEvent.setup();
@@ -2225,12 +2244,12 @@ describe("AgentSelector reasoning effort (2026-09-14)", () => {
         harness: "codex",
         providerModelId: "gpt-6-astra",
         credentialId: CREDENTIAL_ID,
-        modelEffort: "xhigh",
+        options: { reasoning_effort: "xhigh" },
       },
     ]);
   });
 
-  it("clears the effort back to the model default", async () => {
+  it("renders one control per declared kind and clears back to the default", async () => {
     const user = userEvent.setup();
     const onTargetsChange = vi.fn();
     render(
@@ -2241,23 +2260,55 @@ describe("AgentSelector reasoning effort (2026-09-14)", () => {
             harness: "codex",
             providerModelId: "gpt-6-astra",
             credentialId: CREDENTIAL_ID,
-            modelEffort: "xhigh",
+            options: { reasoning_effort: "xhigh" },
           },
         ]}
         onTargetsChange={onTargetsChange}
       />,
     );
     expect(effort()).toHaveValue("xhigh");
+    expect(
+      within(webSearch()!).getByRole("option", { name: "default" }),
+    ).toBeVisible();
+    await user.selectOptions(webSearch()!, "live");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      {
+        harness: "codex",
+        providerModelId: "gpt-6-astra",
+        credentialId: CREDENTIAL_ID,
+        options: { reasoning_effort: "xhigh", web_search: "live" },
+      },
+    ]);
+    // A controlled input under a mocked parent keeps its prop value, so set
+    // the whole number in one change rather than keystroke by keystroke.
+    fireEvent.change(maxTurns()!, { target: { value: "12" } });
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ options: { reasoning_effort: "xhigh", max_turns: 12 } }),
+    ]);
     await user.selectOptions(effort()!, "");
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
     ]);
   });
 
-  it("stays hidden when the roster says the agent takes no effort (Codex, PR 384)", () => {
+  it("hides a catalog-bound option for a model without tiers and everything for an option-less agent", () => {
     render(
       <AgentSelector
-        agents={[{ ...codex, acceptsModelEffort: false }]}
+        agents={[codex]}
+        targets={[
+          { harness: "codex", providerModelId: "gpt-5.5", credentialId: CREDENTIAL_ID },
+        ]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(effort()).toBeNull();
+    expect(webSearch()).not.toBeNull();
+    cleanup();
+    const { launchOptions, ...optionless } = codex;
+    void launchOptions;
+    render(
+      <AgentSelector
+        agents={[optionless]}
         targets={[
           { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
         ]}
@@ -2265,16 +2316,6 @@ describe("AgentSelector reasoning effort (2026-09-14)", () => {
       />,
     );
     expect(effort()).toBeNull();
-  });
-
-  it("stays hidden for a model without effort tiers", () => {
-    render(
-      <AgentSelector
-        agents={[codex]}
-        targets={[{ harness: "codex", providerModelId: "gpt-5.5", credentialId: CREDENTIAL_ID }]}
-        onTargetsChange={vi.fn()}
-      />,
-    );
-    expect(effort()).toBeNull();
+    expect(webSearch()).toBeNull();
   });
 });

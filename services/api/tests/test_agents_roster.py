@@ -3786,6 +3786,75 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
         assert choice.model_catalog.choices == ["openrouter/openai/gpt-4.1"]
 
 
+async def test_roster_publishes_launch_options_from_harbor_declarations(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Launch options (layer 2): each item lists the pinned agent's user-facing
+    tunables read from Harbor's own flag declarations; denied names never appear."""
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    codex = {o["name"]: o for o in by_name["codex"]["launch_options"]}
+    assert codex["reasoning_effort"]["kind"] == "enum"
+    assert codex["reasoning_effort"]["catalog_field"] == "efforts"
+    assert {"low", "xhigh"} <= set(codex["reasoning_effort"]["choices"])
+    assert codex["web_search"] == {
+        "name": "web_search",
+        "kind": "enum",
+        "choices": ["disabled", "cached", "live"],
+        "default": None,
+        "source": "cli_flag",
+        "catalog_field": None,
+    }
+    claude = {o["name"]: o for o in by_name["claude-code"]["launch_options"]}
+    assert claude["reasoning_effort"]["catalog_field"] is None
+    assert "ultracode" in claude["reasoning_effort"]["choices"]
+    assert claude["max_turns"]["kind"] == "int"
+    assert by_name["oracle"]["launch_options"] == []
+    denied = {"test_cmd", "config_file", "permission_mode", "max_budget_usd"}
+    for item in by_name.values():
+        names = {o["name"] for o in item["launch_options"]}
+        assert denied.isdisjoint(names), (item["name"], names)
+
+
+def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
+    """Codex (PR 387): a degraded definition skips option discovery, and a loader
+    failure yields no options instead of turning `/agents` into a 500."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+
+    degraded = NativeAgentDefinition(
+        name="codex",
+        credential_provider=None,
+        credential_kinds=(),
+        model_catalog_state=ModelCatalogState.UNKNOWN,
+        error="ImportError while loading the pinned Harbor agent class",
+    )
+    healthy = NativeAgentDefinition(
+        name="codex",
+        credential_provider=CredentialProvider.OPENAI,
+        credential_kinds=(CredentialKind.API_KEY,),
+        model_catalog_state=ModelCatalogState.RUNTIME_DEFAULT,
+    )
+    calls: list[str] = []
+
+    def must_not_load(harness: str):
+        calls.append(harness)
+        raise RuntimeError("a degraded definition must not retry the import")
+
+    monkeypatch.setattr(agents_service, "user_facing_launch_options", must_not_load)
+    assert agents_service._launch_options(degraded) == []
+    assert calls == []
+    for failure in (ModuleNotFoundError("harbor"), ValueError("custom class missing")):
+
+        def loader_fails(harness: str, failure=failure):
+            raise failure
+
+        monkeypatch.setattr(agents_service, "user_facing_launch_options", loader_fails)
+        assert agents_service._launch_options(healthy) == []
+
+
 async def test_roster_says_which_agents_accept_a_model_effort(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -3798,3 +3867,98 @@ async def test_roster_says_which_agents_accept_a_model_effort(
     assert by_name["codex"]["accepts_model_effort"] is True
     assert by_name["aider"]["accepts_model_effort"] is False
     assert by_name["claude-code"]["accepts_model_effort"] is False
+
+
+async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejected(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """Codex (PR 391 r3): the account API key enumerates for codex, but when the
+    provider rejects it the OAuth choice falls back to its own CLI list; the
+    API-key choice keeps showing the rejection."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import CodexModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    row = MODEL_PROVIDERS["codex"]
+
+    class _FakeCli:
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del credential, freshness
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="codex debug models",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="gpt-5.5",
+                        harbor_model_name=row.harbor_model_name("gpt-5.5"),
+                        display_name="gpt-5.5",
+                    ),
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    def codex(provider, secret_store, *, refresh_seconds, platform_key):
+        return CodexModelsCatalog(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            transport=httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda r: httpx.Response(401, content=b"{}")
+                )
+            ),
+            platform_key=platform_key,
+            cli_catalog=_FakeCli(),
+        )
+
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="dead key",
+        secret="sk-proj-" + "Vx3Kq9m" * 7,
+    )
+    oauth_id = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="oauth_subscription",
+        label="codex subscription",
+        secret=json.dumps(
+            {
+                "tokens": {
+                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                    "refresh_token": "rt_" + "E4pLm7q" * 6,
+                }
+            }
+        ),
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        build_model_catalog_service(
+            _NoOpenRouterGateway(),
+            secret_store=api_app.state.services.secrets,
+            http_adapters={"codex": codex},
+        )
+    )
+    try:
+        live = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+    assert live.status_code == 200, live.text
+    codex_item = next(i for i in live.json()["items"] if i["name"] == "codex")
+    by_kind = {c["kind"]: c for c in codex_item["credential_choices"]}
+    assert by_kind["oauth_subscription"]["credential_id"] == oauth_id
+    assert by_kind["oauth_subscription"]["model_catalog"]["choices"] == [
+        "openai/gpt-5.5"
+    ]
+    assert by_kind["api_key"]["model_catalog"]["choices"] == []
+    assert by_kind["api_key"]["model_catalog"]["reason"] == "credential_unusable"

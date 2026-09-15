@@ -48,6 +48,7 @@ __all__ = [
     "credential_scope",
     "schedule_platform_catalog_warm",
     "single_provider_catalog",
+    "rejected_elsewhere",
     "surface_catalogs",
 ]
 
@@ -102,6 +103,17 @@ def enumeration_credential(
     ):
         return selected
     return pick
+
+
+def rejected_elsewhere(catalog: ModelCatalog, selected: UserCredential) -> bool:
+    """True when the catalog is unusable because a credential other than the one
+    launching was rejected; that key's failure must not hide `selected`'s own list."""
+    return (
+        catalog.freshness is CatalogFreshness.UNAVAILABLE
+        and catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        and catalog.credential_id is not None
+        and catalog.credential_id != selected.credential_id
+    )
 
 
 def credential_scope(

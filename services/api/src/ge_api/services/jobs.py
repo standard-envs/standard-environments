@@ -85,7 +85,11 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
-from ge_api.services.model_catalogs import credential_ref, enumeration_credential
+from ge_api.services.model_catalogs import (
+    credential_ref,
+    enumeration_credential,
+    rejected_elsewhere,
+)
 from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
@@ -100,6 +104,11 @@ from ge_core.adapters.cheaperinference_catalog import (
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.launch_options import (
+    CATALOG_EFFORTS,
+    LaunchOptionRefused,
+    admit_launch_options,
+)
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -1395,6 +1404,11 @@ async def _validate_models_for_selected_credential(
                 chosen = enumeration_credential(row, held, selected=credential)
                 ref = credential_ref(chosen) if chosen is not None else None
                 served_cache[row.id] = await service.catalog(row.id, credential=ref)
+                if rejected_elsewhere(served_cache[row.id], credential):
+                    # The rejected key is not the one launching (Codex, 391 r3).
+                    served_cache[row.id] = await service.catalog(
+                        row.id, credential=credential_ref(credential)
+                    )
             served = served_cache[row.id]
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
                 unavailable.append(f"{row.id} catalog {served.reason.value}")
@@ -1422,28 +1436,44 @@ async def _validate_models_for_selected_credential(
     return served_cache
 
 
-def model_effort_kwargs(
+def launch_option_kwargs(
     row: ModelProvider | None,
     *,
     agent: str,
-    model_effort: str | None,
+    agent_options: Mapping[str, Any],
+    model_effort: str | None = None,
     catalog_models: Sequence[CatalogModel] = (),
-) -> dict[str, str]:
-    """Harbor ``agents[].kwargs`` carrying the run's reasoning effort, or refuse:
-    the provider row names the kwarg and vocabulary, each catalog model its tiers."""
-    if model_effort is None:
+    catalog_evidence: bool = True,
+) -> dict[str, str | int | bool]:
+    """Harbor ``agents[].kwargs`` admitted against the agent's declared launch
+    options; ``model_effort`` aliases the row's effort kwarg for one release."""
+    options: dict[str, Any] = dict(agent_options)
+    if model_effort is not None:
+        if row is None or row.effort_agent_kwarg is None:
+            raise JobSubmissionRefused(f"{agent} does not accept a model effort")
+        if options.get(row.effort_agent_kwarg, model_effort) != model_effort:
+            raise JobSubmissionRefused("model_effort disagrees with agent_options")
+        options[row.effort_agent_kwarg] = model_effort
+    if not options:
         return {}
-    if row is None or row.effort_agent_kwarg is None:
-        raise JobSubmissionRefused(f"{agent} does not accept a model effort")
-    if model_effort not in row.effort_values:
-        raise JobSubmissionRefused(f"model effort is not a supported {row.id} level")
-    for catalog_model in catalog_models:
-        # A present catalog model is the per-slug authority; no tiers means none.
-        if model_effort not in catalog_model.efforts:
-            raise JobSubmissionRefused(
-                f"model effort is not offered for {catalog_model.provider_model_id}"
-            )
-    return {row.effort_agent_kwarg: model_effort}
+    catalog_choices: dict[str, list[str]] | None = None
+    if catalog_models:
+        # Every fanned-out model must offer a bound value; no tiers means none.
+        offered = set.intersection(*(set(m.efforts) for m in catalog_models))
+        catalog_choices = {CATALOG_EFFORTS: sorted(offered)}
+    elif not catalog_evidence:
+        # An exact target carries no catalog row here: a bound option has no
+        # measured tiers to admit against, so it is refused (PR 387 r3).
+        catalog_choices = {CATALOG_EFFORTS: []}
+    try:
+        return admit_launch_options(agent, options, catalog_choices=catalog_choices)
+    except LaunchOptionRefused as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+    except (ImportError, ValueError) as exc:
+        # A Harbor import or descriptor failure is a refusal, not a 500.
+        raise JobSubmissionRefused(
+            f"launch options are unavailable for {agent}"
+        ) from exc
 
 
 def _catalog_rows_for(
@@ -1820,6 +1850,7 @@ async def submit_task_job(
     runner_contract_digest: str | None = None,
     cheaperinference_byok_enabled: bool = False,
     model_effort: str | None = None,
+    agent_options: Mapping[str, Any] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
     normalized_targets = tuple(targets or ())
@@ -2056,37 +2087,36 @@ async def submit_task_job(
             service=catalogs,
             agents=effective_agents,
         )
-    agent_kwargs: dict[str, str] = {}
-    if model_effort is not None:
-        if (
-            normalized_targets
-            or len(effective_agents) != 1
-            or len(models or []) > 1
-            or gateway_model is not None
+    agent_kwargs: dict[str, str | int | bool] = {}
+    if model_effort is not None or agent_options:
+        if gateway_model is not None or (
+            len(normalized_targets) != 1
+            and (len(effective_agents) != 1 or len(models or []) > 1)
         ):
             raise JobSubmissionRefused(
-                "model effort applies to one native agent and at most one model"
+                "launch options apply to one agent with at most one model, "
+                "or one exact target, never a gateway route"
             )
-        effort_row = (
+        option_row = (
             catalogs.provider_for_harness(effective_agents[0])
             if catalogs is not None
             else None
         )
         served_row = (
-            served_by_provider.get(effort_row.id) if effort_row is not None else None
+            served_by_provider.get(option_row.id) if option_row is not None else None
         )
         served_models = served_row.models if served_row is not None else ()
-        # Every fanned-out model runs with the same kwargs, so each must offer it.
-        catalog_models = [
-            model
-            for model in served_models
-            if model.harbor_model_name in (models or ())
-        ]
-        agent_kwargs = model_effort_kwargs(
-            effort_row,
+        agent_kwargs = launch_option_kwargs(
+            option_row,
             agent=effective_agents[0],
+            agent_options=agent_options or {},
             model_effort=model_effort,
-            catalog_models=catalog_models,
+            catalog_models=[
+                model
+                for model in served_models
+                if model.harbor_model_name in (models or ())
+            ],
+            catalog_evidence=not normalized_targets,
         )
 
     prepared_route: ModelRoute | None = None

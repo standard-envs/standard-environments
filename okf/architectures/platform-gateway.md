@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-13T18:21:48Z"
+timestamp: "2026-09-15T12:52:57Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-14T19:12:50Z"
-  method: "agent reasoning effort: selector effort control and launch plumbing; governed paths otherwise unchanged, web suites 1030 green; then as before: PR361 live verification: disabling the Cloud Run invoker IAM check made the runtime facade publicly reachable while its route allowlist continued to reject management paths."
+  at: "2026-09-15T12:52:57Z"
+  method: "PR 391 r2: codex catalog composite rules; CLI readers share a bounded reaper; then as before: PR 391 r1: codex catalog composite filter + CLI reader cancellation cleanup; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: agent reasoning effort: selector effort control and launch plumbing; governed paths otherwise unchanged, web suites 1030 green; then as before: PR361 live verification: disabling the Cloud Run invoker IAM check made the runtime facade publicly reachable while its route allowlist continued to reject management paths."
   status: pass
 stale_after: "2027-09-03"
 related:

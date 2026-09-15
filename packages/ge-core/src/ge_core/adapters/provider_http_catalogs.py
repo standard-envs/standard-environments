@@ -145,7 +145,9 @@ class _CachedHttpCatalog:
             try:
                 secret = await self._store.get(credential.secret_ref)
             except SecretNotFound:
-                return self._unavailable(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+                return self._unavailable(
+                    CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential_id
+                )
         elif self._platform_key is not None:
             key, secret, credential_id, kind = (
                 self._PLATFORM_CACHE_KEY,
@@ -194,11 +196,15 @@ class _CachedHttpCatalog:
                 and reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             ):
                 reason = CatalogUnavailableReason.PLATFORM_KEY_UNUSABLE
-            return self._unavailable(reason)
+            return self._unavailable(reason, credential_id)
         except (TimeoutError, httpx.TimeoutException):
-            return self._unavailable(CatalogUnavailableReason.PROVIDER_TIMEOUT)
+            return self._unavailable(
+                CatalogUnavailableReason.PROVIDER_TIMEOUT, credential_id
+            )
         except httpx.HTTPError:
-            return self._unavailable(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+            return self._unavailable(
+                CatalogUnavailableReason.PROVIDER_UNAVAILABLE, credential_id
+            )
         now = datetime.now(UTC)
         return ModelCatalog(
             provider=self._provider.credential_provider,
@@ -258,10 +264,13 @@ class _CachedHttpCatalog:
             display_name=display_name or model_id,
         )
 
-    def _unavailable(self, reason: CatalogUnavailableReason) -> ModelCatalog:
+    def _unavailable(
+        self, reason: CatalogUnavailableReason, credential_id: UUID | None = None
+    ) -> ModelCatalog:
+        # An unavailable catalog names the credential that failed (Codex, 391 r3).
         return ModelCatalog(
             provider=self._provider.credential_provider,
-            credential_id=None,
+            credential_id=credential_id,
             endpoint=self.ENDPOINT,
             freshness=CatalogFreshness.UNAVAILABLE,
             models=(),
@@ -332,7 +341,7 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
     prefix, and the non-chat products that share those prefixes by marker."""
 
     ENDPOINT = "https://api.openai.com/v1/models"
-    _CHAT_PREFIXES = ("gpt-", "o1", "o3", "o4", "chatgpt-")
+    _CHAT_PREFIXES: tuple[str, ...] = ("gpt-", "o1", "o3", "o4", "chatgpt-")
     _NON_CHAT_MARKERS = (
         "embedding",
         "whisper",

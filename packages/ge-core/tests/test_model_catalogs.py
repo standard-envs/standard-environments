@@ -10,6 +10,7 @@ import pytest
 from ge_core.adapters.model_catalogs import (
     ClaudeCliCatalog,
     CodexCliCatalog,
+    CodexModelsCatalog,
     rank_and_filter_models,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
@@ -57,15 +58,9 @@ async def test_codex_catalog_reports_the_models_default_effort(monkeypatch) -> N
         ]
     }
 
-    class Process:
-        returncode = 0
-
-        async def communicate(self):
-            return json.dumps(payload).encode(), b""
-
     async def spawn(*args, **kwargs):
         del args, kwargs
-        return Process()
+        return _CompletedProcess(json.dumps(payload).encode())
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
@@ -103,15 +98,9 @@ async def test_one_unknown_codex_default_does_not_hide_the_other_models(
         ]
     }
 
-    class Process:
-        returncode = 0
-
-        async def communicate(self):
-            return json.dumps(payload).encode(), b""
-
     async def spawn(*args, **kwargs):
         del args, kwargs
-        return Process()
+        return _CompletedProcess(json.dumps(payload).encode())
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
@@ -417,3 +406,378 @@ async def test_cli_refresh_during_an_in_flight_enumeration_forces_a_refetch() ->
     await first
     await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     assert calls == 2
+
+
+class _SecretStore:
+    def __init__(self, secret: str = "sk-oai-live") -> None:
+        self._secret = secret
+
+    async def get(self, ref: str) -> str:
+        return self._secret
+
+    async def put(self, secret: str) -> str:  # pragma: no cover - unused
+        raise NotImplementedError
+
+    async def delete(self, ref: str) -> None:  # pragma: no cover - unused
+        raise NotImplementedError
+
+
+def _openai_key_ref():
+    from uuid import uuid4
+
+    from ge_core.models.credential import (
+        CredentialHealth,
+        CredentialKind,
+        CredentialProvider,
+    )
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import ModelCredentialRef
+
+    return ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="dev-admin",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        secret_ref="vault/ref",
+        health=CredentialHealth.VALID,
+        source=CredentialSource.BYO_API_KEY,
+    )
+
+
+def _codex_cli(monkeypatch, payload: dict) -> None:
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return _CompletedProcess(json.dumps(payload).encode())
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+
+_CLI_PAYLOAD = {
+    "models": [
+        {
+            "slug": "gpt-6-astra",
+            "display_name": "GPT-6 Astra",
+            "visibility": "list",
+            "default_reasoning_level": "low",
+            "supported_reasoning_levels": [{"effort": "low"}, {"effort": "ultra"}],
+        },
+        {
+            "slug": "gpt-5.5",
+            "visibility": "list",
+            "default_reasoning_level": "high",
+            "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
+        },
+    ]
+}
+
+
+async def test_codex_api_catalog_lists_the_api_models_with_cli_tiers(
+    monkeypatch,
+) -> None:
+    """Codex catalog from the OpenAI API (2026-09-14): the key lists the models;
+    CLI-measured slugs lead with their tiers, reasoning families without a
+    measurement get the vocabulary, other families no tiers; API-only newest first."""
+    import httpx
+
+    api = json.dumps(
+        {
+            "object": "list",
+            "data": [
+                {"id": "gpt-4.1", "object": "model"},
+                {"id": "gpt-5.2", "object": "model"},
+                {"id": "text-embedding-3-small", "object": "model"},
+                {"id": "gpt-5.5", "object": "model"},
+            ],
+        }
+    ).encode()
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(request.headers)
+        return httpx.Response(200, content=api)
+
+    _codex_cli(monkeypatch, _CLI_PAYLOAD)
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    result = await catalog.list_models(
+        _openai_key_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert seen["authorization"] == "Bearer sk-oai-live"
+    assert result.freshness is CatalogFreshness.FRESH
+    assert result.endpoint == "https://api.openai.com/v1/models"
+    by = {model.provider_model_id: model for model in result.models}
+    assert list(by) == ["gpt-6-astra", "gpt-5.5", "gpt-5.2", "gpt-4.1"]
+    assert (by["gpt-6-astra"].efforts, by["gpt-6-astra"].default_effort) == (
+        ("low", "ultra"),
+        "low",
+    )
+    assert (by["gpt-5.5"].efforts, by["gpt-5.5"].default_effort) == (
+        ("low", "high"),
+        "high",
+    )
+    assert by["gpt-5.5"].harbor_model_name == "openai/gpt-5.5"
+    assert by["gpt-5.2"].efforts == ("low", "medium", "high", "xhigh", "max", "ultra")
+    assert by["gpt-5.2"].default_effort is None
+    assert by["gpt-4.1"].efforts == ()
+    assert result.provider_total == 4
+
+
+async def test_codex_api_catalog_falls_back_to_the_cli_without_an_api_key(
+    monkeypatch,
+) -> None:
+    """No key on the account: the CLI list is the catalog, endpoint and all."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("no key, no API call")
+
+    _codex_cli(monkeypatch, _CLI_PAYLOAD)
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    result = await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert result.freshness is CatalogFreshness.FRESH
+    assert result.endpoint == "codex debug models"
+    assert [model.provider_model_id for model in result.models] == [
+        "gpt-6-astra",
+        "gpt-5.5",
+    ]
+
+
+async def test_codex_api_catalog_admits_codex_prefixed_api_models(monkeypatch) -> None:
+    """Codex (PR 391): `codex-*` ids are codex models even though the direct
+    OpenAI chat catalog excludes them; they list with the reasoning vocabulary."""
+    import httpx
+
+    api = json.dumps(
+        {"object": "list", "data": [{"id": "codex-mini-latest", "object": "model"}]}
+    ).encode()
+    _codex_cli(monkeypatch, {"models": []})
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, content=api))
+        ),
+    )
+
+    result = await catalog.list_models(
+        _openai_key_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert [m.provider_model_id for m in result.models] == ["codex-mini-latest"]
+    assert result.models[0].efforts == (
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+    )
+
+
+async def test_cancelling_codex_catalog_kills_and_reaps_process(monkeypatch) -> None:
+    """Codex (PR 391): a cancelled warm-up must not leave the codex CLI running."""
+    spawned = asyncio.Event()
+
+    class Process:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.killed = False
+            self.reaped = False
+            self._exited = asyncio.Event()
+
+        def kill(self) -> None:
+            self.killed = True
+            self.returncode = -9
+            self._exited.set()
+
+        async def wait(self) -> int:
+            await self._exited.wait()
+            self.reaped = True
+            return -9
+
+        async def communicate(
+            self,
+        ):  # pragma: no cover - the reader must not block here
+            await self._exited.wait()
+            return b"", b""
+
+    process = Process()
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        spawned.set()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    task = asyncio.create_task(
+        CodexCliCatalog(MODEL_PROVIDERS["codex"]).list_models(
+            None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
+    )
+    await spawned.wait()
+    await asyncio.sleep(0)
+
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.killed
+    assert process.reaped
+
+
+def _oauth_ref():
+    from uuid import uuid4
+
+    from ge_core.models.credential import (
+        CredentialHealth,
+        CredentialKind,
+        CredentialProvider,
+    )
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import ModelCredentialRef
+
+    return ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="dev-admin",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret_ref="vault/oauth",
+        health=CredentialHealth.VALID,
+        source=CredentialSource.BYO_OAUTH,
+    )
+
+
+async def test_codex_api_catalog_ignores_the_operator_key_for_an_oauth_caller(
+    monkeypatch,
+) -> None:
+    """Codex (PR 391 r2): an operator catalog key is not this account's key; an
+    OAuth-only caller keeps the CLI list instead of the operator's API models."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("the operator key must not enumerate for this account")
+
+    _codex_cli(monkeypatch, _CLI_PAYLOAD)
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        platform_key="sk-operator",
+    )
+
+    result = await catalog.list_models(
+        _oauth_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert result.endpoint == "codex debug models"
+    assert [m.provider_model_id for m in result.models] == ["gpt-6-astra", "gpt-5.5"]
+
+
+async def test_codex_api_catalog_keeps_a_rejected_key_unavailable(monkeypatch) -> None:
+    """Codex (PR 391 r2): a key `/v1/models` rejects stays CREDENTIAL_UNUSABLE; the
+    CLI list must not mask a launch credential that will fail."""
+    import httpx
+
+    _codex_cli(monkeypatch, _CLI_PAYLOAD)
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(401, content=b"{}"))
+        ),
+    )
+
+    result = await catalog.list_models(
+        _openai_key_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert result.freshness is CatalogFreshness.UNAVAILABLE
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.models == ()
+
+
+async def test_codex_composite_never_counts_the_operator_key_as_platform_coverage() -> (
+    None
+):
+    """Codex (PR 391 r3): the operator OpenAI key is another account, so it is not
+    codex platform coverage: no credentialless CLI exposure, no startup warm."""
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.credential import CredentialProvider
+
+    composite = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"], _SecretStore(), platform_key="sk-operator"
+    )
+    assert composite.has_platform_key is False
+
+    service = build_model_catalog_service(
+        object(),
+        secret_store=_SecretStore(),
+        catalog_keys={CredentialProvider.OPENAI: "sk-operator"},
+    )
+    assert service.has_platform_key("codex") is False
+    assert "codex" not in service.platform_keyed_provider_ids()
+
+
+async def test_reaping_codex_drains_pipes_the_cancelled_readers_left_full(
+    monkeypatch,
+) -> None:
+    """Codex (PR 391 r3): cancellation kills the readers before `_reap` runs; the
+    reaper must drain the pipes itself or `wait()` never sees them disconnect."""
+    spawned = asyncio.Event()
+
+    class Process:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.reaped = False
+
+        def kill(self) -> None:
+            self.returncode = -9
+            # The child dies with unread output still buffered in both pipes.
+            self.stdout.feed_data(b"x" * 300_000)
+            self.stdout.feed_eof()
+            self.stderr.feed_data(b"warn")
+            self.stderr.feed_eof()
+
+        async def wait(self) -> int:
+            # asyncio resolves exit waiters only once every pipe is disconnected,
+            # which for a paused reader means once its buffer has been consumed.
+            while not (self.stdout.at_eof() and self.stderr.at_eof()):
+                await asyncio.sleep(0.01)
+            self.reaped = True
+            return -9
+
+    process = Process()
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        spawned.set()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    task = asyncio.create_task(
+        CodexCliCatalog(MODEL_PROVIDERS["codex"]).list_models(
+            None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
+    )
+    await spawned.wait()
+    await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.reaped

@@ -3,6 +3,7 @@ filtered by one user-facing policy, and admitted as ``agents[].kwargs`` (2026-09
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
@@ -13,6 +14,7 @@ from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 
 __all__ = [
     "LAUNCH_OPTION_POLICY",
+    "spelled_scalar",
     "LaunchOption",
     "LaunchOptionPolicy",
     "LaunchOptionRefused",
@@ -28,6 +30,7 @@ Scalar = str | int | bool
 
 #: The catalog field a bound option's choices come from (the only one today).
 CATALOG_EFFORTS = "efforts"
+_INT_SPELLING = re.compile(r"-?[0-9]+")
 
 
 class LaunchOptionRefused(ValueError):
@@ -55,6 +58,8 @@ class LaunchOptionPolicy:
     allowed_kinds: frozenset[str] = frozenset({"enum", "bool", "int"})
     denied_names: frozenset[str] = frozenset()
     allowed_str_names: frozenset[str] = frozenset()
+    #: Safe range for every int option (turns, tokens, milliseconds); PR 387 r5.
+    int_range: tuple[int, int] = (0, 10_000_000)
 
     def admits(self, option: LaunchOption) -> bool:
         if option.name in self.denied_names:
@@ -171,19 +176,33 @@ def user_facing_launch_options(
     return tuple(o for o in launch_options_for(harness) if policy.admits(o))
 
 
-def _coerce(option: LaunchOption, value: Any) -> Scalar:
+def spelled_scalar(value: Any) -> Any:
+    """The typed value a spelling stands for: ``"true"``/``"false"`` (any case,
+    unpadded) and ``-?[0-9]+`` (padding allowed); anything else is returned as is."""
+    if not isinstance(value, str):
+        return value
+    if value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    if _INT_SPELLING.fullmatch(value.strip()):
+        return int(value.strip())
+    return value
+
+
+def _coerce(
+    option: LaunchOption, value: Any, policy: LaunchOptionPolicy = LAUNCH_OPTION_POLICY
+) -> Scalar:
     if option.kind == "bool":
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, str) and value.lower() in ("true", "false"):
-            return value.lower() == "true"
+        if isinstance(spelled := spelled_scalar(value), bool):
+            return spelled
     elif option.kind == "int":
-        if isinstance(value, bool):
-            pass
-        elif isinstance(value, int):
-            return value
-        elif isinstance(value, str) and value.strip().lstrip("-").isdigit():
-            return int(value)
+        spelled = spelled_scalar(value)
+        if isinstance(spelled, int) and not isinstance(spelled, bool):
+            low, high = policy.int_range
+            if not low <= spelled <= high:
+                raise LaunchOptionRefused(
+                    f"launch option {option.name} is outside its safe range"
+                )
+            return spelled
     elif option.kind == "enum":
         if isinstance(value, str) and value in option.choices:
             return value
@@ -207,7 +226,7 @@ def admit_launch_options(
         option = offered.get(name)
         if option is None:
             raise LaunchOptionRefused(f"{harness} does not accept launch option {name}")
-        coerced = _coerce(option, value)
+        coerced = _coerce(option, value, policy)
         if (
             option.catalog_field is not None
             and catalog_choices is not None

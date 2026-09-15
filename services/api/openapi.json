@@ -712,6 +712,13 @@
               }
             ]
           },
+          "launch_options": {
+            "items": {
+              "$ref": "#/components/schemas/LaunchOptionRead"
+            },
+            "title": "Launch Options",
+            "type": "array"
+          },
           "model_catalog": {
             "$ref": "#/components/schemas/AgentModelCatalogRead"
           },
@@ -6662,6 +6669,24 @@
         "additionalProperties": false,
         "description": "Ask for one Harbor run against one stored task version (SPEC 8.7).\n\n`agents` is Harbor's fan-out dimension and it stays a list here for exactly\nthat reason: a caller asking for two agents is asking Harbor for two trials,\nwhich is Harbor's concern, not a loop of ours (D11). Same for `models` and\n`n_attempts` -- they are passed through into the `JobConfig` untouched.\n\nThe server always computes a conservative fan-out estimate. A caller may\nsupply a larger `estimated_usd` when it knows this task will cost more, but\nzero can never lower the server estimate and bypass the spend ceiling.",
         "properties": {
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
           "agents": {
             "items": {
               "type": "string"
@@ -7014,6 +7039,75 @@
         ],
         "title": "KeyResolution",
         "type": "string"
+      },
+      "LaunchOptionRead": {
+        "description": "One user-facing agent tunable, as the pinned Harbor agent declares it.",
+        "properties": {
+          "catalog_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Field"
+          },
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "kind": {
+            "enum": [
+              "str",
+              "int",
+              "bool",
+              "enum"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "cli_flag",
+              "env_var"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "source"
+        ],
+        "title": "LaunchOptionRead",
+        "type": "object"
       },
       "McpToolIn": {
         "properties": {
@@ -8739,6 +8833,24 @@
         "additionalProperties": false,
         "description": "One exact run intent applied to every selected task.",
         "properties": {
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
           "agents": {
             "items": {
               "type": "string"
