@@ -81,12 +81,14 @@ __all__ = [
     "create_endpoint",
     "detach_stale_deployments",
     "effective_status",
+    "edit_still_current",
     "endpoint_catalog",
     "list_endpoints",
     "owned_alias_facts",
     "read_endpoint",
     "refresh_endpoint",
     "revoke_endpoint",
+    "routing_snapshot",
     "self_hosted_route_refusal",
     "sweep_pending_gateway_detaches",
     "update_endpoint",
@@ -417,6 +419,7 @@ async def sweep_pending_gateway_detaches(
     pending = await session.scalars(
         sa.select(EndpointModel)
         .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
+        .options(selectinload(EndpointModel.endpoint))
         .where(
             ModelEndpoint.user_id == user_id,
             sa.or_(
@@ -429,6 +432,14 @@ async def sweep_pending_gateway_detaches(
     )
     swept = 0
     for row in pending:
+        # A refresh may have re-registered the alias since the select; take the
+        # endpoint's lock and recheck so the sweep never deletes live routing.
+        await _lock(session, row.endpoint)
+        await session.refresh(row, ["disappeared_at", "gateway_detached_at"])
+        if row.gateway_detached_at is not None or (
+            row.endpoint.revoked_at is None and row.disappeared_at is None
+        ):
+            continue
         try:
             await _detach(proxy, row, datetime.now(UTC))
         except LiteLlmProxyError:
@@ -513,11 +524,14 @@ async def update_endpoint(
 
     if label is not None:
         endpoint.label = label
-    reprobe = (
-        public_url is not None or clear_upstream_api_key or upstream_api_key is not None
+    # Only a routing change (a new URL, a token stored or removed) re-dates
+    # the catalog; a no-op edit must not risk a needless probe.
+    reprobe = upstream_api_key is not None or (
+        clear_upstream_api_key and endpoint.upstream_key_secret_ref is not None
     )
-    if validated_url is not None:
+    if validated_url is not None and validated_url != endpoint.public_url:
         endpoint.public_url = validated_url
+        reprobe = True
     old_ref: str | None = None
     if clear_upstream_api_key:
         old_ref = endpoint.upstream_key_secret_ref
@@ -532,6 +546,21 @@ async def update_endpoint(
     await session.flush()
     await session.refresh(endpoint, ["slot", "models"])
     return endpoint, old_ref
+
+
+def routing_snapshot(endpoint: ModelEndpoint) -> tuple[str | None, str | None]:
+    """The routing fields one edit installed, to detect a newer edit later."""
+    return (endpoint.public_url, endpoint.upstream_key_secret_ref)
+
+
+async def edit_still_current(
+    session: AsyncSession,
+    endpoint: ModelEndpoint,
+    snapshot: tuple[str | None, str | None],
+) -> bool:
+    """False once a newer edit committed other routing; its owner cleans up."""
+    await session.refresh(endpoint, ["public_url", "upstream_key_secret_ref"])
+    return routing_snapshot(endpoint) == snapshot
 
 
 async def detach_stale_deployments(

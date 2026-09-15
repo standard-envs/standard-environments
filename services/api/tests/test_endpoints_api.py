@@ -1178,6 +1178,154 @@ async def test_a_whitespace_only_label_is_refused_on_edit(
     assert trimmed.status_code == 200 and trimmed.json()["label"] == "Mac"
 
 
+async def test_an_explicit_null_label_is_rejected(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """PR 401 r3: `label: null` must not be a silent no-op 200."""
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": None}, headers=headers
+    )
+    assert refused.status_code == 422, refused.text
+
+
+async def test_an_edit_that_changes_no_routing_does_not_reprobe(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 r3: clearing an absent token or re-sending the same URL keeps the
+    dated catalog; a needless probe could disconnect a working endpoint."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    probed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    dated = probed.json()["last_probe_at"]
+    assert dated is not None
+
+    cleared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"upstream_api_key": None},
+        headers=headers,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["last_probe_at"] == dated
+    same_url = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://models.example.com/"},
+        headers=headers,
+    )
+    assert same_url.status_code == 200, same_url.text
+    assert same_url.json()["last_probe_at"] == dated
+
+
+async def test_a_superseded_edit_is_detected_before_it_cleans_up(
+    isolated_engine,
+) -> None:
+    """PR 401 r3: an older PATCH must not detach what a newer PATCH installed."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services.endpoints import edit_still_current, routing_snapshot
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="editor", role=Role.CONTRIBUTOR, display_name="Editor"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="editor",
+            label="before",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://old.example.com",
+            status=EndpointStatus.PENDING,
+        )
+        setup.add(endpoint)
+
+    async with factory() as older, older.begin():
+        held = await older.get(ModelEndpoint, endpoint.endpoint_id)
+        snapshot = routing_snapshot(held)
+        assert await edit_still_current(older, held, snapshot)
+        async with factory() as newer, newer.begin():
+            row = await newer.get(ModelEndpoint, endpoint.endpoint_id)
+            row.public_url = "https://new.example.com"
+        assert not await edit_still_current(older, held, snapshot)
+
+
+async def test_the_detach_sweep_rechecks_a_row_under_the_endpoint_lock(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """PR 401 r3: a refresh that re-registered the alias between the sweep's
+    select and its delete must win; the sweep locks and rechecks first."""
+    from ge_api.services import endpoints as svc
+
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+
+    def delete_down(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/delete":
+            return httpx.Response(500, json={"error": "db"})
+        return httpx.Response(200, json={})
+
+    api_app.state.endpoint_transport = FakeServer(
+        {("GET", "/api/v1/models"): (401, {})}
+    )
+    services = _proxy_answering(api_app, delete_down)
+    try:
+        edited = await client.patch(
+            f"/settings/endpoints/{endpoint_id}",
+            json={"upstream_api_key": "lm-studio-token-zyxwvu"},
+            headers=headers,
+        )
+        assert edited.status_code == 200, edited.text
+    finally:
+        api_app.state.services = services
+
+    real_lock = svc._lock  # noqa: SLF001
+
+    async def lock_then_reregister(session, endpoint):
+        # A concurrent refresh re-registered the alias while the sweep waited.
+        await real_lock(session, endpoint)
+        for model in endpoint.models:
+            if model.gateway_alias == alias:
+                model.disappeared_at = None
+                model.gateway_detached_at = None
+        await session.flush()
+
+    monkeypatch.setattr(svc, "_lock", lock_then_reregister)
+    deleted: list[str] = []
+
+    def delete_up(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        if request.url.path == "/model/delete":
+            deleted.append(body["id"])
+        return httpx.Response(200, json={})
+
+    services = _proxy_answering(api_app, delete_up)
+    try:
+        again = await client.post(
+            "/settings/endpoints",
+            json={"access": "public_url", "public_url": "https://other.example.com"},
+            headers=headers,
+        )
+        assert again.status_code == 201, again.text
+    finally:
+        api_app.state.services = services
+    assert alias not in deleted
+
+
 async def test_endpoint_and_judge_catalogs_are_private_reads(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

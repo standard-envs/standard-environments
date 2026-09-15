@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-15T20:18:15Z"
+timestamp: "2026-09-15T23:36:04Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -18,7 +18,7 @@ sources:
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T20:18:15Z"
+  at: "2026-09-15T23:36:04Z"
   method: "automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"

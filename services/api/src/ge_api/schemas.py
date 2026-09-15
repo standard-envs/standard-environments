@@ -1901,6 +1901,8 @@ class EndpointUpdate(BaseModel):
             raise ValueError("nothing to change")
         if "public_url" in self.model_fields_set and self.public_url is None:
             raise ValueError("public_url cannot be cleared")
+        if "label" in self.model_fields_set and self.label is None:
+            raise ValueError("label cannot be cleared")
         return self
 
 

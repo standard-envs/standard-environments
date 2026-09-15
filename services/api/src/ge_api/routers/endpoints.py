@@ -28,11 +28,13 @@ from ge_api.services.endpoints import (
     create_endpoint,
     destroy_endpoint_secrets,
     detach_stale_deployments,
+    edit_still_current,
     effective_status,
     list_endpoints,
     read_endpoint,
     refresh_endpoint,
     revoke_endpoint,
+    routing_snapshot,
     update_endpoint,
 )
 from ge_core.relay.connector_config import run_commands
@@ -259,8 +261,10 @@ async def update_user_endpoint(
     await _commit(session)
     if old_ref is not None:
         await _destroy_refs(session, services.secrets, [old_ref])
-    if "public_url" not in fields and "upstream_api_key" not in fields:
+    if endpoint.last_probe_at is not None:
+        # Nothing about routing changed; the dated catalog stands.
         return _read(endpoint)
+    installed = routing_snapshot(endpoint)
     try:
         refreshed, result = await refresh_endpoint(
             session,
@@ -274,14 +278,15 @@ async def update_user_endpoint(
     except EndpointRefused:
         # The gateway refused the re-registration of the rows now hidden; their
         # deployments still point at the pre-edit api_base/api_key.
-        await detach_stale_deployments(
-            session, services.litellm_proxy, endpoint, hidden_only=True
-        )
+        if await edit_still_current(session, endpoint, installed):
+            await detach_stale_deployments(
+                session, services.litellm_proxy, endpoint, hidden_only=True
+            )
         await _persist_partial(session)
         return _read(endpoint)
-    if not result.ok:
+    if not result.ok and await edit_still_current(session, refreshed, installed):
         # The new api_base/api_key never proved out; the old deployments
-        # must not keep serving traffic under them.
+        # must not keep serving traffic under them. A newer edit owns its own.
         await detach_stale_deployments(session, services.litellm_proxy, refreshed)
     return _read(refreshed)
 
