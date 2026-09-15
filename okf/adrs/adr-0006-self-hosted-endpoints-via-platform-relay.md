@@ -21,8 +21,8 @@ sources:
   - "infra/relay/frps.toml"
 verified:
   by: "controller"
-  at: "2026-09-15T12:52:57Z"
-  method: "PR 391 r2: codex catalog composite rules; CLI readers share a bounded reaper; then as before: PR 391 r1: codex catalog composite filter + CLI reader cancellation cleanup; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: source review; re-attested for ticket 193, which added a catalog_public declarative field to model_providers.py (set only on the openrouter row) alongside the self-hosted row this ADR governs, without changing the self-hosted relay decision, its row, or its credential-derived catalog"
+  at: "2026-09-15T18:30:00Z"
+  method: "decision 5 amended: platform proof admits self-hosted aliases; then as before: PR 391 r2: codex catalog composite rules; CLI readers share a bounded reaper; then as before: PR 391 r1: codex catalog composite filter + CLI reader cancellation cleanup; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: source review; re-attested for ticket 193, which added a catalog_public declarative field to model_providers.py (set only on the openrouter row) alongside the self-hosted row this ADR governs, without changing the self-hosted relay decision, its row, or its credential-derived catalog"
   status: pass
 stale_after: "2027-09-02"
 related:
@@ -101,6 +101,9 @@ reach that gateway over the OpenAI and Anthropic protocols.
    self-hosted aliases only after one real gateway smoke against a
    self-hosted alias is retained for it (`self_hosted_smoke_proven`); any
    connected alias is then admitted for that harness.
+   *Amended 2026-09-15 (principal):* a retained platform-gateway proof of the
+   same wire protocol at the current pin also admits self-hosted aliases; the
+   per-route self-hosted canary is evidence, not a gate.
 6. **A judge is certified per model.** Only a model that answered the exact
    RewardKit-shaped request (strict JSON schema plus `reasoning_effort`)
    through the gateway is offered as a judge, and a self-hosted judge is
@@ -149,5 +152,8 @@ whose name turns private is a follow-up.
 - Cost provenance for self-hosted spend is derived today from the route's
   alias shape (`job_gateway_routes.model LIKE 'sh-%'`); a dedicated
   provenance column is recorded as debt in ticket 144.
-- Harness proofs for the self-hosted route must be retained one harness at
-  a time with real runs; none are inherited from the OpenRouter proofs.
+- Self-hosted route admission accepts either a retained self-hosted proof or
+  an inherited platform-gateway proof for the same current Harbor pin, harness
+  source hash and protocol. A retained self-hosted model identifies an actual
+  self-hosted run; inherited admission does not claim one. Harnesses with
+  neither proof remain unproven.

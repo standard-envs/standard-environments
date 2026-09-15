@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-15T19:44:04Z"
+timestamp: "2026-09-15T22:00:52Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-15T19:44:04Z"
-  method: "PR399 artifact-storage dependency wiring: API startup reuses the existing public store by default or builds one configured original-store adapter; artifact routes receive that adapter and preserve projected fallback on failed original probes. No harness/provider selector or explicit on-demand image policy changes. The 3,667-test affected gate passed before main integration, and both current-head API CI shards passed. Prior attestation: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
+  at: "2026-09-15T22:00:52Z"
+  method: "PR 398 r3: live self-hosted smoke sweep on Unsloth Studio (38 agents, one at a time) and the provider identity rule it corrected; then as before: self-hosted admission inherits a platform gateway proof of the same protocol (test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness; core, roster and CLI registry suites green); then as before: PR399 artifact-storage dependency wiring: API startup reuses the existing public store by default or builds one configured original-store adapter; artifact routes receive that adapter and preserve projected fallback on failed original probes. No harness/provider selector or explicit on-demand image policy changes. The 3,667-test affected gate passed before main integration, and both current-head API CI shards passed. Prior attestation: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -175,8 +175,18 @@ current registry for admission rather than treating this prose as a live roster.
 
 ## Self-Hosted Route (ticket 144, ADR-0006)
 
-A second gateway route, proven per harness exactly like the OpenRouter one
-and never inherited from it. A user's own server (LM Studio, Ollama, vLLM,
+A second gateway route. Since 2026-09-15 (principal ruling) a harness that
+holds a retained platform-gateway proof at the current pin is admitted for
+self-hosted aliases of the same wire protocol without a second canary: the
+gateway and the protocol are the same, and the alias shape already sidesteps
+Codex's model-name truncation. `_apply_gateway_smoke_proofs` sets
+`self_hosted_smoke_proven` from either a self-hosted proof or a platform proof;
+`self_hosted_smoke_model` is set only by a retained self-hosted proof. A proof's
+model identity check accepts the provider Harbor's AgentInfo can see: the channel's
+own, or for a verbatim model the alias prefix, which a slash-free self-hosted alias
+lacks (kimi-code reports `provider: null`; live smoke 2026-09-15). A harness
+with no proof of any kind still waits. Historically the route was proven per
+harness and never inherited. A user's own server (LM Studio, Ollama, vLLM,
 LiteLLM) is registered as platform-LiteLLM deployments under slash-free
 aliases `sh-<endpoint8hex>-<slug>-<8hex>`, where the trailing digest is
 `sha256(model_id)[:8]` and is present whenever the slug differs from the
