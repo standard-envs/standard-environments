@@ -476,3 +476,7 @@ incomplete grader attempt cannot become scored by dropping execution diagnostics
 Retained originals use existing storage by default, with an optional storage
 override. Immutable provenance includes the store namespace SHA; that identity
 is not an assertion about sandbox access. Ordinary full ingestion stays unchanged.
+
+## Native source compatibility
+
+The explicit source contract includes approved Dockerfile frontends as image dependencies. A frontend requires an exact immutable approval and is selected by the builder through `BUILDKIT_SYNTAX`; recipe bytes remain unchanged. Compose `no_cache` is a strict boolean carried to the individual BuildKit invocation. Missing approvals or malformed option values remain source-contract failures, while frontend fetch/build errors follow the existing setup-versus-recipe classification. Supporting these options does not convert prior infrastructure-only failures into capability evidence.

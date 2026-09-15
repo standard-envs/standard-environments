@@ -220,3 +220,23 @@ Numeric repair imports use existing storage by default. The optional
 `GE_API_PROTECTED_EVIDENCE_STORAGE__*` override does not require a new bucket.
 Check task configuration and resolved sandbox mounts/injected credentials when
 assessing agent access; worker-level bucket permissions are not sufficient proof.
+
+## Native source recipe options
+
+Explicit `on_demand` tasks may retain a leading Dockerfile `# syntax=` directive. Its exact frontend reference is a separate required `metadata.ge.source_images` key alongside FROM/COPY dependencies; approve a fully qualified immutable digest. The task builder passes the approved digest (or a digest-preserving mirror) as `BUILDKIT_SYNTAX` without rewriting the recipe. Missing/mutable approvals and caller-supplied `BUILDKIT_SYNTAX` remain refused. A directive inside a heredoc or after an ordinary comment is not a frontend declaration.
+
+Compose `build.no_cache` accepts a boolean and is forwarded per recipe as BuildKit `--no-cache`; omission or `false` retains caching. These options do not infer source mode, change prebuilt tasks, or establish full build-network/download closure.
+
+## Native Compose build-context compatibility
+
+Source inspection resolves only Harbor's known `${CONTEXT_DIR}` placeholder in
+Compose build contexts to the resolved task role directory. The existing bundle
+containment guards still reject parent traversal and escaping symlinks; arbitrary
+host environment variables are not interpolated. Relative task roots and the
+prebuilt policy path retain their behavior. Native Compose files remain unchanged.
+
+Validation: 165 focused image-source/build/recovery tests passed, with 10 Docker
+fixtures deselected. Both exact Terminal-Bench-Science 0.1 native sidecar contexts
+(inverse-lithography and noisy-blackbox-optimization) pass static inspection through
+a pure source-policy selection hook with unchanged task/Compose hashes. This is
+parser compatibility evidence, not a completed image build or cloud acceptance.

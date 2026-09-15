@@ -108,8 +108,16 @@ class BuildNetwork:
         self.network = name + "-network"
         self.proxy_url: str | None = None
 
+    def _write_public_policy(self, name: str, content: str) -> None:
+        path = self.policy_root / name
+        path.write_text(content)
+        path.chmod(0o644)
+
     async def start(self, command: DockerCommand) -> None:
-        self.policy_root.mkdir(mode=0o700, exist_ok=True)
+        # The NET_ADMIN-only helper cannot bypass host-owner DAC permissions.
+        # Only public policy is readable; the builder parent stays private.
+        self.policy_root.mkdir(mode=0o755, exist_ok=True)
+        self.policy_root.chmod(0o755)
         image = (
             await command(
                 "image", "inspect", "--format", "{{.Id}}", sidecar_local_name()
@@ -140,8 +148,8 @@ class BuildNetwork:
                 ],
                 "log": {"level": "fatal"},
             }
-            (self.policy_root / "build-proxy.json").write_text(json.dumps(config))
-            (self.policy_root / "build-proxy.nft").write_text(_proxy_rules())
+            self._write_public_policy("build-proxy.json", json.dumps(config))
+            self._write_public_policy("build-proxy.nft", _proxy_rules())
             await self._container(command, image, self.proxy)
             await command("exec", self.proxy, "nft", "-f", "/policy/build-proxy.nft")
             await command("network", "disconnect", "none", self.proxy)
@@ -177,7 +185,7 @@ class BuildNetwork:
             )
         else:
             proxy_ip = None
-        (self.policy_root / "build-client.nft").write_text(_builder_rules(proxy_ip))
+        self._write_public_policy("build-client.nft", _builder_rules(proxy_ip))
         await self._container(command, image, self.owner)
         await command("exec", self.owner, "nft", "-f", "/policy/build-client.nft")
         await command("network", "disconnect", "none", self.owner)
@@ -192,9 +200,9 @@ class BuildNetwork:
                 )
             )[self.network]["IPAddress"]
             ipaddress.IPv4Address(client_ip)
-            (
-                self.policy_root / "build-proxy-input.nft"
-            ).write_text(f"""table inet ge_build_proxy_input {{
+            self._write_public_policy(
+                "build-proxy-input.nft",
+                f"""table inet ge_build_proxy_input {{
  chain input {{
   type filter hook input priority filter; policy drop;
   ct state established,related accept
@@ -202,7 +210,8 @@ class BuildNetwork:
   ip saddr {client_ip} tcp dport {_PORT} accept
  }}
 }}
-""")
+""",
+            )
             await command(
                 "exec", self.proxy, "nft", "-f", "/policy/build-proxy-input.nft"
             )

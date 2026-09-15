@@ -126,6 +126,129 @@ async def test_firewall_precedes_network_and_builder_options(tmp_path):
     assert not any("--privileged" in call or "host" in call for call in calls)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing_policy_root", [False, True])
+async def test_public_policy_is_readable_under_restrictive_umask(
+    tmp_path, existing_policy_root
+):
+    root = tmp_path / "private-build"
+    root.mkdir(mode=0o700)
+    network = BuildNetwork(
+        "fixture", root, BuildNetworkPolicy("allowlist", ("example.com",))
+    )
+    if existing_policy_root:
+        network.policy_root.mkdir(mode=0o700)
+        for name in (
+            "build-proxy.json",
+            "build-proxy.nft",
+            "build-client.nft",
+            "build-proxy-input.nft",
+        ):
+            path = network.policy_root / name
+            path.write_text("old public policy")
+            path.chmod(0o600)
+    private_file = root / "auth-client.json"
+    private_file.write_text("private fixture")
+    private_file.chmod(0o600)
+
+    async def command(*args, **kwargs):
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    previous_umask = os.umask(0o077)
+    try:
+        await network.start(command)
+    finally:
+        os.umask(previous_umask)
+    assert network.policy_root.stat().st_mode & 0o777 == 0o755
+    for path in network.policy_root.iterdir():
+        assert path.stat().st_mode & 0o777 == 0o644
+    assert root.stat().st_mode & 0o777 == 0o700
+    assert private_file.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_cached_net_admin_helper_reads_public_policy_without_network(
+    tmp_path, monkeypatch
+):
+    from test_image_sources import source_task
+
+    from ge_core.harbor import source_network
+    from ge_core.harbor.image_build import TaskImageBuilder
+    from ge_core.harbor.image_sources import inspect_image_sources
+
+    fixture = DockerFixture(tmp_path)
+    await _local_sidecar(fixture, monkeypatch)
+
+    async def command(*args, **kwargs):
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({builder.network.network: {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    previous_umask = os.umask(0o077)
+    try:
+        builder = TaskImageBuilder(
+            inspect_image_sources(source_task(tmp_path / "task")),
+            "environment",
+            tmp_path / "evidence.jsonl",
+            state=tmp_path / "state",
+        )
+        await builder.network.start(command)
+    finally:
+        os.umask(previous_umask)
+    try:
+        image = (
+            await fixture.command(
+                "image",
+                "inspect",
+                "--format",
+                "{{.Id}}",
+                source_network.sidecar_local_name(),
+            )
+        ).strip()
+        await fixture.command(
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "NET_ADMIN",
+            "--read-only",
+            "--security-opt",
+            "no-new-privileges",
+            "--pids-limit",
+            "64",
+            "--memory",
+            "256m",
+            "--cpus",
+            "0.25",
+            "--mount",
+            f"type=bind,src={builder.network.policy_root},dst=/policy,readonly",
+            "--entrypoint",
+            "/bin/sh",
+            image,
+            "-c",
+            "for f in /policy/build-proxy.json /policy/build-proxy.nft "
+            "/policy/build-client.nft /policy/build-proxy-input.nft; "
+            'do cat "$f" >/dev/null || exit 1; done',
+        )
+        assert builder.root.stat().st_mode & 0o777 == 0o700
+    finally:
+        import shutil
+
+        shutil.rmtree(builder.root)
+
+
 async def _local_sidecar(builder, monkeypatch):
     from ge_core.gcp_batch.egress import sidecar_local_name
 

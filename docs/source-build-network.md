@@ -44,8 +44,11 @@ the actual socket destination, so changing a hostname's DNS answer cannot bypass
 the IP restriction. Every HTTP redirect is another checked destination. Proxy
 input is limited to the owned client and response traffic. Unsupported raw
 protocols, host-network/insecure build entitlements, and task-supplied Docker
-sockets are not granted. GE-265B separately rejects custom frontend/remote sources
-and constrains BuildKit to approved immutable image identities.
+sockets are not granted. Leading Dockerfile syntax frontends require their own
+exact immutable `metadata.ge.source_images` approval; the builder selects that
+digest without changing the recipe. Task-supplied frontend overrides and remote
+HTTP/Git `ADD` sources remain unsupported. GE-265B constrains BuildKit to approved
+immutable image identities.
 
 The proxy alone can query Docker's embedded resolver at `127.0.0.11` over UDP53.
 The corresponding loopback INPUT exception accounts for Docker's DNS DNAT; it
