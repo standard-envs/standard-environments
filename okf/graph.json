@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T12:50:16.123156+00:00",
+    "extracted_at": "2026-09-15T13:57:27.296547+00:00",
     "root_path": ".",
     "node_count": 354,
     "edge_count": 873,
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-15T12:50:15Z",
+      "timestamp": "2026-09-15T13:57:26Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ee69564607e91092be42111de4d0e0cf452a5406f9bfeaeecbb9009ed6d93789",
-        "word_count": 3249,
+        "sha256": "24e4280f6e9c3aab4a097c84bb1ace14e013087b73e8c2aa9e66e89d6993266e",
+        "word_count": 3283,
         "verified_count": 1
       }
     },
@@ -12580,7 +12580,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 203,
+        "line_number": 206,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12594,7 +12594,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 204,
+        "line_number": 207,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12609,7 +12609,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 205,
+        "line_number": 208,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12623,7 +12623,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 205,
+        "line_number": 208,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12637,7 +12637,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 215,
+        "line_number": 218,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12651,7 +12651,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 277,
+        "line_number": 280,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

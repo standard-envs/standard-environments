@@ -5994,6 +5994,15 @@ def test_canonical_intent_folds_exact_target_aliases_and_coerced_values() -> Non
     import ge_api.services.run_groups as module
 
     assert not hasattr(module, "admit_launch_options")
+    # CodeRabbit / Codex (PR 387 r5): malformed signs never raise, padded
+    # booleans stay strings, exactly as admission would treat them.
+    odd = request(
+        {"agents": ["claude-code"], "agent_options": {"a": "--5", "b": " false "}}
+    )
+    assert run_groups_service._canonical_run_intent(odd)["run"]["agent_options"] == {
+        "a": "--5",
+        "b": " false ",
+    }
 
 
 async def test_group_freezes_resolved_credential_target_and_sandbox(

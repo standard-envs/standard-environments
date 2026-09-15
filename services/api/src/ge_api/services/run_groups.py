@@ -78,7 +78,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
-from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.harbor.launch_options import provider_row_for_harness, spelled_scalar
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
@@ -186,18 +186,6 @@ def canonical_run_group_digest(value: object) -> str:
     return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
 
 
-def _stable_option_value(value: Any) -> Any:
-    """The typed form of a launch-option value by spelling alone, so the request
-    digest never depends on which Harbor agents are importable today."""
-    if isinstance(value, str):
-        lowered = value.strip().lower()
-        if lowered in ("true", "false"):
-            return lowered == "true"
-        if lowered.lstrip("-").isdigit():
-            return int(lowered)
-    return value
-
-
 def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     """Caller intent in the PR 384 digest shape: the effort alias and the generic
     effort option hash alike, and absent keys stay absent for older groups."""
@@ -216,7 +204,7 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     )
     # Hash by a fixed JSON rule, not by option discovery (Codex, PR 387 r4):
     # "12" and 12, "false" and false are one intent whatever Harbor declares.
-    options = {name: _stable_option_value(value) for name, value in options.items()}
+    options = {name: spelled_scalar(value) for name, value in options.items()}
     row = provider_row_for_harness(harness) if harness is not None else None
     kwarg = row.effort_agent_kwarg if row is not None else None
     if kwarg in options and run.get("model_effort") in (None, options[kwarg]):
