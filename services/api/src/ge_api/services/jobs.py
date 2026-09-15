@@ -101,6 +101,7 @@ from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.config import RunnerEnvironment
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.launch_options import (
@@ -108,7 +109,7 @@ from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
     admit_launch_options,
 )
-from ge_core.layer_manifest import LayerManifestError
+from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES, LayerManifestError
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -165,6 +166,21 @@ GRADING_REMOTE_MULTI_REFUSAL = (
     "this run has more than one"
 )
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
+GRADING_OUTPUTS_TOO_LARGE = "retained agent outputs exceed the regrade evidence bound"
+#: Most bytes a worker-local regrade will digest in the API process; matches
+#: the trial artifact snapshot default (Codex PR 397 security review).
+REGRADE_EVIDENCE_MAX_BYTES = 2 * 1024**3
+#: Most tree entries a worker-local regrade will list; empty files bypass the
+#: byte bound (Codex PR 397 r2). Matches the trial artifact snapshot default.
+REGRADE_EVIDENCE_MAX_ENTRIES = 100_000
+#: Path metadata is unbounded by file size (Codex PR 397 r3): the manifest a
+#: regrade digests may not exceed what any layer-manifest reader accepts.
+REGRADE_EVIDENCE_MAX_MANIFEST_BYTES = MAX_LAYER_MANIFEST_BYTES
+#: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
+#: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
+WORKER_LOCAL_ENVIRONMENTS = frozenset(
+    {RunnerEnvironment.DOCKER.value, RunnerEnvironment.GKE.value}
+)
 
 
 class JobSubmissionRefused(RuntimeError):
@@ -1082,9 +1098,24 @@ async def retry_grading_job(
     submitted_by = principal.user_id
     if trial is None or trial.submitted_by != submitted_by:
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    if trial.job_id is None:
+        raise JobSubmissionRefused("retained trial has no source job")
+    # The grading settings a regrade keeps (judge rows, credential, route) are
+    # the requested trial's own job; evidence and lineage are the root's.
+    grading = await session.get(JobSubmission, trial.job_id)
+    if grading is None:
+        raise JobSubmissionRefused("retained trial has no source job")
+    root = await regrade_root_trial(session, trial)
+    if root is not trial:
+        # Regrading a replacement regrades the attempt it stands for: one
+        # lineage root, so no two successful regrades can both count.
+        trial = await session.scalar(
+            sa.select(Trial).where(Trial.trial_id == root.trial_id).with_for_update()
+        )
+        assert trial is not None
     replacement = await session.scalar(
         sa.select(JobSubmission)
-        .where(JobSubmission.retry_of_trial_id == source_trial_id)
+        .where(JobSubmission.retry_of_trial_id == trial.trial_id)
         .order_by(*grading_replacement_order())
         .limit(1)
     )
@@ -1106,7 +1137,7 @@ async def retry_grading_job(
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
     source = await session.get(JobSubmission, trial.job_id)
-    source_refusal = grading_source_refusal(source)
+    source_refusal = grading_evidence_refusal(source, trial)
     if source_refusal is not None or source is None:
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)
     refusal = task_regrade_refusal_reason(
@@ -1116,9 +1147,9 @@ async def retry_grading_job(
     )
     if refusal is not None:
         raise JobSubmissionRefused(refusal)
-    config = deepcopy(source.harbor_job_config)
+    config = deepcopy(grading.harbor_job_config)
     evidence_digest: str | None
-    if source.environment == "docker":
+    if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         evidence_digest = await _local_regrade_evidence_digest(source, trial)
         config["n_attempts"] = 1
         config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
@@ -1131,12 +1162,12 @@ async def retry_grading_job(
         config["source_jobs"] = [
             {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
         ]
-    env_rows = _regrade_env(source.env, env)
+    env_rows = _regrade_env(grading.env, env)
     judge_selector = next(
         (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
     )
     source_selector = next(
-        (row.value for row in source.env if row.name == "REWARDKIT_JUDGE"), None
+        (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
     if judge_selector != source_selector and (
         is_self_hosted_judge_route(judge_selector or "")
@@ -1147,11 +1178,11 @@ async def retry_grading_job(
             "a regrade keeps the source's gateway route; switching to or from a "
             "self-hosted judge needs a new run"
         )
-    source_judge = source.credential_for(CredentialRole.JUDGE)
+    source_judge = grading.credential_for(CredentialRole.JUDGE)
     if (
         judge_credential_id is not None
-        and source.gateway_route is not None
-        and source.gateway_route.judge_model is not None
+        and grading.gateway_route is not None
+        and grading.gateway_route.judge_model is not None
     ):
         # The credential would replace the gateway verifier channel (submit rule).
         raise JobSubmissionRefused(
@@ -1198,14 +1229,14 @@ async def retry_grading_job(
         task_id=task.task_id,
         draft_revision_id=None,
     )
-    grading_estimate = source.estimated_usd or 0.0
+    grading_estimate = grading.estimated_usd or 0.0
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
-    if reason := await dead_sandbox_image_reason(session, source, image_liveness):
+    if reason := await dead_sandbox_image_reason(session, grading, image_liveness):
         raise JobSubmissionRefused(reason)
     replacement_job_id = uuid4()
     gateway_route = await _retry_gateway_route(
         session,
-        source.gateway_route,
+        grading.gateway_route,
         gateway_route_lifecycle,
         replacement_job_id,
         user_id=submitted_by,
@@ -1214,23 +1245,23 @@ async def retry_grading_job(
     replacement = JobSubmission(
         job_id=replacement_job_id,
         gateway_route=gateway_route,
-        kind=source.kind,
+        kind=grading.kind,
         submitted_by=submitted_by,
         task_id=task.task_id,
         retry_of_trial_id=trial.trial_id,
         source_evidence_digest=evidence_digest,
         status=RunStatus.PENDING,
         environment=source.environment,
-        sandbox_project_id=source.sandbox_project_id,
-        sandbox_region=source.sandbox_region,
-        sandbox_machine_type=source.sandbox_machine_type,
-        sandbox_provisioning_model=source.sandbox_provisioning_model,
-        sandbox_disk_gib=source.sandbox_disk_gib,
+        sandbox_project_id=grading.sandbox_project_id,
+        sandbox_region=grading.sandbox_region,
+        sandbox_machine_type=grading.sandbox_machine_type,
+        sandbox_provisioning_model=grading.sandbox_provisioning_model,
+        sandbox_disk_gib=grading.sandbox_disk_gib,
         harbor_job_config=config,
         retained_output_ref=source.retained_output_ref,
         estimated_usd=grading_estimate,
-        max_attempts=source.max_attempts,
-        credential_source=source.credential_source,
+        max_attempts=grading.max_attempts,
+        credential_source=grading.credential_source,
         # See agent retry: retained evidence is reusable; plaintext proxy keys are not.
         credentials=credentials,
         env=env_rows,
@@ -1238,12 +1269,41 @@ async def retry_grading_job(
             JobSandboxImage(
                 reference=row.reference, registry_reference=row.registry_reference
             )
-            for row in source.sandbox_images
+            for row in grading.sandbox_images
         ],
     )
     session.add(replacement)
     await session.flush()
     return replacement
+
+
+def bounded_tree_digest(trial_dir: Path) -> str:
+    """`strict_tree_digest` under the regrade evidence bounds; one rule for
+    the API's admission, the worker's retention and its pre-launch rehash."""
+    return strict_tree_digest(
+        trial_dir,
+        max_bytes=REGRADE_EVIDENCE_MAX_BYTES,
+        max_entries=REGRADE_EVIDENCE_MAX_ENTRIES,
+        max_manifest_bytes=REGRADE_EVIDENCE_MAX_MANIFEST_BYTES,
+    )
+
+
+def grading_evidence_refusal(source: JobSubmission | None, trial: Trial) -> str | None:
+    """`grading_source_refusal`, plus: a worker-local tree this host cannot
+    see needs the worker's retained digest (Codex PR 397 r7: legacy gke rows)."""
+    refusal = grading_source_refusal(source)
+    if refusal is not None or source is None:
+        return refusal
+    if source.environment not in WORKER_LOCAL_ENVIRONMENTS:
+        return None
+    assert source.output_dir is not None  # grading_source_refusal checked
+    try:
+        visible = _retained_trial_dir(source.output_dir, trial.trial_name).is_dir()
+    except JobSubmissionRefused as exc:
+        return str(exc)
+    if visible or trial.artifacts_digest is not None:
+        return None
+    return GRADING_OUTPUTS_UNAVAILABLE
 
 
 async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) -> str:
@@ -1257,12 +1317,14 @@ async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) ->
     )
     if trial_dir.exists():
         try:
-            evidence_digest = await asyncio.to_thread(strict_tree_digest, trial_dir)
+            evidence_digest = await asyncio.to_thread(bounded_tree_digest, trial_dir)
         except OSError as exc:
             raise JobSubmissionRefused(
                 "retained agent outputs are temporarily unavailable"
             ) from exc
         except LayerManifestError as exc:
+            if "exceeds" in str(exc):
+                raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE) from exc
             raise JobSubmissionRefused("retained agent outputs are invalid") from exc
         if not (trial_dir / "agent").is_dir() or not all(
             path.is_file() for path in required_files
@@ -1281,11 +1343,15 @@ def grading_source_refusal(source: JobSubmission | None) -> str | None:
         return GRADING_OUTPUTS_UNAVAILABLE
     if source.kind != HARBOR_RUN_KIND:
         return GRADING_SOURCE_KIND_REFUSAL
-    if source.environment == "docker":
+    if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         return None if source.output_dir is not None else GRADING_OUTPUTS_UNAVAILABLE
     from ge_api.services.run_group_lanes import lane_for  # lanes import jobs
 
-    if not lane_for(source.environment).grader_only_regrade:
+    try:
+        lane = lane_for(source.environment)
+    except KeyError:
+        lane = None
+    if lane is None or not lane.grader_only_regrade:
         return f"the {source.environment} lane has no grader-only regrade"
     if source.retained_output_ref is None:
         return GRADING_OUTPUTS_UNAVAILABLE
@@ -1348,6 +1414,48 @@ def _judge_credential_refusal(
     )
 
 
+GRADING_LINEAGE_CYCLIC = "regrade lineage is cyclic; this trial cannot be regraded"
+
+
+async def regrade_root_trial(session: AsyncSession, trial: Trial) -> Trial:
+    """The retained attempt a trial stands for: itself, or the trial its
+    grading-replacement job regraded, followed to the root of the lineage.
+    Never truncated (Codex PR 397 r5); a cycle is refused, not walked."""
+    current = trial
+    seen = {trial.trial_id}
+    while current.job_id is not None:
+        job = await session.get(JobSubmission, current.job_id)
+        if job is None or job.retry_of_trial_id is None:
+            return current
+        if job.retry_of_trial_id in seen:
+            raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
+        parent = await session.get(Trial, job.retry_of_trial_id)
+        if parent is None:
+            return current
+        seen.add(parent.trial_id)
+        current = parent
+    return current
+
+
+async def grading_source_judge(
+    session: AsyncSession, source: JobSubmission | None
+) -> str | None:
+    """The source job's `REWARDKIT_JUDGE` selector, None when it ran no judge."""
+    if source is None:
+        return None
+    return await session.scalar(
+        sa.select(JobEnv.value).where(
+            JobEnv.job_id == source.job_id, JobEnv.name == "REWARDKIT_JUDGE"
+        )
+    )
+
+
+def grading_judge_switchable(selector: str | None) -> bool:
+    """False when the source judge is a self-hosted route: a regrade clones
+    the gateway route and cannot rebuild it for another judge."""
+    return not is_self_hosted_judge_route(selector or "")
+
+
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
     """The active replacement first; otherwise the most recently finished,
     whatever its outcome (Codex PR 394 r1: a new failure outranks an old success)."""
@@ -1384,12 +1492,14 @@ async def prepare_grading_retry(
         raise JobSubmissionRefused("grading retry source outputs are unavailable")
     trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
     try:
-        evidence_digest = await asyncio.to_thread(strict_tree_digest, trial_dir)
+        evidence_digest = await asyncio.to_thread(bounded_tree_digest, trial_dir)
     except OSError as exc:
         raise JobSubmissionRefused(
             "grading retry source outputs are temporarily unavailable"
         ) from exc
     except LayerManifestError as exc:
+        if "exceeds" in str(exc):
+            raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE) from exc
         raise JobSubmissionRefused("grading retry source evidence is invalid") from exc
     if evidence_digest != job.source_evidence_digest:
         raise JobSubmissionRefused("grading retry source evidence changed")

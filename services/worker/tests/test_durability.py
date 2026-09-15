@@ -4053,6 +4053,79 @@ async def test_worker_records_regrade_evidence_digest_at_terminal_ingest(
     assert trial.artifacts_digest == tree_digest(trial_dir)
 
 
+async def test_worker_records_regrade_evidence_digest_for_a_gke_job(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """Codex PR 397 r6: the gke lane runs on this worker too; without its
+    digest a regrade 409s whenever the API cannot see the worker's path."""
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    job.environment = "gke"
+    job.output_dir = str(tmp_path / "retained-gke-job")
+    trial_name = "widget__retained-gke"
+    trial_dir = Path(job.output_dir) / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=trial_name,
+        task_name="acme/widget",
+        agent_name="codex",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+    )
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(trial)
+    await session.flush()
+
+    await service._record_retained_evidence_digests(session, job)
+
+    assert trial.artifacts_digest == tree_digest(trial_dir)
+
+
+async def test_worker_skips_retaining_a_digest_for_a_tree_over_the_evidence_bound(
+    session, users, worker_settings, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 r7: retention walks the tree under the API's admission
+    bounds; an oversized tree is left without a digest instead of digested."""
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    job.output_dir = str(tmp_path / "retained-big-job")
+    trial_name = "widget__retained-big"
+    trial_dir = Path(job.output_dir) / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "agent" / "big.bin").write_bytes(b"x" * 64)
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=trial_name,
+        task_name="acme/widget",
+        agent_name="codex",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+    )
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(trial)
+    await session.flush()
+    monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_BYTES", 32)
+
+    await service._record_retained_evidence_digests(session, job)
+
+    assert trial.artifacts_digest is None
+
+
 async def test_non_run_nack_clears_all_retry_metadata(session, users) -> None:
     job = await store.enqueue(
         session,
