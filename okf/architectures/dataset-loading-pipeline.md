@@ -51,7 +51,7 @@ generated:
 verified:
   by: "controller"
   at: "2026-09-15T16:40:00Z"
-  method: "Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
+  method: "Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -559,10 +559,10 @@ Retained originals use the existing object store by default. Optional
 `GE_API_PROTECTED_EVIDENCE_STORAGE__*` settings select an existing alternative
 store; neither a distinct bucket nor a new deployment is required. Store identity
 is hashed for provenance, independently of sandbox access. Ordinary run routes
-continue to expose the selected display projection, while exact original bytes
-remain retained. Agent access depends on task configuration, container mounts,
+expose full evidence by default. Authorized legacy artifact reads also recover
+retained originals without rewriting immutable import provenance. Agent access depends on task configuration, container mounts,
 and injected credentials; worker-level object access alone proves no leakage.
 This change does not delete originals or rewrite existing imported rows.
 Ordinary unscoped/full imports retain their existing behavior. Explicit
-existing-publication evidence defaults to numeric projection; `full` remains
-an intentional override.
+existing-publication evidence defaults to full display evidence; numeric
+projection remains an explicit legacy opt-in.

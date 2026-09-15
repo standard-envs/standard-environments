@@ -1655,3 +1655,21 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
             )
         ).all()
     )
+    if not separate_storage:
+        from ge_api.services.trial_artifacts import resolve_trial_artifacts
+
+        resolved = await resolve_trial_artifacts(
+            session,
+            ADMIN,
+            inventory.trials[0].analysis.source_analysis_trial_id,
+            storage=kwargs["storage"],
+            artifact_cache_root=tmp_path / "cache",
+        )
+        assert resolved is not None
+        try:
+            assert (
+                "REFERENCE_DIAGNOSTICS"
+                in (resolved.trial_dir / "analysis.json").read_text()
+            )
+        finally:
+            resolved.close()

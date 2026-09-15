@@ -398,9 +398,7 @@ def _resolve_evidence_policy(
     inventory: DatasetRunInventory, policy: EvidencePolicy | None
 ) -> EvidencePolicy:
     if policy is None:
-        return (
-            "numeric-grading-v1" if inventory.existing_publication_evidence else "full"
-        )
+        return "full"
     if policy == "full":
         return "full"
     if policy == "numeric-grading-v1":

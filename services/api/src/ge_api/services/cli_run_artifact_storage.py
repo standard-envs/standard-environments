@@ -563,6 +563,22 @@ async def store_cli_trial_artifacts(
             private_snapshot_digest = digest_bytes(
                 encode_layer_manifest(tree_entries(private_staging))
             )
+            if (
+                evidence_role == "analysis"
+                and expected_projection is not None
+                and "private_storage_scope" not in expected_projection
+                and expected_projection.get("private_snapshot_digest")
+                != private_snapshot_digest
+            ):
+                # Pre-393 originals did not include this additional root file.
+                # Keep their exact layout; the source report was verified above.
+                extra_report = private_staging / "source-analysis-report.json"
+                budget.logical_bytes -= extra_report.stat().st_size
+                budget.entries -= 1
+                extra_report.unlink()
+                private_snapshot_digest = digest_bytes(
+                    encode_layer_manifest(tree_entries(private_staging))
+                )
             staging = Path(
                 tempfile.mkdtemp(
                     prefix=f"cli-public-{projected_job_id}-", dir=staging_root

@@ -19,7 +19,11 @@ from ge_api.services.cli_run_import import (
 from ge_api.services.results import _TrialCandidate, _TrialEvidence
 from ge_api.services.trial_artifacts import materialise_retained_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.layer_manifest import (
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+)
 
 
 def _private(root):
@@ -496,7 +500,7 @@ def test_service_policy_default_tracks_explicit_inventory_mode():
         "example", "run", (), existing_publication_evidence=True
     )
     assert _resolve_evidence_policy(ordinary, None) == "full"
-    assert _resolve_evidence_policy(explicit, None) == "numeric-grading-v1"
+    assert _resolve_evidence_policy(explicit, None) == "full"
     assert _resolve_evidence_policy(explicit, "full") == "full"
 
 
@@ -691,3 +695,53 @@ def test_retained_evidence_defaults_to_existing_storage(tmp_path):
         build_private_evidence_storage(Settings(), ApiSettings(_env_file=None), storage)
         is storage
     )
+
+
+async def test_pre_393_analysis_snapshot_replays_without_layout_migration(tmp_path):
+    job, trial = _source(tmp_path)
+    report = {
+        "checks": {
+            "reward_hacking": {"outcome": "pass"},
+            "task_specification": {"outcome": "fail"},
+        }
+    }
+    report_path = job / "report.json"
+    report_path.write_text(json.dumps(report))
+    storage, originals = LocalFileStorage(tmp_path / "objects"), _private(tmp_path)
+    kwargs = dict(
+        projected_job_id=uuid4(),
+        trial_name="trial",
+        source_job_dir=job,
+        source_trial_dir=trial,
+        evidence_policy="numeric-grading-v1",
+        private_storage=originals,
+        evidence_role="analysis",
+        analysis_report=report,
+        source_analysis_report_path=report_path,
+        expected_analysis_report_digest=digest_bytes(report_path.read_bytes()),
+        expected_trial_digest=_artifact_digest(
+            trial / "result.json", trial / "lock.json"
+        ),
+        expected_job_digest=digest_bytes((job / "result.json").read_bytes()),
+    )
+    current = await store_cli_trial_artifacts(storage, tmp_path / "cache", **kwargs)
+    entries = decode_layer_manifest(
+        await originals.get_prefix(current.private_snapshot_digest, 32 * 1024**2)
+    )
+    # The actual pre-393 layout omitted this root report and the namespace field.
+    legacy_digest = digest_bytes(
+        encode_layer_manifest(
+            [e for e in entries if e.path != "source-analysis-report.json"]
+        )
+    )
+    expected = {
+        "policy": "numeric-grading-v1",
+        "role": "analysis",
+        "private_snapshot_digest": legacy_digest,
+        "public_snapshot_digest": current.snapshot_digest,
+    }
+    replay = await store_cli_trial_artifacts(
+        storage, tmp_path / "cache", **kwargs, expected_projection=expected
+    )
+    assert replay.private_snapshot_digest == legacy_digest
+    assert replay.snapshot_digest == current.snapshot_digest

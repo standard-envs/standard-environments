@@ -975,13 +975,33 @@ async def resolve_trial_artifacts(
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
+    output_reference = job.output_dir
+    # Previously imported numeric projections retain the complete original.
+    # Serve it under the same trial authorization, without rewriting provenance.
+    projection = (job.harbor_job_config or {}).get("_cli_evidence_projection")
+    if (
+        isinstance(projection, dict)
+        and projection.get("policy") == "numeric-grading-v1"
+        and storage is not None
+        and artifact_cache_root is not None
+    ):
+        from ge_api.services.cli_evidence_storage import private_storage_scope
+
+        original = projection.get("private_snapshot_digest")
+        scope = projection.get("private_storage_scope")
+        if (
+            isinstance(original, str)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", original)
+            and (scope is None or scope == private_storage_scope(storage, None))
+        ):
+            output_reference = str(bundle_path(artifact_cache_root, original))
     (
         output_path,
         retained_cache_root,
         retained_digest,
         snapshot_lease,
     ) = await resolve_retained_output_lease(
-        job.output_dir,
+        output_reference,
         storage=storage,
         artifact_cache_root=artifact_cache_root,
         before_recovery=session.close,
@@ -1045,6 +1065,24 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             filename="reward-details.json",
         ),
     ]
+    entries.extend(
+        [
+            _Entry(
+                name="analysis.json",
+                kind="analysis-report",
+                root=resolved.trial_dir,
+                segments=(),
+                filename="analysis.json",
+            ),
+            _Entry(
+                name="source-analysis-report.json",
+                kind="analysis-report",
+                root=resolved.trial_dir.parent,
+                segments=(),
+                filename="source-analysis-report.json",
+            ),
+        ]
+    )
     if _AGENT_NAME.fullmatch(resolved.agent_name):
         entries.insert(
             0,
