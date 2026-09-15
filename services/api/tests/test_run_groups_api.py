@@ -1121,6 +1121,7 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     request = _request(dataset_id, tasks, key="pre-effort-digest")
     body = RunGroupSubmitRequest.model_validate(request)
     pre_pr_intent = body.model_dump(mode="json")
+    pre_pr_intent["run"]["sandbox"].pop("disk_gb")  # 415: absent pre-415
     del pre_pr_intent["run"]["model_effort"]
     # Layer 2 of the launch-options stack added `agent_options`; same rule.
     del pre_pr_intent["run"]["agent_options"]

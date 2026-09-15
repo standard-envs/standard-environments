@@ -262,7 +262,7 @@ export function configuredRunRequest({
         judgeCredentialId: judgeCredentialId || undefined,
         env: judgeEnv,
         sandbox: sandboxProvider,
-        ...(sandboxDiskGb ? { sandboxDiskGb } : {}),
+        ...(sandboxDiskGb !== undefined ? { sandboxDiskGb } : {}),
         gateway: "litellm",
       }
     : routed
@@ -277,7 +277,7 @@ export function configuredRunRequest({
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,
           sandbox: sandboxProvider,
-          ...(sandboxDiskGb ? { sandboxDiskGb } : {}),
+          ...(sandboxDiskGb !== undefined ? { sandboxDiskGb } : {}),
         }
       : {
           selection: first.harness,
@@ -287,6 +287,6 @@ export function configuredRunRequest({
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,
           sandbox: sandboxProvider,
-          ...(sandboxDiskGb ? { sandboxDiskGb } : {}),
+          ...(sandboxDiskGb !== undefined ? { sandboxDiskGb } : {}),
         };
 }

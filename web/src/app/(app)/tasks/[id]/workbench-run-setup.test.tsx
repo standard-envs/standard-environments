@@ -1115,4 +1115,50 @@ describe("gcpbatch boot disk (ticket 415)", () => {
     );
     expect(screen.queryByLabelText(/boot disk/i)).toBeNull();
   });
+  it("refuses an out-of-range boot disk before the run starts (CodeRabbit, PR 392)", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="gcpbatch"
+        onPickSandbox={vi.fn()}
+        onPickSandboxDiskGb={vi.fn()}
+        sandboxDiskGb={5}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend="codex"
+        onPickJudgeBackend={vi.fn()}
+        judgeModel="gpt-5.6-sol"
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[
+          {
+            id: "codex",
+            state: "live",
+            models: [
+              {
+                slug: "gpt-5.6-sol",
+                efforts: ["low", "ultra"],
+                defaultEffort: "low",
+              },
+            ],
+            label: "codex — Codex CLI",
+            credentialProvider: "openai",
+            judgeSelector: "cli_name",
+            credentialRequired: true,
+          },
+        ]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+    expect(screen.getByText(/boot disk must be 30 to 2000 gb/i)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /run/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
 });

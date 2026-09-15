@@ -1055,6 +1055,16 @@ export function JudgeControls({
 }
 
 /** What the run-on select needs from a registry lane (the API's lane record shape). */
+/** Boot disk bounds the API enforces (`SandboxSelection.disk_gb`, ticket 415). */
+export const BOOT_DISK_GB = { min: 30, max: 2000 } as const;
+
+export function bootDiskRefusal(diskGb: number | undefined): string | null {
+  if (diskGb === undefined) return null;
+  return diskGb >= BOOT_DISK_GB.min && diskGb <= BOOT_DISK_GB.max
+    ? null
+    : `Boot disk must be ${BOOT_DISK_GB.min} to ${BOOT_DISK_GB.max} GB.`;
+}
+
 export interface ExecutionLaneOption {
   readonly provider: string;
   readonly description: string;
@@ -1230,6 +1240,9 @@ export function EmptyRun({
   // A failed refetch must block Run even if a cached lane still reads ready
   // (229d): `lanesUnknown` alone was computed but never gated the button.
   const selectedLaneBlocked = lanesUnknown || !(selectedLane?.ready ?? false);
+  const diskRefusal = selectedLane?.sizesBootDisk
+    ? bootDiskRefusal(sandboxDiskGb)
+    : null;
   const selectedLaneReason = selectedLaneBlocked
     ? (selectedLane?.reason ??
       (lanesError
@@ -1537,8 +1550,8 @@ export function EmptyRun({
               <input
                 className="input"
                 type="number"
-                min={30}
-                max={2000}
+                min={BOOT_DISK_GB.min}
+                max={BOOT_DISK_GB.max}
                 step={10}
                 placeholder="50"
                 value={sandboxDiskGb ?? ""}
@@ -1549,12 +1562,12 @@ export function EmptyRun({
               />
             </label>
           ) : null}
-          {unavailableReason ?? selectedLaneReason ? (
-            <p className="font-mono text-[10.5px] text-warn">{unavailableReason ?? selectedLaneReason}</p>
+          {unavailableReason ?? selectedLaneReason ?? diskRefusal ? (
+            <p className="font-mono text-[10.5px] text-warn">{unavailableReason ?? selectedLaneReason ?? diskRefusal}</p>
           ) : null}
         </div>
       )}
-      <Button onClick={onRun} disabled={disabled || selectedLaneBlocked}>
+      <Button onClick={onRun} disabled={disabled || selectedLaneBlocked || diskRefusal !== null}>
         ▸ Run
       </Button>
     </div>

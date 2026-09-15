@@ -1715,6 +1715,11 @@ describe("platform jobs", () => {
     expect(z.string().uuid().safeParse(fixtures.TASK_ID).success).toBe(true);
   });
 
+  it("keeps an explicit zero boot disk for the server to refuse (CodeRabbit, PR 392)", () => {
+    expect(client.sandboxBody("gcpbatch", 0)).toEqual({ provider: "gcpbatch", disk_gb: 0 });
+    expect(client.sandboxBody("gcpbatch")).toEqual({ provider: "gcpbatch" });
+  });
+
   it("names the gcpbatch boot disk on the sandbox (ticket 415)", async () => {
     const fetch = vi
       .fn()

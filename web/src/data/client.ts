@@ -109,7 +109,10 @@ export function sandboxBody(
   provider: SandboxProvider,
   diskGb?: number,
 ): { provider: string; disk_gb?: number } {
-  return { provider, ...(diskGb ? { disk_gb: diskGb } : {}) };
+  return {
+    provider,
+    ...(diskGb !== undefined ? { disk_gb: diskGb } : {}),
+  };
 }
 
 export class ApiRequestError extends Error {
