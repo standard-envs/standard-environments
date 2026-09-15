@@ -54,6 +54,7 @@ _DOCKER_CLIENT_ENV_NAMES = (
     "DOCKER_TLS_VERIFY",
     "DOCKER_CERT_PATH",
     "DOCKER_CONFIG",
+    "DOCKER_DEFAULT_PLATFORM",
 )
 _STATUS_PAYLOADS = {
     "agent_session_absence_unproven": (
