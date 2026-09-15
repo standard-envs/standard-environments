@@ -15,8 +15,7 @@
  * per-panel: each region says what it does not have and the rest renders.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
@@ -25,6 +24,8 @@ import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
+import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
+import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
 import {
   fetchJob,
@@ -63,14 +64,9 @@ import { ModuleHost } from "@/modules/host";
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Transcript } from "@/contracts";
 
-import {
-  OutputLinkBoundary,
-  TrialOutputs,
-} from "./trial-outputs";
-
 const TRAJECTORY = "agent/trajectory.json";
 
-export { TrialAnalysisControl };
+export { TrialAnalysisControl, TrialGradingRetryControl };
 
 export function shouldOfferTrialAnalysis(
   apiTrial: boolean,

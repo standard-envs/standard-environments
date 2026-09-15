@@ -74,11 +74,17 @@ as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run
 list, the run-group panel, the trial page and the persisted rows all agree.
 
-The task workbench has a Logs tab alongside Transcript and Grades. It selects
+The task workbench has Transcript, Grades, Logs, and Outputs tabs. It selects
 Logs when either the job failed or the transcript reports an error, showing
 retained stdout/stderr or its availability explanation without needing an agent
-trajectory. Readers mount only while the tab is selected; credential-redaction
-protections still apply.
+trajectory. Outputs lists every retained file and archive member the agent's
+run left behind, previewing Markdown inline — the trial page's own component
+(`TrialOutputs`), shared rather than duplicated, so a workbench reader sees the
+same collected answer a reviewer sees on the trial page. Readers mount only
+while their tab is selected; credential-redaction protections still apply. A
+grading-retry control sits in the run toolbar beside the agent and model
+chips, offering "Retry grading" when the server marks the trial's grading
+failure retryable and naming why not otherwise.
 
 The published task file preview is catalog inspection only. Reading a bundle
 file creates no execution, trial evidence, grading event, or outcome projection.
