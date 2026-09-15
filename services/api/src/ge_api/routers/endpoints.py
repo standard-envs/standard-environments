@@ -18,6 +18,7 @@ from ge_api.schemas import (
     EndpointCreated,
     EndpointModelRead,
     EndpointRead,
+    EndpointUpdate,
 )
 from ge_api.services.endpoints import (
     EndpointForbidden,
@@ -31,6 +32,7 @@ from ge_api.services.endpoints import (
     read_endpoint,
     refresh_endpoint,
     revoke_endpoint,
+    update_endpoint,
 )
 from ge_core.relay.connector_config import run_commands
 from ge_core.relay.release import pinned_frp_release
@@ -112,6 +114,18 @@ async def _destroy_material(session, store, endpoint: ModelEndpoint) -> None:
         )
         return
     await _commit(session)
+
+
+async def _destroy_refs(session, store, refs: list[str]) -> None:
+    """After the edited row committed, destroy a replaced secret ref.
+    A failed delete just orphans it in the store; nothing points at it."""
+    for ref in refs:
+        try:
+            await store.delete(ref)
+        except Exception:
+            logger.exception(
+                "endpoint token replace: secret cleanup pending for %s", ref
+            )
 
 
 async def _owned(session, endpoint_id: UUID, user_id: str) -> ModelEndpoint:
@@ -206,6 +220,58 @@ async def read_user_endpoint(
     endpoint_id: UUID, principal: CurrentUser, session: DbSession
 ) -> EndpointRead:
     return _read(await _owned(session, endpoint_id, principal.user_id))
+
+
+@router.patch("/{endpoint_id}", response_model=EndpointRead, summary="Edit an endpoint")
+async def update_user_endpoint(
+    endpoint_id: UUID,
+    body: EndpointUpdate,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    request: Request,
+) -> EndpointRead:
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    fields = body.model_fields_set
+    clear_token = "upstream_api_key" in fields and body.upstream_api_key is None
+    try:
+        endpoint, old_ref = await update_endpoint(
+            session,
+            services.secrets,
+            services.settings,
+            proxy=services.litellm_proxy,
+            endpoint=endpoint,
+            label=body.label if "label" in fields else None,
+            public_url=body.public_url if "public_url" in fields else None,
+            upstream_api_key=(
+                body.upstream_api_key
+                if "upstream_api_key" in fields and not clear_token
+                else None
+            ),
+            clear_upstream_api_key=clear_token,
+        )
+    except EndpointRefused as exc:
+        await _persist_partial(session)
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await _commit(session)
+    if old_ref is not None:
+        await _destroy_refs(session, services.secrets, [old_ref])
+    if "public_url" not in fields and "upstream_api_key" not in fields:
+        return _read(endpoint)
+    try:
+        refreshed, _ = await refresh_endpoint(
+            session,
+            services.secrets,
+            services.settings,
+            services.litellm_proxy,
+            endpoint,
+            transport=getattr(request.app.state, "endpoint_transport", None),
+            resolver=getattr(request.app.state, "endpoint_resolver", None),
+        )
+    except EndpointRefused:
+        await _persist_partial(session)
+        return _read(endpoint)
+    return _read(refreshed)
 
 
 @router.delete(

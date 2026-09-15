@@ -88,6 +88,7 @@ __all__ = [
     "revoke_endpoint",
     "self_hosted_route_refusal",
     "sweep_pending_gateway_detaches",
+    "update_endpoint",
 ]
 
 #: How long a probe result is considered fresh for the run surface.
@@ -468,6 +469,55 @@ async def revoke_endpoint(
     await session.flush()
     await session.refresh(endpoint, ["slot", "models"])
     return endpoint
+
+
+async def update_endpoint(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    *,
+    proxy: LiteLlmProxyClient | None = None,
+    endpoint: ModelEndpoint,
+    label: str | None = None,
+    public_url: str | None = None,
+    upstream_api_key: str | None = None,
+    clear_upstream_api_key: bool = False,
+) -> tuple[ModelEndpoint, str | None]:
+    """Edit label/URL/token in place. Returns the replaced secret ref (if
+    any) for the caller to destroy after the row commits, mirroring revoke."""
+    await _lock(session, endpoint)
+    if endpoint.revoked_at is not None:
+        raise EndpointRefused("endpoint is revoked")
+    if public_url is not None and endpoint.access is EndpointAccess.RELAY:
+        raise EndpointRefused("a relay endpoint takes no public URL")
+    if label is not None:
+        endpoint.label = label
+    reprobe = (
+        public_url is not None or clear_upstream_api_key or upstream_api_key is not None
+    )
+    if public_url is not None:
+        try:
+            endpoint.public_url = validate_public_base_url(public_url)
+        except ValueError as exc:
+            raise EndpointRefused(str(exc)) from exc
+    old_ref: str | None = None
+    if clear_upstream_api_key:
+        old_ref = endpoint.upstream_key_secret_ref
+        endpoint.upstream_key_secret_ref = None
+    elif upstream_api_key is not None:
+        try:
+            require_credential_shape(upstream_api_key)
+        except Exception as exc:
+            raise EndpointRefused(str(exc)) from exc
+        await lock_secret_registry(session)
+        old_ref = endpoint.upstream_key_secret_ref
+        endpoint.upstream_key_secret_ref = await store.put(upstream_api_key)
+    if reprobe:
+        endpoint.last_probe_at = None
+        endpoint.probe_reason = "edited; refresh models"
+    await session.flush()
+    await session.refresh(endpoint, ["slot", "models"])
+    return endpoint, old_ref
 
 
 class Resolver:

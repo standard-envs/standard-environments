@@ -22,6 +22,7 @@ export const selfHostedServersManifest = defineModule({
   writes: [
     "endpoints.create",
     "endpoints.revoke",
+    "endpoints.update",
     "endpoints.refresh",
     "endpoints.certifyJudge",
   ],

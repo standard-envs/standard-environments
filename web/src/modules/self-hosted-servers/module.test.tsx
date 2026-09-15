@@ -116,6 +116,7 @@ function renderModule(
     actions["endpoints.create"] ??
     vi.fn(async () => ({ endpoint: endpoint({ status: "pending" }), connector: CONNECTOR }));
   const revoke = actions["endpoints.revoke"] ?? vi.fn(async () => {});
+  const update = actions["endpoints.update"] ?? vi.fn(async () => {});
   const refresh = actions["endpoints.refresh"] ?? vi.fn(async () => {});
   const certify = actions["endpoints.certifyJudge"] ?? vi.fn(async () => {});
   const result = render(
@@ -126,13 +127,14 @@ function renderModule(
       actions={{
         "endpoints.create": create,
         "endpoints.revoke": revoke,
+        "endpoints.update": update,
         "endpoints.refresh": refresh,
         "endpoints.certifyJudge": certify,
       }}
       capabilities={CAPS}
     />,
   );
-  return { ...result, create, revoke, refresh, certify };
+  return { ...result, create, revoke, update, refresh, certify };
 }
 
 describe("what the servers panel shows", () => {
@@ -263,6 +265,62 @@ describe("what the servers panel does", () => {
     renderModule([endpoint()], {}, { allowAdd: false, allowRevoke: false });
     expect(screen.queryByRole("button", { name: "+ Add server" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  });
+
+  it("edits a label and URL through the declared action, sending only changed fields", async () => {
+    const user = userEvent.setup();
+    const { update } = renderModule([
+      endpoint({ access: "public_url", publicUrl: "https://old.example.com" }),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const labelInput = screen.getByLabelText("label");
+    await user.clear(labelInput);
+    await user.type(labelInput, "renamed");
+    const urlInput = screen.getByLabelText("public URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://new.example.com");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001", {
+      label: "renamed",
+      publicUrl: "https://new.example.com",
+    });
+  });
+
+  it("clears a stored token and disables the clear box when none is stored", async () => {
+    const user = userEvent.setup();
+    const withToken = renderModule([endpoint()]);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const clearBox = screen.getByRole("checkbox", { name: "clear stored token" });
+    expect(clearBox).toBeEnabled();
+    await user.click(clearBox);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(withToken.update).toHaveBeenCalledWith(
+      "1a2b3c4d-0000-4000-8000-000000000001",
+      { upstreamApiKey: null },
+    );
+    withToken.unmount();
+
+    renderModule([endpoint({ hasUpstreamKey: false })]);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(
+      screen.getByRole("checkbox", { name: "clear stored token" }),
+    ).toBeDisabled();
+  });
+
+  it("refuses a non-https URL locally before calling the action", async () => {
+    const user = userEvent.setup();
+    const { update } = renderModule([
+      endpoint({ access: "public_url", publicUrl: "https://old.example.com" }),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const urlInput = screen.getByLabelText("public URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "http://insecure.example.com");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A public server must be reachable over https://.",
+    );
+    expect(update).not.toHaveBeenCalled();
   });
 });
 

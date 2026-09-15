@@ -23,6 +23,7 @@ import type {
   CriteriaSet,
   EndpointCreated,
   EndpointDraft,
+  EndpointPatch,
   GradeReport,
   LaunchOptions,
   ModelEndpoint,
@@ -1679,6 +1680,29 @@ export async function revokeEndpoint(
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints/${endpointId}`,
     { method: "DELETE" },
+  );
+  return endpointFromWire(
+    endpointWireSchema.parse(await endpointResponse(response)),
+  );
+}
+
+/** Edit label, public URL, and/or the server token in place. A field left
+ *  out of `patch` is kept; `upstreamApiKey: null` clears the stored token. */
+export async function updateEndpoint(
+  endpointId: string,
+  patch: EndpointPatch,
+): Promise<ModelEndpoint> {
+  const body: Record<string, unknown> = {};
+  if ("label" in patch) body.label = patch.label;
+  if ("publicUrl" in patch) body.public_url = patch.publicUrl;
+  if ("upstreamApiKey" in patch) body.upstream_api_key = patch.upstreamApiKey ?? null;
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}`,
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
   );
   return endpointFromWire(
     endpointWireSchema.parse(await endpointResponse(response)),

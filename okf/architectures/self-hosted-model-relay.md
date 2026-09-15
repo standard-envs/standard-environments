@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-10T19:50:00Z"
-  method: "automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
+  at: "2026-09-15T18:26:47Z"
+  method: "automated-schema-check; unit and API suites; edit-in-place (label/URL/token, re-probe) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -78,7 +78,7 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 | Plugin protocol | `ge_core/relay/plugin_protocol.py` | frp HTTP plugin request/response for `Login`, `NewProxy`, `CloseProxy`, `Ping` |
 | Plugin route | `ge_api/routers/relay_plugin.py` → `services/relay_plugin.py` | `POST /relay/plugin/<token>`; constant-time token checks; decides every login and proxy |
 | Slot allocator | `ge_api/services/relay_slots.py` | `SELECT … FOR UPDATE SKIP LOCKED` on the lowest free port in the configured range; release on revoke |
-| Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), certify judge, catalog projection |
+| Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), update (label, URL, token; re-probe on URL/token change), certify judge, catalog projection |
 | Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES`; pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check; safe llama.cpp build facts from `/v1/models`, `/props`, and `/slots` |
 | Judge certification | `ge_core/adapters/self_hosted_judge.py` | The exact RewardKit-shaped request through the gateway under a scoped, immediately revoked key |
 | LiteLLM client | `ge_core/adapters/litellm_proxy.py` | `add_model` / `delete_model` (`store_model_in_db`), `mint_scoped_key`, `extra_models` on route requests |
@@ -154,7 +154,14 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    RewardKit-shaped request (strict `{verdict, reason}` schema,
    `reasoning_effort: "medium"`, no `max_tokens`), revoke the key, record
    pass or the upstream's reason.
-5. **Revoke** — delete every LiteLLM deployment, release the slot, delete
+5. **Edit** — `PATCH /settings/endpoints/{id}` changes label, public URL
+   (public-URL endpoints only), and/or the token in place, without revoking.
+   A URL or token change clears `last_probe_at` and re-probes after commit,
+   re-upserting LiteLLM deployments at the new `api_base`/`api_key`; a
+   label-only edit does not probe. The old token ref is destroyed only after
+   the row commits. Refused (409) for a revoked row or a relay endpoint's
+   public URL; an empty body is 422.
+6. **Revoke** — delete every LiteLLM deployment, release the slot, delete
    the secrets, status `revoked`; the row stays for receipts. Revocation
    proceeds when the gateway is unreachable: the deployments stay marked
    undetached (`gateway_detached_at IS NULL`) and are retried on the user's

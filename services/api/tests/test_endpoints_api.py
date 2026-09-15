@@ -755,6 +755,188 @@ async def test_a_revoked_endpoint_refuses_refresh_and_certification(
     assert certify.status_code == 409 and "revoked" in certify.text
 
 
+async def test_edit_changes_label_without_probing(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "label": "before",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    before_probe_at = refreshed.json()["last_probe_at"]
+    assert before_probe_at is not None
+    calls_before = len(api_app.state.endpoint_transport.calls)
+
+    patched = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": "after"}, headers=headers
+    )
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["label"] == "after"
+    assert body["last_probe_at"] == before_probe_at
+    assert len(api_app.state.endpoint_transport.calls) == calls_before
+
+
+async def test_edit_public_url_reprobes_and_reregisters_deployments(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver(
+        {
+            "models.example.com": ("1.1.1.1",),
+            "models2.example.com": ("8.8.8.8",),
+        }
+    )
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    first = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert first.status_code == 200, first.text
+    alias = first.json()["models"][0]["gateway_alias"]
+    before = [
+        body for path, body in relay_services if path in ("/model/new", "/model/update")
+    ]
+    assert before[-1]["litellm_params"]["api_base"] == "https://models.example.com/v1"
+
+    edited = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://models2.example.com"},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["public_url"] == "https://models2.example.com"
+    assert body["last_probe_at"] is not None
+    (model,) = body["models"]
+    assert model["gateway_alias"] == alias
+
+    after = [
+        body for path, body in relay_services if path in ("/model/new", "/model/update")
+    ]
+    assert after[-1]["litellm_params"]["api_base"] == "https://models2.example.com/v1"
+
+
+async def test_edit_token_replaces_and_destroys_the_old_material(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, tmp_path
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "lm-studio-token-abcdef",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    assert created.json()["endpoint"]["has_upstream_key"] is True
+    assert _stored_secret_files(tmp_path) == 1
+
+    replaced = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"upstream_api_key": "lm-studio-token-zyxwvu"},
+        headers=headers,
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["has_upstream_key"] is True
+    assert "lm-studio-token-zyxwvu" not in replaced.text
+    assert _stored_secret_files(tmp_path) == 1
+
+    cleared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"upstream_api_key": None},
+        headers=headers,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["has_upstream_key"] is False
+    assert _stored_secret_files(tmp_path) == 0
+
+
+async def test_edit_refuses_relay_url_revoked_row_and_empty_body(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services
+) -> None:
+    headers = as_user(users["contributor"])
+    relay = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    relay_id = relay.json()["endpoint"]["endpoint_id"]
+    relay_refused = await client.patch(
+        f"/settings/endpoints/{relay_id}",
+        json={"public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    assert relay_refused.status_code == 409 and "public URL" in relay_refused.text
+
+    public = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    public_id = public.json()["endpoint"]["endpoint_id"]
+    assert (
+        await client.delete(f"/settings/endpoints/{public_id}", headers=headers)
+    ).status_code == 200
+    revoked_refused = await client.patch(
+        f"/settings/endpoints/{public_id}", json={"label": "renamed"}, headers=headers
+    )
+    assert revoked_refused.status_code == 409 and "revoked" in revoked_refused.text
+
+    empty_body = await client.patch(
+        f"/settings/endpoints/{relay_id}", json={}, headers=headers
+    )
+    assert empty_body.status_code == 422
+
+
+async def test_edit_with_a_failing_probe_keeps_the_edit(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver(
+        {
+            "models.example.com": ("1.1.1.1",),
+            "bad.example.com": ("9.9.9.9",),
+        }
+    )
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    await client.post(f"/settings/endpoints/{endpoint_id}/refresh", headers=headers)
+
+    api_app.state.endpoint_transport = FakeServer({})
+    edited = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://bad.example.com"},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["public_url"] == "https://bad.example.com"
+    assert body["last_probe_at"] is None
+    assert body["probe_reason"] is not None
+
+
 async def test_endpoint_and_judge_catalogs_are_private_reads(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

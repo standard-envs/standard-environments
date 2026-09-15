@@ -1875,6 +1875,28 @@ class EndpointCreate(BaseModel):
         return self
 
 
+class EndpointUpdate(BaseModel):
+    """Edit label, public URL, and/or the upstream token in place.
+
+    A field left out of the body is kept; `upstream_api_key: null` clears it.
+    `model_fields_set` is how the router tells "kept" from "cleared" apart.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    public_url: str | None = Field(default=None, max_length=2048)
+    upstream_api_key: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def some_field_was_set(self) -> EndpointUpdate:
+        if not self.model_fields_set:
+            raise ValueError("nothing to change")
+        if "public_url" in self.model_fields_set and self.public_url is None:
+            raise ValueError("public_url cannot be cleared")
+        return self
+
+
 class EndpointModelRead(BaseModel):
     model_id: str
     display_name: str
