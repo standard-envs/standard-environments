@@ -295,6 +295,42 @@ it("hides judge switching when the server says the source judge cannot change", 
   ).not.toBeInTheDocument();
 });
 
+it("keeps the self-hosted remediation to one header line", async () => {
+  // Codex PR 395 r9: a judge failure on a non-switchable source renders the
+  // remediation beside the failure note in the fixed 45px header.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: null,
+        grading_judge_switchable: false,
+        attempt_failure: {
+          phase: "verifier",
+          code: "judge_model_unsupported",
+          message: "judge refused",
+          retryable: false,
+        },
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  const hint = await screen.findByText(/cannot be switched on a regrade/);
+  expect(hint).toHaveClass("truncate");
+  expect(hint).toHaveAttribute("title", expect.stringMatching(/launch a new run$/));
+  expect(screen.queryByRole("button", { name: "Change judge" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry grading" })).not.toBeInTheDocument();
+});
+
 const REPLACEMENT_JOB = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
 
 function jobRow(jobId: string, status: string) {

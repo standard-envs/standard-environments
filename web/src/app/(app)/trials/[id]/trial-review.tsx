@@ -83,6 +83,23 @@ export function shouldOfferTrialAnalysis(
 
 const NO_JUDGE_HINT =
   "this run had no judge; a judge-graded task stays unscored unless you change the judge";
+const SELF_HOSTED_HINT =
+  "the self-hosted judge of this run cannot be switched on a regrade; launch a new run";
+
+/** One line of guidance in the 45px header: clipped, full text in the tooltip. */
+function HeaderNote({ tone, text }: { tone: "faint" | "err"; text: string }) {
+  return (
+    <span
+      className={cn(
+        "block max-w-[28rem] truncate font-mono text-[10.5px]",
+        tone === "err" ? "text-err" : "text-faint",
+      )}
+      title={text}
+    >
+      {text}
+    </span>
+  );
+}
 
 function isActiveStatus(status: PlatformJobStatus | null | undefined): boolean {
   return status === "pending" || status === "running";
@@ -216,12 +233,7 @@ export function TrialGradingRetryControl({
       ) : sourceJudge === null ? (
         // A deterministic verifier regrades fine without a judge; a
         // judge-graded task finishes unscored again, so say which risk applies.
-        <span
-          className="block max-w-[28rem] truncate font-mono text-[10.5px] text-faint"
-          title={NO_JUDGE_HINT}
-        >
-          {NO_JUDGE_HINT}
-        </span>
+        <HeaderNote tone="faint" text={NO_JUDGE_HINT} />
       ) : null}
       {repeats ? null : (
         <Button disabled={retry.isPending} onClick={() => retry.mutate({})}>
@@ -248,15 +260,9 @@ export function TrialGradingRetryControl({
           ) : null}
         </span>
       ) : repeats ? (
-        <span className="font-mono text-[10.5px] text-faint">
-          the self-hosted judge of this run cannot be switched on a regrade; launch a new run
-        </span>
+        <HeaderNote tone="faint" text={SELF_HOSTED_HINT} />
       ) : null}
-      {retry.error ? (
-        <span className="font-mono text-[10.5px] text-err">
-          {retry.error.message}
-        </span>
-      ) : null}
+      {retry.error ? <HeaderNote tone="err" text={retry.error.message} /> : null}
     </>
   );
 }
