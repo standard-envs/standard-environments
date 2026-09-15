@@ -10,6 +10,7 @@ from ge_core.harbor.image_sources import (
     ImageSourceError,
     ImageSources,
     _dockerfile_instructions,
+    dockerfile_frontend,
 )
 
 _PINNED = re.compile(
@@ -65,14 +66,8 @@ def approved_source_images(root: Path, sources: ImageSources) -> dict[str, str]:
         if "BUILDKIT_SYNTAX" in recipe.args:
             raise ImageSourceError("external Dockerfile frontends are not supported")
         text = recipe.dockerfile.read_text(encoding="utf-8")
-        for line in text.lstrip("\ufeff").splitlines():
-            directive = re.match(r"\s*#\s*(syntax|escape|check)\s*=", line, re.I)
-            if directive is None:
-                break
-            if directive[1].lower() == "syntax":
-                raise ImageSourceError(
-                    "external Dockerfile frontends are not supported"
-                )
+        if dockerfile_frontend(text) != recipe.frontend:
+            raise ImageSourceError("Dockerfile frontend differs from inspected source")
         for instruction in _dockerfile_instructions(text):
             command = instruction.split(None, 1)[0].upper()
             if command == "ONBUILD":

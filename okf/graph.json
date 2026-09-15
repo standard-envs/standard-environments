@@ -4,11 +4,19 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
+<<<<<<< HEAD
     "extracted_at": "2026-09-15T20:21:19.868929+00:00",
     "root_path": ".",
     "node_count": 358,
     "edge_count": 890,
     "density": 0.006964,
+=======
+    "extracted_at": "2026-09-15T21:22:05.334398+00:00",
+    "root_path": ".",
+    "node_count": 356,
+    "edge_count": 882,
+    "density": 0.006979,
+>>>>>>> origin/main
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -558,8 +566,13 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
+<<<<<<< HEAD
         "sha256": "cf9bc6bad98740a8c94380e5913793a33a3346c26fa11c7e1a7b61c3d8cd3d81",
         "word_count": 6068,
+=======
+        "sha256": "458eceb7aa7fb22a4748794745645cdcafa07f1e1605546f5408255624b11322",
+        "word_count": 5962,
+>>>>>>> origin/main
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -591,8 +604,13 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
+<<<<<<< HEAD
         "sha256": "995d8dc95276cc5692a3f18704756b82939556498f02a3b40ab5e70853b185ad",
         "word_count": 865,
+=======
+        "sha256": "271024fe7d872ee00c658545929c1cb19b2ed402f8c67c01f6030663faf82d83",
+        "word_count": 821,
+>>>>>>> origin/main
         "verified_count": 1
       }
     },
@@ -615,12 +633,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-15T12:53:00Z",
+      "timestamp": "2026-09-15T19:44:04Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4172f891d49162ae0b6953343d59add972194e517c95ea15fcf90f1c2b0b4b58",
+        "sha256": "85a17e712b75a83e7b1cb1cb335cf68c0061ce45a8ae03c928cad5b2d7cdd1b7",
         "word_count": 2329,
         "verified_count": 1
       }
@@ -729,8 +747,13 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
+<<<<<<< HEAD
         "sha256": "e0ec0110b3a4c356f82f2db59095f1998d9a73eb7bf613f33931c2512492416d",
         "word_count": 3656,
+=======
+        "sha256": "1efffff91d81214ff56e908a6491629859596c6d5aa0a657907c9ea182d07e83",
+        "word_count": 3743,
+>>>>>>> origin/main
         "verified_count": 1
       }
     },
@@ -749,12 +772,20 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
+<<<<<<< HEAD
       "timestamp": "2026-09-15T20:06:08Z",
+=======
+      "timestamp": "2026-09-15T18:05:00Z",
+>>>>>>> origin/main
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
+<<<<<<< HEAD
         "sha256": "bc80c8c4dcc5913f38d6ee63dc2c45c6a6925dd712d1dfeca854317a4884987c",
+=======
+        "sha256": "4306f7fe8a309ebc2ffc07bde33804197a3b667ffb53c3cd49b52cd33620f1c2",
+>>>>>>> origin/main
         "word_count": 3882,
         "verified_count": 1
       }
@@ -978,12 +1009,20 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
+<<<<<<< HEAD
       "timestamp": "2026-09-15T20:06:08Z",
+=======
+      "timestamp": "2026-09-15T17:50:00Z",
+>>>>>>> origin/main
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
+<<<<<<< HEAD
         "sha256": "010224ab8f927f57b0121b4ba928caa527d70e74f9df0fea2e88b93c7c8cfa2b",
+=======
+        "sha256": "ecdcbf778a0be252e36306ba8f8e2fa5663ba7db7fb6ad0d858d987a83dad337",
+>>>>>>> origin/main
         "word_count": 697,
         "verified_count": 1
       }
@@ -1509,8 +1548,13 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
+<<<<<<< HEAD
         "sha256": "775b11bc85b12a33e2cf7f63d2707a0a32654de66c27d62355df7012bd717589",
         "word_count": 2125,
+=======
+        "sha256": "421c6ca6e4a6e454ce9ffb399ed796e9f1aa407979d446337cf663e19a429739",
+        "word_count": 2081,
+>>>>>>> origin/main
         "verified_count": 1
       }
     },
@@ -1565,8 +1609,13 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
+<<<<<<< HEAD
         "sha256": "365f4922e31f20ba16541adc0f47668f41fcaa1b62e98b52f61e411f83bde515",
         "word_count": 1558,
+=======
+        "sha256": "a93f10b8a536f547050524fad0843efe81aeaa35f8be4aa3a40b40e7dece2896",
+        "word_count": 1621,
+>>>>>>> origin/main
         "verified_count": 1
       }
     },
@@ -1678,8 +1727,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fec0dfd97b64f6734811d9484a20aa2eb95a7f7bc01e9343e8710d5e52c761f2",
-        "word_count": 2542,
+        "sha256": "9e627151c8076138dae5d028bd955f76c3ae03793aa49921374da659297dac83",
+        "word_count": 2604,
         "verified_count": 1
       }
     },
@@ -1704,8 +1753,13 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
+<<<<<<< HEAD
         "sha256": "a9e89dc4b7e9c90f53a9f4cad9f906a6fb11fd686d6dd37432e3d861323df2bd",
         "word_count": 2553,
+=======
+        "sha256": "25b10677cc8153bf6e8d6bea4ace2f9331f925dfdae91d77fac63ae89e2e0640",
+        "word_count": 2547,
+>>>>>>> origin/main
         "verified_count": 1
       }
     },
@@ -3336,6 +3390,7 @@
       "metadata": {}
     },
     {
+<<<<<<< HEAD
       "id": "infra/control-plane/dev/protected_evidence.tf",
       "label": "Protected Evidence",
       "concept_type": "SourceCode",
@@ -3355,6 +3410,8 @@
       "metadata": {}
     },
     {
+=======
+>>>>>>> origin/main
       "id": "services/api/src/ge_api/services/cli_evidence_policy.py",
       "label": "Cli Evidence Policy",
       "concept_type": "SourceCode",
@@ -11193,6 +11250,7 @@
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
+<<<<<<< HEAD
       "target": "infra/control-plane/dev/protected_evidence.tf",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -11205,6 +11263,8 @@
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
+=======
+>>>>>>> origin/main
       "target": "services/api/src/ge_api/services/cli_evidence_policy.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -11645,7 +11705,11 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
+<<<<<<< HEAD
         "line_number": 296,
+=======
+        "line_number": 297,
+>>>>>>> origin/main
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -11659,7 +11723,11 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
+<<<<<<< HEAD
         "line_number": 296,
+=======
+        "line_number": 297,
+>>>>>>> origin/main
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -11673,7 +11741,11 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
+<<<<<<< HEAD
         "line_number": 315,
+=======
+        "line_number": 316,
+>>>>>>> origin/main
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11687,7 +11759,11 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
+<<<<<<< HEAD
         "line_number": 315,
+=======
+        "line_number": 316,
+>>>>>>> origin/main
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11701,7 +11777,11 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
+<<<<<<< HEAD
         "line_number": 520,
+=======
+        "line_number": 518,
+>>>>>>> origin/main
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -12600,6 +12680,7 @@
     },
     {
       "source": "okf/architectures/run-outcome-classification.md",
+<<<<<<< HEAD
       "target": "infra/control-plane/dev/protected_evidence.tf",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -12612,6 +12693,8 @@
     },
     {
       "source": "okf/architectures/run-outcome-classification.md",
+=======
+>>>>>>> origin/main
       "target": "services/api/src/ge_api/services/cli_evidence_policy.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -16925,6 +17008,7 @@
     },
     {
       "source": "okf/runbooks/dataset-image-readiness.md",
+<<<<<<< HEAD
       "target": "infra/control-plane/dev/protected_evidence.tf",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -16937,6 +17021,8 @@
     },
     {
       "source": "okf/runbooks/dataset-image-readiness.md",
+=======
+>>>>>>> origin/main
       "target": "services/api/src/ge_api/services/sandbox.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -17065,7 +17151,11 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
+<<<<<<< HEAD
         "line_number": 153,
+=======
+        "line_number": 154,
+>>>>>>> origin/main
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17079,7 +17169,11 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
+<<<<<<< HEAD
         "line_number": 177,
+=======
+        "line_number": 178,
+>>>>>>> origin/main
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -17603,6 +17697,7 @@
     },
     {
       "source": "okf/runbooks/workos-auth-foundation.md",
+<<<<<<< HEAD
       "target": "infra/control-plane/dev/protected_evidence.tf",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -17615,6 +17710,8 @@
     },
     {
       "source": "okf/runbooks/workos-auth-foundation.md",
+=======
+>>>>>>> origin/main
       "target": "services/api/src/ge_api/cli.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",

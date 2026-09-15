@@ -12,10 +12,11 @@ tags:
   - verification
 timestamp: "2026-09-15T17:10:42Z"
 status: stable
+covers:
+  - "infra/control-plane/dev/protected_evidence.tf"
 sources:
   - "services/api/src/ge_api/services/cli_evidence_storage.py"
   - "services/api/src/ge_api/settings.py"
-  - "infra/control-plane/dev/protected_evidence.tf"
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/cli.py"
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
@@ -26,7 +27,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-11T17:38:19Z"
-  method: "PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
+  method: "Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -204,23 +205,38 @@ Task membership and source/analyzer provenance still fail closed before CAS
 writes; normal image plan/verify, source-build approval, submission, and
 unscoped maintenance gates remain unchanged.
 
-Existing-publication evidence defaults to `numeric-grading-v1`; ordinary imports
-retain their `full` default. An administrator can explicitly select a policy.
-The numeric policy privately retains complete
-original evidence and attaches only numeric grading, canonical analysis check
-outcomes, and genuine real-agent traces. Analysis agent traces and reference
-text are withheld. Existing policy or private/public digest drift is refused
-before upload. Without that option, policy remains `full`; neither policy is
-proof that an image is registry-ready or that a new trial can execute.
+All imports default to `full`, including existing-publication evidence. An
+administrator can explicitly select the legacy numeric policy, which retains
+complete originals and creates a numeric derivative for indexed results.
+Authorized artifact routes recover available originals, including analysis
+traces and reference text; missing or unavailable originals leave the derivative
+readable. Existing policy or digest drift is refused before upload. Neither
+policy proves image readiness or that a new trial can execute.
 
 
-## Protected evidence deployment
+## Retained evidence storage
 
-Numeric repair imports require `GE_API_PROTECTED_EVIDENCE_STORAGE__*`; there is
-no task-CAS fallback. For GCS, configure backend, private bucket, project, and
-signing service account after provisioning the API-only bucket defined in
-`infra/control-plane/dev/protected_evidence.tf`. Audit effective inherited IAM
-and impersonation before use. Local roots must be explicit, owner-only (0700),
-and outside public storage. Existing shared-CAS originals remain potentially
-workload-readable until exact-byte migration and controlled provenance repair.
-No deployment, deletion, or automatic rewrite is performed by this change.
+Numeric repair imports use existing storage by default. The optional
+`GE_API_PROTECTED_EVIDENCE_STORAGE__*` override does not require a new bucket.
+Check task configuration and resolved sandbox mounts/injected credentials when
+assessing agent access; worker-level bucket permissions are not sufficient proof.
+
+## Native source recipe options
+
+Explicit `on_demand` tasks may retain a leading Dockerfile `# syntax=` directive. Its exact frontend reference is a separate required `metadata.ge.source_images` key alongside FROM/COPY dependencies; approve a fully qualified immutable digest. The task builder passes the approved digest (or a digest-preserving mirror) as `BUILDKIT_SYNTAX` without rewriting the recipe. Missing/mutable approvals and caller-supplied `BUILDKIT_SYNTAX` remain refused. A directive inside a heredoc or after an ordinary comment is not a frontend declaration.
+
+Compose `build.no_cache` accepts a boolean and is forwarded per recipe as BuildKit `--no-cache`; omission or `false` retains caching. These options do not infer source mode, change prebuilt tasks, or establish full build-network/download closure.
+
+## Native Compose build-context compatibility
+
+Source inspection resolves only Harbor's known `${CONTEXT_DIR}` placeholder in
+Compose build contexts to the resolved task role directory. The existing bundle
+containment guards still reject parent traversal and escaping symlinks; arbitrary
+host environment variables are not interpolated. Relative task roots and the
+prebuilt policy path retain their behavior. Native Compose files remain unchanged.
+
+Validation: 165 focused image-source/build/recovery tests passed, with 10 Docker
+fixtures deselected. Both exact Terminal-Bench-Science 0.1 native sidecar contexts
+(inverse-lithography and noisy-blackbox-optimization) pass static inspection through
+a pure source-policy selection hook with unchanged task/Compose hashes. This is
+parser compatibility evidence, not a completed image build or cloud acceptance.

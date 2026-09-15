@@ -310,6 +310,15 @@ class TaskImageBuilder:
             "--label",
             f"ge.task-build={self.name}",
         ]
+        if recipe.no_cache:
+            args.append("--no-cache")
+        if recipe.frontend:
+            args.extend(
+                [
+                    "--build-arg",
+                    f"BUILDKIT_SYNTAX={self.registry_images[recipe.frontend]}",
+                ]
+            )
         layout_sources = []
         for dep in recipe.dependencies:
             dependency = self.sources.aliases.get(dep)

@@ -633,7 +633,7 @@ async def test_dataset_and_publication_selection_are_mutually_exclusive(
 @pytest.mark.parametrize(
     "policy,expected",
     [
-        (None, "numeric-grading-v1"),
+        (None, "full"),
         ("full", "full"),
         ("numeric-grading-v1", "numeric-grading-v1"),
     ],
@@ -684,7 +684,9 @@ async def test_existing_publication_evidence_option_is_explicit_and_reported(
     assert json.loads(report.read_text())["existing_publication_evidence"] is True
     assert json.loads(report.read_text())["evidence_policy"] == expected
 
-    assert reached["policy_kwargs"] == {"evidence_policy": expected}
+    assert reached["policy_kwargs"] == (
+        {} if policy is None else {"evidence_policy": expected}
+    )
 
 
 async def test_existing_publication_evidence_without_target_stops_before_inventory(

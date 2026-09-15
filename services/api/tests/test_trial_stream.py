@@ -756,6 +756,7 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
     request_session_closes = 0
     auth_sessions_opened = 0
     auth_sessions_closed = 0
+    first_reauthorization = asyncio.Event()
 
     class _NoCloseSession:
         def __getattr__(self, name):
@@ -778,6 +779,7 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
         async def __aexit__(self, *exc) -> None:
             nonlocal auth_sessions_closed
             auth_sessions_closed += 1
+            first_reauthorization.set()
 
     def auth_sessionmaker():
         return _AuthSessionScope()
@@ -853,7 +855,7 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
         client.get(stream_path, headers=as_user("dev-reviewer"))
     )
     try:
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(first_reauthorization.wait(), timeout=2)
         assert not active_stream.done()
         assert await revoke_share(session, task, CONTRIBUTOR, "dev-reviewer")
         revoked_open_stream = await asyncio.wait_for(
