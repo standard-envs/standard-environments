@@ -35,9 +35,13 @@ The VM validates those mappings against each materialized task before staging
 images. Its output includes `source-image-approvals.json`; build JSONL receipts
 include approved dependency images and resulting local image identities.
 
-The builder uses the Dockerfile frontend bundled in the platform's pinned
-BuildKit image. External `# syntax=` frontends, `BUILDKIT_SYNTAX` overrides,
-recipe `ONBUILD` declarations, and remote HTTP/Git `ADD` sources are unsupported.
+Without a leading syntax directive, the builder uses the Dockerfile frontend
+bundled in the platform's pinned BuildKit image. A leading `# syntax=` frontend
+is a separate required `metadata.ge.source_images` dependency, even when its
+reference matches a task-local recipe alias. Approve its fully qualified immutable
+digest; the builder selects that approved digest through `BUILDKIT_SYNTAX` without
+rewriting the Dockerfile. Task-supplied `BUILDKIT_SYNTAX` overrides, recipe `ONBUILD`
+declarations, and remote HTTP/Git `ADD` sources remain unsupported.
 BuildKit's source policy denies all sources except local context, approved image
 digests, and task-generated OCI layout digests. Hidden dependencies inherited
 from a base are denied unless their alias is already a parsed dependency of

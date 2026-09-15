@@ -300,17 +300,15 @@ class ImageSources:
 
     @property
     def base_images(self) -> tuple[str, ...]:
-        return tuple(
-            dict.fromkeys(
-                dep
-                for recipe in self.recipes
-                for dep in (
-                    *recipe.dependencies,
-                    *((recipe.frontend,) if recipe.frontend else ()),
-                )
-                if dep not in self.aliases
-            )
+        dependencies = (
+            dep
+            for recipe in self.recipes
+            for dep in recipe.dependencies
+            if dep not in self.aliases
         )
+        frontends = (recipe.frontend for recipe in self.recipes if recipe.frontend)
+        # Frontends execute remotely and cannot come from ordinary local recipes.
+        return tuple(dict.fromkeys((*dependencies, *frontends)))
 
     @property
     def aliases(self) -> dict[str, ImageRecipe]:

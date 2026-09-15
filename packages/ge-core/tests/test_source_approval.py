@@ -384,3 +384,33 @@ def test_frontend_build_arg_cannot_override_reviewed_directive(tmp_path):
     )
     with pytest.raises(ImageSourceError, match="frontends are not supported"):
         approved_source_images(root, inspect_image_sources(root))
+
+
+@pytest.mark.parametrize("frontend_approved", [False, True])
+def test_frontend_alias_requires_remote_approval_without_losing_local_order(
+    tmp_path, frontend_approved
+):
+    root = source_task(tmp_path, approved=False)
+    task = root / "task.toml"
+    task.write_text(task.read_text().replace("task-base:1", "docker/dockerfile:1.6"))
+    (root / "environment/Dockerfile").write_text(
+        "# syntax=docker/dockerfile:1.6\nFROM alpine:3.22\n"
+    )
+    (root / "tests/Dockerfile").write_text("FROM docker/dockerfile:1.6\n")
+    images = {"alpine:3.22": BASE}
+    if frontend_approved:
+        images["docker/dockerfile:1.6"] = (
+            "docker.io/docker/dockerfile@sha256:" + "b" * 64
+        )
+    approve(root, images)
+    sources = inspect_image_sources(root)
+    assert sources.base_images == ("alpine:3.22", "docker/dockerfile:1.6")
+    assert [r.key for r in sources.ordered("tests")] == [
+        "environment/main",
+        "tests/main",
+    ]
+    if frontend_approved:
+        assert approved_source_images(root, sources) == images
+    else:
+        with pytest.raises(ImageSourceError, match="missing=.*docker/dockerfile"):
+            approved_source_images(root, sources)
