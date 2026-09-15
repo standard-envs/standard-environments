@@ -170,6 +170,9 @@ GRADING_OUTPUTS_TOO_LARGE = "retained agent outputs exceed the regrade evidence 
 #: Most bytes a worker-local regrade will digest in the API process; matches
 #: the trial artifact snapshot default (Codex PR 397 security review).
 REGRADE_EVIDENCE_MAX_BYTES = 2 * 1024**3
+#: Most tree entries a worker-local regrade will list; empty files bypass the
+#: byte bound (Codex PR 397 r2). Matches the trial artifact snapshot default.
+REGRADE_EVIDENCE_MAX_ENTRIES = 100_000
 #: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
 #: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
 WORKER_LOCAL_ENVIRONMENTS = frozenset(
@@ -1092,6 +1095,13 @@ async def retry_grading_job(
     submitted_by = principal.user_id
     if trial is None or trial.submitted_by != submitted_by:
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    if trial.job_id is None:
+        raise JobSubmissionRefused("retained trial has no source job")
+    # The grading settings a regrade keeps (judge rows, credential, route) are
+    # the requested trial's own job; evidence and lineage are the root's.
+    grading = await session.get(JobSubmission, trial.job_id)
+    if grading is None:
+        raise JobSubmissionRefused("retained trial has no source job")
     root = await regrade_root_trial(session, trial)
     if root is not trial:
         # Regrading a replacement regrades the attempt it stands for: one
@@ -1134,7 +1144,7 @@ async def retry_grading_job(
     )
     if refusal is not None:
         raise JobSubmissionRefused(refusal)
-    config = deepcopy(source.harbor_job_config)
+    config = deepcopy(grading.harbor_job_config)
     evidence_digest: str | None
     if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         evidence_digest = await _local_regrade_evidence_digest(source, trial)
@@ -1149,12 +1159,12 @@ async def retry_grading_job(
         config["source_jobs"] = [
             {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
         ]
-    env_rows = _regrade_env(source.env, env)
+    env_rows = _regrade_env(grading.env, env)
     judge_selector = next(
         (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
     )
     source_selector = next(
-        (row.value for row in source.env if row.name == "REWARDKIT_JUDGE"), None
+        (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
     if judge_selector != source_selector and (
         is_self_hosted_judge_route(judge_selector or "")
@@ -1165,11 +1175,11 @@ async def retry_grading_job(
             "a regrade keeps the source's gateway route; switching to or from a "
             "self-hosted judge needs a new run"
         )
-    source_judge = source.credential_for(CredentialRole.JUDGE)
+    source_judge = grading.credential_for(CredentialRole.JUDGE)
     if (
         judge_credential_id is not None
-        and source.gateway_route is not None
-        and source.gateway_route.judge_model is not None
+        and grading.gateway_route is not None
+        and grading.gateway_route.judge_model is not None
     ):
         # The credential would replace the gateway verifier channel (submit rule).
         raise JobSubmissionRefused(
@@ -1216,14 +1226,14 @@ async def retry_grading_job(
         task_id=task.task_id,
         draft_revision_id=None,
     )
-    grading_estimate = source.estimated_usd or 0.0
+    grading_estimate = grading.estimated_usd or 0.0
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
-    if reason := await dead_sandbox_image_reason(session, source, image_liveness):
+    if reason := await dead_sandbox_image_reason(session, grading, image_liveness):
         raise JobSubmissionRefused(reason)
     replacement_job_id = uuid4()
     gateway_route = await _retry_gateway_route(
         session,
-        source.gateway_route,
+        grading.gateway_route,
         gateway_route_lifecycle,
         replacement_job_id,
         user_id=submitted_by,
@@ -1232,23 +1242,23 @@ async def retry_grading_job(
     replacement = JobSubmission(
         job_id=replacement_job_id,
         gateway_route=gateway_route,
-        kind=source.kind,
+        kind=grading.kind,
         submitted_by=submitted_by,
         task_id=task.task_id,
         retry_of_trial_id=trial.trial_id,
         source_evidence_digest=evidence_digest,
         status=RunStatus.PENDING,
         environment=source.environment,
-        sandbox_project_id=source.sandbox_project_id,
-        sandbox_region=source.sandbox_region,
-        sandbox_machine_type=source.sandbox_machine_type,
-        sandbox_provisioning_model=source.sandbox_provisioning_model,
-        sandbox_disk_gib=source.sandbox_disk_gib,
+        sandbox_project_id=grading.sandbox_project_id,
+        sandbox_region=grading.sandbox_region,
+        sandbox_machine_type=grading.sandbox_machine_type,
+        sandbox_provisioning_model=grading.sandbox_provisioning_model,
+        sandbox_disk_gib=grading.sandbox_disk_gib,
         harbor_job_config=config,
         retained_output_ref=source.retained_output_ref,
         estimated_usd=grading_estimate,
-        max_attempts=source.max_attempts,
-        credential_source=source.credential_source,
+        max_attempts=grading.max_attempts,
+        credential_source=grading.credential_source,
         # See agent retry: retained evidence is reusable; plaintext proxy keys are not.
         credentials=credentials,
         env=env_rows,
@@ -1256,7 +1266,7 @@ async def retry_grading_job(
             JobSandboxImage(
                 reference=row.reference, registry_reference=row.registry_reference
             )
-            for row in source.sandbox_images
+            for row in grading.sandbox_images
         ],
     )
     session.add(replacement)
@@ -1276,7 +1286,10 @@ async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) ->
     if trial_dir.exists():
         try:
             evidence_digest = await asyncio.to_thread(
-                strict_tree_digest, trial_dir, max_bytes=REGRADE_EVIDENCE_MAX_BYTES
+                strict_tree_digest,
+                trial_dir,
+                max_bytes=REGRADE_EVIDENCE_MAX_BYTES,
+                max_entries=REGRADE_EVIDENCE_MAX_ENTRIES,
             )
         except OSError as exc:
             raise JobSubmissionRefused(

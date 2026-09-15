@@ -36,3 +36,16 @@ def test_tree_entries_refuse_an_oversized_tree_before_reading(tmp_path: Path) ->
         tree_entries(tmp_path, max_bytes=total - 1)
     assert tree_entries(tmp_path, max_bytes=total)
     assert strict_tree_digest(tmp_path, max_bytes=total) == strict_tree_digest(tmp_path)
+
+
+def test_tree_entries_refuse_too_many_entries_even_when_empty(tmp_path: Path) -> None:
+    # Codex PR 397 r2: zero-length files pass any byte bound; the entry bound
+    # must refuse before the path list is materialised.
+    for index in range(8):
+        (tmp_path / f"empty-{index}").write_bytes(b"")
+
+    assert tree_entries(tmp_path, max_bytes=0)
+    with pytest.raises(LayerManifestError, match="exceeds 7 entries"):
+        tree_entries(tmp_path, max_bytes=0, max_entries=7)
+    assert len(tree_entries(tmp_path, max_entries=8)) == 8
+    assert strict_tree_digest(tmp_path, max_entries=8) == strict_tree_digest(tmp_path)

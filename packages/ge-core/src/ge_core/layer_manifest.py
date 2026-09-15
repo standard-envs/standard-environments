@@ -51,7 +51,9 @@ def _stream_digest(path: Path) -> tuple[str, int]:
     return f"sha256:{hasher.hexdigest()}", size
 
 
-def tree_entries(root: Path, *, max_bytes: int | None = None) -> list[LayerEntry]:
+def tree_entries(
+    root: Path, *, max_bytes: int | None = None, max_entries: int | None = None
+) -> list[LayerEntry]:
     """The layer entries `LocalManifestReader.snapshot_tree` would produce.
 
     Same rule the reader applies: directories carry no metadata, files carry
@@ -65,17 +67,22 @@ def tree_entries(root: Path, *, max_bytes: int | None = None) -> list[LayerEntry
     """
     entries: list[LayerEntry] = []
     total = 0
-    paths = sorted(root.rglob("*"), key=lambda item: item.relative_to(root))
-    if max_bytes is not None:
-        # Bound on stat alone, before a single byte is read (Codex PR 397).
-        for path in paths:
-            mode = path.lstat().st_mode
-            if stat.S_ISREG(mode):
-                total += path.lstat().st_size
+    paths: list[Path] = []
+    # Bound on stat alone, before a single byte is read or the path list is
+    # sorted; empty files bypass the byte bound, hence the entry bound (PR 397).
+    for path in root.rglob("*"):
+        if max_entries is not None and len(paths) >= max_entries:
+            raise LayerManifestError(f"tree exceeds {max_entries} entries")
+        if max_bytes is not None:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
                 if total > max_bytes:
                     raise LayerManifestError(
                         f"tree exceeds {max_bytes} bytes before digesting"
                     )
+        paths.append(path)
+    paths.sort(key=lambda item: item.relative_to(root))
     for path in paths:
         relative = path.relative_to(root).as_posix()
         mode = path.lstat().st_mode

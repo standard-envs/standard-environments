@@ -586,7 +586,9 @@ async def get_trial(
                 else None
             )
         )
-        detail.grading_source_judge = await grading_source_judge(session, root_job)
+        # Evidence and eligibility are the root's; the grading settings a
+        # regrade keeps are this trial's own job (Codex PR 397 r2).
+        detail.grading_source_judge = await grading_source_judge(session, source_job)
         detail.grading_judge_switchable = grading_judge_switchable(
             detail.grading_source_judge
         )

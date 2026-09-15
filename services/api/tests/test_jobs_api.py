@@ -3310,6 +3310,87 @@ async def test_a_regrade_refuses_retained_outputs_over_the_evidence_bound(
     )
 
 
+async def test_a_regrade_refuses_retained_outputs_with_too_many_entries(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 r2: empty files pass the byte bound, so the entry count
+    is bounded too, before the API sorts or lists the tree."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="many-entries"
+    )
+    for index in range(4):
+        (trial_dir / "agent" / f"empty-{index}").write_bytes(b"")
+    monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_ENTRIES", 8)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "retained agent outputs exceed the regrade evidence bound"
+    )
+
+
+async def test_regrading_a_replacement_keeps_its_own_judge(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r2: a replacement graded by another judge, regraded with
+    no override, keeps that judge; only evidence and lineage come from the root."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="own-judge"
+    )
+    credential = await _openai_key(client, "own-judge-key")
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4"},
+            "judge_credential_id": credential,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    replacement = await session.get(JobSubmission, first.json()["job_id"])
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime.now(UTC)
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}, n_total_trials=1))
+    regraded = Trial(
+        trial_id=uuid4(),
+        job_id=replacement.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(regraded)
+    await session.flush()
+    assert {row.name for row in source.env} == set()
+
+    detail = await client.get(
+        f"/trials/{regraded.trial_id}", headers=as_user("dev-contributor")
+    )
+    second = await client.post(
+        f"/trials/{regraded.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_source_judge"] == "codex"
+    assert second.status_code == 202, second.text
+    again = await session.get(JobSubmission, second.json()["job_id"])
+    assert again is not None
+    assert again.retry_of_trial_id == trial.trial_id
+    assert {row.name: row.value for row in again.env} == {
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "gpt-5.4",
+    }
+    assert again.credential_for(CredentialRole.JUDGE) == UUID(credential)
+    assert again.source_evidence_digest == replacement.source_evidence_digest
+
+
 async def test_trial_detail_reports_whether_the_judge_can_be_switched(
     client, api_app, session, users, task, tmp_path
 ) -> None:
