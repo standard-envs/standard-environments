@@ -484,13 +484,8 @@ async def update_endpoint(
     upstream_api_key: str | None = None,
     clear_upstream_api_key: bool = False,
 ) -> tuple[ModelEndpoint, str | None]:
-    """Edit label/URL/token in place. Returns the replaced secret ref (if
-    any) for the caller to destroy after the row commits, mirroring revoke.
-
-    Every input is validated before any row attribute changes, so a later
-    refusal (for example a bad token after a good URL) leaves the row and
-    the secret store exactly as they were.
-    """
+    """Edit label/URL/token in place; every input is validated before any row
+    or secret changes. Returns the replaced secret ref for the caller to destroy."""
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("endpoint is revoked")
