@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T18:42:06.119431+00:00",
+    "extracted_at": "2026-09-15T18:43:15.506581+00:00",
     "root_path": ".",
     "node_count": 358,
     "edge_count": 890,
@@ -812,12 +812,12 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-10T19:50:00Z",
+      "timestamp": "2026-09-15T18:43:12Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c62e5e0cbdd7ff52a61533d14528a566af84558dc62626a75168701b5ea3add7",
+        "sha256": "927cbd9c6a9fb206f6933a552a2c3c4c443a1399deebf9e0e47de48ce371c978",
         "word_count": 2486,
         "verified_count": 1
       }
@@ -1532,12 +1532,12 @@
       ],
       "description": "User-facing steps to register LM Studio, Ollama, vLLM, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
       "resource": "web/src/modules/self-hosted-servers/module.tsx",
-      "timestamp": "2026-09-10T19:50:00Z",
+      "timestamp": "2026-09-15T18:43:12Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "776fc45ec121277983fc629d33b8eae479d3d7bfe06d2d38ed0c8a047f037c55",
+        "sha256": "df9f7d5b3f3a4c73ebfb2c4a4cc6b631e930c323ffb93d610e4b8684104028b4",
         "word_count": 1041,
         "verified_count": 1
       }

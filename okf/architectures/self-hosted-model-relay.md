@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-10T19:50:00Z"
+timestamp: "2026-09-15T18:43:12Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,7 +23,7 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T19:45:00Z"
+  at: "2026-09-15T18:43:12Z"
   method: "automated-schema-check; unit and API suites; edit-in-place (label/URL/token, re-probe) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
