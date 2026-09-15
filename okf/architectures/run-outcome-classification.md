@@ -154,10 +154,12 @@ Rules that keep it honest:
 - **The trial page shows the failure beside the regrade control.** The
   retry state read from `/trials/{id}` carries `attempt_failure`; when the
   verifier failure is not retryable as submitted (a refused judge model or
-  credential), the control says the same judge will fail again and offers the
-  launcher's judge picker (`JudgeControls`), which posts the same
-  `judge_credential_id` and reviewed `env` selectors a launch would
-  (`judgeSelectionEnvironment`, one rule for both).
+  credential), the control says the same judge will fail again. When the
+  judge is switchable (`grading_judge_switchable`) it offers the launcher's
+  judge picker (`JudgeControls`), which posts the same `judge_credential_id`
+  and reviewed `env` selectors a launch would (`judgeSelectionEnvironment`,
+  one rule for both); a self-hosted source judge rides a gateway route the
+  regrade only clones, so that branch says to launch a new run instead.
 
 ## Two axes, never summed
 
