@@ -15,7 +15,7 @@ covers:
   - "packages/ge-core/tests/test_*port*.py"
 generated:
   by: "process:direct-harbor-functional-runs"
-  at: "2026-09-13T16:33:00Z"
+  at: "2026-09-15T23:06:25Z"
 stale_after: "2026-12-09T00:00:00Z"
 related:
   - "okf/agents/README.md"
@@ -121,3 +121,9 @@ TypeScript checks belong to later stack layers.
 The complete local stack's catalog and task pages returned HTTP 200. This layer
 does not expose those pages. Rendered GUI click-through, select-to-results
 acceptance and publishing remain unfinished. No automatic merge is authorized.
+
+## Attestation 2026-09-15
+
+The smoke CLI now passes `GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE` to the identity
+provider so the management token never depends on ambient ADC; the 38-agent self-hosted
+sweep on Unsloth Studio (ticket 415) ran through this seam. Nothing else on this page changed.

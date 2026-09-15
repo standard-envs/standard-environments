@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T22:00:53.346603+00:00",
+    "extracted_at": "2026-09-15T23:06:26.108682+00:00",
     "root_path": ".",
     "node_count": 356,
     "edge_count": 882,
@@ -355,17 +355,17 @@
       ],
       "description": "Real operator-run results, test reduction, and remaining GUI acceptance.",
       "resource": null,
-      "timestamp": "2026-09-13T16:33:00Z",
+      "timestamp": "2026-09-15T23:06:25Z",
       "stale_after": "2026-12-09T00:00:00Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "9f5b68fa09c30859fa0f0b00a7a246b0e1ac0ee9c2ec7124894ba8c33f5e4dc8",
-        "word_count": 836,
+        "sha256": "90e703d4ad46f2f1de4bb8e89f37683ceb7a3c4f3095c6c3dafc6dac9c0163a2",
+        "word_count": 877,
         "verified_count": 0,
         "generated": {
           "by": "process:direct-harbor-functional-runs",
-          "at": "2026-09-13T16:33:00Z",
+          "at": "2026-09-15T23:06:25Z",
           "tool": null,
           "metadata": {}
         }
@@ -468,12 +468,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-15T18:05:00Z",
+      "timestamp": "2026-09-15T23:06:25Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1a8f2fd362e3b78eea7d01c252454a28dfb2dfa19b1ea7e969510b3fb209991b",
+        "sha256": "1f25319b1ed772c1d208ed67ae42abfdf2c3716e833fb30b3aaa5e1b663baea6",
         "word_count": 2368,
         "verified_count": 1
       }
@@ -1623,8 +1623,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3e4fcafc146af14f95157ac670a307bfb27b850bdc2ef6c7cb8bf0c9e327f056",
-        "word_count": 2178,
+        "sha256": "c7210f2a0c3c399918236257a4c613b252579dd40f93164067c3f064ea90527a",
+        "word_count": 2218,
         "verified_count": 1
       }
     },
@@ -17141,7 +17141,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 252,
+        "line_number": 256,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },
