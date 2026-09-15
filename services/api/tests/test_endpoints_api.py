@@ -755,6 +755,41 @@ async def test_a_revoked_endpoint_refuses_refresh_and_certification(
     assert certify.status_code == 409 and "revoked" in certify.text
 
 
+async def test_a_gguf_quantization_cannot_be_declared_on_a_known_non_gguf_model(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 400 review r2: a GGUF token on an MLX row would forge a build fact."""
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, {"data": [UNSLOTH_STUDIO_MLX_MODEL]}),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert refused.status_code == 409, refused.text
+    assert "not a GGUF model" in refused.json()["detail"]
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    (kept,) = listed.json()["models"]
+    assert kept["quantization"] is None and kept["quantization_source"] is None
+
+
 async def test_endpoint_and_judge_catalogs_are_private_reads(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -1367,6 +1402,16 @@ async def test_a_failed_secret_delete_is_retried_on_the_next_mutation(
 # Recorded from a live Unsloth Studio 2026.9.4 tunnel on 2026-09-15 (nothing
 # loaded); ``quant`` and ``loaded`` are Studio's own keys. The second GGUF row
 # is a server that advertises nothing, the case a declaration exists for.
+# Recorded from the live Studio catalog (2026-09-15): an MLX row carries no quant.
+UNSLOTH_STUDIO_MLX_MODEL = {
+    "id": "lmstudio-community/Qwen3.8-27B-MLX-4bit",
+    "object": "model",
+    "owned_by": "unsloth-studio",
+    "loaded": False,
+    "quant": None,
+    "display_name": "Qwen3.8-27B-MLX-4bit",
+}
+
 UNSLOTH_STUDIO_STATUS_IDLE = {
     "active_model": None,
     "model_identifier": None,

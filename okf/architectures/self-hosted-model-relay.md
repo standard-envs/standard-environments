@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-15T19:53:08Z"
+timestamp: "2026-09-15T20:09:41Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T19:53:08Z"
-  method: "Unsloth Studio kind from /v1/status with quant/loaded per model, llamacpp kind on /props, declared quantization (recorded Studio bodies 2026-09-15; probe, API and web suites green); then as before: automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
+  at: "2026-09-15T20:09:41Z"
+  method: "PR 400 r2: a GGUF quantization cannot be declared on a known non-GGUF row (API test red then green); then as before: Unsloth Studio kind from /v1/status with quant/loaded per model, llamacpp kind on /props, declared quantization (recorded Studio bodies 2026-09-15; probe, API and web suites green); then as before: automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -157,9 +157,10 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    `/v1/status` enriches the loaded row (slots, context, build, speculative).
    **Declare** (`PATCH …/models/{alias}`, `declared_quantization`) records the
    owner's quantization for a row the server did not describe; it must fit
-   the same GGUF vocabulary the probe accepts, a later probed value replaces
-   it, and changing the effective quantization revokes the judge
-   certification like any served-model change.
+   the same GGUF vocabulary the probe accepts, is refused (409) when the row
+   is positively non-GGUF (`mlx`/`safetensors` format or id), a later probed
+   value replaces it, and changing the effective quantization revokes the
+   judge certification like any served-model change.
 4. **Certify judge** — mint a key scoped to the alias, send the
    RewardKit-shaped request (strict `{verdict, reason}` schema,
    `reasoning_effort: "medium"`, no `max_tokens`), revoke the key, record

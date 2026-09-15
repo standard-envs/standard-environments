@@ -82,6 +82,7 @@ __all__ = [
     "create_endpoint",
     "effective_status",
     "endpoint_catalog",
+    "gguf_format",
     "list_endpoints",
     "owned_alias_facts",
     "read_endpoint",
@@ -834,10 +835,24 @@ class SelfHostedAliasFacts:
     requires_quantization: bool
 
 
+# Formats a probe or model id can name that are never GGUF builds.
+NON_GGUF_FORMATS = ("mlx", "safetensors")
+
+
+def gguf_format(model: EndpointModel) -> bool | None:
+    """True for GGUF, False for a known other format, None when nothing says."""
+    fmt = (model.model_format or "").casefold()
+    name = model.model_id.casefold()
+    if fmt == "gguf" or "gguf" in name:
+        return True
+    if fmt in NON_GGUF_FORMATS or any(hint in name for hint in NON_GGUF_FORMATS):
+        return False
+    return None
+
+
 def model_reproducibility_refusal(model: EndpointModel) -> str | None:
     """Require exact quantization for GGUF models before execution."""
-    is_gguf = model.model_format == "gguf" or "gguf" in model.model_id.casefold()
-    if is_gguf and not model.effective_quantization:
+    if gguf_format(model) is True and not model.effective_quantization:
         return (
             "GGUF model quantization is unknown; refresh the endpoint or declare "
             "it before running"
@@ -868,6 +883,11 @@ async def declare_model_quantization(
         raise EndpointNotFound(gateway_alias)
     declared = None
     if value is not None:
+        if gguf_format(row) is False:
+            raise EndpointRefused(
+                f"{row.model_id} is not a GGUF model; a GGUF quantization cannot "
+                "be declared for it"
+            )
         declared = parse_quantization(value)
         if declared is None:
             raise EndpointRefused(
