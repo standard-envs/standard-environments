@@ -103,6 +103,8 @@ class GcpBatchHandle(BaseModel):
     #: The job named a machine type; otherwise each candidate's own order is tried.
     machine_type_requested: bool = False
     boot_image: str | None = None
+    #: Per-job boot disk (GB); None reads the settings default (pre-415 handles).
+    boot_disk_gb: int | None = None
     provisioning_model: str | None = None
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None

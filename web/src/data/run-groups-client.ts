@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { LaunchOptions } from "@/contracts";
 
 import { runStatusSchema, type RunStatus } from "./runs-client";
-import { requestErrorDetail } from "./client";
+import { requestErrorDetail, sandboxBody } from "./client";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -147,6 +147,7 @@ const laneWireSchema = z.object({
   description: z.string(),
   supports_parallelism: z.boolean(),
   accepts_drafts: z.boolean(),
+  sizes_boot_disk: z.boolean().default(false),
   ready: z.boolean(),
   rebuild_required: z.boolean().optional().default(false),
   reason: z.string().nullable(),
@@ -320,6 +321,8 @@ export interface RunGroupLane {
   /** False when the lane structurally refuses an unreviewed draft subject
    *  (229d) -- the draft workbench must not offer it. */
   readonly acceptsDrafts: boolean;
+  /** True when the lane boots a VM disk a launch may size (415). */
+  readonly sizesBootDisk?: boolean;
   readonly ready: boolean;
   readonly rebuildRequired?: boolean;
   readonly reason: string | null;
@@ -405,6 +408,8 @@ export interface SubmitRunGroupInput {
     readonly env?: Readonly<Record<string, string>>;
     /** A lane provider from `fetchRunGroupLaneReadiness`. */
     readonly sandbox: string;
+    /** GCP Batch boot disk in GB (415); absent takes the worker default. */
+    readonly sandboxDiskGb?: number;
   };
 }
 
@@ -526,6 +531,7 @@ export async function fetchRunGroupLaneReadiness(
       description: lane.description,
       supportsParallelism: lane.supports_parallelism,
       acceptsDrafts: lane.accepts_drafts,
+      sizesBootDisk: lane.sizes_boot_disk,
       ready: lane.ready,
       rebuildRequired: lane.rebuild_required,
       reason: lane.reason,
@@ -687,7 +693,7 @@ export async function submitRunGroup(
           ? { judge_credential_id: input.run.judgeCredentialId }
           : {}),
         ...(input.run.env ? { env: input.run.env } : {}),
-        sandbox: { provider: input.run.sandbox },
+        sandbox: sandboxBody(input.run.sandbox, input.run.sandboxDiskGb),
       },
     }),
   });

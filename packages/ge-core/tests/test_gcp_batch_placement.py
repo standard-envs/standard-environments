@@ -279,7 +279,7 @@ async def test_boot_disk_quota_bounds_the_vm_count_a_region_can_take():
     """Live 2026-09-03: SSD_TOTAL_GB 500 with 100 GB boot disks fits five VMs,
     not six, while every CPU row still had headroom. 180: the sixth VM's ask
     is a wave of five, not a dropped candidate."""
-    s = _settings(zones=["us-east1-b"])
+    s = _settings(zones=["us-east1-b"], boot_disk_gb=100)
     assert s.boot_disk_gb == 100
     cap = FakeCapacity(
         quotas=_quotas("us-east1", disk_gb=500.0),
@@ -1281,3 +1281,20 @@ async def test_a_denied_offering_probe_is_a_configuration_fault() -> None:
         await offered_anywhere(s, cap, "e2-standard-4")
     with pytest.raises(PlacementConfigError, match="machineTypes"):
         await binding_metric(s, cap, requested_machine_type="e2-standard-4")
+
+
+async def test_a_launch_sized_boot_disk_bounds_the_fit_instead_of_the_default():
+    """Ticket 415: the default boot disk is 50 GB, so SSD_TOTAL_GB 500 fits ten
+    VMs; a launch that names 100 GB fits five. The job's size drives the fit."""
+    s = _settings(zones=["us-east1-b"])
+    assert s.boot_disk_gb == 50
+    cap = FakeCapacity(
+        quotas=_quotas("us-east1", disk_gb=500.0),
+        offered={"us-east1-b": {"e2-standard-4"}},
+    )
+    ten = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=12)
+    assert ten[0].available_vm_count == 10
+    five = await eligible_candidates(
+        s, cap, machine_type="e2-standard-4", vm_count=12, boot_disk_gb=100
+    )
+    assert five[0].available_vm_count == 5

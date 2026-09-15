@@ -134,6 +134,7 @@ async def read_run_group_lane_readiness(
                 description=status.lane.description,
                 supports_parallelism=status.lane.supports_parallelism,
                 accepts_drafts=status.lane.accepts_drafts,
+                sizes_boot_disk=status.lane.sizes_boot_disk,
                 ready=status.ready,
                 rebuild_required=status.rebuild_required,
                 reason="; ".join(status.reasons) or None,
