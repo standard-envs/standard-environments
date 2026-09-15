@@ -550,6 +550,9 @@ class SandboxSelection(BaseModel):
     )
     #: `STANDARD` (default) or `SPOT`; spot needs PREEMPTIBLE_CPUS quota.
     provisioning_model: Literal["STANDARD", "SPOT"] | None = None
+    #: GCP Batch boot disk in GB (415); the worker default applies when absent.
+    #: Google's stock Batch image is 30 GB, so nothing smaller can boot.
+    disk_gb: int | None = Field(default=None, ge=30, le=2000)
 
     @field_validator("provider")
     @classmethod
@@ -571,12 +574,17 @@ class SandboxSelection(BaseModel):
             raise ValueError(
                 f"sandbox {self.provider} takes no project, region, or machine"
             )
+        if self.disk_gb is not None:
+            from ge_api.services.run_group_lanes import lane_for
+
+            if not lane_for(self.provider).sizes_boot_disk:
+                raise ValueError(f"sandbox {self.provider} sizes its own storage")
         return self
 
-    def kwargs(self) -> dict[str, str]:
+    def kwargs(self) -> dict[str, str | int]:
         if self.provider != "gcpbatch":
             return {}
-        out = {
+        out: dict[str, str | int] = {
             k: v
             for k, v in (("project_id", self.project_id), ("region", self.region))
             if v
@@ -585,6 +593,8 @@ class SandboxSelection(BaseModel):
             out["machine_type"] = self.machine_type
         if self.provisioning_model:
             out["provisioning_model"] = self.provisioning_model
+        if self.disk_gb is not None:
+            out["disk_gb"] = self.disk_gb
         return out
 
 
@@ -804,6 +814,7 @@ class RunGroupLaneRead(BaseModel):
     description: str
     supports_parallelism: bool
     accepts_drafts: bool
+    sizes_boot_disk: bool = False
     rebuild_required: bool = False
     ready: bool
     reason: str | None = None

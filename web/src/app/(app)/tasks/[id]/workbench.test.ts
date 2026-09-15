@@ -110,6 +110,64 @@ describe("platform gateway launch", () => {
       expect.objectContaining({ gateway: "litellm", credentialId }),
     );
   });
+  it("carries a named gcpbatch boot disk to the launch request (ticket 415)", () => {
+    const model = "cheaperinference/acme/model";
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const start = vi.fn().mockResolvedValue({});
+    const goose: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        routingMechanism: "resolved_model_connection",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/acme/platform",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: ["acme/platform"] },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId,
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: [model],
+            freshness: "fresh",
+          },
+        },
+      ],
+    };
+
+    startConfiguredRun({
+      roster: [goose],
+      selectedTargets: [
+        {
+          harness: "goose",
+          providerModelId: model,
+          gateway: "litellm",
+          credentialId,
+          credentialSource: "byo_api_key",
+        },
+      ],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "gcpbatch",
+      sandboxDiskGb: 80,
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({ sandbox: "gcpbatch", sandboxDiskGb: 80 }),
+    );
+  });
 
   it("carries launch options on a single OpenRouter-routed exact target (PR 388 walkthrough)", () => {
     const credentialId = "66666666-6666-4666-8666-666666666666";

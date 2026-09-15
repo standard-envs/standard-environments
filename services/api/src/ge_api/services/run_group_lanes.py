@@ -224,6 +224,8 @@ class ExecutionLane:
     #: False when the lane structurally refuses an unreviewed draft subject
     #: (229d) -- AWS Batch runs `ReviewState.ACCEPTED` tasks only.
     accepts_drafts: bool = True
+    #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
+    sizes_boot_disk: bool = False
 
 
 EXECUTION_LANES: tuple[ExecutionLane, ...] = (
@@ -242,6 +244,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         supports_parallelism=False,
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
+        sizes_boot_disk=True,
     ),
     ExecutionLane(
         RunnerEnvironment.AWSBATCH.value,
