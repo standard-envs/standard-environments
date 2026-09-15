@@ -10,9 +10,12 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-11T17:38:19Z"
+timestamp: "2026-09-15T17:10:42Z"
 status: stable
 sources:
+  - "services/api/src/ge_api/services/cli_evidence_storage.py"
+  - "services/api/src/ge_api/settings.py"
+  - "infra/control-plane/dev/protected_evidence.tf"
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/cli.py"
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
@@ -162,7 +165,6 @@ contract, supported dependency forms, receipts, and rollout limits.
 
 Org-level source readiness checks accepted versions that are current or pinned by a canonical dataset publication. It excludes unaccepted source drafts and superseded unpinned source versions, while preserving pinned historical versions as blockers when their approval is missing. Shared-image discovery keeps its existing inventory scope. Only included source versions contribute aliases that exclude task-local recipes and source dependencies from portfolio publication; inactive versions cannot hide portfolio shared-image requirements.
 
-
 `plan` and `verify` share a single inventory and approved-digest probe path.
 A missing source dependency appears as `unavailable` with its exact target in
 `plan`; diagnostic planning still exits zero for missing images while `verify`
@@ -186,9 +188,39 @@ platform dependency hosts. The fixed metadata request bypasses environment proxi
 and rejects redirects; task kwargs cannot grant this capability, and cleanup does
 not depend on metadata. AWS and local authentication behavior remains unchanged.
 
-
 Exact digest-pinned ancillary images are sized without mutable task bindings.
 Exact-reference inspection evidence is retained across registry-copy RepoDigest
 differences; repository/alias fallback requires matching the pulled digest.
 Duplicate content sizes use the maximum once, and unrelated mutable aliases remain
 restricted to the accepted task's bindings.
+
+## Retained evidence repair does not certify image readiness
+
+The shared `ge-ingest cli-runs` command can attach exact completed evidence to an
+existing canonical publication with `--existing-publication-evidence`, explicit
+`--publication-id`, and exact `--run-id`. This mode does not publish or rebuild
+images, re-admit mutable Task source, or promote catalog readiness. Canonical
+Task membership and source/analyzer provenance still fail closed before CAS
+writes; normal image plan/verify, source-build approval, submission, and
+unscoped maintenance gates remain unchanged.
+
+Existing-publication evidence defaults to `numeric-grading-v1`; ordinary imports
+retain their `full` default. An administrator can explicitly select a policy.
+The numeric policy privately retains complete
+original evidence and attaches only numeric grading, canonical analysis check
+outcomes, and genuine real-agent traces. Analysis agent traces and reference
+text are withheld. Existing policy or private/public digest drift is refused
+before upload. Without that option, policy remains `full`; neither policy is
+proof that an image is registry-ready or that a new trial can execute.
+
+
+## Protected evidence deployment
+
+Numeric repair imports require `GE_API_PROTECTED_EVIDENCE_STORAGE__*`; there is
+no task-CAS fallback. For GCS, configure backend, private bucket, project, and
+signing service account after provisioning the API-only bucket defined in
+`infra/control-plane/dev/protected_evidence.tf`. Audit effective inherited IAM
+and impersonation before use. Local roots must be explicit, owner-only (0700),
+and outside public storage. Existing shared-CAS originals remain potentially
+workload-readable until exact-byte migration and controlled provenance repair.
+No deployment, deletion, or automatic rewrite is performed by this change.
