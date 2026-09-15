@@ -935,6 +935,7 @@ class JobService:
                 requested_machine_type=requested,
                 vm_count=vm_count,
                 provisioning_model=provisioning,
+                boot_disk_gb=_requested_boot_disk(kwargs),
             )
             if prefer_index is not None:
                 current = next((e for e in eligible if e.index == prefer_index), None)
@@ -948,6 +949,7 @@ class JobService:
                 capacity,
                 requested_machine_type=requested,
                 provisioning_model=provisioning,
+                boot_disk_gb=_requested_boot_disk(kwargs),
             )
             return None, binding.metric, binding.headroom, binding.limit
 
@@ -1006,6 +1008,7 @@ class JobService:
                     provisioning_model=_provisioning_model(
                         spec.environment_kwargs, gcp
                     ),
+                    boot_disk_gb=_requested_boot_disk(spec.environment_kwargs),
                 )
                 seeded = await store.seed_placement_decision(
                     session,
@@ -1067,6 +1070,7 @@ class JobService:
         requested_machine_type: str | None,
         vm_count: int,
         provisioning_model: str = "STANDARD",
+        boot_disk_gb: int | None = None,
     ) -> EligibleCandidate:
         """Headroom must cover every sibling (KTD3) on the machine type the runner
         will try at each candidate (Devin r10); no client means declared order."""
@@ -1082,6 +1086,7 @@ class JobService:
                 requested_machine_type=requested_machine_type,
                 vm_count=vm_count,
                 provisioning_model=provisioning_model,
+                boot_disk_gb=boot_disk_gb,
             )
         )
         if eligible:
@@ -3878,6 +3883,12 @@ def _requested_machine_type(kwargs: Mapping[str, Any]) -> str | None:
     """The job's own machine type, or None so each candidate's order stands."""
     requested = kwargs.get("machine_type")
     return str(requested) if requested else None
+
+
+def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
+    """The job's own boot disk (415), or None for the settings default."""
+    requested = kwargs.get("disk_gb")
+    return int(requested) if requested else None
 
 
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:

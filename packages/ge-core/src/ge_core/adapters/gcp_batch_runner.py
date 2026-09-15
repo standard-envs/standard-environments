@@ -224,7 +224,24 @@ def preflight_reasons(
             f"{candidate_regions(settings)!r}"
         )
     reasons.extend(_machine_type_reasons(settings, environment_kwargs))
+    reasons.extend(_boot_disk_reasons(settings, environment_kwargs))
     return reasons
+
+
+def _boot_disk_reasons(
+    settings: GcpBatchSettings, environment_kwargs: dict[str, Any]
+) -> list[str]:
+    """415: a launch-named boot disk is whole GB within the estate cap (Codex, 392)."""
+    requested = environment_kwargs.get("disk_gb")
+    if requested is None:
+        return []
+    try:
+        disk = int(requested)
+    except (TypeError, ValueError):
+        return [f"disk_gb {requested!r} is not a whole number of GB"]
+    if disk > settings.boot_disk_gb_max:
+        return [f"disk_gb {disk} exceeds the estate cap {settings.boot_disk_gb_max} GB"]
+    return []
 
 
 def _machine_type_reasons(

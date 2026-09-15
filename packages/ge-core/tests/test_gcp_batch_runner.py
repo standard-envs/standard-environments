@@ -5423,3 +5423,25 @@ async def test_a_launch_names_its_boot_disk_and_the_default_is_fifty(
     assert plain.settings.boot_disk_gb == 50
     await plain.launch(plain.spec())
     assert plain.batch.requests[0].boot_disk_gb == 50
+
+
+def test_preflight_caps_a_launch_named_boot_disk_at_the_estate_maximum() -> None:
+    """Codex (PR 392): the schema's 2000 GB is shape; the estate cap
+    (`boot_disk_gb_max`, 500) refuses a larger disk at submit, and a malformed
+    value never reaches Batch."""
+    kwargs = {"project_id": PROJECT, "region": REGION}
+    cas = CasLocation(bucket="b", project=PROJECT)
+    assert (
+        preflight_reasons(
+            _settings(), task_cas=cas, environment_kwargs={**kwargs, "disk_gb": 400}
+        )
+        == []
+    )
+    over = preflight_reasons(
+        _settings(), task_cas=cas, environment_kwargs={**kwargs, "disk_gb": 800}
+    )
+    assert any("exceeds the estate cap 500 GB" in r for r in over)
+    bad = preflight_reasons(
+        _settings(), task_cas=cas, environment_kwargs={**kwargs, "disk_gb": "big"}
+    )
+    assert any("not a whole number" in r for r in bad)

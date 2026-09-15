@@ -362,6 +362,9 @@ class GcpBatchSettings(BaseModel):
     #: Per-VM pd-balanced boot disk unless the launch names `disk_gb` (415);
     #: Google's stock Batch image is 30 GB, apex worlds ask 20 GB more.
     boot_disk_gb: int = 50
+    #: The largest boot disk a launch may name (`sandbox.disk_gb`); the schema's
+    #: 2000 is shape, this is the estate's policy (Codex, PR 392).
+    boot_disk_gb_max: int = 500
     #: `STANDARD` or `SPOT` (spot needs PREEMPTIBLE_CPUS quota; a preempted
     #: phase is re-run from scratch).
     provisioning_model: str = "STANDARD"
