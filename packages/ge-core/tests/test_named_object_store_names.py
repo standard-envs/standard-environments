@@ -34,3 +34,37 @@ async def test_local_store_refuses_an_escaping_prefix(tmp_path: Path) -> None:
         assert "unsafe object name" in str(exc)
     else:
         raise AssertionError("an escaping prefix must be refused")
+
+
+class _FakeBlob:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _FakeGcsClient:
+    def __init__(self, names: list[str]) -> None:
+        self._names = names
+
+    def bucket(self, name: str) -> str:
+        return name
+
+    def list_blobs(self, bucket: str, *, prefix: str) -> list[_FakeBlob]:
+        assert bucket == "live-bucket"
+        return [_FakeBlob(n) for n in self._names if n.startswith(prefix)]
+
+
+async def test_gcs_names_lists_the_prefix_sorted() -> None:
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    client = _FakeGcsClient(
+        [
+            "jobs/j/agent/live/t/meta.json",
+            "jobs/j/agent/live/t/batches/00000001.jsonl",
+            "jobs/j/agent/done.json",
+        ]
+    )
+    store = GcsNamedObjectStore("live-bucket", project="p", client=client)
+    assert [n async for n in store.names("jobs/j/agent/live/")] == [
+        "jobs/j/agent/live/t/batches/00000001.jsonl",
+        "jobs/j/agent/live/t/meta.json",
+    ]

@@ -1,10 +1,5 @@
-"""In-VM live publication (414): the docker lane's watcher plus a relay push.
-
-Runs beside `run_phase`'s Harbor process. Each tick tails the job's trials into
-their `.ge-live/` directories exactly as the worker does on the docker lane,
-then mirrors what changed to the lane's object prefix. It never seals: the
-worker seals with the trial id after the phase tree is materialised.
-"""
+"""In-VM live publication (414): the docker lane's watcher plus a relay push, run
+beside Harbor each tick. It never seals; the worker seals after materialising."""
 
 from __future__ import annotations
 
