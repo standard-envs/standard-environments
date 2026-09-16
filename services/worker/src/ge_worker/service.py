@@ -488,7 +488,6 @@ class JobService:
         self._last_reconcile_at: float | None = None
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
-        self._gateway_release_escalated: set[UUID] = set()
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -718,7 +717,6 @@ class JobService:
         row.released_at = datetime.now(UTC)
         row.release_error = None
         self._gateway_release_backoff.pop(job.job_id, None)
-        self._gateway_release_escalated.discard(job.job_id)
         return True
 
     def _record_gateway_release_failure(
@@ -729,11 +727,9 @@ class JobService:
         row.release_error = diagnostic
         backoff_seconds = min(2**row.release_attempts, 300)
         self._gateway_release_backoff[job_id] = time.monotonic() + backoff_seconds
-        escalated = (
-            row.release_attempts >= self._settings.gateway_release_escalation_attempts
-        )
-        if escalated and job_id not in self._gateway_release_escalated:
-            self._gateway_release_escalated.add(job_id)
+        # The persisted counter carries the once-only contract across worker
+        # restarts and processes (CodeRabbit, PR 414): ERROR on the crossing attempt.
+        if row.release_attempts == self._settings.gateway_release_escalation_attempts:
             logger.error(
                 "gateway release requires operator attention for %s: %s",
                 job_id,
@@ -801,17 +797,29 @@ class JobService:
         return sweep.refreshed
 
     async def _sweep_terminal_gateway_routes(self, session: AsyncSession) -> int:
+        # Backed-off routes leave the query, not the page, so they never hold
+        # a slot a due route needs (Codex/CodeRabbit, PR 414).
+        now = time.monotonic()
+        for job_id, not_before in list(self._gateway_release_backoff.items()):
+            if now >= not_before:
+                del self._gateway_release_backoff[job_id]
+        query = (
+            sa.select(JobSubmission)
+            .join(JobGatewayRoute)
+            .where(
+                JobGatewayRoute.released_at.is_(None),
+                JobSubmission.status.in_(
+                    (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+                ),
+            )
+        )
+        if self._gateway_release_backoff:
+            query = query.where(
+                JobGatewayRoute.job_id.notin_(list(self._gateway_release_backoff))
+            )
         jobs = list(
             await session.scalars(
-                sa.select(JobSubmission)
-                .join(JobGatewayRoute)
-                .where(
-                    JobGatewayRoute.released_at.is_(None),
-                    JobSubmission.status.in_(
-                        (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-                    ),
-                )
-                .order_by(
+                query.order_by(
                     JobGatewayRoute.release_attempts.asc(),
                     JobGatewayRoute.created_at.asc(),
                 )
@@ -819,14 +827,8 @@ class JobService:
                 .with_for_update(of=JobGatewayRoute, skip_locked=True)
             )
         )
-        now = time.monotonic()
-        due = [
-            job
-            for job in jobs
-            if now >= self._gateway_release_backoff.get(job.job_id, 0.0)
-        ]
-        await asyncio.gather(*(self._release_gateway_route(job) for job in due))
-        return len(due)
+        await asyncio.gather(*(self._release_gateway_route(job) for job in jobs))
+        return len(jobs)
 
     # -- run -------------------------------------------------------------
 

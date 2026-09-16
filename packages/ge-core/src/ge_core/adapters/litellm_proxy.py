@@ -520,11 +520,11 @@ class LiteLlmProxyClient:
                 headers["X-Serverless-Authorization"] = (
                     f"Bearer {await self._identity_token_provider()}"
                 )
-            except Exception as exc:  # noqa: BLE001 -- cause kept, scrubbed (418 finding 2)
+            except Exception as exc:  # noqa: BLE001 -- scrubbed cause only; raw chain dropped (Codex P1)
                 cause = shape_scrub(f"{type(exc).__name__}: {exc}")[:300]
                 raise LiteLlmProxyError(
                     f"LiteLLM identity token was unavailable: {cause}"
-                ) from exc
+                ) from None
         try:
             if self._http is not None:
                 response = await self._http.request(
