@@ -51,7 +51,8 @@ _TERMINAL_STATES = frozenset(
 
 
 class LiveStreamMeta(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A reader one release behind the writer must still stream (414).
+    model_config = ConfigDict(extra="ignore")
 
     stream_ref: str
     trial_name: str
