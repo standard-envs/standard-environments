@@ -84,12 +84,16 @@ export function StudioLoadForm({
   const [extraArgs, setExtraArgs] = useState("");
   const [status, setStatus] = useState<StudioLoadStatus | null>(null);
   const [unloading, setUnloading] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Bumped on every stop/restart; a response checks it against its own
+  // capture to discard a stale reply from a superseded or unmounted poll.
+  const pollTokenRef = useRef(0);
 
   function stopPolling() {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
+    pollTokenRef.current += 1;
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
     }
   }
 
@@ -109,20 +113,23 @@ export function StudioLoadForm({
   const loading = status?.state === "loading";
   const canSubmit = contextValid && lanesValid && !loading;
 
-  function startPolling() {
-    stopPolling();
-    pollRef.current = setInterval(() => {
+  function schedulePoll(token: number) {
+    pollTimerRef.current = setTimeout(() => {
       onLoadProgress(endpointId, model.gatewayAlias)
         .then((next) => {
+          if (pollTokenRef.current !== token) return;
           setStatus(next);
           if (next.state === "loaded") {
             stopPolling();
             onLoaded?.();
           } else if (next.state === "failed") {
             stopPolling();
+          } else {
+            schedulePoll(token);
           }
         })
         .catch((error: unknown) => {
+          if (pollTokenRef.current !== token) return;
           stopPolling();
           setStatus(
             idleStatus(
@@ -132,6 +139,11 @@ export function StudioLoadForm({
           );
         });
     }, POLL_INTERVAL_MS);
+  }
+
+  function startPolling() {
+    stopPolling();
+    schedulePoll(pollTokenRef.current);
   }
 
   async function handleLoad() {
@@ -162,6 +174,10 @@ export function StudioLoadForm({
     try {
       await onUnload(endpointId, model.gatewayAlias);
       setStatus(null);
+    } catch (error) {
+      setStatus(
+        idleStatus("failed", error instanceof Error ? error.message : "unload failed"),
+      );
     } finally {
       setUnloading(false);
     }

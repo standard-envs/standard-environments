@@ -298,3 +298,117 @@ describe("StudioLoadForm polling", () => {
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("StudioLoadForm unload failure (PR 409 finding 4)", () => {
+  it("surfaces an unload error and re-enables Unload", async () => {
+    const onUnload = vi.fn().mockRejectedValue(new Error("server refused unload"));
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true })}
+        onLoad={vi.fn()}
+        onUnload={onUnload}
+        onLoadProgress={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^unload$/i }));
+    expect(await screen.findByText("server refused unload")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^unload$/i })).not.toBeDisabled();
+  });
+});
+
+describe("StudioLoadForm remount on target change (PR 409 finding 1)", () => {
+  it("resets prefill and stops polling the old alias when the key changes", async () => {
+    vi.useFakeTimers();
+    const modelA = model({ gatewayAlias: "sh-alias-a" });
+    const modelB = model({
+      gatewayAlias: "sh-alias-b",
+      loadOptions: {
+        nativeContextLength: 131072,
+        contextLength: 8192,
+        parallelSlots: 2,
+        ggufVariant: "Q4_K_M",
+        speculativeDecoding: false,
+        serverBuild: null,
+      },
+    });
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loading"));
+
+    const { rerender } = render(
+      <StudioLoadForm
+        key="ep:sh-alias-a"
+        endpointId={ENDPOINT_ID}
+        model={modelA}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await vi.waitFor(() =>
+      expect(onLoad).toHaveBeenCalledWith(ENDPOINT_ID, "sh-alias-a", expect.anything()),
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onLoadProgress).toHaveBeenCalledWith(ENDPOINT_ID, "sh-alias-a");
+    const callsForAlias = (alias: string) =>
+      onLoadProgress.mock.calls.filter((call) => call[1] === alias).length;
+    const callsForAAfterFirstPoll = callsForAlias("sh-alias-a");
+
+    rerender(
+      <StudioLoadForm
+        key="ep:sh-alias-b"
+        endpointId={ENDPOINT_ID}
+        model={modelB}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+      />,
+    );
+
+    expect(screen.getByLabelText(/context length/i)).toHaveValue(8192);
+    expect(screen.getByLabelText(/lanes/i)).toHaveValue(2);
+
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(callsForAlias("sh-alias-a")).toBe(callsForAAfterFirstPoll);
+  });
+});
+
+describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
+  it("discards a poll response that resolves after the state moved on", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const onUnload = vi.fn().mockResolvedValue(undefined);
+    let resolveStale: ((status: StudioLoadStatus) => void) | null = null;
+    const stale = new Promise<StudioLoadStatus>((resolve) => {
+      resolveStale = resolve;
+    });
+    const onLoadProgress = vi.fn().mockReturnValue(stale);
+
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true })}
+        onLoad={onLoad}
+        onUnload={onUnload}
+        onLoadProgress={onLoadProgress}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
+    await vi.waitFor(() => expect(onLoad).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+
+    // The state moves on (unload) while the poll response is still pending.
+    fireEvent.click(screen.getByRole("button", { name: /^unload$/i }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onUnload).toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    resolveStale!({ ...idleStatus("loading"), phase: "downloading", fraction: 0.2 });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(screen.queryByText(/downloading/i)).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

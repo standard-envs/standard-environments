@@ -471,6 +471,7 @@ function ModelRow({
         {!revoked && model.loadOptions ? (
           <div className="mt-1.5 rounded-[var(--radius)] border border-border-soft bg-bg p-1.5">
             <StudioLoadForm
+              key={`${endpointId}:${model.gatewayAlias}`}
               endpointId={endpointId}
               model={model}
               onLoad={onLoad}

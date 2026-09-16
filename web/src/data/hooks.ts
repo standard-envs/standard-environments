@@ -2013,9 +2013,19 @@ export function useVault(
         await api.unloadStudioModel(endpointId, gatewayAlias);
         await invalidatePrivateMetadata();
       },
-      // Deliberately no cache invalidation: this is a 2s poll, not a write.
-      "endpoints.loadProgress": (endpointId: string, gatewayAlias: string) =>
-        api.studioLoadProgress(endpointId, gatewayAlias),
+      // The 202 from "load" invalidates before the job finishes, so the
+      // list still reads unloaded; refresh once the poll reaches a terminal
+      // state instead (PR 409 finding 2).
+      "endpoints.loadProgress": async (
+        endpointId: string,
+        gatewayAlias: string,
+      ): Promise<StudioLoadStatus> => {
+        const progress = await api.studioLoadProgress(endpointId, gatewayAlias);
+        if (progress.state === "loaded" || progress.state === "failed") {
+          await invalidatePrivateMetadata();
+        }
+        return progress;
+      },
     }),
     [invalidatePrivateMetadata],
   );

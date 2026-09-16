@@ -1006,6 +1006,7 @@ export function AgentSelector({
                         className="grid min-w-0 gap-1"
                       >
                         <StudioLoadForm
+                          key={`${found.endpointId}:${found.model.gatewayAlias}`}
                           endpointId={found.endpointId}
                           model={found.model}
                           onLoad={onLoadStudioModel}

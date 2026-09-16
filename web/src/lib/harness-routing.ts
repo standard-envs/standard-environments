@@ -37,15 +37,24 @@ export function agentOffersSelfHostedModel(
 }
 
 /** A Studio model with a chosen target must be loaded before it can run a
- *  trial; the inline load form is how the contributor unblocks this. */
+ *  trial; the inline load form is how the contributor unblocks this.
+ *  `endpoints` undefined means the list has not resolved yet -- distinct
+ *  from a resolved empty list -- and blocks any self-hosted target rather
+ *  than assuming it needs no load (PR 409 finding 3). */
 export function studioLoadRefusal(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
-  endpoints: readonly ModelEndpoint[],
+  endpoints: readonly ModelEndpoint[] | undefined,
 ): string | null {
-  const blocked = targets.some((target) => {
+  const selfHostedTargets = targets.filter((target) => {
     const agent = roster.find((candidate) => candidate.name === target.harness);
-    if (!agentOffersSelfHostedModel(agent, target.providerModelId)) return false;
+    return agentOffersSelfHostedModel(agent, target.providerModelId);
+  });
+  if (selfHostedTargets.length === 0) return null;
+  if (endpoints === undefined) {
+    return "Checking self-hosted model state…";
+  }
+  const blocked = selfHostedTargets.some((target) => {
     const found = findStudioLoadModel(endpoints, target.providerModelId);
     return Boolean(found) && found?.model.loaded !== true;
   });

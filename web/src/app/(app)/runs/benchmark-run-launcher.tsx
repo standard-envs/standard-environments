@@ -145,7 +145,9 @@ function BenchmarkRunLauncherIntent({
       confirmedDelisted,
       credentialSnapshot,
     ) ??
-    studioLoadRefusal(roster, targets, endpoints) ??
+    // Raw (possibly-undefined) resource, not the `[]` fallback below: the
+    // gate must distinguish "still loading" from "resolved, none registered".
+    studioLoadRefusal(roster, targets, vault.resources.endpoints) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
       judge.judgeSources,

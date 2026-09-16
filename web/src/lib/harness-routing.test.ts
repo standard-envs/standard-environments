@@ -181,6 +181,16 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
       studioLoadRefusal([agent()], [nativeTarget], [studioEndpoint(false)]),
     ).toBeNull();
   });
+
+  it("blocks a self-hosted target while the endpoint list is still loading (PR 409 finding 3)", () => {
+    expect(studioLoadRefusal([agent()], [target], undefined)).toMatch(
+      /checking self-hosted model state/i,
+    );
+  });
+
+  it("keeps an empty resolved list meaning 'nothing to load'", () => {
+    expect(studioLoadRefusal([agent()], [target], [])).toBeNull();
+  });
 });
 
 describe("gateway targets", () => {
