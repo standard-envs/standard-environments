@@ -253,3 +253,56 @@ describe("the gate ladder", () => {
     expect(screen.queryByText("validity gate")).not.toBeInTheDocument();
   });
 });
+
+describe("task-specific reward details (419)", () => {
+  // Verbatim `verifier/reward-details.json` from trial
+  // bcf357a9-90a5-472d-acae-66754aeb168f: crashed `Dimension` in production
+  // (`Cannot read properties of undefined (reading 'toFixed')`).
+  const PI_REWARD_DETAILS = {
+    session_id: "MSC-1789579200-796098",
+    role_id: "S08",
+    employee_id: "MSC-ID-SPC-001",
+    episode_score: 0.36,
+    mcq_score: 0.98,
+    clinical_ops_score: 0.17,
+    clinical_ops_breakdown: {
+      treatment_accuracy: 0.1,
+      investigation_quality: 0.54,
+      triage_quality: 0.15,
+    },
+    director_rating: 0.0,
+    total_steps: 83,
+    summary:
+      "Session:      MSC-1789579200-796098\nRole:         Infectious Disease Physician (S08)\nEmployee:     MSC-ID-SPC-001\nTotal steps:  83\n",
+    case_outcomes: [
+      {
+        patient_id: "PT_0079",
+        process_label: "EXPEDITED",
+        difficulty: "medium",
+        score: 0.1,
+        steps_used: 20,
+        steps_budget: 29,
+        mandatory_complete: false,
+        tools_used: 13,
+      },
+    ],
+  };
+
+  it("renders without crashing and shows the fallback text instead of dimensions", () => {
+    expect(() =>
+      renderPanel(
+        {
+          trialId: "pi-raw-floor",
+          reward: { reward: 0.36 },
+          exceptionType: null,
+          rewardDetails: PI_REWARD_DETAILS as unknown as VerifierArtifacts["rewardDetails"],
+        },
+        NO_GATE,
+      ),
+    ).not.toThrow();
+    expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.36");
+    expect(
+      screen.getByText("task-specific reward details (download reward-details.json)"),
+    ).toBeInTheDocument();
+  });
+});

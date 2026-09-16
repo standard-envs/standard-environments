@@ -278,3 +278,57 @@ describe("deriveVerdict — a verifier that never judged", () => {
     expect(by.empty?.notJudged).toBe(true);
   });
 });
+
+describe("deriveVerdict — task-specific reward-details.json (419)", () => {
+  // Verbatim `verifier/reward-details.json` from trial
+  // bcf357a9-90a5-472d-acae-66754aeb168f (task yatin-superintelligence/s08-seed42):
+  // pi's own report shape, none of it a `{score: number}` dimension.
+  const PI_REWARD_DETAILS = {
+    session_id: "MSC-1789579200-796098",
+    role_id: "S08",
+    employee_id: "MSC-ID-SPC-001",
+    episode_score: 0.36,
+    mcq_score: 0.98,
+    clinical_ops_score: 0.17,
+    clinical_ops_breakdown: {
+      treatment_accuracy: 0.1,
+      investigation_quality: 0.54,
+      triage_quality: 0.15,
+    },
+    director_rating: 0.0,
+    total_steps: 83,
+    summary:
+      "Session:      MSC-1789579200-796098\nRole:         Infectious Disease Physician (S08)\nEmployee:     MSC-ID-SPC-001\nTotal steps:  83\n",
+    case_outcomes: [
+      {
+        patient_id: "PT_0079",
+        process_label: "EXPEDITED",
+        difficulty: "medium",
+        score: 0.1,
+        steps_used: 20,
+        steps_budget: 29,
+        mandatory_complete: false,
+        tools_used: 13,
+      },
+    ],
+  } as unknown as RewardDetails;
+
+  it("does not throw and reports foreignDetails instead of dimensions", () => {
+    expect(() => deriveVerdict({ reward: 0.36 }, PI_REWARD_DETAILS)).not.toThrow();
+    const verdict = deriveVerdict({ reward: 0.36 }, PI_REWARD_DETAILS);
+    expect(verdict.dimensions).toHaveLength(0);
+    expect(verdict.hasDetails).toBe(false);
+    expect(verdict.foreignDetails).toBe(true);
+    expect(verdict.reward).toBe(0.36);
+  });
+
+  it("still treats the platform's own {dim: {score}} shape as dimensions", () => {
+    const verdict = deriveVerdict(
+      { reward: 1, tests: 1 },
+      { tests: { score: 1, kind: "programmatic", criteria: [] } },
+    );
+    expect(verdict.dimensions).toHaveLength(1);
+    expect(verdict.hasDetails).toBe(true);
+    expect(verdict.foreignDetails).toBe(false);
+  });
+});

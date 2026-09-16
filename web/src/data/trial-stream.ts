@@ -327,7 +327,9 @@ const liveStateSchema = z
 const completeSchema = z.object({
   state: z.literal("complete"),
   trial_id: z.string().uuid().nullable(),
-  trajectory: trajectorySchema,
+  // null: a raw-floor agent finished with no ATIF projector (419) — absent,
+  // not a refused/unsafe read, which still fails the stream.
+  trajectory: trajectorySchema.nullable(),
 });
 
 const failedSchema = z

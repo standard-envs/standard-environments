@@ -108,6 +108,8 @@ export default function VerifierPanel({ config, data, actions }: Props) {
               {verdict.dimensions.length} reward dimension
               {verdict.dimensions.length === 1 ? "" : "s"}
             </>
+          ) : verdict.foreignDetails ? (
+            <>task-specific reward details — not the platform&rsquo;s dimension shape</>
           ) : (
             <>reward.json only — no per-criterion detail was written</>
           )}
@@ -188,7 +190,9 @@ export default function VerifierPanel({ config, data, actions }: Props) {
 
       {!verdict.hasDetails && !voided ? (
         <p className="px-3.5 py-8 text-center text-[12.5px] text-faint">
-          No reward-details.json for this trial — a score with nothing to explain it.
+          {verdict.foreignDetails
+            ? "task-specific reward details (download reward-details.json)"
+            : "No reward-details.json for this trial — a score with nothing to explain it."}
         </p>
       ) : null}
     </div>

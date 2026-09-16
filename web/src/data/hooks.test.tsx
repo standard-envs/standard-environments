@@ -2664,6 +2664,69 @@ describe("useWorkspace with a live trial", () => {
     ).toBe(false);
     mounted.unmount();
   });
+
+  it("falls back to the recorded transcript when complete carries no trajectory (419)", async () => {
+    const fetchRecorded = vi
+      .spyOn(streamApi, "fetchRecordedTrajectory")
+      .mockResolvedValue({
+        kind: "trajectory",
+        trajectory: {
+          schema_version: "ATIF-v1.7",
+          agent: { name: "pi", model_name: "pi-0.85.1" },
+          steps: [
+            {
+              step_id: 1,
+              source: "agent",
+              timestamp: "2026-09-16T17:19:00Z",
+              message: "recorded transcript text",
+            },
+          ],
+          final_metrics: null,
+        },
+      });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "pi-0",
+            agent_name: "pi",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        // 419: a raw-floor agent (no ATIF projector) still ends `complete`.
+        await onEvent({
+          type: "complete",
+          data: { state: "complete", trial_id: null, trajectory: null },
+        });
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.status).toBe("complete"),
+    );
+    expect(fetchRecorded).toHaveBeenCalledWith(liveRef);
+    expect(mounted.result.current.transcript?.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ detail: "recorded transcript text" }),
+        expect.objectContaining({
+          kind: "setup",
+          name: "No structured trajectory",
+        }),
+      ]),
+    );
+    expect(
+      mounted.result.current.transcript?.steps.some((s) => s.kind === "error"),
+    ).toBe(false);
+    mounted.unmount();
+  });
 });
 
 describe("errors", () => {

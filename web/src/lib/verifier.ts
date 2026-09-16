@@ -72,8 +72,21 @@ export interface DerivedVerdict {
   readonly passedCount: number;
   /** False when only `reward.json` survived — scores with no explanation. */
   readonly hasDetails: boolean;
+  /** True when `reward-details.json` exists but no entry is dimension-shaped
+   *  (419) — a task-specific report, not the platform's `{dim: {score}}`. */
+  readonly foreignDetails: boolean;
   /** True when any dimension's reported score disagrees with its criteria. */
   readonly hasDisagreement: boolean;
+}
+
+/** A dimension is an object with its own numeric `score` (419) — a bare
+ *  number or an unscored nested object is a task's own report shape. */
+function isDimensionShaped(value: unknown): value is RewardDimension {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { score?: unknown }).score === "number"
+  );
 }
 
 const EPSILON = 1e-4;
@@ -139,7 +152,9 @@ export function deriveVerdict(
   details: RewardDetails | null,
   scoreReason: string | null = null,
 ): DerivedVerdict {
-  const dimensions = Object.entries(details ?? {})
+  const entries = Object.entries(details ?? {});
+  const dimensions = entries
+    .filter((entry): entry is [string, RewardDimension] => isDimensionShaped(entry[1]))
     .map(([name, dimension]) => deriveDimension(name, dimension, scoreReason))
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -151,6 +166,7 @@ export function deriveVerdict(
     criteriaCount: criteria.length,
     passedCount: criteria.filter((c) => c.passed).length,
     hasDetails: dimensions.length > 0,
+    foreignDetails: entries.length > 0 && dimensions.length === 0,
     hasDisagreement: dimensions.some((d) => !d.agrees),
   };
 }

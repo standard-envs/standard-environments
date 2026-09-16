@@ -112,7 +112,12 @@ from ge_api.services.trial_stream_auth_cache import (
 )
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
-from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
+from ge_core.live_trajectory import (
+    LiveStreamState,
+    TrajectoryAvailability,
+    read_meta,
+    read_steps,
+)
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
@@ -145,18 +150,20 @@ _PROJECTION_SLOTS = asyncio.Semaphore(2)
 
 async def _authoritative_or_projected_trajectory(
     resolved: ResolvedTrialStream,
-) -> dict[str, Any] | None:
-    """The sealed trajectory (text bounded) or its structured re-fold (181):
-    the SSE terminal event never ships an unbounded document."""
-    trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
+) -> tuple[dict[str, Any] | None, TrajectoryAvailability]:
+    """The sealed trajectory (text bounded) or its structured re-fold (181),
+    plus whether a `None` result means absent (419) or refused."""
+    availability, trajectory = await asyncio.to_thread(
+        resolved.authoritative_trajectory_state
+    )
     if trajectory is None:
-        return None
+        return None, availability
     async with _PROJECTION_SLOTS:
         projected = await asyncio.to_thread(
             project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
         )
     if projected is None:
-        return bound_trajectory(trajectory)
+        return bound_trajectory(trajectory), availability
     folded = projected.model_dump(mode="json")
     # Top-level metadata stays authoritative; empty sealed agent fields defer to fold
     agent = trajectory.get("agent")
@@ -165,13 +172,16 @@ async def _authoritative_or_projected_trajectory(
         for key, value in (agent if isinstance(agent, dict) else {}).items()
         if value not in (None, {}, "")
     }
-    return bound_trajectory(
-        {
-            **trajectory,
-            "schema_version": folded["schema_version"],
-            "agent": {**folded["agent"], **sealed_agent},
-            "steps": folded["steps"],
-        }
+    return (
+        bound_trajectory(
+            {
+                **trajectory,
+                "schema_version": folded["schema_version"],
+                "agent": {**folded["agent"], **sealed_agent},
+                "steps": folded["steps"],
+            }
+        ),
+        availability,
     )
 
 
@@ -301,10 +311,16 @@ async def stream_trial(
                     else:
                         degraded_announced = False
                     if meta.state is LiveStreamState.COMPLETE:
-                        trajectory = await _authoritative_or_projected_trajectory(
-                            resolved
-                        )
-                        if trajectory is None:
+                        (
+                            trajectory,
+                            availability,
+                        ) = await _authoritative_or_projected_trajectory(resolved)
+                        # 419: an absent (never-written) trajectory is not a
+                        # refusal — it falls to the attempt-failure check below.
+                        if (
+                            trajectory is None
+                            and availability is TrajectoryAvailability.REFUSED
+                        ):
                             yield _sse(
                                 "failed",
                                 {
@@ -357,9 +373,10 @@ async def stream_trial(
                         LiveStreamState.CANCELLED,
                     }:
                         payload = _public_meta(meta)
-                        trajectory = await _authoritative_or_projected_trajectory(
-                            resolved
-                        )
+                        (
+                            trajectory,
+                            _availability,
+                        ) = await _authoritative_or_projected_trajectory(resolved)
                         if trajectory is not None:
                             payload["trajectory"] = trajectory
                         yield _sse(meta.state.value, payload)

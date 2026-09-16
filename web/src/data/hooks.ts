@@ -1189,7 +1189,31 @@ export function useLiveTranscript(
         );
         return;
       }
-      if (event.type === "complete") return;
+      if (event.type === "complete") {
+        // 419: no ATIF projector for this agent — still `complete`, never
+        // "error"; fall back to the recorded transcript for a readable view.
+        const forId = event.data.trial_id ?? trialId;
+        const notice = (transcript: Transcript) =>
+          withNotice(
+            transcript,
+            "no-structured-trajectory",
+            "No structured trajectory",
+            "No structured trajectory for this agent; showing the recorded transcript.",
+          );
+        void (async () => {
+          try {
+            const source = await fetchRecordedTrajectory(forId);
+            if (active && source !== null && source.kind === "trajectory") {
+              publish(notice(transcriptFromAtif(forId, source.trajectory, "complete")));
+              return;
+            }
+          } catch {
+            // fall through to the live preview fallback below
+          }
+          if (active) publish(notice(transcriptFromPreview(trialId, state, steps, "complete")));
+        })();
+        return;
+      }
       const eventState = event.type === "unsupported" ? event.data : state;
       const preview = transcriptFromPreview(
         trialId,

@@ -20,8 +20,10 @@ from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
     LiveTailCursor,
+    TrajectoryAvailability,
     append_step,
     append_step_batch,
+    authoritative_trajectory_state,
     list_live_streams,
     make_stream_ref,
     parse_stream_ref,
@@ -404,6 +406,48 @@ def test_authoritative_copy_is_bound_to_one_stream_identity(tmp_path: Path) -> N
 
     assert read_authoritative(trial, stream_ref=first) == trajectory
     assert read_authoritative(trial, stream_ref=second) is None
+
+
+def test_authoritative_trajectory_state_reports_absent_for_a_never_written_file(
+    tmp_path: Path,
+) -> None:
+    """419: a raw-floor agent never writes trajectory.json — absent, not refused."""
+    trial = _trial(tmp_path)
+    stream_ref = make_stream_ref(JOB_ID, trial.name)
+
+    assert authoritative_trajectory_state(trial, stream_ref=stream_ref) == (
+        TrajectoryAvailability.ABSENT,
+        None,
+    )
+
+
+def test_authoritative_trajectory_state_reports_refused_for_a_hardlinked_copy(
+    tmp_path: Path,
+) -> None:
+    trial = _trial(tmp_path)
+    trajectory = {"schema_version": "ATIF-v1.7", "secret": "must not escape"}
+    stream_ref = make_stream_ref(JOB_ID, trial.name)
+    write_authoritative(trial, trajectory, stream_ref=stream_ref)
+    os.link(trial / ".ge-live" / "trajectory.json", tmp_path / "attacker-hardlink.json")
+
+    assert authoritative_trajectory_state(trial, stream_ref=stream_ref) == (
+        TrajectoryAvailability.REFUSED,
+        None,
+    )
+
+
+def test_authoritative_trajectory_state_reports_present_for_a_sealed_document(
+    tmp_path: Path,
+) -> None:
+    trial = _trial(tmp_path)
+    trajectory = {"schema_version": "ATIF-v1.7", "steps": [{"message": "done"}]}
+    stream_ref = make_stream_ref(JOB_ID, trial.name)
+    write_authoritative(trial, trajectory, stream_ref=stream_ref)
+
+    assert authoritative_trajectory_state(trial, stream_ref=stream_ref) == (
+        TrajectoryAvailability.PRESENT,
+        trajectory,
+    )
 
 
 def test_control_read_rejects_symlink_replacement(
