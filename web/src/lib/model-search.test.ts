@@ -356,6 +356,28 @@ describe("platformModelOptions", () => {
     expect(platformModelOptions(agent)).toHaveLength(1);
   });
 
+  it("stamps the smoke model's provider even when a choices-only catalog already lists it (Codex, PR 412 r2)", () => {
+    const agent = openRouterAgent({
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/acme/canary",
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["acme/canary", "acme/other"],
+        freshness: "fresh",
+      },
+    });
+
+    const options = platformModelOptions(agent);
+    expect(options.find((o) => o.providerModelId === "acme/canary")?.provider).toBe("openrouter");
+    expect(options.find((o) => o.providerModelId === "acme/other")?.provider).toBeUndefined();
+  });
+
   it("empties the proxy catalog rows when unavailable but keeps the retained canary (ticket 169 §2)", () => {
     const agent = openRouterAgent({
       routing: {

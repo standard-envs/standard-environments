@@ -156,11 +156,18 @@ export function platformModelOptions(
       );
     }
   }
+  // The retained smoke model is the platform key's provider whether it came
+  // from a choices-only catalog or is appended here (Codex, PR 412 r2).
   const smoke = gatewayModelId(agent);
-  if (smoke && !options.some((option) => option.providerModelId === smoke)) {
-    options.push({ ...idOnlyOption(smoke, "platform"), provider: PLATFORM_KEY_PROVIDER });
+  const stamped = options.map((option) =>
+    option.providerModelId === smoke && !option.provider
+      ? { ...option, provider: PLATFORM_KEY_PROVIDER }
+      : option,
+  );
+  if (smoke && !stamped.some((option) => option.providerModelId === smoke)) {
+    stamped.push({ ...idOnlyOption(smoke, "platform"), provider: PLATFORM_KEY_PROVIDER });
   }
-  return options;
+  return stamped;
 }
 
 /** User-funded LiteLLM rows remain distinct from an equal Platform model. */
