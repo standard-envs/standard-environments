@@ -682,11 +682,11 @@ export function OpenRouterModelCombobox({
       </div>
       <p className="font-mono text-[10px] text-faint">
         {isSearching ? "searching… · " : ""}
-        {liveError ? "live search unavailable — showing last known catalog · " : ""}
+        {liveError && catalogSourceActive ? "live search unavailable — showing last known catalog · " : ""}
         {activeGroup
           ? `showing ${rows.filter((option) => !pinnedOnly.has(option)).length} in ${displayLabel(activeGroup)}`
           : `showing ${ranked.length} of ${matchTotal ?? ranked.length}`}
-        {effectiveFreshness === "stale" ? " · stale catalog" : ""}
+        {effectiveFreshness === "stale" && catalogSourceActive ? " · stale catalog" : ""}
       </p>
       <div
         id={listboxId}

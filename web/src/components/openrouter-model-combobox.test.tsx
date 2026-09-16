@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1775,6 +1775,53 @@ describe("source groups (principal, 2026-09-16)", () => {
     await waitFor(() =>
       expect(screen.getByText(/No models match "zzz" in CheaperInference · Personal CI/)).toBeInTheDocument(),
     );
+  });
+
+  it("keeps a failed or stale OpenRouter lookup out of another source's status line (Codex P2, PR 413 r5)", async () => {
+    const searchModels = vi.fn().mockRejectedValue(new Error("boom"));
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+        source={`byok:${CREDENTIAL_ID}`}
+      />,
+    );
+    await waitFor(() => expect(searchModels).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText(/searching/)).toBeNull());
+    expect(screen.queryByText(/live search unavailable/)).toBeNull();
+
+    const stale = vi.fn().mockResolvedValue({
+      items: [model("acme/a")],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+      freshness: "stale",
+      reason: "cache_expired",
+    });
+    cleanup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={stale}
+        debounceMs={0}
+        source={`byok:${CREDENTIAL_ID}`}
+      />,
+    );
+    await waitFor(() => expect(stale).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText(/searching/)).toBeNull());
+    expect(screen.queryByText(/stale catalog/)).toBeNull();
   });
 
   it("keeps Enter inside the chosen source", async () => {
