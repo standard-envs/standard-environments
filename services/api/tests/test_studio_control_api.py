@@ -1185,3 +1185,75 @@ async def test_a_routing_change_during_load_fails_the_job_and_skips_refresh(
     await job.task
     assert job.state == "failed"
     assert job.error == "endpoint routing changed during load"
+
+
+async def test_a_stale_loaded_job_is_reconciled_with_live_status(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    from datetime import UTC, datetime
+    from uuid import UUID
+
+    from ge_api.services.studio_control import StudioLoadJob
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    # A load this process completed, but Studio has since dropped the model.
+    api_app.state.studio_loads[UUID(endpoint_id)] = StudioLoadJob(
+        "req-x", alias, datetime.now(UTC), state="loaded"
+    )
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/load-progress"): (200, {"phase": None}),
+        }
+    )
+    resp = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["state"] == "idle"
+    assert UUID(endpoint_id) not in api_app.state.studio_loads
+
+
+async def test_progress_with_no_job_translates_a_transport_failure_to_502(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    class UnreachableServer(FakeServer):
+        async def request(self, method: str, url: str, **kwargs: Any) -> HttpResponse:
+            raise httpx.ConnectError("connection refused")
+
+    api_app.state.studio_loads.clear()
+    api_app.state.endpoint_transport = UnreachableServer({})
+    resp = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert resp.status_code == 502, resp.text
+    assert "connection refused" in resp.json()["detail"]

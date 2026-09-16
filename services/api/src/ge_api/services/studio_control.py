@@ -330,6 +330,25 @@ async def _best_effort_progress(
         return None
 
 
+async def _no_longer_resident(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+    endpoint: ModelEndpoint,
+    model_id: str,
+) -> bool:
+    """True only when Studio answers and names a different (or no) active
+    model; an unreachable server keeps the stored state."""
+    try:
+        target = await _target(session, store, settings, resolver, endpoint)
+        live_status = await fetch_status(transport or HttpxEndpointTransport(), target)
+    except Exception:
+        return False
+    return live_status.active_model != model_id
+
+
 async def progress(
     session: AsyncSession,
     store: SecretStore,
@@ -355,6 +374,13 @@ async def progress(
         live = await _best_effort_progress(
             session, store, settings, resolver, transport, endpoint
         )
+        if job.state == "loaded" and await _no_longer_resident(
+            session, store, settings, resolver, transport, endpoint, model.model_id
+        ):
+            # Studio restarted or the owner swapped models behind the API.
+            jobs.pop(endpoint.endpoint_id, None)
+            stale: _State = "loading" if live and live.phase is not None else "idle"
+            return StudioProgressView(state=stale, job=None, progress=live)
         return StudioProgressView(state=job.state, job=job, progress=live)
     if tracked is not None and tracked.state == "loading":
         # Another alias is loading; the endpoint-wide live phase is its
@@ -362,8 +388,13 @@ async def progress(
         return StudioProgressView(state="idle", job=None, progress=None)
     target = await _target(session, store, settings, resolver, endpoint)
     default_transport = transport or HttpxEndpointTransport()
-    live = await fetch_load_progress(default_transport, target)
-    live_status = await fetch_status(default_transport, target)
+    try:
+        live = await fetch_load_progress(default_transport, target)
+        live_status = await fetch_status(default_transport, target)
+    except StudioControlError:
+        raise
+    except Exception as exc:
+        raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
     if live_status.active_model == model.model_id:
         state: _State = "loaded"
     elif live.phase is not None:
