@@ -21,7 +21,8 @@ from ge_core.live_trajectory import (
     write_tail_cursor,
 )
 
-RAW_AGENT = "antigravity-cli"
+RAW_AGENT = "terminus-2"
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:
@@ -1124,3 +1125,14 @@ def test_raw_rotation_resets_source_state_without_reusing_step_ids(
     rotated = tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
 
     assert rotated.projection.steps == [_raw_step(2, "after")]
+
+
+def test_tail_reads_the_log_file_the_row_names(tmp_path: Path) -> None:
+    """cline-cli writes `agent/cline.txt`; the tail opens that, not cline-cli.txt."""
+    trial = tmp_path / "task__trial"
+    (trial / "agent").mkdir(parents=True)
+    line = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()[0]
+    (trial / "agent" / "cline.txt").write_text(line + "\n")
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="cline-cli")
+    assert result.cursor is not None
+    assert result.cursor.source == "agent/cline.txt"

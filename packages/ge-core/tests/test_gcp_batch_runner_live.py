@@ -25,7 +25,7 @@ from ge_core.ports.runner import RunStatus
 
 
 def _fake_live_harbor(tmp_path: Path, *, release: Path, secret: str) -> Path:
-    """A Harbor that writes a raw-floor transcript, then waits to be released."""
+    """A Harbor that writes a prose transcript line, then waits to be released."""
     script = tmp_path / "fake-live-harbor.py"
     script.write_text(
         textwrap.dedent(
@@ -106,15 +106,15 @@ async def test_agent_phase_pushes_scrubbed_live_batches_before_done(
 
     raw = await named.read(batch_name)
     batch = LiveStepBatch.model_validate_json(raw)
-    assert batch.steps[0]["message"] == (
-        "thinking with [redacted:openai-api-key] in hand\n"
+    assert (
+        batch.steps[0]["message"] == "thinking with [redacted:openai-api-key] in hand"
     )
     assert secret not in raw.decode()
     meta = LiveStreamMeta.model_validate_json(
         await named.read(f"{prefix}trial-1/meta.json")
     )
     assert meta.agent_name == "antigravity-cli"
-    assert meta.live_tier == "raw"
+    assert meta.live_tier == "incremental"
     assert meta.state.value == "running"  # the worker seals, with the trial id
     assert b"harbor started" in await named.read(f"{prefix}harbor.log.tail")
     # The VM's own .ge-live ships inside the phase tree, unsealed.

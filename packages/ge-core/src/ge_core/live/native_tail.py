@@ -28,6 +28,7 @@ from ge_core.live_trajectory import (
 from ge_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
     IncrementalProjector,
+    agent_log_name,
     incremental_projector_for,
 )
 
@@ -42,6 +43,7 @@ MAX_RAW_BYTES_PER_POLL = MAX_LINE_BYTES
 _MAX_PARTIAL_BYTES = 3
 _CHECKPOINT_BYTES = 64
 _AGENT_TRANSCRIPT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+_LOG_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*")
 
 
 @dataclass(slots=True)
@@ -534,6 +536,15 @@ class RawTextNativeTailer:
                 state.committed_event_count = state.event_count
                 committed = True
             line_start = line_end
+        flush_idle = getattr(state.projector, "flush_idle", None)
+        if at_eof and flush_idle is not None:
+            # Nothing more is coming this poll: prose waiting for a paragraph
+            # break is shown now, and the file is committed through it.
+            steps.extend(flush_idle())
+            if not state.projector.has_pending:
+                state.committed_offset = line_start
+                state.committed_event_count = state.event_count
+                committed = True
         if committed:
             state.committed_checkpoint = _read_checkpoint(
                 descriptor, state.committed_offset
@@ -784,9 +795,11 @@ def _open_agent_transcript(
     trial: Path, agent_name: str
 ) -> tuple[Path, int, os.stat_result] | None:
     _require_descriptor_traversal()
-    if not _AGENT_TRANSCRIPT_NAME.fullmatch(agent_name):
+    name = agent_log_name(agent_name)
+    if not _AGENT_TRANSCRIPT_NAME.fullmatch(agent_name) or not _LOG_FILE_NAME.fullmatch(
+        name
+    ):
         raise TailLimitError("agent transcript name is unsafe")
-    name = f"{agent_name}.txt"
     cloexec = getattr(os, "O_CLOEXEC", 0)
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | cloexec
     file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | cloexec

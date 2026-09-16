@@ -40,6 +40,7 @@ from ge_core.live_trajectory import (
 )
 from ge_core.native_projection_registry import (
     LiveSource,
+    agent_log_name,
     live_profile_for,
 )
 from ge_core.scrubber import scrub as shape_scrub
@@ -383,7 +384,7 @@ class LiveTrialPublisher:
                 return self._tailer.tail(trial, last_step_id=last_step_id)
             if (
                 published is not None
-                and published.cursor.source == f"agent/{agent_name}.txt"
+                and published.cursor.source == f"agent/{agent_log_name(agent_name)}"
             ):
                 self._tailer.evict(trial)
                 return self._raw_tailer.tail(

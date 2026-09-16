@@ -55,8 +55,10 @@ def test_unknown_harness_has_no_profile_and_no_projector() -> None:
         ("goose", LiveTier.INCREMENTAL, LiveSource.AGENT_TXT),
         ("claude-code", LiveTier.INCREMENTAL, LiveSource.AGENT_TXT),
         ("grok-build", LiveTier.INCREMENTAL, LiveSource.AGENT_TXT),
-        ("pi", LiveTier.RAW, LiveSource.AGENT_TXT),
-        ("antigravity-cli", LiveTier.RAW, LiveSource.AGENT_TXT),
+        ("pi", LiveTier.INCREMENTAL, LiveSource.AGENT_TXT),
+        ("antigravity-cli", LiveTier.INCREMENTAL, LiveSource.AGENT_TXT),
+        ("qwen-coder", LiveTier.INCREMENTAL, LiveSource.AGENT_TXT),
+        ("terminus-2", LiveTier.RAW, LiveSource.NONE),
     ],
 )
 def test_rows_declare_tier_and_source(name: str, tier: LiveTier, source: LiveSource):
@@ -88,7 +90,14 @@ def test_codex_declares_both_its_rollout_and_its_agent_txt_projector() -> None:
     assert codex.text_projector is IncrementalCodexExecProjector
     # `agent/codex.txt` is the fallback when no rollout tree is mounted.
     assert isinstance(incremental_projector_for("codex"), IncrementalCodexExecProjector)
-    assert {"codex", "goose", "claude-code", "grok-build"} == SAME_FILE_PROJECTED_AGENTS
+    assert {
+        "codex",
+        "goose",
+        "claude-code",
+        "grok-build",
+        "pi",
+    } <= SAME_FILE_PROJECTED_AGENTS
+    assert "terminus-2" not in SAME_FILE_PROJECTED_AGENTS
 
 
 def test_live_tier_is_one_type_shared_with_the_stream_meta() -> None:
@@ -107,3 +116,57 @@ def test_live_tier_is_one_type_shared_with_the_stream_meta() -> None:
         is LiveTier.RAW
     )
     assert '"live_tier":"raw"' in meta.model_dump_json()
+
+
+def test_every_agent_txt_harness_projects_through_a_projector() -> None:
+    """The ask (414): every agent streams readable steps; raw is only for a
+    harness that writes no agent log at all."""
+    from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
+    from ge_core.universal_projection import UniversalProjector
+
+    for name, profile in HARNESS_LIVE_PROFILES.items():
+        if profile.source is LiveSource.NONE:
+            assert profile.tier is LiveTier.RAW, name
+            continue
+        assert profile.tier is LiveTier.INCREMENTAL, name
+        assert profile.agent_txt_projector is not None, name
+    shaped_rows = {
+        "pi",
+        "copilot-cli",
+        "cline-cli",
+        "kimi-cli",
+        "kimi-code",
+        "mimo",
+        "opencode",
+        "antigravity-cli",
+    }
+    for name in shaped_rows:
+        projector = incremental_projector_for(name)
+        assert (
+            isinstance(projector, UniversalProjector) and projector.shape is not None
+        ), name
+    heuristic = incremental_projector_for("qwen-coder")
+    assert isinstance(heuristic, UniversalProjector) and heuristic.shape is None
+    assert incremental_projector_for("oracle") is None
+
+
+@pytest.mark.parametrize(
+    ("name", "log_file"),
+    [
+        ("pi", "pi.txt"),
+        ("cline-cli", "cline.txt"),
+        ("qwen-coder", "qwen-code.txt"),
+        ("openhands-sdk", "openhands_sdk.txt"),
+        ("antigravity-sdk", "antigravity_sdk.txt"),
+        ("nemo-agent", "nemo-agent-output.txt"),
+        ("mcode", "mcode.jsonl"),
+        ("deerflow", "deerflow.jsonl"),
+    ],
+)
+def test_rows_name_the_log_file_the_cli_actually_writes(name: str, log_file: str):
+    """Seen in retained trials: the file is not always `<agent>.txt`."""
+    from ge_core.native_projection_registry import agent_log_name
+
+    assert live_profile_for(name).agent_log_name == log_file
+    assert agent_log_name(name) == log_file
+    assert agent_log_name("no-such-harness") == "no-such-harness.txt"
