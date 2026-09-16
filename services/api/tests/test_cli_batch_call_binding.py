@@ -162,3 +162,33 @@ async def test_batch_source_drift_during_copy_uploads_nothing(
             before_upload=_batch_pre_upload_validation(artifact),
         )
     assert uploads == []
+
+
+@pytest.mark.parametrize("usage, accepted", [(0, False), (1, True), (None, True)])
+def test_zero_batch_calls_do_not_add_new_revalidation(tmp_path, usage, accepted):
+    tree, trajectory, artifact = _batch_artifact(tmp_path)
+    source_result = trajectory.parent.parent / "result.json"
+    payload = json.loads(source_result.read_text())
+    payload["agent_result"] = (
+        {}
+        if usage is None
+        else {"n_input_tokens": usage, "n_cache_tokens": 0, "n_output_tokens": usage}
+    )
+    source_result.write_text(json.dumps(payload))
+    trajectory.write_text('{"steps":[]}')
+    tree.write_handle()
+    candidate = _read_trial_results(
+        tree.grader_out, expected_platform_job_id=tree.job_id
+    ).candidates[0]
+    assert candidate.evidence.authority == "batch_attested"
+    assert candidate.evidence.agent_model_calls == 0
+    artifact.trial_candidate = candidate
+    projected = _admin_projection_candidate(candidate, "full", "analysis")
+    if accepted:
+        _validate_completed_grade(projected)
+    else:
+        with pytest.raises(ValueError, match="failed attempt"):
+            _validate_completed_grade(projected)
+    trajectory.unlink()
+    assert _validate_typed_call_source(artifact) is None
+    assert _batch_pre_upload_validation(artifact) is None

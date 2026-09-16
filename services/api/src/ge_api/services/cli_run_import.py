@@ -431,14 +431,17 @@ def _validate_batch_call_source(artifact) -> None:
 
 
 def _batch_pre_upload_validation(artifact) -> Callable[[], None] | None:
-    if artifact.trial_candidate.evidence.authority == "batch_attested":
+    if (
+        artifact.trial_candidate.evidence.authority == "batch_attested"
+        and artifact.trial_candidate.evidence.agent_model_calls
+    ):
         return lambda: _validate_batch_call_source(artifact)
     return None
 
 
 def _validate_typed_call_source(artifact) -> str | None:
     evidence = artifact.trial_candidate.evidence
-    if evidence.authority == "batch_attested":
+    if evidence.authority == "batch_attested" and evidence.agent_model_calls:
         _validate_batch_call_source(artifact)
         return None
     # Batch already uses its independently attested source-agent phase tree;
