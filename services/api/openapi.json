@@ -6481,6 +6481,11 @@
             "title": "Status",
             "type": "string"
           },
+          "streaming": {
+            "default": false,
+            "title": "Streaming",
+            "type": "boolean"
+          },
           "truncated": {
             "default": false,
             "title": "Truncated",
