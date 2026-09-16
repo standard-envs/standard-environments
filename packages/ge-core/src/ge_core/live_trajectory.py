@@ -27,6 +27,9 @@ _MAX_LIVE_OUTPUT_ENTRIES = 4096
 _MAX_LIVE_STREAMS = 256
 
 
+LiveTierName = Literal["incremental", "snapshot", "raw"]
+
+
 class LiveStreamState(StrEnum):
     SUPPORTED = "supported"
     RUNNING = "running"
@@ -57,7 +60,7 @@ class LiveStreamMeta(BaseModel):
     detail: str | None = None
     #: How structured the live steps are for this harness (414); None on
     #: metadata written before the field existed.
-    live_tier: Literal["incremental", "snapshot", "raw"] | None = None
+    live_tier: LiveTierName | None = None
     # Reconciliation returns this to the caller, but it is never duplicated in
     # meta.json: trajectory.json stays the one authoritative durable document.
     authoritative_trajectory: dict[str, Any] | None = None

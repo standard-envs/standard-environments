@@ -26,6 +26,7 @@ from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveStreamMeta,
     LiveStreamState,
+    LiveTierName,
     append_step_batch,
     live_publication_lock,
     make_stream_ref,
@@ -544,9 +545,10 @@ class LiveTrialPublisher:
         return stream_ref, previous, published, last_step_id
 
 
-def _live_tier(agent_name: str) -> LiveTier:
+def _live_tier(agent_name: str) -> LiveTierName:
     profile = live_profile_for(agent_name)
-    return profile.tier if profile is not None else LiveTier.RAW
+    tier = profile.tier if profile is not None else LiveTier.RAW
+    return tier.value
 
 
 def _same_stream(value: str | None, expected: str) -> bool:
