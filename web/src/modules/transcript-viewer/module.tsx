@@ -139,7 +139,19 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         : transcript.steps.filter((s) => s.kind !== "reasoning"),
     [transcript.steps, config.showThinking],
   );
-  const outline = useMemo(() => outlineTrajectory(steps), [steps]);
+  // Turns come from the whole timeline: hiding reasoning must not fuse two
+  // turns whose only agent row between them was a thought.
+  const outline = useMemo(() => outlineTrajectory(transcript.steps), [transcript.steps]);
+  const turns = useMemo(
+    () =>
+      config.showThinking
+        ? outline.turns
+        : outline.turns.map((turn) => ({
+            ...turn,
+            rows: turn.rows.filter((row) => row.kind !== "reasoning"),
+          })),
+    [outline.turns, config.showThinking],
+  );
   const needsFinalAnswerFallback =
     transcript.finalAnswer !== undefined &&
     !steps.some((step) => step.kind === "final");
@@ -159,6 +171,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   );
   const seen = useRef(steps.length);
   const revised = useRef(revision);
+  const mounted = useRef(false);
   const [unseen, setUnseen] = useState(0);
 
   useEffect(() => {
@@ -178,6 +191,13 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     const changed = revision !== revised.current;
     seen.current = steps.length;
     revised.current = revision;
+    if (!mounted.current) {
+      // Opened mid-run: start at the tail, not at the oldest rows.
+      mounted.current = true;
+      const scroller = running ? scrollParent(root.current) : null;
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      return;
+    }
     if (!running || (added <= 0 && !changed)) return;
     const scroller = scrollParent(root.current);
     if (follow.current && scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -284,13 +304,13 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         </div>
       ) : null}
 
-      {outline.turns.map((turn, index) => (
+      {turns.map((turn, index) => (
         <Turn
           key={turn.id}
           instanceId={instanceId}
           turn={turn}
           chrome={outline.multiTurn || running}
-          live={running && index === outline.turns.length - 1}
+          live={running && index === turns.length - 1}
           config={config}
         />
       ))}

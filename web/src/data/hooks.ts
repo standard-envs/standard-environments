@@ -1191,10 +1191,13 @@ export function useLiveTranscript(
         event.data.trajectory
       ) {
         publish(
-          transcriptFromAtif(
-            event.data.trial_id ?? trialId,
-            event.data.trajectory,
-            event.type === "complete" ? "complete" : "error",
+          withAttemptFailure(
+            transcriptFromAtif(
+              event.data.trial_id ?? trialId,
+              event.data.trajectory,
+              event.type === "complete" ? "complete" : "error",
+            ),
+            event,
           ),
         );
         return;
@@ -1255,7 +1258,7 @@ export function useLiveTranscript(
       );
       publish(
         withNotice(
-          preview,
+          withAttemptFailure(preview, event),
           event.type,
           event.type === "unsupported" ? "Live preview ended" : "Trial stream ended",
           "detail" in event.data && event.data.detail
@@ -1401,8 +1404,24 @@ function transcriptFromPreview(
     state?.estimated_cost_usd,
     tier !== null && tier !== "raw",
     true,
-    { liveTier: tier, phase: status === "running" ? "agent" : null },
+    { liveTier: tier, phase: livePhase(steps, status) },
   );
+}
+
+/** The phase the newest phase-bearing step names; `agent` until the tail says otherwise. */
+function livePhase(steps: readonly AtifStep[], status: string): string | null {
+  if (status !== "running") return null;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const phase = steps[i]?.extra?.phase;
+    if (typeof phase === "string") return phase;
+  }
+  return "agent";
+}
+
+/** 166: the terminal `failed` frame names the attempt's failure; keep it on the transcript. */
+function withAttemptFailure(transcript: Transcript, event: TrialStreamEvent): Transcript {
+  if (event.type !== "failed" || !event.data.attempt_failure) return transcript;
+  return { ...transcript, attemptFailure: event.data.attempt_failure };
 }
 
 function retryDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
@@ -1530,7 +1549,6 @@ function transcriptFromAtifView(
     const id = String(step.step_id);
     const base = {
       stepId: step.step_id,
-      durationMs,
       ...(step.timestamp ? { timestamp: step.timestamp } : {}),
     };
     if (step.source === "system" || step.source === "user") {
@@ -1539,6 +1557,7 @@ function transcriptFromAtifView(
         kind: "setup",
         name: step.source === "system" ? "System context" : "User request",
         detail: "Context collapsed",
+        durationMs,
         ...base,
         ...(step.message
           ? { payload: visibleText(redactSecrets(boundedStepText(step.message)), "Context") }
@@ -1557,6 +1576,7 @@ function transcriptFromAtifView(
         kind: "output",
         name: trajectory.agent.name,
         detail: preview,
+        durationMs,
         ...base,
         ...(preview ? { payload: preview } : {}),
       });
@@ -1569,15 +1589,19 @@ function transcriptFromAtifView(
             output: step.metrics.completion_tokens ?? 0,
           }
         : undefined;
-    // One response, one token count: on its narration, else on its first row.
-    let carry = tokens;
+    // One response, one token count and one duration: on its narration, else
+    // on its first row; its other rows show neither.
+    let claimed = false;
     const claim = () => {
-      const claimed = carry;
-      carry = undefined;
-      return claimed ? { tokens: claimed } : {};
+      const first = !claimed;
+      claimed = true;
+      return { durationMs: first ? durationMs : 0, ...(first && tokens ? { tokens } : {}) };
     };
-    const message = step.message?.trim();
-    const reasoning = step.reasoning_content?.trim();
+    // Trimmed only to test for presence: the agent's whitespace is its own.
+    const messageText = step.message ?? "";
+    const message = messageText.trim() ? messageText : undefined;
+    const reasoningText = step.reasoning_content ?? "";
+    const reasoning = reasoningText.trim() ? reasoningText : undefined;
     if (reasoning) {
       converted.push({
         id: `${id}:reasoning`,
@@ -1585,7 +1609,7 @@ function transcriptFromAtifView(
         name: "thinking",
         detail: visibleText(redactSecrets(boundedStepText(reasoning)), "Reasoning"),
         ...base,
-        ...(message ? {} : claim()),
+        ...(message ? { durationMs: 0 } : claim()),
       });
     }
     const final = status === "complete" && step.step_id === lastAgent;
@@ -1651,6 +1675,7 @@ function transcriptFromAtifView(
         result: text,
         failed: resultFailed(result.content),
         payload: text,
+        durationMs: 0,
         ...base,
       });
     });
@@ -1697,9 +1722,11 @@ function transcriptFromAtifView(
   };
 }
 
-/** Only the projectors' own mark; a word in ordinary output is not a verdict (414). */
+/** Only the projectors' own mark, which leads a result (universal) or closes it
+ * (claude-code's trailing note); a word in ordinary output is not a verdict. */
 function resultFailed(content: string): boolean {
-  return content.startsWith("[error]");
+  const lines = content.trimEnd().split("\n");
+  return Boolean(lines[0]?.startsWith("[error]") || lines[lines.length - 1]?.startsWith("[error]"));
 }
 
 const COMMAND_KEYS = ["command", "cmd", "script", "code"] as const;

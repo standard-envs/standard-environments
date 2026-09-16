@@ -334,10 +334,19 @@ const completeSchema = z.object({
   trajectory: trajectorySchema.nullable(),
 });
 
+const attemptFailureSchema = z.object({
+  phase: z.enum(["agent", "verifier"]),
+  code: z.string(),
+  message: z.string().nullable(),
+  retryable: z.boolean(),
+});
+
 const failedSchema = z
   .object({
     state: z.literal("failed"),
     detail: nullableString,
+    // 166: why the attempt failed, for the transcript's failure strip.
+    attempt_failure: attemptFailureSchema.nullable().optional(),
     trial_id: z.string().uuid().nullable().optional(),
     // null: absent trajectory on a failed attempt (419; Codex P1, PR 415).
     trajectory: trajectorySchema.nullable().optional(),
@@ -970,13 +979,6 @@ const trialExceptionSchema = z
       .optional(),
   })
   .passthrough();
-
-const attemptFailureSchema = z.object({
-  phase: z.enum(["agent", "verifier"]),
-  code: z.string(),
-  message: z.string().nullable(),
-  retryable: z.boolean(),
-});
 
 const trialRetryStateSchema = z.object({
   grading_retryable: z.boolean().default(false),

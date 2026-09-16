@@ -2271,6 +2271,164 @@ describe("useWorkspace with a live trial", () => {
     ]);
   });
 
+  it("recognises the claude-code projector's trailing error note (Codex, PR 420 r2)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            tool_calls: [{ tool_call_id: "a", function_name: "Bash", arguments: { command: "make" } }],
+            observation: {
+              results: [
+                { source_call_id: "a", content: "make: *** [all] Error 2\n\n[error] tool reported failure" },
+              ],
+            },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps[0]).toMatchObject({ name: "Bash", failed: true });
+  });
+
+  it("attaches a response's duration to the row that carries its tokens, once (Codex, PR 420 r2)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            timestamp: "2026-09-16T10:00:00Z",
+            reasoning_content: "plan",
+            tool_calls: [
+              { tool_call_id: "a", function_name: "read", arguments: { path: "/a" } },
+              { tool_call_id: "b", function_name: "read", arguments: { path: "/b" } },
+            ],
+            observation: {
+              results: [
+                { source_call_id: "a", content: "1" },
+                { source_call_id: "b", content: "2" },
+              ],
+            },
+          },
+          { step_id: 2, source: "agent", timestamp: "2026-09-16T10:00:02Z", message: "done" },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => [s.kind, s.durationMs])).toEqual([
+      ["reasoning", 2000],
+      ["tool", 0],
+      ["tool", 0],
+      ["final", 0],
+    ]);
+  });
+
+  it("keeps the agent's own whitespace in narration and reasoning (Codex, PR 420 r2)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "pi" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            reasoning_content: "  two spaces in\n",
+            message: "    indented = True\n",
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.detail)).toEqual(["  two spaces in\n", "    indented = True\n"]);
+    expect(transcript.finalAnswer).toBe("    indented = True\n");
+  });
+
+  it("carries the terminal frame's attempt failure onto the live transcript (Codex, PR 420 r2)", async () => {
+    const failure = { phase: "agent" as const, code: "agent_never_reached_model", message: "gateway returned 502", retryable: true };
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "state",
+        data: {
+          stream_ref: liveRef,
+          trial_name: "pi-0",
+          agent_name: "pi",
+          model_name: "m",
+          state: "running",
+          last_step_id: 0,
+          live_tier: "incremental",
+        },
+      });
+      await onEvent({
+        type: "failed",
+        data: {
+          state: "failed",
+          detail: "gateway returned 502",
+          trial_id: INGESTED_TRIAL,
+          attempt_failure: failure,
+          trajectory: {
+            schema_version: "ATIF-v1.7",
+            agent: { name: "pi" },
+            steps: [{ step_id: 1, source: "agent", message: "hello" }],
+          },
+        },
+      });
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.transcript?.status).toBe("error"));
+    expect(mounted.result.current.transcript?.attemptFailure).toEqual(failure);
+    mounted.unmount();
+  });
+
+  it("names the phase the newest phase-bearing step reports, not always agent (Codex, PR 420 r2)", async () => {
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "state",
+        data: {
+          stream_ref: liveRef,
+          trial_name: "pi-0",
+          agent_name: "pi",
+          model_name: "m",
+          state: "running",
+          last_step_id: 0,
+          live_tier: "incremental",
+        },
+      });
+      await onEvent({ type: "step", id: 1, data: { step_id: 1, source: "agent", message: "working" } });
+      await onEvent({
+        type: "step",
+        id: 2,
+        data: { step_id: 2, source: "agent", message: "PASSED", extra: { phase: "verifier" } },
+      });
+      await new Promise(() => {});
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.transcript?.steps).toHaveLength(2));
+    expect(mounted.result.current.transcript?.phase).toBe("verifier");
+    mounted.unmount();
+  });
+
   it("projects a structureless agent trajectory to raw output steps", () => {
     const transcript = transcriptFromAtif(
       liveRef,

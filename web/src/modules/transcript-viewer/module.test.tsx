@@ -441,6 +441,55 @@ describe("turn-by-turn registers", () => {
     panel.remove();
   });
 
+  it("opens a running transcript at its tail, not its oldest rows (Codex, PR 420 r2)", () => {
+    const panel = document.createElement("div");
+    panel.style.overflowY = "auto";
+    document.body.appendChild(panel);
+    Object.defineProperty(panel, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(panel, "clientHeight", { configurable: true, value: 400 });
+    let top = 0;
+    Object.defineProperty(panel, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = value;
+      },
+    });
+    const rows = Array.from({ length: 30 }, (_, i) =>
+      step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" }),
+    );
+    const { unmount } = render(
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(rows, { status: "running" }) }}
+        actions={{}}
+        capabilities={CAPS}
+      />,
+      { container: panel },
+    );
+
+    expect(top).toBe(1000);
+    unmount();
+    panel.remove();
+  });
+
+  it("keeps two turns apart when the only agent row between them is hidden thinking (Codex, PR 420 r2)", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "setup", name: "User request" }),
+        step({ id: "2", kind: "reasoning", name: "thinking", detail: "hmm" }),
+        step({ id: "3", kind: "setup", name: "User request" }),
+        step({ id: "4", kind: "final", name: "Final answer", detail: "done" }),
+      ]),
+      { showThinking: false },
+    );
+
+    expect(screen.getByText("turn 1")).toBeInTheDocument();
+    expect(screen.getByText("turn 2")).toBeInTheDocument();
+    expect(screen.queryByText("hmm")).not.toBeInTheDocument();
+  });
+
   it("marks thinking with the brain and opens it on its line", async () => {
     renderViewer(
       transcriptWith([
