@@ -18,7 +18,6 @@ import {
   catalogUnavailableReasonLabel,
   harnessOptionLabel,
   platformRouteLabel,
-  modelDiscoveryOptions,
   nativeRouteLabel,
   studioLoadRefusal,
 } from "./harness-routing";
@@ -84,18 +83,6 @@ describe("self-hosted aliases on the roster", () => {
     expect(agentUsesGatewayRoute(agent({ selfHostedModels: undefined }), ALIAS)).toBe(
       false,
     );
-  });
-
-  it("appear in model discovery under their own group with the display name", () => {
-    const options = modelDiscoveryOptions([agent()]);
-    expect(options).toEqual([
-      {
-        id: ALIAS,
-        available: true,
-        group: "self-hosted",
-        label: "Qwen 3.8 27B · workstation",
-      },
-    ]);
   });
 
   it("mention the self-hosted proof in the harness label", () => {
@@ -206,93 +193,6 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
 });
 
 describe("gateway targets", () => {
-  it("retains every BYOK credential identity for a discovery model", () => {
-    const providerModelId = "cheaperinference/acme/model";
-    const first = "d13b3791-bba3-4ba8-a328-ad21f0696510";
-    const second = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
-    const route = (credentialId: string) => ({
-      fundingRoute: "byo_api_key" as const,
-      provider: "cheaperinference" as const,
-      credentialId,
-      gateway: "litellm" as const,
-      catalog: {
-        state: "gateway_proven" as const,
-        freshness: "fresh" as const,
-        choices: [providerModelId],
-      },
-    });
-    const routed = agent({
-      modelRoutes: [route(first), route(second)],
-    });
-
-    expect(modelDiscoveryOptions([routed])).toContainEqual({
-      id: providerModelId,
-      available: true,
-      byokCredentialIds: [first, second],
-    });
-  });
-
-  it("lists native credential-choice models with the credentials that offer them (PR 379 r7)", () => {
-    const first = "44444444-4444-4444-8444-444444444444";
-    const second = "55555555-5555-4555-8555-555555555555";
-    const choice = (credentialId: string, models: string[]) => ({
-      credentialId,
-      kind: "api_key" as const,
-      source: "byo_api_key" as const,
-      label: credentialId.slice(0, 4),
-      preferred: false,
-      modelCatalog: {
-        state: "credential_derived" as const,
-        choices: models,
-      },
-    });
-    const ambiguous = agent({
-      credentialProvider: "openai",
-      credentialKinds: ["api_key"],
-      credentialChoiceRequired: true,
-      modelCatalog: { state: "runtime_default", choices: [] },
-      credentialChoices: [
-        choice(first, ["gpt-6", "gpt-6-mini"]),
-        choice(second, ["gpt-6"]),
-      ],
-    });
-
-    const options = modelDiscoveryOptions([ambiguous]);
-    expect(options).toContainEqual({
-      id: "gpt-6",
-      available: true,
-      nativeCredentialIds: [first, second],
-    });
-    expect(options).toContainEqual({
-      id: "gpt-6-mini",
-      available: true,
-      nativeCredentialIds: [first],
-    });
-  });
-
-  it("does not advertise an unavailable BYOK catalog as selectable", () => {
-    const providerModelId = "cheaperinference/acme/model";
-    const routed = agent({
-      modelRoutes: [
-        {
-          fundingRoute: "byo_api_key",
-          provider: "cheaperinference",
-          credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
-          gateway: "litellm",
-          catalog: {
-            state: "gateway_proven",
-            freshness: "unavailable",
-            choices: [providerModelId],
-          },
-        },
-      ],
-    });
-
-    expect(modelDiscoveryOptions([routed])).toContainEqual(
-      expect.objectContaining({ id: providerModelId, available: false }),
-    );
-  });
-
   it("offers every live OpenRouter model through a proven transport", () => {
     const routed = agent({
       gatewayModels: {
@@ -306,9 +206,6 @@ describe("gateway targets", () => {
     expect(agentOffersModel(routed, "openai/gpt-4.1", "litellm")).toBe(true);
     expect(agentUsesGatewayRoute(routed, "openai/gpt-4.1", "litellm")).toBe(
       true,
-    );
-    expect(modelDiscoveryOptions([routed]).map((option) => option.id)).toContain(
-      "openai/gpt-4.1",
     );
   });
 
