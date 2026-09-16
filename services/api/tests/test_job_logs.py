@@ -553,17 +553,60 @@ async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
 
 
 @pytest.mark.anyio
-async def test_running_local_log_is_not_opened(monkeypatch):
-    from unittest.mock import Mock
-
+async def test_running_docker_job_streams_its_growing_log(tmp_path):
+    """A running docker job's `harbor.log` is read as it grows, marked
+    streaming, and scrubbed like any other read (414 layer 3)."""
     from ge_api.services import job_logs
 
-    reader = Mock(side_effect=AssertionError("live local file must not be read"))
-    monkeypatch.setattr(job_logs, "local_log", reader)
-    job = SimpleNamespace(environment="docker", status="running")
+    job_id = uuid4()
+    output = tmp_path / "jobs" / str(job_id)
+    output.mkdir(parents=True)
+    (tmp_path / "harbor.log").write_text("boot\nkey sk-test-1234567890abcdef\n")
+    job = SimpleNamespace(
+        environment="docker", status="running", output_dir=str(output), job_id=job_id
+    )
     logs = await job_logs.read_job_logs(job, [], None, None, scrub)
-    assert logs[0].status == "pending"
-    reader.assert_not_called()
+    assert logs[0].status == "available"
+    assert logs[0].streaming is True
+    assert "sk-test-1234567890abcdef" not in (logs[0].content or "")
+    assert "boot" in (logs[0].content or "")
+
+
+async def test_running_batch_job_streams_the_relayed_log_tail(tmp_path):
+    """While a Batch VM runs, the worker pulls `harbor.log.tail` into the
+    job's output dir; the API serves it as the streaming agent-phase log."""
+    from ge_api.services import job_logs
+    from ge_core.live_relay import LOG_TAIL_NAME
+
+    output = tmp_path / "grader" / "jobs" / "job"
+    output.mkdir(parents=True)
+    (output / LOG_TAIL_NAME).write_bytes(b"vm boot\nkey sk-test-1234567890abcdef\n")
+    job = SimpleNamespace(
+        environment="gcpbatch",
+        status="running",
+        output_dir=str(output),
+        job_id=uuid4(),
+        external_ref=None,
+    )
+    logs = await job_logs.read_job_logs(job, [], None, None, scrub)
+    assert [log.phase for log in logs] == ["agent"]
+    assert logs[0].status == "available" and logs[0].streaming is True
+    assert "sk-test-1234567890abcdef" not in (logs[0].content or "")
+    assert "vm boot" in (logs[0].content or "")
+
+
+async def test_running_batch_job_without_a_pulled_tail_is_pending(tmp_path):
+    from ge_api.services import job_logs
+
+    job = SimpleNamespace(
+        environment="gcpbatch",
+        status="running",
+        output_dir=str(tmp_path / "missing"),
+        job_id=uuid4(),
+        external_ref=None,
+    )
+    logs = await job_logs.read_job_logs(job, [], None, None, scrub)
+    assert [(log.phase, log.status) for log in logs] == [("agent", "pending")]
 
 
 @pytest.mark.anyio
@@ -834,3 +877,31 @@ async def test_excess_companion_files_keep_bounded_diagnostics(
         assert secret not in log.content
         assert ("Root failure" if with_root else "Trial failure") in log.content
         assert log.content.count("failure") <= 3
+
+
+async def test_streaming_reads_drop_the_unterminated_last_line(tmp_path):
+    """A running log's last line may be mid-write; a half-written credential
+    would not match the scrubber, so streaming reads stop at the last newline."""
+    from ge_api.services import job_logs
+    from ge_core.live_relay import LOG_TAIL_NAME
+
+    job_id = uuid4()
+    output = tmp_path / "jobs" / str(job_id)
+    output.mkdir(parents=True)
+    (tmp_path / "harbor.log").write_text("boot\nkey sk-test-12")
+    docker = SimpleNamespace(
+        environment="docker", status="running", output_dir=str(output), job_id=job_id
+    )
+    logs = await job_logs.read_job_logs(docker, [], None, None, scrub)
+    assert logs[0].content == "boot\n"
+
+    (output / LOG_TAIL_NAME).write_bytes(b"vm boot\nkey sk-test-12")
+    batch = SimpleNamespace(
+        environment="gcpbatch",
+        status="running",
+        output_dir=str(output),
+        job_id=job_id,
+        external_ref=None,
+    )
+    logs = await job_logs.read_job_logs(batch, [], None, None, scrub)
+    assert logs[0].content == "vm boot\n"

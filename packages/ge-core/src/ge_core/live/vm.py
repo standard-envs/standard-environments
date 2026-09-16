@@ -46,7 +46,9 @@ class VmLivePublication:
             job_id=self._job_id,
             scrub=self._scrub,
         )
-        return await self._push.sync(self._output_dir, harbor_log=self._harbor_log)
+        return await self._push.sync(
+            self._output_dir, harbor_log=self._harbor_log, scrub=self._scrub
+        )
 
     async def run(self, stop: asyncio.Event) -> None:
         """Tick until `stop`; one failed tick never ends the loop or the phase."""

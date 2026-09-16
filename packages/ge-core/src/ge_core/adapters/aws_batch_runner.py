@@ -60,6 +60,7 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.registry import RegistryImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+from ge_core.live_relay import LiveRelayPull, stash_live_state
 from ge_core.models.sandbox_images import require_registry_digest
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
@@ -1333,12 +1334,27 @@ class AwsBatchRunner:
                     raise ValueError("cannot collect incomplete phase evidence")
                 continue
             target = self.job_dir(typed.job_id) / phase.value
+            stash = None
             if target.exists():
+                # The worker's relay pull wrote `.ge-live/` here (414).
+                stash = stash_live_state(
+                    target, into=self.job_dir(typed.job_id) / f".live-{phase.value}"
+                )
                 shutil.rmtree(target)
             await self._cas(record.region, phase.value).materialise_dir(
                 record.output_digest, target
             )
+            if stash is not None:
+                stash.restore()
         typed.materialised = True
+
+    async def live_relay(self, job_id: UUID) -> LiveRelayPull | None:
+        """The worker's pull of what the agent VM pushed (414 layer 3)."""
+        typed = self._handles.get(job_id) or await self._load(job_id)
+        if typed is None:
+            return None
+        store = self._named(typed.agent.region, BatchPhase.AGENT.value)
+        return LiveRelayPull(store, job_id=job_id, phase=BatchPhase.AGENT.value)
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
         typed = await self._load(handle.job_id)

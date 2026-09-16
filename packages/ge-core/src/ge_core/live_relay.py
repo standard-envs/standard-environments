@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -27,6 +30,9 @@ from ge_core.live_trajectory import (
 logger = logging.getLogger(__name__)
 
 LOG_TAIL_BYTES = 256 * 1024
+LOG_TAIL_NAME = "harbor.log.tail"
+LIVE_DIR_NAME = ".ge-live"
+_STASH_DEPTH = 6
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _BATCH_NAME = re.compile(r"batches/(\d{8})\.jsonl$")
 _MAX_BATCH_OBJECT_BYTES = 8 * 1024 * 1024
@@ -54,7 +60,13 @@ class LiveRelayPush:
         self._trials: dict[str, _TrialPushState] = {}
         self._log_digest: str | None = None
 
-    async def sync(self, output_dir: Path, *, harbor_log: Path | None = None) -> int:
+    async def sync(
+        self,
+        output_dir: Path,
+        *,
+        harbor_log: Path | None = None,
+        scrub: Callable[[str], str] | None = None,
+    ) -> int:
         """Push what changed since the last call; return how many objects went up."""
         written = 0
         for name in _trial_names(output_dir):
@@ -66,7 +78,7 @@ class LiveRelayPush:
                 continue
             written += await self._sync_trial(name, trial)
         if harbor_log is not None:
-            written += await self._sync_log(harbor_log)
+            written += await self._sync_log(harbor_log, scrub)
         return written
 
     async def _sync_trial(self, name: str, trial: Path) -> int:
@@ -106,14 +118,22 @@ class LiveRelayPush:
                 highest = max(highest, int(match.group(1)))
         return highest
 
-    async def _sync_log(self, harbor_log: Path) -> int:
+    async def _sync_log(
+        self, harbor_log: Path, scrub: Callable[[str], str] | None
+    ) -> int:
         try:
             size = harbor_log.stat().st_size
             with harbor_log.open("rb") as stream:
-                stream.seek(max(0, size - LOG_TAIL_BYTES))
+                start = max(0, size - LOG_TAIL_BYTES)
+                stream.seek(start)
                 tail = stream.read(LOG_TAIL_BYTES)
         except OSError:
             return 0
+        # Only whole lines leave the VM: a line cut by the window or still being
+        # written could carry half a credential the scrubber cannot recognise.
+        tail = complete_lines(tail, drop_first=start > 0)
+        if scrub is not None:
+            tail = scrub(tail.decode("utf-8", errors="replace")).encode("utf-8")
         digest = hashlib.sha256(tail).hexdigest()
         if digest == self._log_digest:
             return 0
@@ -173,6 +193,8 @@ class LiveRelayPull:
                 report.log_tail = await self._store.read(log_name)
             except NamedObjectMissing:
                 report.log_tail = None
+            if report.log_tail is not None:
+                _write_log_tail(output_dir, report.log_tail)
         return report
 
     async def _apply_batches(
@@ -229,3 +251,72 @@ def _trial_names(output_dir: Path) -> list[str]:
     except OSError:
         return []
     return [name for name in entries if _TRIAL_NAME.fullmatch(name)]
+
+
+def complete_lines(data: bytes, *, drop_first: bool = False) -> bytes:
+    """Whole lines only: drop an unterminated last line and, when the window
+    started mid-file, the cut first line."""
+    if drop_first:
+        first = data.find(b"\n")
+        data = data[first + 1 :] if first >= 0 else b""
+    last = data.rfind(b"\n")
+    return data[: last + 1] if last >= 0 else b""
+
+
+def _write_log_tail(output_dir: Path, data: bytes) -> None:
+    """The API serves this file as the streaming agent-phase log (layer 3)."""
+    output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    final = output_dir / LOG_TAIL_NAME
+    partial = output_dir / f".{LOG_TAIL_NAME}.partial"
+    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(descriptor, data)
+    finally:
+        os.close(descriptor)
+    os.replace(partial, final)
+
+
+@dataclass(slots=True)
+class LiveStash:
+    """Live state moved out of a phase tree so an archive can replace the tree."""
+
+    tree: Path
+    into: Path
+    relative: list[str] = field(default_factory=list)
+
+    def restore(self) -> None:
+        """Put the stashed state back, replacing whatever the archive carried."""
+        for name in self.relative:
+            source = self.into / name
+            target = self.tree / name
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            elif target.exists() or target.is_symlink():
+                target.unlink()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+        shutil.rmtree(self.into, ignore_errors=True)
+
+
+def stash_live_state(tree: Path, *, into: Path) -> LiveStash:
+    """Move every `.ge-live/` directory and `harbor.log.tail` under `tree` aside
+    (the worker's pull wrote them); `_materialise` restores them after extraction."""
+    stash = LiveStash(tree=tree, into=into)
+    if not tree.is_dir():
+        return stash
+    base_depth = len(tree.resolve().parts)
+    for current, directories, files in os.walk(tree):
+        here = Path(current)
+        if len(here.resolve().parts) - base_depth >= _STASH_DEPTH:
+            directories[:] = []
+            continue
+        if LIVE_DIR_NAME in directories:
+            directories.remove(LIVE_DIR_NAME)
+            stash.relative.append(str((here / LIVE_DIR_NAME).relative_to(tree)))
+        if LOG_TAIL_NAME in files:
+            stash.relative.append(str((here / LOG_TAIL_NAME).relative_to(tree)))
+    for name in stash.relative:
+        destination = into / name
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        shutil.move(str(tree / name), str(destination))
+    return stash

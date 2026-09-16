@@ -26,6 +26,7 @@ from ge_core.adapters.s3_storage import S3Storage
 from ge_core.aws_batch.client import AwsClients
 from ge_core.config import Settings
 from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.live_relay import LOG_TAIL_NAME, complete_lines
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
@@ -48,6 +49,10 @@ class JobLogRead(BaseModel):
     ]
     content: str | None = None
     truncated: bool = False
+    streaming: bool = False  # read while the job runs; it will grow (414)
+
+
+_TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 
 class LogPreviewWithheld(Exception):
@@ -260,9 +265,35 @@ async def phase_storage(
     raise ValueError("no remote phase storage for this lane")
 
 
-def local_log(
+def relayed_log_tail(
     job: JobSubmission, scrub_log: Callable[[str], str] = scrub
 ) -> JobLogRead:
+    """The agent VM's `harbor.log` tail as the worker last pulled it, or pending."""
+    if not job.output_dir:
+        return JobLogRead(phase="agent", status="pending")
+    path = Path(job.output_dir) / LOG_TAIL_NAME
+    try:
+        data = read_local_log_file(path, MAX_SOURCE_BYTES + 1)
+    except FileNotFoundError:
+        return JobLogRead(phase="agent", status="pending")
+    except (OSError, ValueError):
+        logger.warning("Cannot read relayed log tail job=%s", job.job_id)
+        return JobLogRead(phase="agent", status="unavailable")
+    if len(data) > MAX_SOURCE_BYTES:
+        return JobLogRead(phase="agent", status="too_large")
+    return log_tail(complete_lines(data), "agent", scrub_log).model_copy(
+        update={"streaming": True}
+    )
+
+
+def local_log(
+    job: JobSubmission,
+    scrub_log: Callable[[str], str] = scrub,
+    *,
+    whole_lines: bool = False,
+) -> JobLogRead:
+    """`whole_lines` drops each file's unterminated last line: a running log
+    may hold half a credential the scrubber cannot recognise (414)."""
     if not job.output_dir:
         return JobLogRead(phase="execution", status="missing")
     output = Path(job.output_dir)
@@ -307,6 +338,8 @@ def local_log(
             continue
         if len(data) > remaining:
             return JobLogRead(phase="execution", status="too_large")
+        if whole_lines:
+            data = complete_lines(data)
         chunks.append((name, data))
         remaining -= len(data)
     if not chunks:
@@ -333,18 +366,22 @@ async def read_job_logs(
     scrub_log: Callable[[str], str],
     cache_scope: tuple[str, str] | None = None,
 ) -> list[JobLogRead]:
+    status = getattr(job, "status", None)
+    running = status is not None and status not in _TERMINAL
     if job.environment not in {"gcpbatch", "awsbatch"}:
-        if job.status not in {
-            RunStatus.SUCCEEDED,
-            RunStatus.FAILED,
-            RunStatus.CANCELLED,
-        }:
-            return [JobLogRead(phase="execution", status="pending")]
         try:
-            return [await asyncio.to_thread(local_log, job, scrub_log)]
+            log = await asyncio.to_thread(
+                local_log, job, scrub_log, whole_lines=running
+            )
         except (OSError, ValueError):
             logger.exception("Cannot read local job log job=%s", job.job_id)
             return [JobLogRead(phase="execution", status="unavailable")]
+        if running:
+            # The docker lane's harbor.log is read as it grows (414 layer 3).
+            if log.status == "missing":
+                return [JobLogRead(phase="execution", status="pending")]
+            return [log.model_copy(update={"streaming": True})]
+        return [log]
     digests = {phase.phase: phase.output_digest for phase in phases}
     reference = {}
     try:
@@ -356,6 +393,9 @@ async def read_job_logs(
     except (ValueError, TypeError, AttributeError):
         logger.warning("Cannot decode job handle job=%s", job.job_id)
     result = []
+    if running and not digests.get("agent"):
+        # The worker pulls the VM's harbor.log tail beside the trials (414).
+        result.append(await asyncio.to_thread(relayed_log_tail, job, scrub_log))
     for phase, digest in sorted(digests.items()):
         if not digest:
             result.append(JobLogRead(phase=phase, status="missing"))

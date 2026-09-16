@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T01:13:00.702437+00:00",
+    "extracted_at": "2026-09-16T20:44:19.263743+00:00",
     "root_path": ".",
     "node_count": 361,
     "edge_count": 887,
@@ -249,7 +249,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b78d0b3631a1a631689f614b9d019da17f802f83f749658f5e5654c60f228747",
+        "sha256": "d900721fa652af043ca6354ff25e5f56f145e03b0094d514806d482641584330",
         "word_count": 1285,
         "verified_count": 1
       }
@@ -468,13 +468,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-16T19:44:49Z",
+      "timestamp": "2026-09-16T23:30:00Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1a978a417de392f8f9a2a6779e73b76e438b5377216775cc1bcea9b451dd739f",
-        "word_count": 2481,
+        "sha256": "baaef8719db4c2605fd8c09a42bc4f03dd283a5fec8e9510e50097599d443ad2",
+        "word_count": 2526,
         "verified_count": 1
       }
     },
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-16T19:14:58Z",
+      "timestamp": "2026-09-14T23:53:15Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5bcefce94030afedfae46a9581b9d8ec46f67a3b560d43d0fc21dc86c3f62a87",
+        "sha256": "fe90bad57775acdd23972f9ebd8770dedfa2915b5252d374e27445c8661365df",
         "word_count": 6251,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-16T19:14:58Z",
+          "at": "2026-09-14T23:53:15Z",
           "tool": null,
           "metadata": {}
         }
@@ -620,8 +620,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ddd67afbbcc6ff680216667f0faeb858bc63501d83b8da866e7d57cf5034baf7",
-        "word_count": 2713,
+        "sha256": "65da28f307f3085810a877ade231360c9e5dec7476dd29f02f3dcf63f7e514bb",
+        "word_count": 2590,
         "verified_count": 1
       }
     },
@@ -702,7 +702,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "58dd94dd2a525588f6d4db24c7f84139b0ff4c63d92c876712d8a5c5ed399387",
+        "sha256": "abb19270903b99e201f7f1723c709b6cb44254aadaa2e981a9c291a2fafd502b",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-16T23:40:00Z",
+      "timestamp": "2026-09-16T00:33:14Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d23b9fa4c597b2d4199b916e100003225fd200d42e30c522e2893e2f9894bcfd",
+        "sha256": "ccd569089248e7818a85075d0eed9d6c1acbe8051c1f6bf31b9f889099f0cd9c",
         "word_count": 3945,
         "verified_count": 1
       }
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-16T00:33:14Z",
+      "timestamp": "2026-09-16T23:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "25214b8c8d00d01063f94aa3eb198ac761364b94aabbae5f0f1a75cc83708120",
-        "word_count": 4249,
+        "sha256": "e1aad87bde8db493b1f4ad51a05122baab02d656abc9d01190c4d4cff35047f3",
+        "word_count": 4298,
         "verified_count": 1
       }
     },
@@ -777,17 +777,17 @@
       ],
       "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
       "resource": null,
-      "timestamp": "2026-09-16T21:09:17Z",
+      "timestamp": "2026-09-13T14:23:27Z",
       "stale_after": "2026-09-19T00:00:00-04:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "029028eb6fbd1390abc70de2a9a2ef96fdeb4c6adf55dff9de78e1ed216c99af",
+        "sha256": "08611f01df12ad6ec02e0abbf2f1c7b1cb79a9ed0950fbb8bbe5c37f3e800ebc",
         "word_count": 5335,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-16T21:09:17Z",
+          "at": "2026-09-13T14:23:27Z",
           "tool": null,
           "metadata": {}
         }
@@ -817,8 +817,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "86020668476140c84b79fea8c290520a78707e2ab4b3da42ae1eb92467951dc4",
-        "word_count": 3690,
+        "sha256": "63e9e97218b440f6dc9eb7b6058f020caed7dd2d71aee9cb28f2867856bb7d8a",
+        "word_count": 3626,
         "verified_count": 1
       }
     },
@@ -868,13 +868,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-16T19:44:49Z",
+      "timestamp": "2026-09-16T23:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1bace6240288efba1fc887f51b181ae971c4378742127e0c529ef5fb4e686797",
-        "word_count": 2105,
+        "sha256": "2a77e4bf9e240ccbdaefa95fb74808cad48a2d6c6c1931a1076b184fdef22e3d",
+        "word_count": 2229,
         "verified_count": 1
       }
     },
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "eb429ec5ffaf884775a42fa7ff12c787a9b54e4ee558adfbbea4413aac532dff",
+        "sha256": "770c876a85f18927169c884590e6f882053a300db3441c24b899e107c915c258",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-16T19:44:49Z",
+      "timestamp": "2026-09-16T23:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "35323dcb558ed68bafbbaa60531b5dc925f60fb2a0bb25ac92817fa739ab192c",
-        "word_count": 2745,
+        "sha256": "9bde3959bb371e82fbacf66545b052f36656f1cf6ef60f5040d9f27a85e6fcc1",
+        "word_count": 2853,
         "verified_count": 1
       }
     },
@@ -1757,7 +1757,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "524b49657083bd162bb5b30e793192bc2b75bcfa27a6b780c06bda4a3304122d",
+        "sha256": "c5bfd145657540c0e715fccb3904d8002d81a2db08cb7da1991131734751fa34",
         "word_count": 1837,
         "verified_count": 1
       }
@@ -17578,7 +17578,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 111,
+        "line_number": 122,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -17592,7 +17592,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 210,
+        "line_number": 221,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17606,7 +17606,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 273,
+        "line_number": 284,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

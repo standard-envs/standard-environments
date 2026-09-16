@@ -8,7 +8,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
-from ge_core.live_relay import LiveRelayPull, LiveRelayPush, live_prefix
+from ge_core.live_relay import (
+    LOG_TAIL_NAME,
+    LiveRelayPull,
+    LiveRelayPush,
+    live_prefix,
+    stash_live_state,
+)
 from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveStreamMeta,
@@ -138,20 +144,20 @@ async def test_push_ships_a_bounded_log_tail_only_when_it_changes(
     source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
     source_out.mkdir(parents=True)
     harbor_log = tmp_path / "vm" / "harbor.log"
-    harbor_log.write_text("x" * 300_000 + "END")
+    harbor_log.write_text(("x" * 99 + "\n") * 3_000 + "END\n")
     store = _CountingStore(tmp_path / "bucket")
     push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
 
     assert await push.sync(source_out, harbor_log=harbor_log) == 1
     tail = await store.read(f"{live_prefix(JOB_ID, PHASE)}harbor.log.tail")
-    assert len(tail) == 256 * 1024
-    assert tail.endswith(b"END")
+    assert 256 * 1024 - 100 <= len(tail) <= 256 * 1024  # whole lines of the window
+    assert tail.endswith(b"END\n")
     assert await push.sync(source_out, harbor_log=harbor_log) == 0
     with harbor_log.open("a") as stream:
-        stream.write("\nmore")
+        stream.write("more\n")
     assert await push.sync(source_out, harbor_log=harbor_log) == 1
     report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(source_out)
-    assert report.log_tail is not None and report.log_tail.endswith(b"END\nmore")
+    assert report.log_tail is not None and report.log_tail.endswith(b"END\nmore\n")
 
 
 async def test_pull_never_regresses_a_sealed_stream(tmp_path: Path) -> None:
@@ -301,3 +307,86 @@ async def test_pull_defers_meta_until_every_earlier_batch_applied(
     await pull.pull(worker_out)
     mirrored = read_meta(worker_out / "task__trial")
     assert mirrored is not None and mirrored.last_step_id == 2
+
+
+async def test_pull_writes_the_log_tail_beside_the_trials(tmp_path: Path) -> None:
+    """The worker serves the relayed `harbor.log` tail from the job's output
+    dir while the VM runs (layer 3), so the pull must land it there."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    _publish_step(trial, 1)
+    harbor_log = tmp_path / "vm" / "harbor.log"
+    harbor_log.write_text("harbor started\ntrial task__trial running\n")
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(
+        source_out, harbor_log=harbor_log
+    )
+
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
+
+    assert report.log_tail == harbor_log.read_bytes()
+    assert (worker_out / LOG_TAIL_NAME).read_bytes() == harbor_log.read_bytes()
+
+
+def test_stash_moves_live_state_aside_and_restores_it_over_the_archived_copy(
+    tmp_path: Path,
+) -> None:
+    """`_materialise` extracts the phase archive into a tree the pull already
+    wrote `.ge-live/` into: the pulled state steps aside, the archive lands,
+    and the pulled state (which has the relay cursor) replaces the archive's."""
+    tree = tmp_path / "grader"
+    out = tree / "jobs" / str(JOB_ID)
+    trial = _trial(out)
+    _publish_step(trial, 1)
+    (out / LOG_TAIL_NAME).write_bytes(b"tail")
+
+    stash = stash_live_state(tree, into=tmp_path / "stash")
+
+    assert not any(p.is_file() for p in tree.rglob("*"))
+    assert sorted(stash.relative) == [
+        f"jobs/{JOB_ID}/{LOG_TAIL_NAME}",
+        f"jobs/{JOB_ID}/task__trial/.ge-live",
+    ]
+    # The archive carries the VM's own (older, cursorless) copy plus results.
+    (out / "result.json").parent.mkdir(parents=True, exist_ok=True)
+    (out / "result.json").write_text("{}")
+    archived = out / "task__trial" / ".ge-live"
+    archived.mkdir(parents=True)
+    (archived / "meta.json").write_text("stale")
+
+    stash.restore()
+
+    assert (out / "result.json").read_text() == "{}"
+    assert (out / LOG_TAIL_NAME).read_bytes() == b"tail"
+    assert read_meta(trial) is not None  # the pulled copy, not "stale"
+    assert not (tmp_path / "stash").exists() or not any((tmp_path / "stash").rglob("*"))
+
+
+async def test_push_scrubs_the_log_tail_and_drops_partial_lines(tmp_path: Path) -> None:
+    """The relay prefix must hold no credential material (414 acceptance): the
+    tail is scrubbed with the VM's scrubber, and a line cut by the tail window
+    or still being written (a half-written key) is not pushed at all."""
+    from ge_core.live_relay import LOG_TAIL_BYTES
+
+    secret = "sk-live-0123456789abcdefghijklmnopqrstuv"
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    _trial(source_out)
+    harbor_log = tmp_path / "vm" / "harbor.log"
+    filler = ("x" * 99 + "\n") * (LOG_TAIL_BYTES // 100 + 2)  # the window cuts a line
+    harbor_log.write_text(f"{filler}auth {secret} ok\nkey {secret[:12]}")
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(
+        source_out,
+        harbor_log=harbor_log,
+        scrub=lambda text: text.replace(secret, "[redacted]"),
+    )
+
+    tail = await store.read(f"{live_prefix(JOB_ID, PHASE)}harbor.log.tail")
+    text = tail.decode()
+    assert secret not in text and secret[:12] not in text
+    assert "auth [redacted] ok\n" in text
+    assert text.startswith("x" * 99 + "\n")  # the cut first line is dropped
+    assert text.endswith("\n")

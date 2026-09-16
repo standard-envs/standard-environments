@@ -95,6 +95,7 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
+from ge_core.live_relay import LiveRelayPull, stash_live_state
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
@@ -2380,12 +2381,26 @@ class GcpBatchRunner:
                 marker = target / LOCAL_JOBS_SUBDIR / str(archive_job) / "result.json"
                 if marker.is_file():
                     continue
+                stash = None
                 if target.is_dir():
+                    # The worker's relay pull wrote `.ge-live/` here (414);
+                    # it steps aside and comes back over the archive's copy.
+                    stash = stash_live_state(
+                        target, into=self.job_dir(typed.job_id) / f".live-{phase.value}"
+                    )
                     if any(p.is_file() for p in target.rglob("*")):
+                        stash.restore()
                         raise RuntimeError(f"unexpected files under {target}")
                     shutil.rmtree(target)  # the placeholder the watcher needed
                 await self._materialise_digest(record.output_digest, target)
+                if stash is not None:
+                    stash.restore()
         return typed.model_copy(update={"materialised": True})
+
+    async def live_relay(self, job_id: UUID) -> LiveRelayPull:
+        """The worker's pull of what the agent VM pushed (414 layer 3)."""
+        clients = await self._c()
+        return LiveRelayPull(clients.named, job_id=job_id, phase=BatchPhase.AGENT.value)
 
     async def _delete_secret(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         if typed.secret_deleted or typed.secret_id is None:

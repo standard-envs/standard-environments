@@ -4947,3 +4947,66 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     await service.tick()
 
     assert polled == [first_id, second_id]
+
+
+class _RecordingPull:
+    def __init__(self) -> None:
+        self.calls: list[Path] = []
+
+    async def pull(self, output_dir: Path):
+        self.calls.append(Path(output_dir))
+        return SimpleNamespace(trials=[], batches_applied=0, log_tail=None)
+
+
+class RelayRunner(FakeRunner):
+    """A batch-lane runner: the VM pushes, the worker pulls (414 layer 3)."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.pull = _RecordingPull()
+        self.relay_requests: list[UUID] = []
+
+    async def live_relay(self, job_id: UUID):
+        self.relay_requests.append(job_id)
+        return self.pull
+
+
+async def test_running_poll_pulls_the_relay_instead_of_watching(
+    session, users, worker_settings
+) -> None:
+    runner = RelayRunner()
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None and job.output_dir is not None
+
+    outcome = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert runner.pull.calls == [Path(job.output_dir)]
+    assert runner.relay_requests == [job.job_id]
+    assert watcher.calls == []
+
+
+async def test_terminal_reconcile_pulls_the_relay_once_more_before_sealing(
+    session, users, worker_settings
+) -> None:
+    runner = RelayRunner(result=job_result([trial_result()]))
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    runner.status_value = RunStatus.SUCCEEDED
+
+    outcome = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert runner.pull.calls == [Path(job.output_dir), Path(job.output_dir)]
+    assert len(watcher.reconciliations) == 1
+    assert watcher.reconciliations[0][3] is LiveStreamState.COMPLETE

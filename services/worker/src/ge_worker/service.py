@@ -2830,6 +2830,15 @@ class JobService:
         if not job.output_dir:
             return
         try:
+            # Whatever the VM pushed last lands before the seal (414 layer 3).
+            await self._pull_live_relay(job)
+        except Exception as exc:  # noqa: BLE001 -- the seal still proceeds
+            logger.warning(
+                "final live relay pull failed safely for %s (%s)",
+                job.job_id,
+                type(exc).__name__,
+            )
+        try:
             rows = await session.execute(
                 sa.select(Trial.trial_name, Trial.trial_id).where(
                     Trial.job_id == job.job_id
@@ -2971,11 +2980,26 @@ class JobService:
 
     # -- poll ------------------------------------------------------------
 
+    async def _pull_live_relay(self, job: JobSubmission) -> bool:
+        """Batch lanes replay what the VM pushed instead of tailing files (414)."""
+        if not job.output_dir:
+            return False
+        relay = getattr(self._runner_for(job), "live_relay", None)
+        if relay is None:
+            return False
+        pull = await relay(job.job_id)
+        if pull is None:
+            return False
+        await pull.pull(Path(job.output_dir))
+        return True
+
     async def _refresh_live_previews(self, job: JobSubmission) -> None:
         """Best-effort telemetry using the exact job credential scrubber."""
         if not job.output_dir:
             return
         try:
+            if await self._pull_live_relay(job):
+                return
             async with self._sessionmaker() as session:
                 scrub = await self._live_preview_scrubber(session, job)
             if scrub is None:
