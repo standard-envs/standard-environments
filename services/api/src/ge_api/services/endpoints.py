@@ -91,6 +91,7 @@ __all__ = [
     "owned_alias_facts",
     "read_endpoint",
     "refresh_endpoint",
+    "reprobe_stale_endpoints",
     "revoke_endpoint",
     "routing_snapshot",
     "self_hosted_route_refusal",
@@ -101,6 +102,9 @@ __all__ = [
 #: How long a probe result is considered fresh for the run surface.
 CATALOG_FRESH = timedelta(minutes=30)
 CATALOG_STALE = timedelta(hours=24)
+#: A failed on-read re-probe is not retried sooner than this, per API process.
+REPROBE_BACKOFF = timedelta(minutes=2)
+_reprobe_attempts: dict[UUID, datetime] = {}
 #: Live (unrevoked) endpoints one user may hold; the list route is unpaged.
 MAX_LIVE_ENDPOINTS = 16
 
@@ -674,6 +678,48 @@ async def _lock(session: AsyncSession, endpoint: ModelEndpoint) -> None:
             "upstream_key_secret_ref",
         ],
     )
+
+
+async def reprobe_stale_endpoints(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    proxy: LiteLlmProxyClient | None,
+    *,
+    user_id: str,
+    transport: EndpointTransport | None = None,
+    resolver: Resolver | None = None,
+) -> int:
+    """Re-probe the caller's public endpoints whose probe aged past CATALOG_FRESH
+    before a run-surface read (Dave, 2026-09-16); relay endpoints heartbeat instead."""
+    now = datetime.now(UTC)
+    probed = 0
+    for endpoint in await list_endpoints(session, user_id=user_id):
+        if endpoint.access is not EndpointAccess.PUBLIC_URL:
+            continue
+        if (
+            endpoint.last_probe_at is not None
+            and now - endpoint.last_probe_at <= CATALOG_FRESH
+        ):
+            continue
+        attempted = _reprobe_attempts.get(endpoint.endpoint_id)
+        if attempted is not None and now - attempted < REPROBE_BACKOFF:
+            continue
+        _reprobe_attempts[endpoint.endpoint_id] = now
+        try:
+            await refresh_endpoint(
+                session,
+                store,
+                settings,
+                proxy,
+                endpoint,
+                transport=transport,
+                resolver=resolver,
+            )
+        except (EndpointRefused, EditSuperseded):
+            continue
+        probed += 1
+    return probed
 
 
 async def refresh_endpoint(

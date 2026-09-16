@@ -8,12 +8,12 @@ reason, never a stale pretend-list.
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from ge_api.deps import CurrentUser, DbSession, ModelCatalogs
+from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import list_credentials
-from ge_api.services.endpoints import endpoint_catalog
+from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
 from ge_api.services.model_catalogs import credential_scope, surface_catalogs
 from ge_core.models.model_providers import (
     AccessMode,
@@ -63,7 +63,18 @@ async def judge_model_catalogs(
     principal: CurrentUser,
     session: DbSession,
     catalogs: ModelCatalogs,
+    services: CoreServices,
+    request: Request,
 ) -> JudgeCatalogRead:
+    await reprobe_stale_endpoints(
+        session,
+        services.secrets,
+        services.settings,
+        services.litellm_proxy,
+        user_id=principal.user_id,
+        transport=getattr(request.app.state, "endpoint_transport", None),
+        resolver=getattr(request.app.state, "endpoint_resolver", None),
+    )
     credentials = await list_credentials(session, user_id=principal.user_id)
     scope = credential_scope(catalogs.providers, credentials)
     served, _ = await surface_catalogs(

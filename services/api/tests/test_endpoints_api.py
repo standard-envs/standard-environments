@@ -2371,3 +2371,139 @@ async def test_a_failed_secret_delete_is_retried_on_the_next_mutation(
     await session.refresh(row)
     assert row.connector_secret_ref is None and row.upstream_key_secret_ref is None
     assert _stored_secret_files(tmp_path) == 1
+
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from ge_api.services.endpoints import read_endpoint  # noqa: E402
+from ge_core.models.self_hosted import EndpointStatus  # noqa: E402
+
+LLAMA_CPP_ROUTES = {
+    ("GET", "/v1/models"): (200, LLAMA_CPP_MODELS),
+    ("GET", "/props"): (200, LLAMA_CPP_PROPS),
+    ("GET", "/slots"): (200, LLAMA_CPP_SLOTS),
+}
+
+
+async def _public_endpoint(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> str:
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(LLAMA_CPP_ROUTES)
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Unsloth",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    return endpoint_id
+
+
+async def _backdate_probe(session, endpoint_id: str, age: timedelta) -> None:
+    from uuid import UUID as _UUID
+
+    import sqlalchemy as _sa
+
+    from ge_api.db.tables import ModelEndpoint
+
+    await session.execute(
+        _sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == _UUID(endpoint_id))
+        .values(last_probe_at=datetime.now(UTC) - age)
+    )
+    await session.flush()
+    session.expire_all()
+
+
+def _probes(api_app) -> int:
+    return sum(
+        1 for call in api_app.state.endpoint_transport.calls if call[2] == "/v1/models"
+    )
+
+
+async def test_a_run_surface_read_reprobes_a_public_endpoint_past_the_fresh_window(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Dave, 2026-09-16: the catalog probe is an API call when needed, not a
+    30-minute cliff the user must click through."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    before = _probes(api_app)
+
+    roster = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert roster.status_code == 200, roster.text
+    assert _probes(api_app) == before + 1
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.last_probe_at is not None
+    assert datetime.now(UTC) - held.last_probe_at < timedelta(seconds=5)
+
+    # Fresh again: the next read costs no probe.
+    again = await client.get("/agents", headers=as_user(users["contributor"]))
+    assert again.status_code == 200
+    assert _probes(api_app) == before + 1
+
+
+async def test_a_dead_public_endpoint_is_not_reprobed_on_every_read(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    api_app.state.endpoint_transport = FakeServer({})
+    before = _probes(api_app)
+
+    first = await client.get("/agents", headers=as_user(users["contributor"]))
+    second = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert first.status_code == 200 and second.status_code == 200
+    # One attempt, then the backoff holds until REPROBE_BACKOFF elapses.
+    assert _probes(api_app) == before + 1
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.status is EndpointStatus.DISCONNECTED
+
+
+async def test_a_relay_endpoint_is_never_reprobed_on_read(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    await _backdate_probe(session, endpoint_id, timedelta(hours=2))
+    before = len(api_app.state.endpoint_transport.calls)
+
+    roster = await client.get("/agents", headers=headers)
+
+    assert roster.status_code == 200
+    assert len(api_app.state.endpoint_transport.calls) == before
