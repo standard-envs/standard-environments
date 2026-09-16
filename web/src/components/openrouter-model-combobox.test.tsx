@@ -1824,6 +1824,21 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.queryByText(/stale catalog/)).toBeNull();
   });
 
+  it("starts from the first row again when the source changes (Codex P2, PR 413 r7)", async () => {
+    const onSelect = vi.fn();
+    const user = userEvent.setup();
+    const view = groupedPicker(null, onSelect);
+    const input = screen.getByRole("combobox", { name: "aider model" });
+    await user.click(input);
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(input).toHaveAttribute("aria-activedescendant", "target-0-model-option-2");
+
+    view.show("provider:openrouter");
+    expect(input).toHaveAttribute("aria-activedescendant", "target-0-model-option-0");
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ providerModelId: "acme/one" }));
+  });
+
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();

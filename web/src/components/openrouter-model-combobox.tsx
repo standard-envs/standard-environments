@@ -200,7 +200,21 @@ export function OpenRouterModelCombobox({
   // never starts pre-filtered to just the selected row (ticket 169 §5).
   const [query, setQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
-  const [active, setActive] = useState(0);
+  // The active row is keyed by source: a new source is a new list and starts
+  // over, with no effect writing state back (Codex P2, PR 413 r7).
+  const [activeRow, setActiveRow] = useState<{ source: string | null; index: number }>({
+    source,
+    index: 0,
+  });
+  const active = activeRow.source === source ? activeRow.index : 0;
+  const setActive = useCallback(
+    (next: number | ((current: number) => number)) =>
+      setActiveRow((state) => {
+        const current = state.source === source ? state.index : 0;
+        return { source, index: typeof next === "function" ? next(current) : next };
+      }),
+    [source],
+  );
   // The current query's accumulated pages (ticket 169 §3): replaced on a
   // new query/filter, appended to by "Show more".
   const [liveItems, setLiveItems] = useState<readonly AgentCatalogModel[]>([]);

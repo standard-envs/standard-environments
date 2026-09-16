@@ -1132,6 +1132,32 @@ describe("self-hosted models beside a stale native catalog", () => {
     );
   });
 
+  it("disables a self-hosted route entry whose server has nothing selectable (Codex P2, PR 413 r7)", async () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: {
+        ...selfHosted,
+        freshness: "unavailable",
+        reason: "provider_unavailable",
+      },
+    };
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [agent],
+      [{ ...initialTarget, harness: "goose", providerModelId: "vendor/native" }],
+      onTargetsChange,
+    );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    const entry = within(route).getByRole("option", {
+      name: "Self-hosted (the server could not be reached)",
+    });
+    expect(entry).toBeDisabled();
+    await userEvent.selectOptions(route, "self-hosted:unknown").catch(() => undefined);
+    expect(onTargetsChange).not.toHaveBeenCalled();
+  });
+
   it("keeps the live-search picker enabled when only the embedded snapshot has nothing selectable (CodeRabbit major, PR 236)", () => {
     const fresh = openRouterAgent("aider");
     const unavailable: AgentRosterEntry = {

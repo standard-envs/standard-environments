@@ -764,6 +764,20 @@ export function AgentSelector({
             ]),
           ].sort((left, right) => providerLabel(left).localeCompare(providerLabel(right)));
           const selfHostedSources = uniqueSelfHostedSources(agent, endpoints);
+          // A server with nothing selectable is listed, disabled with its reason,
+          // like the BYOK and platform entries (Codex P2, PR 413 r7).
+          const selfHostedRefusalFor = (key: string): string | undefined => {
+            const served = (agent.selfHostedModels?.models ?? []).filter(
+              (model) => selfHostedSource(endpoints, model.providerModelId).key === key,
+            );
+            if (selfHostedCatalogFresh(agent) && served.some((model) => model.available)) {
+              return undefined;
+            }
+            const reason =
+              agent.selfHostedModels?.reason ??
+              served.find((model) => model.availabilityReason)?.availabilityReason;
+            return reason ? probeReasonLabel(reason) : "no selectable model";
+          };
           // Listed, not proven: a stale server's alias still selects its route so
           // the disabled row and its reason stay visible.
           const selfHostedListed = (agent.selfHostedModels?.models ?? []).some(
@@ -906,6 +920,7 @@ export function AgentSelector({
                         }
                         if (event.target.value.startsWith("self-hosted:")) {
                           const key = event.target.value.slice("self-hosted:".length);
+                          if (selfHostedRefusalFor(key)) return;
                           const candidates = (agent.selfHostedModels?.models ?? []).filter(
                             (model) => selfHostedSource(endpoints, model.providerModelId).key === key,
                           );
@@ -1034,14 +1049,19 @@ export function AgentSelector({
                           </option>
                         );
                       })}
-                      {selfHostedSources.map((sourceEntry) => (
-                        <option
-                          key={`self-hosted:${sourceEntry.key}`}
-                          value={`self-hosted:${sourceEntry.key}`}
-                        >
-                          {sourceEntry.label}
-                        </option>
-                      ))}
+                      {selfHostedSources.map((sourceEntry) => {
+                        const refusal = selfHostedRefusalFor(sourceEntry.key);
+                        return (
+                          <option
+                            key={`self-hosted:${sourceEntry.key}`}
+                            value={`self-hosted:${sourceEntry.key}`}
+                            disabled={Boolean(refusal)}
+                          >
+                            {sourceEntry.label}
+                            {refusal ? ` (${refusal})` : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                   </>
                 ) : null}
