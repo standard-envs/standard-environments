@@ -1082,6 +1082,7 @@ async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
             provider_model_id=model_id,
             harbor_model_name=f"openrouter/{model_id}",
             display_name=model_id,
+            provider="openrouter",
         )
         for model_id in live_ids
     )
@@ -1089,6 +1090,7 @@ async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
         provider_model_id="cheaperinference/gpt-4.1-nano",
         harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
         display_name="GPT 4.1 Nano",
+        provider="cheaperinference",
     )
 
     class _PublicOpenRouterGateway:
@@ -1154,6 +1156,14 @@ async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
         "anthropic/claude-sonnet-4.6",
         "inclusionai/ling-3.0-flash-sante:free",
         "openai/gpt-5-mini",
+    ]
+    # The picker groups and labels by this field, never by parsing the Harbor
+    # name (PR 412 review: "openai/cheaperinference/…" read as OpenAI).
+    assert [model.provider for model in goose.gateway_models.models or []] == [
+        "cheaperinference",
+        "openrouter",
+        "openrouter",
+        "openrouter",
     ]
     assert goose.gateway_models.provider_total == len(live_ids) + 1
     assert goose.gateway_models.observed_at == observed

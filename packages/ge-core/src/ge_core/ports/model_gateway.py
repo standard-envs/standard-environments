@@ -133,6 +133,9 @@ class CatalogModel:
     #: Provider-selected effort when the caller sends no explicit override.
     default_effort: str | None = None
     availability_reason: CatalogUnavailableReason | None = None
+    #: Catalog provider id (`PLATFORM_GATEWAY_PROVIDERS` / `CredentialProvider`);
+    #: the picker groups and labels by it, never by parsing `harbor_model_name`.
+    provider: str | None = None
 
     def __post_init__(self) -> None:
         if self.default_effort is not None and self.default_effort not in self.efforts:

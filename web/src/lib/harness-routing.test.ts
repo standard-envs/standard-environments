@@ -13,8 +13,11 @@ import {
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
+  byokRouteLabel,
+  catalogModelProvider,
   catalogUnavailableReasonLabel,
   harnessOptionLabel,
+  platformRouteLabel,
   modelDiscoveryOptions,
   nativeRouteLabel,
   studioLoadRefusal,
@@ -494,5 +497,72 @@ describe("catalogUnavailableReasonLabel", () => {
     expect(catalogUnavailableReasonLabel("platform_key_unusable")).toBe(
       "The provider rejected the operator's enumeration key; only the operator can fix this.",
     );
+  });
+});
+
+describe("route labels name the provider, not the gateway (principal, 2026-09-16)", () => {
+  // Exactly what the API emits (litellm_proxy._load_platform_models): a
+  // CheaperInference registration wears the OpenAI Harbor adapter name.
+  const registered = {
+    providerModelId: "cheaperinference/gpt-4.1-nano",
+    harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+    displayName: "GPT 4.1 Nano",
+    contextLength: null,
+    inputModalities: [],
+    outputModalities: [],
+    supportedParameters: [],
+    price: null,
+    efforts: [],
+    isFree: false,
+    available: true,
+    provider: "cheaperinference",
+  };
+
+  it("reads a gateway row's provider from the API's stamp, never from the Harbor name", () => {
+    expect(catalogModelProvider(registered)).toBe("cheaperinference");
+    expect(catalogModelProvider({ ...registered, provider: undefined })).toBeUndefined();
+    expect(catalogModelProvider({ provider: "openrouter" })).toBe("openrouter");
+  });
+
+  it("labels the platform route by the row's provider; the smoke is OpenRouter; anything else names only the key", () => {
+    const base = agent();
+    const withRows = agent({
+      routing: {
+        ...base.routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [registered],
+      },
+    });
+    expect(platformRouteLabel(withRows, "cheaperinference/gpt-4.1-nano")).toBe(
+      "CheaperInference · platform key",
+    );
+    expect(platformRouteLabel(withRows, "inclusionai/ling-3.0-flash-fin:free")).toBe(
+      "OpenRouter · platform key",
+    );
+    expect(platformRouteLabel(withRows, "cheaperinference/typed-in")).toBe("Platform key");
+    expect(platformRouteLabel(undefined, undefined)).toBe("Platform key");
+  });
+
+  it("labels a user-funded route by provider and credential, with no gateway suffix", () => {
+    const catalog = { state: "gateway_proven", choices: [], freshness: "fresh" } as const;
+    expect(
+      byokRouteLabel({
+        fundingRoute: "byo_api_key",
+        provider: "cheaperinference",
+        credentialId: "c1",
+        credentialLabel: "main key",
+        gateway: "litellm",
+        catalog,
+      }),
+    ).toBe("CheaperInference · main key");
+    expect(
+      byokRouteLabel({ fundingRoute: "byo_api_key", credentialId: "c1", gateway: "litellm", catalog }),
+    ).toBe("BYO key");
   });
 });

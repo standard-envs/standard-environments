@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, ModelEndpoint } from "@/contracts";
 import type { OpenRouterModelSearchResult } from "@/data/client";
 
 import { OpenRouterModelCombobox } from "./openrouter-model-combobox";
@@ -18,6 +18,7 @@ function model(providerModelId: string, overrides: Record<string, unknown> = {})
   return {
     providerModelId,
     harborModelName: `openrouter/${providerModelId}`,
+    provider: "openrouter",
     displayName: providerModelId,
     contextLength: 32_000,
     inputModalities: ["text"],
@@ -94,10 +95,10 @@ describe("OpenRouterModelCombobox", () => {
     );
 
     const platform = screen.getByRole("option", {
-      name: /Acme Model.*Platform LiteLLM/,
+      name: /Acme Model.*OpenRouter · platform key/,
     });
     const byok = screen.getByRole("option", {
-      name: /Acme Model.*Personal CI/,
+      name: /Acme Model.*CheaperInference · Personal CI/,
     });
     expect(platform).toBeVisible();
     expect(byok).toBeVisible();
@@ -428,7 +429,7 @@ describe("OpenRouterModelCombobox", () => {
     const results = screen.getByRole("listbox", { name: "aider model results" });
     const rows = within(results).getAllByRole("option", { name: /acme\/shared/ });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("Direct OpenRouter + Platform LiteLLM");
+    expect(rows[0]).toHaveTextContent("Direct OpenRouter + OpenRouter · platform key");
   });
 
   it("shows a per-model disabled reason for a harness with no proven route", () => {
@@ -758,7 +759,7 @@ describe("OpenRouterModelCombobox", () => {
     const results = screen.getByRole("listbox", { name: "aider model results" });
     const rows = within(results).getAllByRole("option", { name: /acme\/shared/ });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("Direct OpenRouter + Platform LiteLLM");
+    expect(rows[0]).toHaveTextContent("Direct OpenRouter + OpenRouter · platform key");
   });
 
   it('shows "Show more" and appends the next offset page, keeping the count truthful (ticket 169 §3)', async () => {
@@ -1189,8 +1190,9 @@ describe("OpenRouterModelCombobox", () => {
     );
 
     const row = screen.getByRole("option", { name: /workstation\/local-model/ });
-    expect(row).toHaveTextContent("Platform LiteLLM");
-    expect(row).toHaveAccessibleName(/Platform LiteLLM/);
+    expect(row).toHaveTextContent("Self-hosted");
+    expect(row).toHaveAccessibleName(/Self-hosted/);
+    expect(row).not.toHaveTextContent("LiteLLM");
   });
 
   it("hands back a live-fresh source freshness even though the embedded catalog is stale (PR 236, Greptile P1)", async () => {
@@ -1274,7 +1276,7 @@ describe("OpenRouterModelCombobox", () => {
       ).not.toHaveTextContent("Direct OpenRouter"),
     );
     const row = screen.getByRole("option", { name: /acme\/shared/ });
-    expect(row).toHaveTextContent("Platform LiteLLM");
+    expect(row).toHaveTextContent("OpenRouter · platform key");
     expect(row).not.toBeDisabled();
     expect(row).not.toHaveTextContent("credential_unusable");
   });
@@ -1303,6 +1305,7 @@ describe("OpenRouterModelCombobox", () => {
             models: [
               model("cheaperinference/gpt-4.1-nano", {
                 harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+                provider: "cheaperinference",
               }),
             ],
           },
@@ -1497,5 +1500,377 @@ describe("OpenRouterModelCombobox", () => {
     expect(input).toHaveAttribute("aria-activedescendant", "target-0-model-option-1");
     expect(chosen).toHaveAttribute("aria-selected", "true");
     expect(other).toHaveAttribute("aria-selected", "false");
+  });
+});
+
+describe("source groups (principal, 2026-09-16)", () => {
+  const ALIAS = "sh-0123abcd-qwen-local";
+  const CREDENTIAL_ID = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+  const endpoint: ModelEndpoint = {
+    id: "0123abcd-0000-4000-8000-000000000001",
+    label: "studio box",
+    access: "relay",
+    serverKind: "unsloth_studio",
+    hasUpstreamKey: true,
+    anthropicDialect: true,
+    status: "connected",
+    createdAt: "2026-09-02T10:00:00Z",
+    models: [
+      {
+        modelId: "qwen/qwen3.8-27b",
+        displayName: "Qwen 3.8 27B",
+        gatewayAlias: ALIAS,
+        harborModelName: `openai/${ALIAS}`,
+        supportsTools: null,
+        supportsVision: null,
+        supportsReasoning: null,
+        contextLength: 40_553,
+        loaded: true,
+        modelFormat: "gguf",
+        quantization: "UD-Q4_K_XL",
+        declaredQuantization: null,
+        quantizationSource: "probed",
+        trainingContextLength: 262144,
+        parameterCount: null,
+        sizeBytes: null,
+        parallelSlots: 1,
+        speculativeDecoding: null,
+        serverBuild: null,
+        judgeCertified: false,
+        seenAt: "2026-09-02T10:00:00Z",
+        loadOptions: null,
+      },
+    ],
+  };
+
+  function grouped(): AgentRosterEntry {
+    return agent({
+      credentialProvider: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [model("acme/one"), model("acme/two")],
+      },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId: CREDENTIAL_ID,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [model("cheaperinference/acme/model", { displayName: "Acme via CI" })],
+          },
+        },
+      ],
+      selfHostedModels: {
+        state: "gateway_proven",
+        choices: [ALIAS],
+        freshness: "fresh",
+        models: [model(ALIAS, { harborModelName: `openai/${ALIAS}`, displayName: "Qwen local" })],
+      },
+    });
+  }
+
+  it("lists self-hosted servers, then the caller's keys, then provider catalogs, each under a counted heading", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
+      "Unsloth Studio · studio box",
+      "CheaperInference · Personal CI",
+      "OpenRouter",
+    ]);
+    expect(screen.getByText("Unsloth Studio · studio box · 1")).toBeInTheDocument();
+    expect(screen.getByText("CheaperInference · Personal CI · 1")).toBeInTheDocument();
+    expect(screen.getByText("OpenRouter · 2")).toBeInTheDocument();
+
+    const options = screen.getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringContaining(ALIAS),
+      expect.stringContaining("cheaperinference/acme/model"),
+      expect.stringContaining("acme/one"),
+      expect.stringContaining("acme/two"),
+    ]);
+    expect(options[0]).toHaveTextContent("Unsloth Studio · studio box");
+    expect(options[0]).toHaveAccessibleName(/Unsloth Studio · studio box/);
+    expect(options[1]).toHaveTextContent("CheaperInference · Personal CI");
+    expect(options[2]).toHaveTextContent("OpenRouter · platform key");
+    expect(screen.queryByText(/LiteLLM/)).toBeNull();
+  });
+
+  it("keeps keyboard order aligned with the grouped rows: Enter picks the first self-hosted row", async () => {
+    const onSelect = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={onSelect}
+      />,
+    );
+    const input = screen.getByRole("combobox", { name: "aider model" });
+    expect(input).toHaveAttribute("aria-activedescendant", "target-0-model-option-0");
+    await user.click(input);
+    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ providerModelId: ALIAS }));
+  });
+
+  it("keeps two same-labelled endpoints in two groups, keyed by endpoint id (Codex/CodeRabbit, PR 412)", () => {
+    const OTHER = "sh-89abcdef-qwen-other";
+    const twin: ModelEndpoint = {
+      ...endpoint,
+      id: "89abcdef-0000-4000-8000-000000000002",
+      models: [{ ...endpoint.models[0], gatewayAlias: OTHER, harborModelName: `openai/${OTHER}` }],
+    };
+    const base = grouped();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={{
+          ...base,
+          selfHostedModels: {
+            state: "gateway_proven",
+            choices: [ALIAS, OTHER],
+            freshness: "fresh",
+            models: [
+              model(ALIAS, { harborModelName: `openai/${ALIAS}`, displayName: "Qwen local" }),
+              model(OTHER, { harborModelName: `openai/${OTHER}`, displayName: "Qwen other" }),
+            ],
+          },
+        }}
+        endpoints={[endpoint, twin]}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    const labels = screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"));
+    expect(labels.slice(0, 2)).toEqual(["Unsloth Studio · studio box", "Unsloth Studio · studio box"]);
+    expect(screen.getAllByText("Unsloth Studio · studio box · 1")).toHaveLength(2);
+  });
+
+  it("falls back to a plain Self-hosted group when the endpoint list is unknown", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByRole("group")[0]).toHaveAttribute("aria-label", "Self-hosted");
+    expect(screen.getByText("Self-hosted · 1")).toBeInTheDocument();
+  });
+
+  it("groups a platform CheaperInference row by the API's provider stamp, not its Harbor adapter name (review F1)", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [
+              model("acme/one"),
+              model("cheaperinference/gpt-4.1-nano", {
+                harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+                provider: "cheaperinference",
+                displayName: "GPT 4.1 Nano",
+              }),
+            ],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
+      "CheaperInference",
+      "OpenRouter",
+    ]);
+    const row = screen.getByRole("option", { name: /gpt-4\.1-nano/ });
+    expect(row).toHaveTextContent("CheaperInference · platform key");
+    expect(screen.queryByText(/OpenAI/)).toBeNull();
+  });
+
+  it("names only the key for a platform row the API did not stamp with a provider", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [model("vendor/unstamped", { provider: undefined })],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("group", { name: "Platform key" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /vendor\/unstamped/ })).toHaveTextContent(
+      "Platform key",
+    );
+    expect(screen.queryByText(/OpenRouter/)).toBeNull();
+  });
+
+  it("does not count a pinned off-query selection in the OpenRouter heading (Codex, PR 412)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("acme/a"), model("acme/b")],
+      total: 2,
+      limit: 20,
+      offset: 0,
+      providerTotal: 2,
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] },
+        })}
+        value="acme/pinned"
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole("option", { name: /acme\/b/ })).toBeInTheDocument());
+    expect(screen.getByRole("option", { name: /acme\/pinned/ })).toBeInTheDocument();
+    expect(screen.getByText("OpenRouter · 2 of 2")).toBeInTheDocument();
+  });
+
+  it("keeps a pinned live-search pick under OpenRouter for a gateway-only agent when the query excludes it (Codex, PR 412 r2)", async () => {
+    const searchModels = vi.fn().mockImplementation(({ q }) =>
+      Promise.resolve({
+        items: q ? [model("acme/other")] : [model("acme/other"), model("acme/picked")],
+        total: q ? 1 : 2,
+        limit: 20,
+        offset: 0,
+        providerTotal: 2,
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+        })}
+        value="acme/picked"
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole("option", { name: /acme\/other/ })).toBeInTheDocument());
+    await user.type(screen.getByRole("combobox", { name: "goose model" }), "other");
+    await waitFor(() => expect(screen.getByText("OpenRouter · 1 of 1")).toBeInTheDocument());
+    const pinned = screen.getByRole("option", { name: /acme\/picked/ });
+    expect(pinned).toHaveTextContent("OpenRouter · platform key");
+    expect(screen.queryByRole("group", { name: "Platform key" })).toBeNull();
+  });
+
+  it("keeps two same-labelled credentials in two contiguous groups (Codex, PR 412)", async () => {
+    const first = "11111111-1111-4111-8111-111111111111";
+    const second = "22222222-2222-4222-8222-222222222222";
+    const route = (credentialId: string, ids: readonly string[]) => ({
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference",
+      credentialId,
+      credentialLabel: "main key",
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        choices: [],
+        freshness: "fresh" as const,
+        models: ids.map((id) => model(id, { provider: "cheaperinference" })),
+      },
+    });
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+          modelRoutes: [route(first, ["acme/a", "acme/c"]), route(second, ["acme/b"])],
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByRole("combobox", { name: "goose model" }), "acme");
+    const groups = screen.getAllByRole("group");
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+      "CheaperInference · main key",
+      "CheaperInference · main key",
+    ]);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent?.includes("acme/a") || option.textContent?.includes("acme/c") ? "first" : "second"),
+    ).toEqual(["first", "first", "second"]);
+  });
+
+  it("attaches the live total to the OpenRouter group only", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("acme/a"), model("acme/b")],
+      total: 420,
+      limit: 20,
+      offset: 0,
+      providerTotal: 420,
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] },
+          selfHostedModels: {
+            state: "gateway_proven",
+            choices: [ALIAS],
+            freshness: "fresh",
+            models: [model(ALIAS, { harborModelName: `openai/${ALIAS}` })],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("OpenRouter · 2 of 420")).toBeInTheDocument());
+    expect(screen.getByText("Self-hosted · 1")).toBeInTheDocument();
+    expect(screen.getByText(/showing 2 of 420/)).toBeInTheDocument();
   });
 });

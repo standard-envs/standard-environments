@@ -240,6 +240,17 @@
               }
             ]
           },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
           "provider_model_id": {
             "title": "Provider Model Id",
             "type": "string"

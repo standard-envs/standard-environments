@@ -356,6 +356,28 @@ describe("platformModelOptions", () => {
     expect(platformModelOptions(agent)).toHaveLength(1);
   });
 
+  it("stamps the smoke model's provider even when a choices-only catalog already lists it (Codex, PR 412 r2)", () => {
+    const agent = openRouterAgent({
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/acme/canary",
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["acme/canary", "acme/other"],
+        freshness: "fresh",
+      },
+    });
+
+    const options = platformModelOptions(agent);
+    expect(options.find((o) => o.providerModelId === "acme/canary")?.provider).toBe("openrouter");
+    expect(options.find((o) => o.providerModelId === "acme/other")?.provider).toBeUndefined();
+  });
+
   it("empties the proxy catalog rows when unavailable but keeps the retained canary (ticket 169 §2)", () => {
     const agent = openRouterAgent({
       routing: {
@@ -407,6 +429,14 @@ describe("live-search options carry the catalog tiers (PR 388 r1)", () => {
       defaultEffort: "high",
       available: true,
     });
+  });
+
+  it("carries the API's provider stamp onto the option, never a parsed Harbor prefix (2026-09-16)", () => {
+    expect(
+      catalogModelToOption({ ...astra, provider: "cheaperinference" }, "platform").provider,
+    ).toBe("cheaperinference");
+    expect(catalogModelToOption(astra, "platform").provider).toBeUndefined();
+    expect(option("vendor/unknown").provider).toBeUndefined();
   });
 
   it("gives an id-only option no tiers, so bound controls stay hidden", () => {

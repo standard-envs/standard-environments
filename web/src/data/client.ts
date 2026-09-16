@@ -278,6 +278,7 @@ const agentCatalogModelWireSchema = z.object({
   is_free: z.boolean(),
   available: z.boolean(),
   availability_reason: catalogReasonWireSchema.nullable().optional(),
+  provider: z.string().min(1).nullable().optional(),
 });
 const agentModelCatalogWireSchema = z.object({
   state: z.enum([
@@ -892,6 +893,7 @@ function catalogModelFromWire(
       : null,
     efforts: model.efforts,
     ...(model.default_effort ? { defaultEffort: model.default_effort } : {}),
+    ...(model.provider ? { provider: model.provider } : {}),
     isFree: model.is_free,
     available: model.available,
     ...(model.availability_reason

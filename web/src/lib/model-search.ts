@@ -1,5 +1,9 @@
 import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/contracts";
-import { gatewayModelId } from "@/lib/harness-routing";
+import {
+  PLATFORM_KEY_PROVIDER,
+  catalogModelProvider,
+  gatewayModelId,
+} from "@/lib/harness-routing";
 
 export type ModelRoute = "direct" | "platform" | "byo_api_key";
 
@@ -19,6 +23,12 @@ export interface OpenRouterModelOption {
   /** True when the current live OpenRouter response supplied the refusal. */
   readonly availabilityReasonFromLive?: boolean;
   readonly routes: readonly ModelRoute[];
+  /** Gateway provider id from the Harbor model name (`openrouter/<id>`);
+   *  drives the picker's group and route badge. */
+  readonly provider?: string;
+  /** Runs on the caller's own server through the gateway; grouped ahead of
+   *  every provider catalog. */
+  readonly selfHosted?: boolean;
   /** Present only for a user-funded gateway route. */
   readonly credentialId?: string;
   readonly credentialProvider?: string;
@@ -56,6 +66,7 @@ export function catalogModelToOption(
   route: ModelRoute,
   sourceFreshness?: CatalogFreshness,
 ): OpenRouterModelOption {
+  const provider = catalogModelProvider(model);
   return {
     providerModelId: model.providerModelId,
     displayName: model.displayName,
@@ -70,6 +81,7 @@ export function catalogModelToOption(
       ? { availabilityReason: model.availabilityReason }
       : {}),
     routes: [route],
+    ...(provider ? { provider } : {}),
     ...(sourceFreshness ? { sourceFreshness } : {}),
     efforts: model.efforts,
     ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
@@ -123,7 +135,7 @@ export function directModelOptions(
   return agent.modelCatalog.choices.map((id) => idOnlyOption(id, "direct"));
 }
 
-/** Platform LiteLLM routes, gated like `agentOffersGatewayModel` -- "stale"
+/** Platform-key gateway routes, gated like `agentOffersGatewayModel` -- "stale"
  *  still offers, only "unavailable" empties the proxy catalog rows. */
 export function platformModelOptions(
   agent: AgentRosterEntry,
@@ -144,11 +156,18 @@ export function platformModelOptions(
       );
     }
   }
+  // The retained smoke model is the platform key's provider whether it came
+  // from a choices-only catalog or is appended here (Codex, PR 412 r2).
   const smoke = gatewayModelId(agent);
-  if (smoke && !options.some((option) => option.providerModelId === smoke)) {
-    options.push(idOnlyOption(smoke, "platform"));
+  const stamped = options.map((option) =>
+    option.providerModelId === smoke && !option.provider
+      ? { ...option, provider: PLATFORM_KEY_PROVIDER }
+      : option,
+  );
+  if (smoke && !stamped.some((option) => option.providerModelId === smoke)) {
+    stamped.push({ ...idOnlyOption(smoke, "platform"), provider: PLATFORM_KEY_PROVIDER });
   }
-  return options;
+  return stamped;
 }
 
 /** User-funded LiteLLM rows remain distinct from an equal Platform model. */

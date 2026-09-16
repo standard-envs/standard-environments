@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-16T15:52:43.019938+00:00",
+    "extracted_at": "2026-09-16T17:49:49.686681+00:00",
     "root_path": ".",
     "node_count": 361,
     "edge_count": 887,
@@ -620,8 +620,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1032c8764ab8d5d856d51eb65fdbb7da4ae858d03cc45bd21846bb8c20925b64",
-        "word_count": 2440,
+        "sha256": "65da28f307f3085810a877ade231360c9e5dec7476dd29f02f3dcf63f7e514bb",
+        "word_count": 2590,
         "verified_count": 1
       }
     },
@@ -702,7 +702,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d621b97ce976a4ad3deba03def50c372db80f48e620f8cde5f66c2df6d72f9aa",
+        "sha256": "abb19270903b99e201f7f1723c709b6cb44254aadaa2e981a9c291a2fafd502b",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6bc4c25cbe61244dce47ce50e0826ccef763f656bb1f4a1f1433d4aab2894c1c",
-        "word_count": 4192,
+        "sha256": "b91dc58618aec156ea728a9d104f7f503d39c4b08d57da65198857d5069ce11f",
+        "word_count": 4249,
         "verified_count": 1
       }
     },
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2e62143909ab3f3d8a1434c9b4b5b73ef280d125026604674a0577eeab76ee4c",
+        "sha256": "770c876a85f18927169c884590e6f882053a300db3441c24b899e107c915c258",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1757,7 +1757,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d43bf6101348daebe06938e2cc1f1330bb888dd42f94fb091857a35008b32d80",
+        "sha256": "c5bfd145657540c0e715fccb3904d8002d81a2db08cb7da1991131734751fa34",
         "word_count": 1837,
         "verified_count": 1
       }

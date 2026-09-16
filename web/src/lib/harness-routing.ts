@@ -1,4 +1,6 @@
 import type {
+  AgentCatalogModel,
+  AgentModelRoute,
   AgentRosterEntry,
   CatalogUnavailableReason,
   CredentialKind,
@@ -9,6 +11,10 @@ import type {
 } from "@/contracts";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { findStudioLoadModel, isSelfHostedAlias } from "@/lib/self-hosted";
+
+/** The provider the platform's own key funds: the retained smoke model is
+ *  registered as `openrouter/<id>` (PLATFORM_GATEWAY_PROVIDERS default). */
+export const PLATFORM_KEY_PROVIDER: CredentialProvider = "openrouter";
 
 // The server's list of self-hosted aliases is the admission decision; nothing
 // here re-derives it from `routing`.
@@ -345,7 +351,9 @@ export function agentUsesOrderedRoute(
 
 export function gatewayModelId(agent?: AgentRosterEntry): string | undefined {
   if (!agent?.routing.gatewaySmokeProven) return undefined;
-  return agent.routing.gatewaySmokeModel?.replace(/^openrouter\//, "");
+  const smoke = agent.routing.gatewaySmokeModel;
+  const prefix = `${PLATFORM_KEY_PROVIDER}/`;
+  return smoke?.startsWith(prefix) ? smoke.slice(prefix.length) : smoke;
 }
 
 export function agentUsesGatewayRoute(
@@ -391,6 +399,41 @@ export function nativeRouteLabel(agent?: AgentRosterEntry): string {
     SOURCE_KIND[agent.satisfyingCredentialSource ?? "unknown"] ??
     agent.credentialKinds[0];
   return kind ? `${provider} ${KIND_LABEL[kind]}` : `${provider} credential`;
+}
+
+/** A gateway row's provider, as the API stamps it from the provider registry;
+ *  never parsed from `harborModelName` ("openai/cheaperinference/…" is CheaperInference). */
+export function catalogModelProvider(
+  model: Pick<AgentCatalogModel, "provider">,
+): CredentialProvider | undefined {
+  return model.provider || undefined;
+}
+
+/** "OpenRouter · platform key": a gateway route named by its provider, never
+ *  by the LiteLLM orchestration behind it (principal, 2026-09-16). */
+export function platformRouteLabel(
+  agent: AgentRosterEntry | undefined,
+  providerModelId?: string,
+): string {
+  const row = agent?.gatewayModels?.models?.find(
+    (model) => model.providerModelId === providerModelId,
+  );
+  if (row) return platformProviderLabel(catalogModelProvider(row));
+  const smoke = providerModelId !== undefined && providerModelId === gatewayModelId(agent);
+  return platformProviderLabel(smoke ? PLATFORM_KEY_PROVIDER : undefined);
+}
+
+/** The platform-key badge for one provider; an unknown provider is not
+ *  guessed, the badge just says which key pays. */
+export function platformProviderLabel(provider?: CredentialProvider): string {
+  return provider ? `${providerLabel(provider)} · platform key` : "Platform key";
+}
+
+/** "CheaperInference · main key": a user-funded gateway route by provider
+ *  and credential label. */
+export function byokRouteLabel(route: AgentModelRoute): string {
+  const provider = route.provider ? providerLabel(route.provider) : "BYO key";
+  return route.credentialLabel ? `${provider} · ${route.credentialLabel}` : provider;
 }
 
 function routingLabel(
