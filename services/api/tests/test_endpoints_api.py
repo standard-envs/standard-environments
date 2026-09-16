@@ -3117,3 +3117,86 @@ async def test_full_re_registration_is_decided_under_the_lock(
 
     assert roster.status_code == 200, roster.text
     assert len(registrations) == len(LLAMA_CPP_MODELS["data"])
+
+
+class _PerHost(FakeServer):
+    """Serves `alt` routes to one host and the base routes to every other."""
+
+    def __init__(self, routes, host: str, alt) -> None:
+        super().__init__(routes)
+        self.base, self.host, self.alt = dict(routes), host, dict(alt)
+
+    async def request(self, method, url, **kwargs):  # type: ignore[override]
+        from urllib.parse import urlsplit
+
+        self.routes = (
+            self.alt if urlsplit(str(url)).hostname == self.host else self.base
+        )
+        return await super().request(method, url, **kwargs)
+
+
+async def test_a_dated_endpoint_the_gateway_keeps_refusing_takes_turns_too(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P2, PR 419 r4: a refused registration keeps its stale date, so
+    rotation must cover dated candidates or that endpoint eats every budget."""
+    import dataclasses
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoints_service._reprobe_cursor.clear()
+    first_id = await _public_endpoint(client, users, api_app)
+    second_id = await _second_public_endpoint(client, users, api_app)
+    await _backdate_probe(session, first_id, timedelta(minutes=32))
+    await _backdate_probe(session, second_id, timedelta(minutes=31))
+    listing = dict(LLAMA_CPP_MODELS)
+    listing["data"] = [
+        *LLAMA_CPP_MODELS["data"],
+        {**LLAMA_CPP_MODELS["data"][0], "id": "extra"},
+    ]
+    api_app.state.endpoint_transport = _PerHost(
+        LLAMA_CPP_ROUTES,
+        "models.example.com",
+        {**LLAMA_CPP_ROUTES, ("GET", "/v1/models"): (200, listing)},
+    )
+    hanging, _ = _counting_proxy(delay=30)
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=hanging)
+    headers = as_user(users["contributor"])
+    try:
+        for _ in range(2):
+            roster = await client.get("/agents", headers=headers)
+            assert roster.status_code == 200, roster.text
+            endpoints_service._reprobe_attempts.clear()
+    finally:
+        api_app.state.services = services
+
+    session.expire_all()
+    second = await read_endpoint(
+        session, endpoint_id=UUID(second_id), user_id=users["contributor"]
+    )
+    assert second.last_probe_at is not None
+    assert datetime.now(UTC) - second.last_probe_at < timedelta(minutes=1)
+
+
+async def test_the_rotation_cursor_does_not_outlive_its_reads(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P2, PR 419 r4: cursors of users idle past CATALOG_FRESH are dropped."""
+    from uuid import uuid4
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoints_service._reprobe_cursor.clear()
+    endpoints_service._reprobe_cursor["someone-idle"] = (
+        uuid4(),
+        datetime.now(UTC) - endpoints_service.CATALOG_FRESH - timedelta(seconds=1),
+    )
+    await _public_endpoint(client, users, api_app)
+
+    roster = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert roster.status_code == 200, roster.text
+    assert "someone-idle" not in endpoints_service._reprobe_cursor

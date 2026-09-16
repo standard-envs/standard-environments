@@ -109,8 +109,8 @@ REPROBE_BACKOFF = timedelta(minutes=2)
 REPROBE_WAIT = 4.0
 _reprobe_attempts: dict[UUID, datetime] = {}
 _reprobe_inflight: dict[UUID, asyncio.Event] = {}
-#: Per user, the undated endpoint tried last, so undated ones take turns.
-_reprobe_cursor: dict[str, UUID] = {}
+#: Per user, the endpoint tried last and when, so candidates take turns.
+_reprobe_cursor: dict[str, tuple[UUID, datetime]] = {}
 #: Live (unrevoked) endpoints one user may hold; the list route is unpaged.
 MAX_LIVE_ENDPOINTS = 16
 
@@ -725,6 +725,10 @@ async def reprobe_stale_endpoints(
         i for i, at in _reprobe_attempts.items() if now - at >= REPROBE_BACKOFF
     ]:
         del _reprobe_attempts[stale_id]
+    for idle in [
+        u for u, (_, at) in _reprobe_cursor.items() if now - at >= CATALOG_FRESH
+    ]:
+        del _reprobe_cursor[idle]
     # Columns only (no model rows): each candidate is re-read under its lock.
     listed = (
         await session.execute(
@@ -737,16 +741,20 @@ async def reprobe_stale_endpoints(
             .order_by(ModelEndpoint.endpoint_id)
         )
     ).all()
-    # Dated (stale) endpoints first, oldest probe first; undated ones (a failed
-    # or never-finished probe) after them, rotating past the one tried last.
-    dated = sorted(
-        ((i, at) for i, at in listed if at is not None), key=lambda item: item[1]
-    )
-    undated = [(i, None) for i, at in listed if at is None]
-    cursor = _reprobe_cursor.get(user_id)
-    if cursor is not None:
-        after = [item for item in undated if item[0] > cursor]
-        undated = after + undated[: len(undated) - len(after)]
+    # Dated (stale) endpoints before undated ones (a failed or never-finished
+    # probe); each group takes turns past the endpoint this user tried last.
+    cursor = _reprobe_cursor.get(user_id, (None, now))[0]
+
+    def turns(
+        group: list[tuple[UUID, datetime | None]],
+    ) -> list[tuple[UUID, datetime | None]]:
+        if cursor is None:
+            return group
+        after = [item for item in group if item[0] > cursor]
+        return after + group[: len(group) - len(after)]
+
+    dated = turns([(i, at) for i, at in listed if at is not None])
+    undated = turns([(i, at) for i, at in listed if at is None])
     for endpoint_id, last_probe_at in [*dated, *undated]:
         now = datetime.now(UTC)
         if last_probe_at is not None and now - last_probe_at <= CATALOG_FRESH:
@@ -765,8 +773,7 @@ async def reprobe_stale_endpoints(
         if attempted is not None and now - attempted < REPROBE_BACKOFF:
             continue
         _reprobe_attempts[endpoint_id] = now
-        if last_probe_at is None:
-            _reprobe_cursor[user_id] = endpoint_id
+        _reprobe_cursor[user_id] = (endpoint_id, now)
         event = asyncio.Event()
         _reprobe_inflight[endpoint_id] = event
         try:
