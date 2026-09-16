@@ -4853,9 +4853,13 @@ async def test_cheaperinference_gateway_intent_freezes_certified_self_hosted_jud
             alias: SelfHostedAliasFacts(
                 alias=alias,
                 endpoint_id=uuid4(),
+                endpoint_label="judge endpoint",
                 judge_certified=certified,
                 quantization="Q4_K_M",
                 requires_quantization=False,
+                parallel_slots=4,
+                loaded=True,
+                lane_bearing=True,
             )
         }
 

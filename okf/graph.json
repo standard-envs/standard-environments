@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-16T14:01:37.882800+00:00",
+    "extracted_at": "2026-09-16T15:52:22.089956+00:00",
     "root_path": ".",
-    "node_count": 357,
-    "edge_count": 883,
-    "density": 0.006948,
+    "node_count": 359,
+    "edge_count": 885,
+    "density": 0.006886,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0f798ac800f8e95db334e61ffd2d3e4122c6739d5c2b6d63b1e7a0187a0ab8a9",
-        "word_count": 3882,
+        "sha256": "6edbfeaf2c579514fce6d445e30be79328d80489a71e098f774fb148662a07e3",
+        "word_count": 4012,
         "verified_count": 1
       }
     },
@@ -812,13 +812,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-16T14:20:00Z",
+      "timestamp": "2026-09-16T14:45:57Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e03df32b16af1d9f303917bb42183768d8de41572ba54acffb17d68070f6ffa3",
-        "word_count": 3202,
+        "sha256": "7f8e263232d9670ce2ccc5c223cca0c9df14c579c79f2367c7bfb068d4a6c644",
+        "word_count": 3408,
         "verified_count": 1
       }
     },
@@ -4544,6 +4544,44 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/worker/src/ge_worker/studio_admission.py",
+      "label": "Studio Admission",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/worker/src/ge_worker/studio_admission.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/worker/src/ge_worker/studio_admission.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/studio_control.py",
+      "label": "Studio Control",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/studio_control.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/studio_control.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -12697,7 +12735,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 263,
+        "line_number": 265,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12711,7 +12749,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 264,
+        "line_number": 266,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12726,7 +12764,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 265,
+        "line_number": 267,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12740,7 +12778,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 265,
+        "line_number": 267,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12754,7 +12792,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 275,
+        "line_number": 277,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12768,7 +12806,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 337,
+        "line_number": 355,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13312,6 +13350,30 @@
     },
     {
       "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "services/worker/src/ge_worker/studio_admission.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/worker/src/ge_worker/studio_admission.py"
+      }
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
+      "target": "services/api/src/ge_api/services/studio_control.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/studio_control.py"
+      }
+    },
+    {
+      "source": "okf/architectures/self-hosted-model-relay.md",
       "target": "services/api/src/ge_api/services/endpoints.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -13416,7 +13478,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 356,
+        "line_number": 382,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13430,7 +13492,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 356,
+        "line_number": 382,
         "raw_target": "security-threat-model.md"
       }
     },

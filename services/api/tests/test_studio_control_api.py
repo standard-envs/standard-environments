@@ -140,6 +140,41 @@ class BlockingLoadServer(FakeServer):
         )
 
 
+class BlockingRefreshServer(FakeServer):
+    """Holds the post-load refresh's first probe call open (item f): proves
+    the job never reports "loaded" while the endpoint row is still stale."""
+
+    def __init__(self, routes: Mapping[tuple[str, str], tuple[int, Any]]) -> None:
+        super().__init__(routes)
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+        self._loaded = False
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> HttpResponse:
+        if method == "POST" and url.endswith("/v1/load"):
+            self._loaded = True
+        elif self._loaded and method == "GET" and url.endswith("/v1/status"):
+            self.reached.set()
+            await self.release.wait()
+        return await super().request(
+            method,
+            url,
+            headers=headers,
+            resolved_ip=resolved_ip,
+            server_hostname=server_hostname,
+            json_body=json_body,
+        )
+
+
 class FakeResolver:
     def __init__(self, mapping: Mapping[str, tuple[str, ...]]) -> None:
         self.mapping = dict(mapping)
@@ -313,6 +348,80 @@ async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
     (refreshed_model,) = listed.json()["models"]
     assert refreshed_model["loaded"] is True
+
+
+async def test_progress_reports_loading_until_the_post_load_refresh_commits(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """(f): job.state must not flip to "loaded" before refresh_endpoint's
+    commit, or a poller sees "loaded" against a still-stale endpoint row."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    status_after_load = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    blocking = BlockingRefreshServer(
+        {
+            ("GET", "/v1/status"): (200, status_after_load),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+            ("GET", "/v1/load-progress"): (
+                200,
+                {
+                    "phase": "ready",
+                    "bytes_loaded": 100,
+                    "bytes_total": 100,
+                    "fraction": 1.0,
+                },
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = blocking
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    await asyncio.wait_for(blocking.reached.wait(), timeout=2)
+    # `progress()` reports exactly `job.state` for a tracked job; read it
+    # directly rather than a concurrent request sharing the held session's
+    # single connection (`join_transaction_mode="create_savepoint"`).
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    assert job.state == "loading"
+
+    blocking.release.set()
+    await job.task
+    assert job.state == "loaded"
+
+    after = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert after.status_code == 200, after.text
+    assert after.json()["state"] == "loaded"
 
 
 async def test_load_on_a_non_studio_endpoint_is_refused(

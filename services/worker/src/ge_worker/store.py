@@ -131,12 +131,15 @@ async def claim(
     environments: Sequence[str] | None = None,
     lease_seconds: int = 300,
     job_ids: Sequence[UUID] | None = None,
+    exclude_job_ids: Sequence[UUID] | None = None,
 ) -> JobSubmission | None:
     """Lease the next available job, or None.
 
     Oldest-available first, so a job that has been waiting cannot be starved by
     a steady arrival of new ones. `environments` names the execution lanes this
     worker serves; a job for another lane is left for the worker that has it.
+    `exclude_job_ids` skips jobs waiting on a Studio lane (415), left PENDING
+    for the next tick.
     """
     while True:
         now = datetime.now(UTC)
@@ -167,6 +170,8 @@ async def claim(
             if not job_ids:
                 return None
             conditions.append(JobSubmission.job_id.in_(list(job_ids)))
+        if exclude_job_ids:
+            conditions.append(JobSubmission.job_id.notin_(list(exclude_job_ids)))
 
         candidate = await session.scalar(
             sa.select(JobSubmission)

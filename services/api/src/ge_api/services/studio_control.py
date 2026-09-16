@@ -229,7 +229,9 @@ async def begin_load(
                 "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
             )
             return
-        job.state = "loaded"
+        # job.state flips to "loaded" only once the refresh below commits, so
+        # a progress poll never sees "loaded" while the endpoint row is stale
+        # (Codex finding, PR 409; root cause here).
         async with sessionmaker() as fresh_session:
             try:
                 fresh_endpoint = await fresh_session.scalar(
@@ -259,6 +261,7 @@ async def begin_load(
                     expected_routing=routing,
                 )
                 await fresh_session.commit()
+                job.state = "loaded"
             except EditSuperseded:
                 # Closes the race between the check above and this refresh,
                 # under refresh_endpoint's own lock; same outcome as above.
@@ -269,7 +272,13 @@ async def begin_load(
                 # a partial gateway refusal; commit them the same way the
                 # manual refresh route's `_persist_partial` does.
                 await fresh_session.commit()
-            except Exception:
+                job.state = "loaded"
+            except Exception as exc:
+                # Unhandled here means uncommitted: without this the job
+                # would strand in "loading" forever, the same failure mode
+                # the load_model except blocks above guard against.
+                job.state = "failed"
+                job.error = _truncate_error(str(exc))
                 logger.exception(
                     "post-load refresh failed for endpoint %s", endpoint_id
                 )

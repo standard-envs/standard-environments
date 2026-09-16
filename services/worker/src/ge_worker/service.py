@@ -188,6 +188,7 @@ from ge_worker.schema_gate import (
     is_schema_programming_error,
 )
 from ge_worker.settings import WorkerSettings
+from ge_worker.studio_admission import reserve_lanes, studio_admission_for_tick
 from ge_worker.trial_watcher import TrialWatcher
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
@@ -494,6 +495,9 @@ class JobService:
         self._last_runner_unavailable_warning_at: float | None = None
         self._last_aws_runner_unavailable_warning_at: float | None = None
         self._last_capacity_exhausted_warning_at: float | None = None
+        #: 415: last logged Studio wait reason per job, so INFO logs once per
+        #: state change rather than every tick.
+        self._studio_wait_logged: dict[UUID, str] = {}
 
     # -- submit ----------------------------------------------------------
 
@@ -3230,6 +3234,17 @@ class JobService:
             logger.info("resumed %d running job(s): %s", len(resumed), resumed)
         return resumed
 
+    def _log_studio_waits(self, wait_reasons: dict[UUID, str]) -> None:
+        """INFO once per job per reason change (415); no `last_error` column
+        exists for a benign wait, so this is the visibility until one does."""
+        for job_id, reason in wait_reasons.items():
+            if self._studio_wait_logged.get(job_id) != reason:
+                logger.info("job %s waiting: %s", job_id, reason)
+                self._studio_wait_logged[job_id] = reason
+        for job_id in list(self._studio_wait_logged):
+            if job_id not in wait_reasons:
+                del self._studio_wait_logged[job_id]
+
     async def _aws_claimable_ids(self, session: AsyncSession) -> list[UUID]:
         from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
 
@@ -3685,6 +3700,11 @@ class JobService:
                     capacity=cap_local,
                     environments=[local],
                 )
+                # 415: one snapshot for the whole tick, not per claim -- a
+                # second Studio job for the same endpoint waits one more
+                # tick (~poll_interval_seconds) rather than over-admitting.
+                studio = await studio_admission_for_tick(session)
+                self._log_studio_waits(studio.wait_reasons)
                 for _ in range(self._settings.max_launches_per_tick):
                     claimed = None
                     if cap_local > 0 and local_kinds:
@@ -3693,6 +3713,7 @@ class JobService:
                             kinds=local_kinds,
                             environments=[local],
                             lease_seconds=self._settings.lease_seconds,
+                            exclude_job_ids=studio.blocked_job_ids,
                         )
                         if claimed is not None:
                             cap_local -= 1
@@ -3702,11 +3723,14 @@ class JobService:
                             kinds=claim_kinds,
                             environments=remote,
                             lease_seconds=self._settings.lease_seconds,
+                            exclude_job_ids=studio.blocked_job_ids,
                         )
                         if claimed is not None:
                             cap_remote -= 1
                     if claimed is None:
                         break
+                    if claimed.job_id in studio.reservations:
+                        reserve_lanes(claimed, studio.reservations[claimed.job_id])
                     reservations.append(claimed)
                     touched += 1
 
@@ -3722,7 +3746,11 @@ class JobService:
                         0,
                         self._services.settings.awsbatch.max_running_jobs - running_aws,
                     )
-                    eligible_aws = (await self._aws_claimable_ids(session))[:cap_aws]
+                    eligible_aws = [
+                        job_id
+                        for job_id in await self._aws_claimable_ids(session)
+                        if job_id not in studio.blocked_job_ids
+                    ][:cap_aws]
                     await self._start_aws_admission(session, eligible_aws)
                     for _ in range(len(eligible_aws)):
                         claimed = await store.claim(
@@ -3734,6 +3762,8 @@ class JobService:
                         )
                         if claimed is None:
                             break
+                        if claimed.job_id in studio.reservations:
+                            reserve_lanes(claimed, studio.reservations[claimed.job_id])
                         reservations.append(claimed)
                         touched += 1
 
