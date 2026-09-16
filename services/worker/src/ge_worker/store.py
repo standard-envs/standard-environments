@@ -57,6 +57,31 @@ from ge_core.ports.runner import RunStatus
 DEFAULT_KIND = "harbor_run"
 
 
+def claim_readiness_conditions(now: datetime) -> list[Any]:
+    """Base readiness before any kind/environment/lane filter (415 finding 5):
+    shared with studio_admission so a job awaiting its image build is never
+    charged against a lane it cannot actually claim yet."""
+    return [
+        JobSubmission.status == RunStatus.PENDING,
+        JobSubmission.available_at <= now,
+        JobSubmission.cancel_requested_at.is_(None),
+        JobSubmission.terminal_status.is_(None),
+        # 233c-2b: a job stamped with the wanted contract digest waits for
+        # that rebuild to succeed; a NULL digest is unaffected.
+        sa.or_(
+            JobSubmission.runner_contract_digest.is_(None),
+            sa.select(RunnerImageBuild.id)
+            .where(
+                RunnerImageBuild.contract_digest
+                == JobSubmission.runner_contract_digest,
+                RunnerImageBuild.provider == JobSubmission.environment,
+                RunnerImageBuild.status == RunStatus.SUCCEEDED,
+            )
+            .exists(),
+        ),
+    ]
+
+
 class StaleLease(RuntimeError):
     """The lease token presented is not the current one.
 
@@ -131,34 +156,19 @@ async def claim(
     environments: Sequence[str] | None = None,
     lease_seconds: int = 300,
     job_ids: Sequence[UUID] | None = None,
+    exclude_job_ids: Sequence[UUID] | None = None,
 ) -> JobSubmission | None:
     """Lease the next available job, or None.
 
     Oldest-available first, so a job that has been waiting cannot be starved by
     a steady arrival of new ones. `environments` names the execution lanes this
     worker serves; a job for another lane is left for the worker that has it.
+    `exclude_job_ids` skips jobs waiting on a Studio lane (415), left PENDING
+    for the next tick.
     """
     while True:
         now = datetime.now(UTC)
-        conditions = [
-            JobSubmission.status == RunStatus.PENDING,
-            JobSubmission.available_at <= now,
-            JobSubmission.cancel_requested_at.is_(None),
-            JobSubmission.terminal_status.is_(None),
-            # 233c-2b: a job stamped with the wanted contract digest waits for
-            # that rebuild to succeed; a NULL digest is unaffected.
-            sa.or_(
-                JobSubmission.runner_contract_digest.is_(None),
-                sa.select(RunnerImageBuild.id)
-                .where(
-                    RunnerImageBuild.contract_digest
-                    == JobSubmission.runner_contract_digest,
-                    RunnerImageBuild.provider == JobSubmission.environment,
-                    RunnerImageBuild.status == RunStatus.SUCCEEDED,
-                )
-                .exists(),
-            ),
-        ]
+        conditions = claim_readiness_conditions(now)
         if kinds:
             conditions.append(JobSubmission.kind.in_(kinds))
         if environments is not None:
@@ -167,6 +177,8 @@ async def claim(
             if not job_ids:
                 return None
             conditions.append(JobSubmission.job_id.in_(list(job_ids)))
+        if exclude_job_ids:
+            conditions.append(JobSubmission.job_id.notin_(list(exclude_job_ids)))
 
         candidate = await session.scalar(
             sa.select(JobSubmission)

@@ -229,7 +229,9 @@ async def begin_load(
                 "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
             )
             return
-        job.state = "loaded"
+        # job.state flips to "loaded" only once the refresh below commits, so
+        # a progress poll never sees "loaded" while the endpoint row is stale
+        # (Codex finding, PR 409; root cause here).
         async with sessionmaker() as fresh_session:
             try:
                 fresh_endpoint = await fresh_session.scalar(
@@ -248,7 +250,7 @@ async def begin_load(
                     job.state = "failed"
                     job.error = "endpoint routing changed during load"
                     return
-                await refresh_endpoint(
+                _refreshed, probe = await refresh_endpoint(
                     fresh_session,
                     store,
                     settings,
@@ -259,6 +261,17 @@ async def begin_load(
                     expected_routing=routing,
                 )
                 await fresh_session.commit()
+                if probe.ok:
+                    job.state = "loaded"
+                else:
+                    # refresh_endpoint returns normally on a failed probe
+                    # (disconnects the endpoint, leaves the catalog as-is);
+                    # unconditional "loaded" here hid that (finding 8).
+                    job.state = "failed"
+                    reason = probe.reason.value if probe.reason else "unknown"
+                    job.error = _truncate_error(
+                        f"model loaded but the post-load probe failed: {reason}"
+                    )
             except EditSuperseded:
                 # Closes the race between the check above and this refresh,
                 # under refresh_endpoint's own lock; same outcome as above.
@@ -268,8 +281,34 @@ async def begin_load(
                 # refresh_endpoint flushes registered rows before raising on
                 # a partial gateway refusal; commit them the same way the
                 # manual refresh route's `_persist_partial` does.
-                await fresh_session.commit()
-            except Exception:
+                try:
+                    await fresh_session.commit()
+                    job.state = "loaded"
+                except Exception as exc:
+                    # A commit failure here is unhandled by the generic
+                    # except below (raised inside this except clause), so
+                    # without this the job strands "loading" (finding 7).
+                    # Roll back so the connection is usable again -- the
+                    # `async with` block never sees this caught exception.
+                    await fresh_session.rollback()
+                    job.state = "failed"
+                    job.error = _truncate_error(
+                        f"model loaded but the partial refresh commit failed: {exc}"
+                    )
+                    logger.exception(
+                        "partial refresh commit failed for endpoint %s", endpoint_id
+                    )
+            except Exception as exc:
+                # Unhandled here means uncommitted: without this the job
+                # would strand in "loading" forever, the same failure mode
+                # the load_model except blocks above guard against. Roll
+                # back so a partial flush before the crash cannot leave the
+                # connection aborted for whatever reuses it next.
+                await fresh_session.rollback()
+                job.state = "failed"
+                job.error = _truncate_error(
+                    f"model loaded but the endpoint refresh failed: {exc}"
+                )
                 logger.exception(
                     "post-load refresh failed for endpoint %s", endpoint_id
                 )

@@ -52,6 +52,7 @@ from ge_core.models.self_hosted import (
     EndpointAccess,
     EndpointStatus,
     PortRange,
+    ServerKind,
     address_is_public,
     gateway_alias,
     validate_public_base_url,
@@ -970,15 +971,34 @@ async def certify_endpoint_judge(
     return row, result
 
 
+#: Server kinds whose probe reports a lane count at all (415); every other
+#: kind's `parallel_slots` is always None and never gates submission.
+LANE_BEARING_SERVER_KINDS = (ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP)
+
+
 @dataclass(frozen=True)
 class SelfHostedAliasFacts:
     """What submission needs to know about one alias the caller named."""
 
     alias: str
     endpoint_id: UUID
+    endpoint_label: str
     judge_certified: bool
     quantization: str | None
     requires_quantization: bool
+    #: The endpoint's probed lane ceiling. Stale after an unload (carried
+    #: forward by refresh_endpoint's merge), so callers gate on `loaded` too.
+    parallel_slots: int | None
+    #: Whether the probe currently reports this model resident (415): the
+    #: reliable "is anything usable right now" signal, unlike parallel_slots.
+    loaded: bool | None
+    lane_bearing: bool
+
+    @property
+    def has_lanes(self) -> bool:
+        """Usable lane ceiling right now; False on a lane-bearing kind means
+        the caller must load (or reload) before this alias can run."""
+        return not self.lane_bearing or bool(self.loaded and self.parallel_slots)
 
 
 # Formats a probe or model id can name that are never GGUF builds.
@@ -1077,9 +1097,13 @@ async def owned_alias_facts(
         model.gateway_alias: SelfHostedAliasFacts(
             alias=model.gateway_alias,
             endpoint_id=endpoint.endpoint_id,
+            endpoint_label=endpoint.label,
             judge_certified=model.judge_certified_at is not None,
             quantization=model.effective_quantization,
             requires_quantization=model_reproducibility_refusal(model) is not None,
+            parallel_slots=model.parallel_slots,
+            loaded=model.loaded,
+            lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
         )
         for model, endpoint in rows.all()
         if endpoint_is_live(endpoint, now)
@@ -1109,6 +1133,8 @@ async def self_hosted_route_refusal(
         )
     if is_self_hosted_alias(model) and facts[model].requires_quantization:
         return "self-hosted GGUF model quantization is unknown; refresh the endpoint"
+    if is_self_hosted_alias(model) and not facts[model].has_lanes:
+        return f"load the model on {facts[model].endpoint_label} before launching"
     if judge_model and is_self_hosted_alias(judge_model):
         if judge_model not in facts:
             return (
@@ -1123,6 +1149,11 @@ async def self_hosted_route_refusal(
             return (
                 "self-hosted judge model is no longer certified; "
                 "run certify-judge first"
+            )
+        if not facts[judge_model].has_lanes:
+            return (
+                f"load the judge model on {facts[judge_model].endpoint_label} "
+                "before launching"
             )
     if require_snapshot_match:
         for alias, expected in (

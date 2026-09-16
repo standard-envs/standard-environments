@@ -32,6 +32,7 @@ from ge_core.config import MeterSettings, RelaySettings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.market import CredentialSource
+from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
 from ge_core.ports.identity import Principal, Role
@@ -919,3 +920,72 @@ async def test_the_roster_drops_self_hosted_models_without_the_platform_gateway(
     roster = await client.get("/agents", headers=headers)
     rows = roster.json()["items"]
     assert rows and all(row["self_hosted_models"] is None for row in rows)
+
+
+async def _studio_endpoint(
+    session, *, alias: str, parallel_slots: int | None, loaded: bool | None
+) -> ModelEndpoint:
+    """A Studio-kind endpoint row without a full probe simulation (415):
+    submission's lane-ceiling refusal reads server_kind/parallel_slots/loaded."""
+    endpoint = ModelEndpoint(
+        user_id="dev-contributor",
+        label="studio-box",
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://studio.example.com",
+        status=EndpointStatus.CONNECTED,
+        server_kind=ServerKind.UNSLOTH_STUDIO,
+        last_probe_at=datetime.now(UTC),
+    )
+    session.add(endpoint)
+    await session.flush()
+    session.add(
+        EndpointModel(
+            endpoint_id=endpoint.endpoint_id,
+            model_id=f"unsloth/{alias}",
+            display_name=alias,
+            gateway_alias=alias,
+            parallel_slots=parallel_slots,
+            loaded=loaded,
+            seen_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    return endpoint
+
+
+async def test_submission_is_refused_when_nothing_is_loaded_on_a_studio_endpoint(
+    client: httpx.AsyncClient, session, task, api_app, wired
+) -> None:
+    alias = "sh-00000020-model"
+    await _studio_endpoint(session, alias=alias, parallel_slots=None, loaded=None)
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "load the model on studio-box before launching" in refused.text
+
+
+async def test_submission_queues_even_when_trials_exceed_the_loaded_lanes(
+    client: httpx.AsyncClient, session, task, api_app, wired
+) -> None:
+    alias = "sh-00000021-model"
+    await _studio_endpoint(session, alias=alias, parallel_slots=1, loaded=True)
+    accepted = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "n_attempts": 5,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert accepted.status_code == 202, accepted.text
+    job = await session.get(JobSubmission, UUID(accepted.json()["job_id"]))
+    assert job is not None and job.status == RunStatus.PENDING

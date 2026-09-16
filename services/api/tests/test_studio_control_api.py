@@ -13,6 +13,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.services.endpoints import EndpointRefused
 from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -129,6 +130,41 @@ class BlockingLoadServer(FakeServer):
         json_body: Mapping[str, Any] | None = None,
     ) -> HttpResponse:
         if method == "POST" and url.endswith("/v1/load"):
+            await self.release.wait()
+        return await super().request(
+            method,
+            url,
+            headers=headers,
+            resolved_ip=resolved_ip,
+            server_hostname=server_hostname,
+            json_body=json_body,
+        )
+
+
+class BlockingRefreshServer(FakeServer):
+    """Holds the post-load refresh's first probe call open (item f): proves
+    the job never reports "loaded" while the endpoint row is still stale."""
+
+    def __init__(self, routes: Mapping[tuple[str, str], tuple[int, Any]]) -> None:
+        super().__init__(routes)
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+        self._loaded = False
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> HttpResponse:
+        if method == "POST" and url.endswith("/v1/load"):
+            self._loaded = True
+        elif self._loaded and method == "GET" and url.endswith("/v1/status"):
+            self.reached.set()
             await self.release.wait()
         return await super().request(
             method,
@@ -313,6 +349,267 @@ async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
     (refreshed_model,) = listed.json()["models"]
     assert refreshed_model["loaded"] is True
+
+
+async def test_progress_reports_loading_until_the_post_load_refresh_commits(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """(f): job.state must not flip to "loaded" before refresh_endpoint's
+    commit, or a poller sees "loaded" against a still-stale endpoint row."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    status_after_load = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    blocking = BlockingRefreshServer(
+        {
+            ("GET", "/v1/status"): (200, status_after_load),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+            ("GET", "/v1/load-progress"): (
+                200,
+                {
+                    "phase": "ready",
+                    "bytes_loaded": 100,
+                    "bytes_total": 100,
+                    "fraction": 1.0,
+                },
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = blocking
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    await asyncio.wait_for(blocking.reached.wait(), timeout=2)
+    # `progress()` reports exactly `job.state` for a tracked job; read it
+    # directly rather than a concurrent request sharing the held session's
+    # single connection (`join_transaction_mode="create_savepoint"`).
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    assert job.state == "loading"
+
+    blocking.release.set()
+    await job.task
+    assert job.state == "loaded"
+
+    after = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert after.status_code == 200, after.text
+    assert after.json()["state"] == "loaded"
+
+
+async def test_a_refresh_crash_fails_the_job_instead_of_stranding_it_loading(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """(f): the generic except around the post-load refresh must fail the
+    job, or an unexpected crash leaves it reporting "loading" forever."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr("ge_api.services.studio_control.refresh_endpoint", _boom)
+
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+    assert job.state == "failed"
+    assert job.error == "model loaded but the endpoint refresh failed: disk full"
+
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "failed"
+
+
+async def test_a_partial_refresh_commit_failure_fails_the_job(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """(f) finding 7: a commit failure inside the EndpointRefused branch is
+    unhandled by the generic except (raised while handling EndpointRefused),
+    so without its own guard the job strands "loading" forever."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+
+    async def _partial_refusal_then_broken_commit(session, *args, **kwargs):
+        # Patches only this instance's commit, not the class, so the
+        # shared test connection is never actually put in an aborted
+        # state -- only the code path under test sees a failure.
+        async def _boom() -> None:
+            raise RuntimeError("disk full")
+
+        session.commit = _boom
+        raise EndpointRefused("partial gateway refusal")
+
+    monkeypatch.setattr(
+        "ge_api.services.studio_control.refresh_endpoint",
+        _partial_refusal_then_broken_commit,
+    )
+
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+    assert job.state == "failed"
+    assert "partial refresh commit failed" in job.error
+
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "failed"
+
+
+async def test_a_failed_post_load_probe_fails_the_job_instead_of_loaded(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """Finding 8: `refresh_endpoint` returns normally with `probe.ok` False
+    (disconnects the endpoint, leaves the catalog untouched) -- that is not
+    "loaded"."""
+    from ge_core.adapters.self_hosted_probe import ProbeResult
+    from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    reason = CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+
+    async def _failed_probe(session, store, settings, proxy, endpoint, **kwargs):
+        return endpoint, ProbeResult(
+            server_kind=None, models=(), anthropic_dialect=False, reason=reason
+        )
+
+    monkeypatch.setattr(
+        "ge_api.services.studio_control.refresh_endpoint", _failed_probe
+    )
+
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+    assert job.state == "failed"
+    assert reason.value in job.error
+
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "failed"
 
 
 async def test_load_on_a_non_studio_endpoint_is_refused(
