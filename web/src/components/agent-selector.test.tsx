@@ -148,6 +148,7 @@ function renderSelector(
   targets: readonly RunTargetSelection[] = [initialTarget],
   onTargetsChange = vi.fn(),
   devUserId?: string,
+  maxTargets?: number,
 ) {
   return {
     onTargetsChange,
@@ -157,6 +158,7 @@ function renderSelector(
         targets={targets}
         onTargetsChange={onTargetsChange}
         devUserId={devUserId}
+        maxTargets={maxTargets}
       />,
     ),
   };
@@ -3036,5 +3038,53 @@ describe("Studio load form (studio-load layer 2)", () => {
       screen.getByRole("option", { name: new RegExp(`Display ${providerModelId}`) }),
     ).toBeVisible();
     expect(screen.queryByRole("option", { name: "Platform key" })).toBeNull();
+  });
+});
+
+describe("AgentSelector maxTargets (ticket 421)", () => {
+  it("maxTargets=1 blocks a second harness pick", () => {
+    renderSelector(
+      [openRouterAgent("aider"), openRouterAgent("goose")],
+      [initialTarget],
+      vi.fn(),
+      undefined,
+      1,
+    );
+
+    expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+    expect(screen.queryByText("Harness compatibility")).toBeNull();
+  });
+
+  it("shows the harness picker again once a capped target is removed", async () => {
+    /** The selector is controlled; this wrapper keeps the targets it hands back. */
+    function Stateful() {
+      const [targets, setTargets] = useState<readonly RunTargetSelection[]>([
+        initialTarget,
+      ]);
+      return (
+        <AgentSelector
+          agents={[openRouterAgent("aider"), openRouterAgent("goose")]}
+          targets={targets}
+          onTargetsChange={setTargets}
+          maxTargets={1}
+        />
+      );
+    }
+    render(<Stateful />);
+    expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove aider target" }),
+    );
+
+    expect(screen.getByRole("combobox", { name: "Harness" })).toBeInTheDocument();
+  });
+
+  it("leaves the picker unlimited when maxTargets is omitted", () => {
+    renderSelector([openRouterAgent("aider"), openRouterAgent("goose")], [
+      initialTarget,
+    ]);
+
+    expect(screen.getByRole("combobox", { name: "Harness" })).toBeInTheDocument();
   });
 });

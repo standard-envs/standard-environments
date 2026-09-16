@@ -554,6 +554,7 @@ export function AgentSelector({
   devUserId,
   credentials,
   endpoints,
+  maxTargets,
   onLoadStudioModel,
   onUnloadStudioModel,
   onLoadStudioProgress,
@@ -566,6 +567,8 @@ export function AgentSelector({
   isLoading?: boolean;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
+  /** Caps ordered targets; omit for the unlimited multi-harness launcher. */
+  maxTargets?: number;
   /** The vault's credentials: a native route with several usable ones is a choice. */
   credentials?: readonly Credential[];
   /** The vault's self-hosted servers; only present model rows carrying a
@@ -590,6 +593,7 @@ export function AgentSelector({
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
   );
+  const atCap = maxTargets !== undefined && targets.length >= maxTargets;
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
@@ -654,44 +658,46 @@ export function AgentSelector({
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      <div data-launch-step="harness" className="grid gap-1">
-        <label
-          htmlFor="add-harness"
-          className="font-mono text-[10.5px] text-faint"
-        >
-          Harness
-        </label>
-        <select
-          id="add-harness"
-          aria-label="Harness"
-          className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-          value={pendingHarness}
-          onChange={(event) => {
-            if (event.target.value) addHarness(event.target.value);
-          }}
-          disabled={isLoading || agents.length === 0}
-        >
-          <option value="">
-            {isLoading
-              ? "loading harnesses…"
-              : targets.length > 0
-                ? "add another harness…"
-                : "add harness…"}
-          </option>
-          {addable.map(({ agent, reason }) => (
-            <option
-              key={agent.name}
-              value={agent.name}
-              disabled={Boolean(reason)}
-              title={reason}
-            >
-              {agent.name}
-              {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
+      {atCap ? null : (
+        <div data-launch-step="harness" className="grid gap-1">
+          <label
+            htmlFor="add-harness"
+            className="font-mono text-[10.5px] text-faint"
+          >
+            Harness
+          </label>
+          <select
+            id="add-harness"
+            aria-label="Harness"
+            className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+            value={pendingHarness}
+            onChange={(event) => {
+              if (event.target.value) addHarness(event.target.value);
+            }}
+            disabled={isLoading || agents.length === 0}
+          >
+            <option value="">
+              {isLoading
+                ? "loading harnesses…"
+                : targets.length > 0
+                  ? "add another harness…"
+                  : "add harness…"}
             </option>
-          ))}
-        </select>
-      </div>
-      {addable.length > 0 ? (
+            {addable.map(({ agent, reason }) => (
+              <option
+                key={agent.name}
+                value={agent.name}
+                disabled={Boolean(reason)}
+                title={reason}
+              >
+                {agent.name}
+                {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {!atCap && addable.length > 0 ? (
         <details className="max-w-full font-mono text-[10px] text-faint">
           <summary className="cursor-pointer">Harness compatibility</summary>
           <ul className="mt-1 grid gap-1">
