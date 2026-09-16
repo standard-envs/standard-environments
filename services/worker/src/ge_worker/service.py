@@ -498,6 +498,9 @@ class JobService:
         #: 415: last logged Studio wait reason per job, so INFO logs once per
         #: state change rather than every tick.
         self._studio_wait_logged: dict[UUID, str] = {}
+        #: 415 finding 1: last live Studio status refresh per endpoint
+        #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
+        self._studio_lane_refresh_at: dict[UUID, float] = {}
 
     # -- submit ----------------------------------------------------------
 
@@ -3700,10 +3703,15 @@ class JobService:
                     capacity=cap_local,
                     environments=[local],
                 )
-                # 415: one snapshot for the whole tick, not per claim -- a
-                # second Studio job for the same endpoint waits one more
-                # tick (~poll_interval_seconds) rather than over-admitting.
-                studio = await studio_admission_for_tick(session)
+                # 415: one snapshot per tick; candidates on the same
+                # endpoint are still charged against each other in order,
+                # so this never over-admits within the snapshot either.
+                studio = await studio_admission_for_tick(
+                    session,
+                    store=self._services.secrets,
+                    settings=self._services.settings,
+                    refresh_cache=self._studio_lane_refresh_at,
+                )
                 self._log_studio_waits(studio.wait_reasons)
                 for _ in range(self._settings.max_launches_per_tick):
                     claimed = None

@@ -13,6 +13,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.services.endpoints import EndpointRefused
 from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -472,6 +473,74 @@ async def test_a_refresh_crash_fails_the_job_instead_of_stranding_it_loading(
     await job.task
     assert job.state == "failed"
     assert job.error == "model loaded but the endpoint refresh failed: disk full"
+
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "failed"
+
+
+async def test_a_partial_refresh_commit_failure_fails_the_job(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """(f) finding 7: a commit failure inside the EndpointRefused branch is
+    unhandled by the generic except (raised while handling EndpointRefused),
+    so without its own guard the job strands "loading" forever."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+
+    async def _partial_refusal_then_broken_commit(session, *args, **kwargs):
+        # Patches only this instance's commit, not the class, so the
+        # shared test connection is never actually put in an aborted
+        # state -- only the code path under test sees a failure.
+        async def _boom() -> None:
+            raise RuntimeError("disk full")
+
+        session.commit = _boom
+        raise EndpointRefused("partial gateway refusal")
+
+    monkeypatch.setattr(
+        "ge_api.services.studio_control.refresh_endpoint",
+        _partial_refusal_then_broken_commit,
+    )
+
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+    assert job.state == "failed"
+    assert "partial refresh commit failed" in job.error
 
     progress = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",

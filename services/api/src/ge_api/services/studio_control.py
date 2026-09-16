@@ -271,12 +271,30 @@ async def begin_load(
                 # refresh_endpoint flushes registered rows before raising on
                 # a partial gateway refusal; commit them the same way the
                 # manual refresh route's `_persist_partial` does.
-                await fresh_session.commit()
-                job.state = "loaded"
+                try:
+                    await fresh_session.commit()
+                    job.state = "loaded"
+                except Exception as exc:
+                    # A commit failure here is unhandled by the generic
+                    # except below (raised inside this except clause), so
+                    # without this the job strands "loading" (finding 7).
+                    # Roll back so the connection is usable again -- the
+                    # `async with` block never sees this caught exception.
+                    await fresh_session.rollback()
+                    job.state = "failed"
+                    job.error = _truncate_error(
+                        f"model loaded but the partial refresh commit failed: {exc}"
+                    )
+                    logger.exception(
+                        "partial refresh commit failed for endpoint %s", endpoint_id
+                    )
             except Exception as exc:
                 # Unhandled here means uncommitted: without this the job
                 # would strand in "loading" forever, the same failure mode
-                # the load_model except blocks above guard against.
+                # the load_model except blocks above guard against. Roll
+                # back so a partial flush before the crash cannot leave the
+                # connection aborted for whatever reuses it next.
+                await fresh_session.rollback()
                 job.state = "failed"
                 job.error = _truncate_error(
                     f"model loaded but the endpoint refresh failed: {exc}"

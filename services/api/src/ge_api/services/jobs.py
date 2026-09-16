@@ -104,6 +104,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import RunnerEnvironment
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
     LaunchOptionRefused,
@@ -1041,7 +1042,7 @@ async def retry_agent_job(
         sandbox_vcpus=source.sandbox_vcpus,
         sandbox_memory_mib=source.sandbox_memory_mib,
         sandbox_disk_gib=source.sandbox_disk_gib,
-        harbor_job_config=deepcopy(source.harbor_job_config),
+        harbor_job_config=strip_lane_reservation(deepcopy(source.harbor_job_config)),
         estimated_usd=(
             float(prepared_route.total_estimated_usd)
             if prepared_route is not None
@@ -1155,7 +1156,7 @@ async def retry_grading_job(
     )
     if refusal is not None:
         raise JobSubmissionRefused(refusal)
-    config = deepcopy(grading.harbor_job_config)
+    config = strip_lane_reservation(deepcopy(grading.harbor_job_config))
     evidence_digest: str | None
     if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         evidence_digest = await _local_regrade_evidence_digest(source, trial)
@@ -1521,7 +1522,7 @@ async def prepare_grading_retry(
         raise JobSubmissionRefused("grading retry source wrapper is occupied")
     if not link.is_symlink():
         link.symlink_to(trial_dir.resolve(), target_is_directory=True)
-    config = deepcopy(job.harbor_job_config)
+    config = strip_lane_reservation(deepcopy(job.harbor_job_config))
     config["source_jobs"] = [
         {"action": "regrade", "type": "local", "path": str(wrapper)}
     ]
@@ -1807,9 +1808,13 @@ def _fanout_config(
     gateway_model: str | None = None,
     upstream_model: str | None = None,
 ) -> dict[str, Any]:
-    """Normalize derived gateway details out of duplicate-request intent."""
+    """Normalize derived gateway details out of duplicate-request intent.
+    `n_concurrent_trials` is a lane reservation the worker stamps at claim
+    time (415 finding 3), not routing intent a duplicate POST restates."""
     normalized = {
-        key: value for key, value in config.items() if key != "gateway_channel"
+        key: value
+        for key, value in config.items()
+        if key not in ("gateway_channel", "n_concurrent_trials")
     }
     if gateway_model is None or upstream_model is None:
         return normalized

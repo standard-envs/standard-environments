@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-16T14:56:10Z"
+timestamp: "2026-09-16T15:32:29Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,10 +23,12 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
   - "services/worker/src/ge_worker/studio_admission.py"
   - "services/api/src/ge_api/services/studio_control.py"
+  - "services/worker/src/ge_worker/store.py"
+  - "packages/ge-core/src/ge_core/harbor/lane_reservation.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-16T14:56:10Z"
-  method: "studio-load layer 3 addendum: the generic post-load refresh except now fails the job instead of stranding it loading (API test red then green); then as before: studio-load layer 3: lane-admission ceiling and worker exclude_job_ids wiring added, job.state ordering fix noted (worker suite + API self-hosted/studio-control suites red then green); then as before: PR 409 r3: terminal progress poll (loaded/failed/idle) does the final loaded/loadOptions refresh, and give-up wires endpoints.refresh (web tests red then green); then as before: studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
+  at: "2026-09-16T15:32:29Z"
+  method: "PR 410 review round 1: seven Codex findings fixed -- live Studio status refresh throttled per endpoint, unstamped RUNNING jobs charged conservatively, terminal_status/quota-wait RUNNING rows excluded from used lanes, admission candidates share store.claim's readiness predicate, n_concurrent_trials excluded from duplicate-submission intent and stripped on retry/clone, runner-wide concurrency cap joins the reservation min, a partial-refresh commit failure also fails the job (worker + API suites red then green per finding); then as before: studio-load layer 3 addendum: the generic post-load refresh except now fails the job instead of stranding it loading (API test red then green); then as before: studio-load layer 3: lane-admission ceiling and worker exclude_job_ids wiring added, job.state ordering fix noted (worker suite + API self-hosted/studio-control suites red then green); then as before: PR 409 r3: terminal progress poll (loaded/failed/idle) does the final loaded/loadOptions refresh, and give-up wires endpoints.refresh (web tests red then green); then as before: studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -217,27 +219,47 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    never before, so a progress poll never reports `loaded` against a still-
    stale endpoint row (Codex finding, PR 409). An unexpected refresh crash
    fails the job instead of stranding it `loading` forever ("model loaded
-   but the endpoint refresh failed: `<exc>`").
+   but the endpoint refresh failed: `<exc>`"); a commit failure inside the
+   partial-refusal branch itself is caught the same way, not just the
+   outer crash path (PR 410 review round 1, finding 7).
 7. **Lane admission (layer 3 of 3, ticket 415, 2026-09-16)** -- a Studio or
    bare-llama.cpp endpoint's probed `parallel_slots` (valid only while
-   `loaded` is true; stale otherwise, since `refresh_endpoint`'s merge
-   carries the number forward through an unload) is the hard ceiling on
-   concurrent trials. Submission (`ge_api/services/jobs.py`
-   `_platform_gateway_intent`, `_self_hosted_judge_intent`,
-   `ge_api/services/endpoints.py` `self_hosted_route_refusal`) always
-   accepts and queues; it refuses only when nothing is loaded yet on a
-   lane-bearing endpoint ("load the model on `<label>` before launching").
-   The worker (`ge_worker/studio_admission.py`) reads each PENDING job's
-   self-hosted aliases off `job_gateway_routes` (`model`, `judge_model`),
-   sums `n_concurrent_trials` already reserved on RUNNING jobs touching the
-   same endpoint(s), and admits oldest-first up to the remaining lanes --
-   the rest stay PENDING (`store.claim`'s `exclude_job_ids`, wired into the
-   local/remote claim loop and the AWS ranked-admission query alike). An
-   admitted job's own `n_concurrent_trials` never exceeds `min(requested,
-   trial_count, remaining lanes)`, stamped onto its `harbor_job_config` at
-   claim time. Only `ServerKind.UNSLOTH_STUDIO` and `ServerKind.LLAMACPP`
-   carry a lane ceiling at all; every other kind's `parallel_slots` stays
-   null forever and is never gated.
+   `loaded` is true) is the hard ceiling on concurrent trials. Submission
+   (`ge_api/services/jobs.py` `_platform_gateway_intent`,
+   `_self_hosted_judge_intent`, `ge_api/services/endpoints.py`
+   `self_hosted_route_refusal`) always accepts and queues; it refuses only
+   when nothing is loaded yet on a lane-bearing endpoint ("load the model
+   on `<label>` before launching"). The worker (`ge_worker/studio_admission.py`)
+   reads each PENDING job's self-hosted aliases off `job_gateway_routes`
+   (`model`, `judge_model`), sums `n_concurrent_trials` already reserved on
+   RUNNING jobs touching the same endpoint(s), and admits oldest-first up
+   to the remaining lanes -- the rest stay PENDING (`store.claim`'s
+   `exclude_job_ids`, wired into the local/remote claim loop and the AWS
+   ranked-admission query alike). An admitted job's own `n_concurrent_trials`
+   never exceeds `min(requested, trial_count, remaining lanes,
+   `RunnerSettings.n_concurrent_trials`)`, stamped onto its
+   `harbor_job_config` at claim time. Only `ServerKind.UNSLOTH_STUDIO` and
+   `ServerKind.LLAMACPP` carry a lane ceiling at all; every other kind's
+   `parallel_slots` stays null forever and is never gated. **PR 410 review
+   round 1** (seven Codex findings, all fixed): before judging candidates
+   each tick, endpoints with a pending lane-bearing candidate get a live
+   `/v1/status` refresh (the stored `loaded`/`parallel_slots` facts are
+   stale the moment the principal edits Studio's own UI), throttled to once
+   per endpoint per `STUDIO_LANE_REFRESH_SECONDS` (30s) and best-effort
+   (unreachable keeps the stored facts, logs once). A RUNNING job with no
+   `n_concurrent_trials` stamp (a legacy row) is charged `min(trial_count,
+   ceiling)`, not zero. A RUNNING row holding no execution slot -- a stray
+   `terminal_status` (ingestion retry) or a GCP Batch quota-wait with no
+   Batch job yet -- is excluded from what counts as used. The admission
+   candidate query shares its readiness predicate with `store.claim`
+   (`ge_worker/store.py` `claim_readiness_conditions`), so a job still
+   waiting on its image build is invisible to admission, never charged, and
+   never blocks a ready sibling. `n_concurrent_trials` is excluded from the
+   duplicate-submission intent compare (`ge_api/services/jobs.py`
+   `_fanout_config`) and stripped by every retry/clone site
+   (`ge_core/harbor/lane_reservation.py` `strip_lane_reservation`), so the
+   worker's own claim-time stamp can never make an identical retry read as
+   changed intent or hand a reduced concurrency down to a new physical job.
 
 ## Run path
 

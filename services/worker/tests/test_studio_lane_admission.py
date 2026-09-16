@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -16,6 +16,8 @@ from ge_api.db.tables import (
     JobSubmission,
     ModelEndpoint,
 )
+from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.config import RunnerSettings, Settings
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.ports.runner import RunStatus
@@ -339,3 +341,173 @@ async def test_awsbatch_tick_also_respects_the_studio_ceiling(session, users) ->
     await service.tick()
 
     assert len(remote.submissions) == 1
+
+
+class _FakeStudioTransport:
+    """Serves `/v1/status`; counts calls so a test can prove the throttle held."""
+
+    def __init__(self, active_model: str | None, parallel_slots: int | None) -> None:
+        self.active_model = active_model
+        self.parallel_slots = parallel_slots
+        self.calls = 0
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers,
+        resolved_ip: str,
+        server_hostname: str,
+        json_body=None,
+    ) -> HttpResponse:
+        self.calls += 1
+        body = {
+            "model_identifier": self.active_model,
+            "parallel_slots": self.parallel_slots,
+        }
+        return HttpResponse(200, json.dumps(body).encode())
+
+
+class _FakeResolver:
+    """Always resolves to a public IP; avoids real DNS in the live-refresh test."""
+
+    async def resolve(self, host: str) -> tuple[str, ...]:
+        return ("93.184.216.34",)
+
+
+class _UnusedStore:
+    """`upstream_key_secret_ref` is None on the test endpoint, so `.get` must
+    never be called; asserts that invariant rather than faking a secret."""
+
+    async def get(self, ref: str) -> str:
+        raise AssertionError("store.get must not be called for a keyless endpoint")
+
+
+async def test_a_live_unload_blocks_admission_and_throttles_the_reprobe(
+    session, users
+) -> None:
+    """415 finding 1: stored facts say loaded/4 slots, but the principal
+    unloaded the model from Studio's own UI; a live refresh must catch that
+    before admitting, and a second call inside the throttle window must not
+    reprobe the endpoint."""
+    alias = "sh-00000020-model"
+    await _endpoint(
+        session, users, label="studio-f", alias=alias, parallel_slots=4, loaded=True
+    )
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+
+    transport = _FakeStudioTransport(active_model=None, parallel_slots=None)
+    settings = Settings()
+    cache: dict = {}
+
+    first = await studio_admission_for_tick(
+        session,
+        store=_UnusedStore(),
+        settings=settings,
+        resolver=_FakeResolver(),
+        transport=transport,
+        refresh_cache=cache,
+    )
+
+    assert first.blocked_job_ids == [job.job_id]
+    assert first.reservations == {}
+    assert transport.calls == 1
+
+    second = await studio_admission_for_tick(
+        session,
+        store=_UnusedStore(),
+        settings=settings,
+        resolver=_FakeResolver(),
+        transport=transport,
+        refresh_cache=cache,
+    )
+
+    assert transport.calls == 1
+    assert second.blocked_job_ids == [job.job_id]
+
+
+async def test_an_unstamped_running_job_blocks_on_the_conservative_estimate(
+    session, users
+) -> None:
+    """415 finding 2: a legacy RUNNING row with no `n_concurrent_trials` stamp
+    is charged `min(trial_count, ceiling)`, not zero."""
+    alias = "sh-00000021-model"
+    await _endpoint(session, users, label="studio-g", alias=alias, parallel_slots=1)
+    running = _job(status=RunStatus.RUNNING, alias=alias)
+    pending = _job(status=RunStatus.PENDING, alias=alias)
+    session.add_all([running, pending])
+    await session.flush()
+
+    admission = await studio_admission_for_tick(session)
+
+    assert admission.blocked_job_ids == [pending.job_id]
+    assert admission.reservations == {}
+
+
+async def test_a_running_row_with_terminal_status_set_does_not_block(
+    session, users
+) -> None:
+    """415 finding 4: a RUNNING row with `terminal_status` set (an ingestion
+    retry) holds no execution slot and must not be charged against the lane."""
+    alias = "sh-00000022-model"
+    await _endpoint(session, users, label="studio-h", alias=alias, parallel_slots=1)
+    running = _job(status=RunStatus.RUNNING, alias=alias, n_concurrent_trials=1)
+    running.terminal_status = RunStatus.FAILED
+    pending = _job(status=RunStatus.PENDING, alias=alias)
+    session.add_all([running, pending])
+    await session.flush()
+
+    admission = await studio_admission_for_tick(session)
+
+    assert admission.reservations.get(pending.job_id) == 1
+    assert pending.job_id not in admission.blocked_job_ids
+
+
+async def test_a_job_awaiting_its_image_build_does_not_consume_the_reservation(
+    session, users
+) -> None:
+    """415 finding 5: a PENDING job `store.claim` cannot yet claim (its image
+    build has not succeeded) must not be charged, so it cannot block a ready
+    sibling on the same one-lane endpoint."""
+    alias = "sh-00000023-model"
+    await _endpoint(session, users, label="studio-i", alias=alias, parallel_slots=1)
+    waiting = _job(status=RunStatus.PENDING, environment="gcpbatch", alias=alias)
+    ready = _job(status=RunStatus.PENDING, environment="gcpbatch", alias=alias)
+    now = datetime.now(UTC)
+    # `waiting` sorts first, so the pre-fix (unfactored) predicate would have
+    # consumed the lane on it before ever reaching `ready`.
+    waiting.submitted_at = now
+    waiting.available_at = now
+    waiting.runner_contract_digest = "deadbeef"
+    ready.submitted_at = now + timedelta(microseconds=1)
+    ready.available_at = now
+    session.add_all([waiting, ready])
+    await session.flush()
+
+    admission = await studio_admission_for_tick(session)
+
+    assert admission.reservations == {ready.job_id: 1}
+    assert admission.blocked_job_ids == []
+    assert waiting.job_id not in admission.reservations
+    assert waiting.job_id not in admission.blocked_job_ids
+
+
+async def test_the_runner_wide_cap_limits_the_reservation_below_endpoint_lanes(
+    session, users
+) -> None:
+    """415 finding 6: `RunnerSettings.n_concurrent_trials` -- the worker's own
+    concurrency cap -- must join the min, not just the endpoint's lane count."""
+    alias = "sh-00000024-model"
+    await _endpoint(session, users, label="studio-j", alias=alias, parallel_slots=4)
+    job = _job(status=RunStatus.PENDING, alias=alias, agents_count=10)
+    session.add(job)
+    await session.flush()
+
+    admission = await studio_admission_for_tick(
+        session, settings=Settings(runner=RunnerSettings(n_concurrent_trials=1))
+    )
+
+    assert admission.reservations[job.job_id] == 1

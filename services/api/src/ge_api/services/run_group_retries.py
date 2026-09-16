@@ -50,6 +50,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
@@ -764,7 +765,7 @@ def _build_frozen_replacement(
         if source.environment == "awsbatch"
         else _target_ordinal(slot, source_attempt_number)
     )
-    expected_config = deepcopy(source.harbor_job_config)
+    expected_config = strip_lane_reservation(deepcopy(source.harbor_job_config))
     targets = expected_config.get("agents")
     if not isinstance(targets, list) or target_ordinal >= len(targets):
         raise RunGroupRefused("retry source has no frozen agent target")
@@ -836,7 +837,7 @@ def _build_frozen_grading_replacement(
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
     if source.retained_output_ref is None:
         raise RunGroupRefused("retry source has no retained output to regrade")
-    config = deepcopy(source.harbor_job_config)
+    config = strip_lane_reservation(deepcopy(source.harbor_job_config))
     config.pop("agents", None)
     config.pop("n_attempts", None)
     config["source_jobs"] = [
