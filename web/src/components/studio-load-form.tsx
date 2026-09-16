@@ -14,6 +14,9 @@ import type { EndpointModel, StudioLoadRequest, StudioLoadStatus } from "@/contr
 const POLL_INTERVAL_MS = 2_000;
 // Consecutive transient progress failures tolerated before giving up.
 const MAX_PROGRESS_FAILURES = 3;
+// Mirrors StudioLoadRequest (services/api schemas): 32 entries, 200 chars each.
+const MAX_EXTRA_ARGS = 32;
+const MAX_EXTRA_ARG_CHARS = 200;
 const ACTION_UNAVAILABLE = "Loading is not available in this view.";
 const IDLE_MESSAGE = "Load is no longer tracked; refresh the server to re-check.";
 
@@ -61,6 +64,8 @@ export interface StudioLoadFormProps {
   /** Called once the poll (or the load call itself) reaches `loaded`, gives
    *  up after retries, or reports `idle` -- every point a re-check helps. */
   readonly onLoaded: () => void;
+  /** Mirrors whether a load is in flight, so a launch gate can refuse mid-reload. */
+  readonly onActiveChange?: (active: boolean) => void;
 }
 
 export function StudioLoadForm({
@@ -70,6 +75,7 @@ export function StudioLoadForm({
   onUnload,
   onLoadProgress,
   onLoaded,
+  onActiveChange,
 }: StudioLoadFormProps) {
   const options = model.loadOptions;
   const [contextLength, setContextLength] = useState(
@@ -120,7 +126,18 @@ export function StudioLoadForm({
     lanesValue >= 1 &&
     lanesValue <= 64;
   const loading = status?.state === "loading";
-  const canSubmit = contextValid && lanesValid && !loading && !unloading;
+  const extraArgsList = parseExtraArgs(extraArgs);
+  const extraArgsValid =
+    extraArgsList.length <= MAX_EXTRA_ARGS &&
+    extraArgsList.every((item) => item.length <= MAX_EXTRA_ARG_CHARS);
+  const canSubmit = contextValid && lanesValid && extraArgsValid && !loading && !unloading;
+
+  const onActiveChangeRef = useRef(onActiveChange);
+  onActiveChangeRef.current = onActiveChange;
+  useEffect(() => {
+    onActiveChangeRef.current?.(loading);
+  }, [loading]);
+  useEffect(() => () => onActiveChangeRef.current?.(false), []);
 
   function schedulePoll(token: number) {
     pollTimerRef.current = setTimeout(() => {
@@ -183,7 +200,7 @@ export function StudioLoadForm({
       cacheTypeKv: blankToNull(cacheTypeKv),
       speculativeType: blankToNull(speculativeType),
       gpuMemoryMode: blankToNull(gpuMemoryMode),
-      llamaExtraArgs: parseExtraArgs(extraArgs),
+      llamaExtraArgs: extraArgsList,
     };
     setSubmitting(true);
     // An unload or unmount bumps the token; a load reply landing after that
@@ -316,6 +333,12 @@ export function StudioLoadForm({
           onChange={(event) => setExtraArgs(event.target.value)}
           disabled={loading}
         />
+        {!extraArgsValid ? (
+          <p role="alert" className="font-mono text-[10.5px] text-danger">
+            Extra args: at most {MAX_EXTRA_ARGS} entries of {MAX_EXTRA_ARG_CHARS} characters
+            or fewer.
+          </p>
+        ) : null}
       </label>
       <div className="flex items-center gap-1.5">
         <Button
@@ -332,7 +355,7 @@ export function StudioLoadForm({
             variant="ghost"
             size="sm"
             onClick={() => void handleUnload()}
-            disabled={unloading || submitting}
+            disabled={unloading || submitting || loading}
           >
             {unloading ? "Unloading…" : "Unload"}
           </Button>

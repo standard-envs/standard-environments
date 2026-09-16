@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EndpointModel, StudioLoadStatus } from "@/contracts";
@@ -388,24 +388,24 @@ describe("StudioLoadForm remount on target change (PR 409 finding 1)", () => {
 });
 
 describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
-  it("discards a poll response that resolves after the state moved on", async () => {
+  it("discards a poll response that resolves after the form unmounted", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
-    const onUnload = vi.fn().mockResolvedValue(undefined);
     let resolveStale: ((status: StudioLoadStatus) => void) | null = null;
     const stale = new Promise<StudioLoadStatus>((resolve) => {
       resolveStale = resolve;
     });
     const onLoadProgress = vi.fn().mockReturnValue(stale);
+    const onLoaded = vi.fn();
 
-    render(
+    const view = render(
       <StudioLoadForm
         endpointId={ENDPOINT_ID}
         model={model({ loaded: true })}
         onLoad={onLoad}
-        onUnload={onUnload}
+        onUnload={vi.fn()}
         onLoadProgress={onLoadProgress}
-        onLoaded={vi.fn()}
+        onLoaded={onLoaded}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
@@ -415,17 +415,15 @@ describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
 
-    // The state moves on (unload) while the poll response is still pending.
-    fireEvent.click(screen.getByRole("button", { name: /^unload$/i }));
-    await onUnload.mock.results[0]!.value;
-    await vi.advanceTimersByTimeAsync(0);
-    expect(screen.queryByRole("status")).toBeNull();
-
+    // Unload is disabled during a load, so a target switch (unmount) is how
+    // the state moves on while the poll response is still pending.
+    view.unmount();
     resolveStale!({ ...idleStatus("loading"), phase: "downloading", fraction: 0.2 });
     await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(2000);
 
-    expect(screen.queryByText(/downloading/i)).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    expect(onLoaded).not.toHaveBeenCalled();
   });
 });
 
@@ -657,5 +655,77 @@ describe("StudioLoadForm load/unload exclusion (PR 409 round 3)", () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(2000);
     expect(onLoadProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe("StudioLoadForm reload guards (PR 409 round 4)", () => {
+  it("reports active load state through onActiveChange", async () => {
+    vi.useFakeTimers();
+    const onActiveChange = vi.fn();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true })}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()}
+        onActiveChange={onActiveChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
+    // act() flushes React's scheduled re-render, which fake timers never reach.
+    await act(async () => {
+      await onLoad.mock.results[0]!.value;
+    });
+    expect(onActiveChange).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(onActiveChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("disables Unload while a reload is in progress", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true })}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn().mockResolvedValue(idleStatus("loading"))}
+        onLoaded={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
+    await onLoad.mock.results[0]!.value;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByRole("button", { name: /^unload$/i })).toBeDisabled();
+  });
+
+  it("refuses more than 32 extra args or an entry over 200 characters", () => {
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={vi.fn()}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    const args = screen.getByLabelText(/extra arguments/i);
+    fireEvent.change(args, {
+      target: { value: Array.from({ length: 33 }, (_, i) => `--flag${i}`).join("\n") },
+    });
+    expect(screen.getByRole("button", { name: /^load$/i })).toBeDisabled();
+    expect(screen.getByText(/at most 32/i)).toBeInTheDocument();
+    fireEvent.change(args, { target: { value: "--x=" + "a".repeat(200) } });
+    expect(screen.getByRole("button", { name: /^load$/i })).toBeDisabled();
+    fireEvent.change(args, { target: { value: "--x=" + "a".repeat(196) } });
+    expect(screen.getByRole("button", { name: /^load$/i })).not.toBeDisabled();
   });
 });

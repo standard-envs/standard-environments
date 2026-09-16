@@ -45,6 +45,7 @@ export function studioLoadRefusal(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
   endpoints: readonly ModelEndpoint[] | undefined,
+  activeLoads: ReadonlySet<string> = new Set(),
 ): string | null {
   const selfHostedTargets = targets.filter((target) => {
     const agent = roster.find((candidate) => candidate.name === target.harness);
@@ -53,6 +54,13 @@ export function studioLoadRefusal(
   if (selfHostedTargets.length === 0) return null;
   if (endpoints === undefined) {
     return "Checking self-hosted model state…";
+  }
+  if (
+    selfHostedTargets.some(
+      (target) => target.providerModelId != null && activeLoads.has(target.providerModelId),
+    )
+  ) {
+    return "A self-hosted model is reloading; wait for it to finish before launching.";
   }
   const blocked = selfHostedTargets.some((target) => {
     const found = findStudioLoadModel(endpoints, target.providerModelId);

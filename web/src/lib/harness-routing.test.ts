@@ -163,6 +163,15 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
     expect(studioLoadRefusal([agent()], [target], [studioEndpoint(true)])).toBeNull();
   });
 
+  it("refuses launch while the chosen Studio model is reloading (PR 409 round 4)", () => {
+    expect(
+      studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set([ALIAS])),
+    ).toMatch(/reloading/i);
+    expect(
+      studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set(["other"])),
+    ).toBeNull();
+  });
+
   it("does not block a self-hosted target that is not a Studio model", () => {
     const endpoint = studioEndpoint(false);
     const plain: ModelEndpoint = {

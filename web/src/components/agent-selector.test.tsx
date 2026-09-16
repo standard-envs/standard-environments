@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -2459,6 +2459,54 @@ describe("Studio load form (studio-load layer 2)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(onLoadStudioProgress).toHaveBeenCalledTimes(4);
     expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
+  });
+
+  it("reports reload activity through onStudioLoadActive (PR 409 round 4)", async () => {
+    vi.useFakeTimers();
+    const active = vi.fn();
+    render(
+      <AgentSelector
+        agents={[studioAgent()]}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[
+          studioEndpoint({
+            nativeContextLength: 262144,
+            contextLength: 40553,
+            parallelSlots: 4,
+            ggufVariant: "UD-IQ1_M",
+            speculativeDecoding: true,
+            serverBuild: null,
+          }),
+        ]}
+        onLoadStudioModel={vi.fn(async () => ({
+          state: "loading" as const,
+          phase: null,
+          fraction: null,
+          bytesLoaded: null,
+          bytesTotal: null,
+          error: null,
+          startedAt: null,
+        }))}
+        onUnloadStudioModel={vi.fn()}
+        onLoadStudioProgress={vi.fn(async () => ({
+          state: "loading" as const,
+          phase: null,
+          fraction: null,
+          bytesLoaded: null,
+          bytesTotal: null,
+          error: null,
+          startedAt: null,
+        }))}
+        onStudioLoadSettled={vi.fn()}
+        onStudioLoadActive={active}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(active).toHaveBeenCalledWith(ALIAS, true);
   });
 
   it("renders nothing for a plain (non-Studio) self-hosted model", () => {
