@@ -1817,6 +1817,58 @@ describe("native route credential choice", () => {
     ).toBeVisible();
   });
 
+  it("filters the fallback model select by the chosen route source (Codex P2, PR 413 r8)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const alias = "sh-0123abcd-qwen";
+    const goose: AgentRosterEntry = {
+      ...claude,
+      name: "goose",
+      routing: {
+        ...claude.routing,
+        gatewaySmokeProven: false,
+        gatewaySmokeModel: undefined,
+        selfHostedSmokeProven: true,
+        selfHostedSmokeModel: alias,
+      },
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [alias],
+        models: [{ ...model(alias, { free: true }), harborModelName: `openai/${alias}` }],
+      },
+    };
+    render(
+      <Stateful
+        credentials={two}
+        agents={[goose]}
+        initial={[
+          {
+            harness: "goose",
+            providerModelId: "claude-sonnet-5",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_oauth",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const modelValues = () =>
+      within(screen.getByRole("combobox", { name: "goose model" }))
+        .getAllByRole("option")
+        .map((option) => (option as HTMLOptionElement).value);
+    expect(modelValues()).toEqual(["claude-sonnet-5", "claude-opus-5"]);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "goose route" }),
+      "self-hosted:unknown",
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      { harness: "goose", providerModelId: alias, gateway: "litellm" },
+    ]);
+    expect(modelValues()).toEqual([alias]);
+  });
+
   it("replaces a self-hosted model when the run moves to a native credential (Codex, PR 346)", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

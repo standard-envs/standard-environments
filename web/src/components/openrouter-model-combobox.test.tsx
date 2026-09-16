@@ -1839,6 +1839,38 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ providerModelId: "acme/one" }));
   });
 
+  it("keeps the direct source active when a live outage strips the direct route from every row (Codex P1, PR 413 r8)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "provider_unavailable",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          gatewayModels: { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("acme/one")] },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+        source="direct"
+      />,
+    );
+    await waitFor(() => expect(searchModels).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText(/searching/)).toBeNull());
+    // The platform copy of acme/one must not surface under the caller's own key.
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByText(/showing 0 in Direct OpenRouter/)).toBeInTheDocument();
+    expect(within(screen.getByRole("listbox", { name: /model results/ })).getByRole("status")).toBeInTheDocument();
+  });
+
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();

@@ -287,8 +287,21 @@ function uniqueSelfHostedSources(
 }
 
 /** The caller's self-hosted models this harness may run, grouped. */
-function SelfHostedOptions({ agent }: { agent: AgentRosterEntry }) {
-  const models = agent.selfHostedModels?.models ?? [];
+function SelfHostedOptions({
+  agent,
+  endpoints,
+  sourceKey,
+}: {
+  agent: AgentRosterEntry;
+  endpoints?: readonly ModelEndpoint[];
+  /** Only this server's aliases (Codex P2, PR 413 r8). */
+  sourceKey?: string;
+}) {
+  const models = (agent.selfHostedModels?.models ?? []).filter(
+    (model) =>
+      sourceKey === undefined ||
+      selfHostedSource(endpoints, model.providerModelId).key === sourceKey,
+  );
   if (models.length === 0) return null;
   const fresh = selfHostedCatalogFresh(agent);
   const reason = agent.selfHostedModels?.reason;
@@ -837,6 +850,14 @@ export function AgentSelector({
                 : offersNativeRoute
                   ? DIRECT_SOURCE
                   : null;
+          // The fallback selects follow the route dropdown too (Codex P2, PR 413 r8).
+          const showNativeRows = pickerSource === null || pickerSource === DIRECT_SOURCE;
+          const showPlatformRows = pickerSource === null || pickerSource.startsWith("provider:");
+          const selfHostedOnly = pickerSource?.startsWith("self-hosted:")
+            ? pickerSource.slice("self-hosted:".length)
+            : pickerSource === null
+              ? undefined
+              : "";
           const sourceCount =
             platformProviders.length +
             selfHostedSources.length +
@@ -1176,38 +1197,46 @@ export function AgentSelector({
                           choose a model…
                         </option>
                       ) : null}
-                      {models?.map((model) => (
-                        <option
-                          key={model.providerModelId}
-                          value={model.providerModelId}
-                          disabled={!model.available}
-                          title={modelUnavailableReason(model, agent)}
-                        >
-                          {modelLabel(model, agent, target)}
-                        </option>
-                      ))}
-                      {gatewayModels?.map((model) => (
-                        <option
-                          key={`gateway-${model.providerModelId}`}
-                          value={model.providerModelId}
-                          disabled={!model.available}
-                          title={modelUnavailableReason(model, agent)}
-                        >
-                          {modelLabel(model, agent, target)} —{" "}
-                          {platformRouteLabel(agent, model.providerModelId)}
-                        </option>
-                      ))}
-                      {gatewayChoices?.map((choice) => (
-                        <option key={`gateway-${choice}`} value={choice}>
-                          {choice} — {platformRouteLabel(agent, choice)}
-                        </option>
-                      ))}
-                      {gatewayModel && !gatewayModelIsListed ? (
+                      {showNativeRows
+                        ? models?.map((model) => (
+                            <option
+                              key={model.providerModelId}
+                              value={model.providerModelId}
+                              disabled={!model.available}
+                              title={modelUnavailableReason(model, agent)}
+                            >
+                              {modelLabel(model, agent, target)}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows
+                        ? gatewayModels?.map((model) => (
+                            <option
+                              key={`gateway-${model.providerModelId}`}
+                              value={model.providerModelId}
+                              disabled={!model.available}
+                              title={modelUnavailableReason(model, agent)}
+                            >
+                              {modelLabel(model, agent, target)} —{" "}
+                              {platformRouteLabel(agent, model.providerModelId)}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows
+                        ? gatewayChoices?.map((choice) => (
+                            <option key={`gateway-${choice}`} value={choice}>
+                              {choice} — {platformRouteLabel(agent, choice)}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows && gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
                           {gatewayModel} — {platformRouteLabel(agent, gatewayModel)}
                         </option>
                       ) : null}
-                      <SelfHostedOptions agent={agent} />
+                      {selfHostedOnly === "" ? null : (
+                        <SelfHostedOptions agent={agent} endpoints={endpoints} sourceKey={selfHostedOnly} />
+                      )}
                     </select>
                     {selectedModel ? (
                       <details className="font-mono text-[10px] text-faint">
@@ -1268,22 +1297,28 @@ export function AgentSelector({
                           choose a model…
                         </option>
                       ) : null}
-                      {agent.modelCatalog.choices.map((choice) => (
-                        <option key={choice} value={choice}>
-                          {choice}
-                        </option>
-                      ))}
-                      {gatewayChoices?.map((choice) => (
-                        <option key={`gateway-${choice}`} value={choice}>
-                          {choice} — {platformRouteLabel(agent, choice)}
-                        </option>
-                      ))}
-                      {gatewayModel && !gatewayModelIsListed ? (
+                      {showNativeRows
+                        ? agent.modelCatalog.choices.map((choice) => (
+                            <option key={choice} value={choice}>
+                              {choice}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows
+                        ? gatewayChoices?.map((choice) => (
+                            <option key={`gateway-${choice}`} value={choice}>
+                              {choice} — {platformRouteLabel(agent, choice)}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows && gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
                           {gatewayModel} — {platformRouteLabel(agent, gatewayModel)}
                         </option>
                       ) : null}
-                      <SelfHostedOptions agent={agent} />
+                      {selfHostedOnly === "" ? null : (
+                        <SelfHostedOptions agent={agent} endpoints={endpoints} sourceKey={selfHostedOnly} />
+                      )}
                     </select>
                     <LaunchOptionControls
                       agent={agent}

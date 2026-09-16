@@ -523,8 +523,10 @@ export function OpenRouterModelCombobox({
       ? `${group.label} · ${group.key.split(":").at(-1)?.slice(0, 8) ?? ""}`
       : group.label;
   // The caller's own credential is its own source, apart from the platform-
-  // funded copies of the same rows (Codex P1, PR 413 r4).
-  if (merged.some((option) => !option.credentialId && option.routes.includes("direct"))) {
+  // funded copies of the same rows (Codex P1, PR 413 r4). It comes from the
+  // roster, not the post-verdict rows, so an outage empties it rather than
+  // dropping it (Codex P1, PR 413 r8).
+  if (directOptions.length > 0) {
     catalogGroups.push({ key: DIRECT_SOURCE, label: routeLabel("direct", agent, undefined, endpoints), rank: 2 });
   }
   function rowMatchesSource(option: OpenRouterModelOption, key: string): boolean {
