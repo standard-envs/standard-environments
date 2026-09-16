@@ -170,3 +170,12 @@ def test_rows_name_the_log_file_the_cli_actually_writes(name: str, log_file: str
     assert live_profile_for(name).agent_log_name == log_file
     assert agent_log_name(name) == log_file
     assert agent_log_name("no-such-harness") == "no-such-harness.txt"
+
+
+def test_universal_projectors_name_their_agent() -> None:
+    """The API's projected-transcript model requires `agent.name`; a registry
+    projector must carry the harness it was built for (gate, 417)."""
+    for name in ("antigravity-cli", "trae-agent", "pi"):
+        projector = incremental_projector_for(name)
+        assert projector is not None
+        assert projector.snapshot([]).agent["name"] == name

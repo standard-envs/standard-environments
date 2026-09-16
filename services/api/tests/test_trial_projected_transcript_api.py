@@ -341,7 +341,30 @@ async def test_a_structured_trajectory_is_never_projected(
 async def test_agent_without_a_registered_projector_is_not_eligible(
     client, session, users, tmp_path
 ) -> None:
+    """A raw-tier harness (no `agent/<name>.txt` of its own) is never re-folded."""
     task = await _task(session, name="unregistered-oversize")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="terminus-2",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_a_universally_projected_agent_folds_with_its_name(
+    client, session, users, tmp_path
+) -> None:
+    """Every harness on the universal projector (414) is eligible, and the
+    document names the harness; the gate found a 500 here on antigravity-cli."""
+    task = await _task(session, name="universal-oversize")
     trial = await _run(
         session,
         tmp_path,
@@ -355,7 +378,10 @@ async def test_agent_without_a_registered_projector_is_not_eligible(
         headers=as_user(RUNNER),
     )
 
-    assert response.status_code == 404, response.text
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["agent"]["name"] == "antigravity-cli"
+    assert body["steps"]
 
 
 async def test_a_stranger_cannot_read_a_private_trials_projected_transcript(

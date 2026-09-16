@@ -104,7 +104,7 @@ def _universal(name: str) -> HarnessLiveProfile:
         name,
         LiveTier.INCREMENTAL,
         LiveSource.AGENT_TXT,
-        shaped(HARNESS_SHAPES.get(name)),
+        shaped(HARNESS_SHAPES.get(name), name),
         log_file=_LOG_FILES.get(name),
     )
 

@@ -413,6 +413,7 @@ class UniversalProjector:
         self,
         shape: EventShape | None = None,
         *,
+        agent_name: str | None = None,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
         native_line_limit: int | None = None,
@@ -420,6 +421,7 @@ class UniversalProjector:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.shape = shape
+        self.agent_name = agent_name
         self.next_step_id = next_step_id
         self._estimate_cost = estimate_cost
         self._native_line_limit = (
@@ -503,6 +505,7 @@ class UniversalProjector:
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
+                **({"name": self.agent_name} if self.agent_name else {}),
                 "version": self.agent_version,
                 "model_name": self.model_name,
                 "extra": self.agent_extra,
@@ -742,7 +745,7 @@ def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return metrics or None
 
 
-def shaped(shape: EventShape | None):
+def shaped(shape: EventShape | None, agent_name: str | None = None):
     """A registry factory for `UniversalProjector` bound to one shape row."""
 
     def factory(
@@ -753,6 +756,7 @@ def shaped(shape: EventShape | None):
     ) -> UniversalProjector:
         return UniversalProjector(
             shape,
+            agent_name=agent_name,
             next_step_id=next_step_id,
             estimate_cost=estimate_cost,
             native_line_limit=native_line_limit,
