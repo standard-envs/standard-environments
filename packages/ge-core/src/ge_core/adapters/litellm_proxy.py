@@ -366,6 +366,7 @@ class LiteLlmProxyClient:
                 CatalogModel(
                     provider_model_id=alias,
                     harbor_model_name=f"openai/{alias}",
+                    provider=provider.id,
                     display_name=str(info.get("display_name") or alias),
                     context_length=(
                         context if isinstance(context, int) and context > 0 else None

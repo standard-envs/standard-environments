@@ -33,6 +33,7 @@ function model(
   return {
     providerModelId,
     harborModelName: `openrouter/${providerModelId}`,
+    provider: "openrouter",
     displayName: `Display ${providerModelId}`,
     contextLength: 131_072,
     inputModalities: ["text"],
@@ -413,8 +414,10 @@ describe("AgentSelector", () => {
       name: "claude-code model results",
     });
 
+    // A choices-only (legacy, row-less) gateway catalog carries no provider
+    // stamp, so the badge names the key without guessing the provider.
     const gatewayOption = within(results).getByRole("option", {
-      name: new RegExp(`${gateway}.*OpenRouter · platform key`),
+      name: new RegExp(`${gateway}.*Platform key`),
     });
     expect(gatewayOption).toBeVisible();
     await user.click(gatewayOption);

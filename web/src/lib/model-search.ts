@@ -1,5 +1,9 @@
 import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/contracts";
-import { catalogModelProvider, gatewayModelId } from "@/lib/harness-routing";
+import {
+  PLATFORM_KEY_PROVIDER,
+  catalogModelProvider,
+  gatewayModelId,
+} from "@/lib/harness-routing";
 
 export type ModelRoute = "direct" | "platform" | "byo_api_key";
 
@@ -154,7 +158,7 @@ export function platformModelOptions(
   }
   const smoke = gatewayModelId(agent);
   if (smoke && !options.some((option) => option.providerModelId === smoke)) {
-    options.push(idOnlyOption(smoke, "platform"));
+    options.push({ ...idOnlyOption(smoke, "platform"), provider: PLATFORM_KEY_PROVIDER });
   }
   return options;
 }

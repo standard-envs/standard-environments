@@ -338,6 +338,7 @@ async def test_evolved_provider_payload_still_yields_a_fresh_catalog() -> None:
     ]
     flagship = catalog.models[0]
     assert flagship.harbor_model_name == "openrouter/example/flagship-4"
+    assert flagship.provider == "openrouter"
     assert flagship.display_name == "Example Flagship 4"
     assert flagship.context_length == 1048576
     assert flagship.input_modalities == ("text", "image")

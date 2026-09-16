@@ -409,11 +409,11 @@ describe("live-search options carry the catalog tiers (PR 388 r1)", () => {
     });
   });
 
-  it("carries the gateway provider from the Harbor model name, for grouping (2026-09-16)", () => {
-    expect(catalogModelToOption(astra, "platform").provider).toBe("openai");
+  it("carries the API's provider stamp onto the option, never a parsed Harbor prefix (2026-09-16)", () => {
     expect(
-      catalogModelToOption({ ...astra, harborModelName: "gpt-6-astra" }, "platform").provider,
-    ).toBeUndefined();
+      catalogModelToOption({ ...astra, provider: "cheaperinference" }, "platform").provider,
+    ).toBe("cheaperinference");
+    expect(catalogModelToOption(astra, "platform").provider).toBeUndefined();
     expect(option("vendor/unknown").provider).toBeUndefined();
   });
 

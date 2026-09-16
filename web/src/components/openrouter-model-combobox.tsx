@@ -84,13 +84,22 @@ function rowGroup(
   }
   const provider =
     option.provider ??
-    (option.routes.includes("direct") ? agent.credentialProvider : undefined) ??
-    PLATFORM_KEY_PROVIDER;
-  return { key: `provider:${provider}`, label: providerLabel(provider), rank: 2 };
+    (option.routes.includes("direct") ? agent.credentialProvider : undefined);
+  return {
+    key: `provider:${provider ?? ""}`,
+    label: provider ? providerLabel(provider) : "Platform key",
+    rank: 2,
+  };
 }
 
+/** Rank, then label, then key: two credentials sharing a label still form
+ *  two contiguous groups (Codex, PR 412). */
 function compareGroups(left: RowGroup, right: RowGroup): number {
-  return left.rank - right.rank || left.label.localeCompare(right.label);
+  return (
+    left.rank - right.rank ||
+    left.label.localeCompare(right.label) ||
+    left.key.localeCompare(right.key)
+  );
 }
 
 function optionSummary(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
@@ -319,10 +328,7 @@ export function OpenRouterModelCombobox({
     () =>
       new Set(
         (agent.gatewayModels?.models ?? [])
-          .filter(
-            (model) =>
-              model.harborModelName !== `openrouter/${model.providerModelId}`,
-          )
+          .filter((model) => model.provider !== PLATFORM_KEY_PROVIDER)
           .map((model) => model.providerModelId),
       ),
     [agent.gatewayModels],
@@ -470,6 +476,14 @@ export function OpenRouterModelCombobox({
     else sections.push({ group, rows: [{ option, index }] });
   });
   const selectedOption = pinnedFromSelfHosted ?? pinnedFromMerged;
+  // Rows kept only to show the current pick never count as matches
+  // (Codex, PR 412: "OpenRouter · 3 of 2").
+  const pinnedOnly = new Set<OpenRouterModelOption>(
+    [
+      pinnedOpenRouter && !pinnedOpenRouterVisible ? pinnedOpenRouter : undefined,
+      pinnedFromSelfHosted && !pinnedSelfHostedVisible ? pinnedFromSelfHosted : undefined,
+    ].filter((option): option is OpenRouterModelOption => option !== undefined),
+  );
   // Derived, not stored: a shrinking result set must not leave `active`
   // pointing past the end without a render-time effect writing state back.
   const activeIndex = Math.min(active, Math.max(rows.length - 1, 0));
@@ -513,8 +527,9 @@ export function OpenRouterModelCombobox({
   const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;
   // The one group the catalog total speaks for: the live OpenRouter page, or
   // the embedded direct catalog of the agent's own provider.
-  const catalogGroupKey = `provider:${haveLiveResult ? "openrouter" : (agent.credentialProvider ?? PLATFORM_KEY_PROVIDER)}`;
-  function groupCount(group: RowGroup, shown: number): string {
+  const catalogGroupKey = `provider:${haveLiveResult ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
+  function groupCount(group: RowGroup, sectionRows: readonly { option: OpenRouterModelOption }[]): string {
+    const shown = sectionRows.filter(({ option }) => !pinnedOnly.has(option)).length;
     return group.key === catalogGroupKey && matchTotal !== undefined
       ? `${shown} of ${matchTotal}`
       : `${shown}`;
@@ -626,61 +641,61 @@ export function OpenRouterModelCombobox({
                 aria-hidden="true"
                 className="px-1.5 pt-1.5 pb-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-faint"
               >
-                {group.label} · {groupCount(group, sectionRows.length)}
+                {group.label} · {groupCount(group, sectionRows)}
               </div>
-          {sectionRows.map(({ option, index }) => {
-            const isSelfHosted = Boolean(option.selfHosted);
-            const enabled = isSelfHosted ? selfHostedFresh && option.available : option.available;
-            const reason = enabled
-              ? undefined
-              : isSelfHosted
-                ? (selfHostedReason ?? option.availabilityReason)
-                : option.availabilityReason;
-            const reasonLabel = isSelfHosted && reason
-              ? probeReasonLabel(reason)
-              : (catalogUnavailableReasonLabel(
-                  reason,
-                  option.availabilityReasonFromLive
-                    ? "openrouter"
-                    : agent.credentialProvider,
-                ) ?? reason);
-            const isCurrent =
-              option.providerModelId === value &&
-              (credentialId
-                ? option.credentialId === credentialId
-                : option.credentialId === undefined);
-            return (
-              <button
-                key={`${isSelfHosted ? "self-hosted" : "model"}-${option.providerModelId}-${option.credentialId ?? "shared"}`}
-                type="button"
-                id={`${id}-option-${index}`}
-                role="option"
-                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reasonLabel }, agent, endpoints)}
-                aria-selected={isCurrent}
-                disabled={!enabled}
-                title={reasonLabel}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => {
-                  if (enabled) select(option);
-                }}
-                className={cn(
-                  "flex min-w-0 items-start gap-2 rounded-sm border px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
-                  isCurrent ? "border-accent bg-accent-dim text-accent" : "border-transparent",
-                  index === activeIndex && !isCurrent && "border-border bg-elev",
-                )}
-              >
-                <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="break-words font-semibold">{option.displayName}</span>
-                  <span className="break-all text-[10px] text-faint">{option.providerModelId}</span>
-                  <span className="text-[10px] text-faint">
-                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent, option, endpoints)).join(" + ")].filter(Boolean).join(" · ")}
-                  </span>
-                  {reasonLabel ? <span className="text-[10px] text-warn">{reasonLabel}</span> : null}
-                </span>
-                {isCurrent ? <span aria-hidden="true" className="shrink-0 font-semibold">✓ Selected</span> : null}
-              </button>
-            );
-          })}
+              {sectionRows.map(({ option, index }) => {
+                const isSelfHosted = Boolean(option.selfHosted);
+                const enabled = isSelfHosted ? selfHostedFresh && option.available : option.available;
+                const reason = enabled
+                  ? undefined
+                  : isSelfHosted
+                    ? (selfHostedReason ?? option.availabilityReason)
+                    : option.availabilityReason;
+                const reasonLabel = isSelfHosted && reason
+                  ? probeReasonLabel(reason)
+                  : (catalogUnavailableReasonLabel(
+                      reason,
+                      option.availabilityReasonFromLive
+                        ? "openrouter"
+                        : agent.credentialProvider,
+                    ) ?? reason);
+                const isCurrent =
+                  option.providerModelId === value &&
+                  (credentialId
+                    ? option.credentialId === credentialId
+                    : option.credentialId === undefined);
+                return (
+                  <button
+                    key={`${isSelfHosted ? "self-hosted" : "model"}-${option.providerModelId}-${option.credentialId ?? "shared"}`}
+                    type="button"
+                    id={`${id}-option-${index}`}
+                    role="option"
+                    aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reasonLabel }, agent, endpoints)}
+                    aria-selected={isCurrent}
+                    disabled={!enabled}
+                    title={reasonLabel}
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => {
+                      if (enabled) select(option);
+                    }}
+                    className={cn(
+                      "flex min-w-0 items-start gap-2 rounded-sm border px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
+                      isCurrent ? "border-accent bg-accent-dim text-accent" : "border-transparent",
+                      index === activeIndex && !isCurrent && "border-border bg-elev",
+                    )}
+                  >
+                    <span className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="break-words font-semibold">{option.displayName}</span>
+                      <span className="break-all text-[10px] text-faint">{option.providerModelId}</span>
+                      <span className="text-[10px] text-faint">
+                        {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent, option, endpoints)).join(" + ")].filter(Boolean).join(" · ")}
+                      </span>
+                      {reasonLabel ? <span className="text-[10px] text-warn">{reasonLabel}</span> : null}
+                    </span>
+                    {isCurrent ? <span aria-hidden="true" className="shrink-0 font-semibold">✓ Selected</span> : null}
+                  </button>
+                );
+              })}
             </div>
           ))
         )}

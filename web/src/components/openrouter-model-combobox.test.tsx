@@ -18,6 +18,7 @@ function model(providerModelId: string, overrides: Record<string, unknown> = {})
   return {
     providerModelId,
     harborModelName: `openrouter/${providerModelId}`,
+    provider: "openrouter",
     displayName: providerModelId,
     contextLength: 32_000,
     inputModalities: ["text"],
@@ -1304,6 +1305,7 @@ describe("OpenRouterModelCombobox", () => {
             models: [
               model("cheaperinference/gpt-4.1-nano", {
                 harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+                provider: "cheaperinference",
               }),
             ],
           },
@@ -1642,6 +1644,135 @@ describe("source groups (principal, 2026-09-16)", () => {
     );
     expect(screen.getAllByRole("group")[0]).toHaveAttribute("aria-label", "Self-hosted");
     expect(screen.getByText("Self-hosted · 1")).toBeInTheDocument();
+  });
+
+  it("groups a platform CheaperInference row by the API's provider stamp, not its Harbor adapter name (review F1)", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [
+              model("acme/one"),
+              model("cheaperinference/gpt-4.1-nano", {
+                harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+                provider: "cheaperinference",
+                displayName: "GPT 4.1 Nano",
+              }),
+            ],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
+      "CheaperInference",
+      "OpenRouter",
+    ]);
+    const row = screen.getByRole("option", { name: /gpt-4\.1-nano/ });
+    expect(row).toHaveTextContent("CheaperInference · platform key");
+    expect(screen.queryByText(/OpenAI/)).toBeNull();
+  });
+
+  it("names only the key for a platform row the API did not stamp with a provider", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [model("vendor/unstamped", { provider: undefined })],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("group", { name: "Platform key" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /vendor\/unstamped/ })).toHaveTextContent(
+      "Platform key",
+    );
+    expect(screen.queryByText(/OpenRouter/)).toBeNull();
+  });
+
+  it("does not count a pinned off-query selection in the OpenRouter heading (Codex, PR 412)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("acme/a"), model("acme/b")],
+      total: 2,
+      limit: 20,
+      offset: 0,
+      providerTotal: 2,
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] },
+        })}
+        value="acme/pinned"
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole("option", { name: /acme\/b/ })).toBeInTheDocument());
+    expect(screen.getByRole("option", { name: /acme\/pinned/ })).toBeInTheDocument();
+    expect(screen.getByText("OpenRouter · 2 of 2")).toBeInTheDocument();
+  });
+
+  it("keeps two same-labelled credentials in two contiguous groups (Codex, PR 412)", async () => {
+    const first = "11111111-1111-4111-8111-111111111111";
+    const second = "22222222-2222-4222-8222-222222222222";
+    const route = (credentialId: string, ids: readonly string[]) => ({
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference",
+      credentialId,
+      credentialLabel: "main key",
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        choices: [],
+        freshness: "fresh" as const,
+        models: ids.map((id) => model(id, { provider: "cheaperinference" })),
+      },
+    });
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+          modelRoutes: [route(first, ["acme/a", "acme/c"]), route(second, ["acme/b"])],
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByRole("combobox", { name: "goose model" }), "acme");
+    const groups = screen.getAllByRole("group");
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+      "CheaperInference · main key",
+      "CheaperInference · main key",
+    ]);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent?.includes("acme/a") || option.textContent?.includes("acme/c") ? "first" : "second"),
+    ).toEqual(["first", "first", "second"]);
   });
 
   it("attaches the live total to the OpenRouter group only", async () => {

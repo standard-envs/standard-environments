@@ -124,6 +124,7 @@ def normalize_cheaperinference_catalog(
             CatalogModel(
                 provider_model_id=item.id,
                 harbor_model_name=f"cheaperinference/{item.id}",
+                provider="cheaperinference",
                 display_name=item.id,
                 context_length=item.context_length,
                 input_modalities=("text",),

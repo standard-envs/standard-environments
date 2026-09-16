@@ -1176,7 +1176,13 @@ export function AgentSelector({
                         >
                           {selfHostedTarget
                             ? selfHostedSourceLabel(endpoints, target.providerModelId)
-                            : platformRouteLabel(agent, target.providerModelId)}
+                            : platformRouteLabel(
+                                agent,
+                                // The option switches a native pick to the smoke model.
+                                agentOffersGatewayModel(agent, target.providerModelId)
+                                  ? target.providerModelId
+                                  : gatewayModel,
+                              )}
                           {gatewayRouteRefusal
                             ? ` (${gatewayRouteRefusal})`
                             : ""}

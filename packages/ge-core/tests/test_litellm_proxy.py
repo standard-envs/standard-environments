@@ -565,6 +565,7 @@ async def test_proxy_lists_only_one_platform_providers_db_models() -> None:
     assert len(models) == 1
     assert models[0].provider_model_id == "cheaperinference/gpt-4.1-nano"
     assert models[0].harbor_model_name == "openai/cheaperinference/gpt-4.1-nano"
+    assert models[0].provider == "cheaperinference"
     assert models[0].display_name == "GPT 4.1 Nano"
     assert models[0].price is not None
     assert str(models[0].price.input_usd_per_token) == "8.5E-8"

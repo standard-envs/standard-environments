@@ -369,6 +369,9 @@ export interface AgentModelPrice {
 export interface AgentCatalogModel {
   readonly providerModelId: string;
   readonly harborModelName: string;
+  /** Catalog provider id ("openrouter", "cheaperinference") for gateway rows;
+   *  absent for direct and self-hosted catalogs. Labels derive from it. */
+  readonly provider?: string;
   readonly displayName: string;
   /* Null for subscription-CLI catalogs — the subscription pays, not the
      token (138.A). */

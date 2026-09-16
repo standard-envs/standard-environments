@@ -304,6 +304,7 @@ def _normalize(
             CatalogModel(
                 provider_model_id=item.id,
                 harbor_model_name=f"openrouter/{item.id}",
+                provider="openrouter",
                 display_name=item.name,
                 context_length=item.context_length,
                 input_modalities=tuple(item.architecture.input_modalities),
