@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from ge_api.deps import (
     ApiConfig,
@@ -23,7 +23,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
-from ge_api.services.endpoints import endpoint_catalog
+from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
 from ge_api.services.model_catalogs import single_provider_catalog
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
@@ -59,11 +59,22 @@ async def list_agents(
     catalogs: ModelCatalogs,
     registry: HarnessRegistry,
     services: CoreServices,
+    request: Request,
     limit: Annotated[int, Query(ge=1)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
     compact_models: Annotated[bool, Query()] = False,
 ) -> AgentRosterPage:
     limit = min(limit, settings.max_page_size)
+    # A stale public endpoint is re-probed here, not by the user clicking refresh.
+    await reprobe_stale_endpoints(
+        session,
+        services.secrets,
+        services.settings,
+        services.litellm_proxy,
+        user_id=principal.user_id,
+        transport=getattr(request.app.state, "endpoint_transport", None),
+        resolver=getattr(request.app.state, "endpoint_resolver", None),
+    )
     platform_gateway_models: list[CatalogModel] = []
     if (
         services.gateway_route_lifecycle is not None

@@ -8,7 +8,8 @@ import contextlib
 import logging
 import secrets as _secrets
 import socket
-from collections.abc import Iterable
+import time
+from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -91,6 +92,7 @@ __all__ = [
     "owned_alias_facts",
     "read_endpoint",
     "refresh_endpoint",
+    "reprobe_stale_endpoints",
     "revoke_endpoint",
     "routing_snapshot",
     "self_hosted_route_refusal",
@@ -101,6 +103,14 @@ __all__ = [
 #: How long a probe result is considered fresh for the run surface.
 CATALOG_FRESH = timedelta(minutes=30)
 CATALOG_STALE = timedelta(hours=24)
+#: A failed on-read re-probe is not retried sooner than this, per API process.
+REPROBE_BACKOFF = timedelta(minutes=2)
+#: The whole of what one run-surface read may spend probing, in seconds.
+REPROBE_WAIT = 4.0
+_reprobe_attempts: dict[UUID, datetime] = {}
+_reprobe_inflight: dict[UUID, asyncio.Event] = {}
+#: Per user, the endpoint tried last and when, so candidates take turns.
+_reprobe_cursor: dict[str, tuple[UUID, datetime]] = {}
 #: Live (unrevoked) endpoints one user may hold; the list route is unpaged.
 MAX_LIVE_ENDPOINTS = 16
 
@@ -560,6 +570,10 @@ async def update_endpoint(
     return endpoint, old_ref, reprobe
 
 
+class ProbeSuperseded(EndpointRefused):
+    """Another refresh dated the endpoint while this one waited for the lock."""
+
+
 class EditSuperseded(EndpointRefused):
     """A newer edit committed other routing; this edit's follow-up work is moot."""
 
@@ -654,13 +668,28 @@ async def _probe_target(
     return ProbeTarget(base_url=base_url, resolved_ip=addresses[0], api_key=api_key)
 
 
-async def _lock(session: AsyncSession, endpoint: ModelEndpoint) -> None:
+async def _within[T](deadline: float | None, awaitable: Awaitable[T]) -> T:
+    """Await within the monotonic `deadline`; None means no bound."""
+    if deadline is None:
+        return await awaitable
+    return await asyncio.wait_for(awaitable, max(deadline - time.monotonic(), 0.0))
+
+
+async def _lock(
+    session: AsyncSession, endpoint: ModelEndpoint, *, wait: bool = True
+) -> None:
     """Serialize gateway work per endpoint without locking the row, so relay
     heartbeats keep committing; re-read the state under the lock."""
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+    if wait:
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"endpoint:{endpoint.endpoint_id}"},
+        )
+    elif not await session.scalar(
+        sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"),
         {"key": f"endpoint:{endpoint.endpoint_id}"},
-    )
+    ):
+        raise EndpointRefused("another refresh holds the endpoint; read it later")
     await session.refresh(
         endpoint,
         [
@@ -672,8 +701,113 @@ async def _lock(session: AsyncSession, endpoint: ModelEndpoint) -> None:
             "label",
             "public_url",
             "upstream_key_secret_ref",
+            "last_probe_at",
         ],
     )
+
+
+async def reprobe_stale_endpoints(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    proxy: LiteLlmProxyClient | None,
+    *,
+    user_id: str,
+    transport: EndpointTransport | None = None,
+    resolver: Resolver | None = None,
+) -> int:
+    """Re-probe the caller's public endpoints whose probe aged past CATALOG_FRESH
+    before a run-surface read (Dave, 2026-09-16); relay endpoints heartbeat instead."""
+    deadline = time.monotonic() + REPROBE_WAIT
+    probed = 0
+    now = datetime.now(UTC)
+    for stale_id in [
+        i for i, at in _reprobe_attempts.items() if now - at >= REPROBE_BACKOFF
+    ]:
+        del _reprobe_attempts[stale_id]
+    for idle in [
+        u for u, (_, at) in _reprobe_cursor.items() if now - at >= CATALOG_FRESH
+    ]:
+        del _reprobe_cursor[idle]
+    # Columns only (no model rows): each candidate is re-read under its lock.
+    listed = (
+        await session.execute(
+            sa.select(ModelEndpoint.endpoint_id, ModelEndpoint.last_probe_at)
+            .where(
+                ModelEndpoint.user_id == user_id,
+                ModelEndpoint.access == EndpointAccess.PUBLIC_URL,
+                ModelEndpoint.revoked_at.is_(None),
+            )
+            .order_by(ModelEndpoint.endpoint_id)
+        )
+    ).all()
+    # One rotation over every candidate, starting after the endpoint this user
+    # tried last, so no single endpoint can take the budget on every read.
+    cursor = _reprobe_cursor.get(user_id, (None, now))[0]
+    candidates = [(i, at) for i, at in listed]
+    if cursor is not None:
+        after = [item for item in candidates if item[0] > cursor]
+        candidates = after + candidates[: len(candidates) - len(after)]
+    for endpoint_id, last_probe_at in candidates:
+        now = datetime.now(UTC)
+        if last_probe_at is not None and now - last_probe_at <= CATALOG_FRESH:
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        inflight = _reprobe_inflight.get(endpoint_id)
+        if inflight is not None:
+            # Another read in this process is probing it: wait for that commit.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(inflight.wait(), remaining)
+            session.expire_all()
+            continue
+        attempted = _reprobe_attempts.get(endpoint_id)
+        if attempted is not None and now - attempted < REPROBE_BACKOFF:
+            continue
+        _reprobe_attempts[endpoint_id] = now
+        _reprobe_cursor[user_id] = (endpoint_id, now)
+        event = asyncio.Event()
+        _reprobe_inflight[endpoint_id] = event
+        try:
+            endpoint = await read_endpoint(
+                session, endpoint_id=endpoint_id, user_id=user_id
+            )
+            previous_probe_at = endpoint.last_probe_at
+            result: ProbeResult | None = None
+            try:
+                _, result = await refresh_endpoint(
+                    session,
+                    store,
+                    settings,
+                    proxy,
+                    endpoint,
+                    transport=transport,
+                    resolver=resolver,
+                    deadline=deadline,
+                    wait_for_lock=False,
+                    skip_if_fresh=CATALOG_FRESH,
+                    reregister_unchanged=False,
+                )
+            except ProbeSuperseded:
+                _reprobe_attempts.pop(endpoint_id, None)
+            except EndpointRefused as exc:
+                # Rows the gateway did accept stay for revoke and the next probe
+                # to reconcile; the restored probe date keeps the catalog unfresh.
+                endpoint.last_probe_at = previous_probe_at
+                logger.warning("re-probe of %s refused: %s", endpoint_id, exc)
+            await session.commit()
+            if result is not None:
+                probed += 1
+                if result.ok:
+                    _reprobe_attempts.pop(endpoint_id, None)
+        except Exception:  # noqa: BLE001 -- one broken endpoint never breaks the read
+            await session.rollback()
+            logger.warning("re-probe of %s failed", endpoint_id, exc_info=True)
+        finally:
+            _reprobe_inflight.pop(endpoint_id, None)
+            event.set()
+    return probed
 
 
 async def refresh_endpoint(
@@ -686,21 +820,40 @@ async def refresh_endpoint(
     transport: EndpointTransport | None = None,
     resolver: Resolver | None = None,
     expected_routing: tuple[str | None, str | None] | None = None,
+    deadline: float | None = None,
+    wait_for_lock: bool = True,
+    skip_if_fresh: timedelta | None = None,
+    reregister_unchanged: bool = True,
 ) -> tuple[ModelEndpoint, ProbeResult]:
     """Probe the server, upsert its models, and register them on the gateway.
-    `expected_routing` makes a superseded edit's reprobe a no-op under the lock."""
-    await _lock(session, endpoint)
+    `deadline` (monotonic) bounds every remote stage: resolver, probe, gateway."""
+    await _lock(session, endpoint, wait=wait_for_lock)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("a revoked endpoint cannot be refreshed")
+    if (
+        skip_if_fresh is not None
+        and endpoint.last_probe_at is not None
+        and datetime.now(UTC) - endpoint.last_probe_at <= skip_if_fresh
+    ):
+        raise ProbeSuperseded("probed by another refresh while waiting for the lock")
+    # No date under the lock means the last probe or its registration never
+    # completed (a route edit clears it), so every row is registered again.
+    reregister_unchanged = reregister_unchanged or endpoint.last_probe_at is None
     if expected_routing is not None and routing_snapshot(endpoint) != expected_routing:
         raise EditSuperseded("a newer edit changed the routing; nothing to reprobe")
     now = datetime.now(UTC)
     run_before = endpoint.relay_run_id
-    target = await _probe_target(endpoint, store, settings, resolver or Resolver())
-    if isinstance(target, CatalogUnavailableReason):
+    try:
+        target: ProbeTarget | CatalogUnavailableReason = await _within(
+            deadline, _probe_target(endpoint, store, settings, resolver or Resolver())
+        )
+        if isinstance(target, CatalogUnavailableReason):
+            result = ProbeResult(None, (), False, target)
+        else:
+            result = await _within(deadline, probe_endpoint(target, transport))
+    except TimeoutError:
+        target = CatalogUnavailableReason.PROVIDER_TIMEOUT
         result = ProbeResult(None, (), False, target)
-    else:
-        result = await probe_endpoint(target, transport)
     # The relay plugin owns a relay endpoint's connection state; a transition
     # that committed while the probe ran is newer than the probe and wins.
     settled = False
@@ -735,6 +888,9 @@ async def refresh_endpoint(
     seen: set[str] = set()
     upstream_key = target.api_key if isinstance(target, ProbeTarget) else None
     rows: list[EndpointModel] = []
+    # Rows whose served facts or gateway state changed; the rest are already
+    # registered and an on-read probe leaves the gateway alone (Codex, PR 419).
+    changed_rows: list[EndpointModel] = []
     for probed in result.models:
         seen.add(probed.model_id)
         row = existing.get(probed.model_id)
@@ -834,6 +990,13 @@ async def refresh_endpoint(
         ):
             row.judge_certified_at = None
             row.judge_certification_reason = "the served model changed; certify again"
+        if (
+            not existed
+            or facts != served_before
+            or row.disappeared_at is not None
+            or row.gateway_detached_at is not None
+        ):
+            changed_rows.append(row)
         row.display_name = probed.display_name
         row.supports_tools = supports_tools
         row.supports_vision = supports_vision
@@ -856,8 +1019,20 @@ async def refresh_endpoint(
     # Alias uniqueness is enforced here, before the gateway is written.
     await session.flush()
     refused: list[EndpointModel] = []
+    unconfirmed: list[EndpointModel] = []
     if proxy is not None and isinstance(target, ProbeTarget):
-        refused = await _register_models(proxy, endpoint, target, upstream_key, rows)
+        refused, unconfirmed = await _register_models(
+            proxy,
+            endpoint,
+            target,
+            upstream_key,
+            rows if reregister_unchanged else changed_rows,
+            deadline,
+        )
+        for row in unconfirmed:
+            # The gateway may hold it: hidden, kept for the detach sweep and
+            # revoke, and re-registered by the next probe if still advertised.
+            row.disappeared_at = now
         for row in refused:
             # Registered deployments keep their rows (the caller commits);
             # a refused one is dropped if new, hidden if it existed.
@@ -875,15 +1050,15 @@ async def refresh_endpoint(
         # A failed delete leaves the row undetached; the next refresh or the
         # revoke retries it.
         try:
-            await _detach(proxy, row, now)
-        except (LiteLlmProxyError, EndpointRefused) as exc:
+            await _within(deadline, _detach(proxy, row, now))
+        except (LiteLlmProxyError, EndpointRefused, TimeoutError) as exc:
             logger.warning(
                 "gateway kept %s after it disappeared: %s", row.gateway_alias, exc
             )
     await session.flush()
-    if refused:
-        names = ", ".join(sorted(row.gateway_alias for row in refused))
-        raise EndpointRefused(f"the gateway refused {names}; refresh again")
+    if refused or unconfirmed:
+        names = ", ".join(sorted(row.gateway_alias for row in refused + unconfirmed))
+        raise EndpointRefused(f"the gateway did not confirm {names}; refresh again")
     return endpoint, result
 
 
@@ -897,31 +1072,39 @@ async def _register_models(
     target: ProbeTarget,
     upstream_key: str | None,
     rows: list[EndpointModel],
-) -> list[EndpointModel]:
-    """Register every row, a few at a time; returns the rows the gateway refused."""
+    deadline: float | None = None,
+) -> tuple[list[EndpointModel], list[EndpointModel]]:
+    """Register every row, a few at a time; returns the rows the gateway
+    refused and the rows whose registration the `deadline` cut short."""
     gate = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
 
     async def one(row: EndpointModel) -> None:
         async with gate:
-            await proxy.add_model(
-                ModelRegistration(
-                    alias=row.gateway_alias,
-                    upstream_model=f"openai/{row.model_id}",
-                    api_base=f"{target.base_url}/v1",
-                    api_key=SecretStr(upstream_key) if upstream_key else None,
-                    user_id=endpoint.user_id,
-                    endpoint_id=endpoint.endpoint_id,
-                )
+            await _within(
+                deadline,
+                proxy.add_model(
+                    ModelRegistration(
+                        alias=row.gateway_alias,
+                        upstream_model=f"openai/{row.model_id}",
+                        api_base=f"{target.base_url}/v1",
+                        api_key=SecretStr(upstream_key) if upstream_key else None,
+                        user_id=endpoint.user_id,
+                        endpoint_id=endpoint.endpoint_id,
+                    )
+                ),
             )
 
     outcomes = await asyncio.gather(*(one(row) for row in rows), return_exceptions=True)
     refused: list[EndpointModel] = []
+    unconfirmed: list[EndpointModel] = []
     for row, outcome in zip(rows, outcomes, strict=True):
         if isinstance(outcome, LiteLlmProxyError):
             refused.append(row)
+        elif isinstance(outcome, TimeoutError):
+            unconfirmed.append(row)
         elif isinstance(outcome, BaseException):
             raise outcome
-    return refused
+    return refused, unconfirmed
 
 
 async def certify_endpoint_judge(
