@@ -1898,6 +1898,32 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.getByText(/showing 0 in Direct OpenRouter/)).toBeInTheDocument();
   });
 
+  it("keeps a BYOK source active when its catalog is unavailable (Codex P1, PR 413 r10)", () => {
+    const base = grouped();
+    const unavailable: AgentRosterEntry = {
+      ...base,
+      modelRoutes: [
+        {
+          ...base.modelRoutes![0]!,
+          catalog: { state: "gateway_proven", choices: [], freshness: "unavailable", reason: "provider_unavailable", models: [] },
+        },
+      ],
+    };
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={unavailable}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+        source={`byok:${CREDENTIAL_ID}`}
+      />,
+    );
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByText(/showing 0 in CheaperInference · Personal CI/)).toBeInTheDocument();
+  });
+
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();

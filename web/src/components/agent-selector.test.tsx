@@ -1869,6 +1869,62 @@ describe("native route credential choice", () => {
     expect(modelValues()).toEqual([alias]);
   });
 
+  it("moves every ordered target to the chosen server's alias, or disables it when a peer cannot run it (Codex P1, PR 413 r10)", async () => {
+    const user = userEvent.setup();
+    const alias = "sh-0123abcd-qwen";
+    const served = (name: string): AgentRosterEntry => ({
+      ...claude,
+      name,
+      routing: {
+        ...claude.routing,
+        gatewaySmokeProven: false,
+        gatewaySmokeModel: undefined,
+        selfHostedSmokeProven: true,
+        selfHostedSmokeModel: alias,
+      },
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [alias],
+        models: [{ ...model(alias, { free: true }), harborModelName: `openai/${alias}` }],
+      },
+    });
+    const native = (harness: string) => ({
+      harness,
+      providerModelId: "claude-sonnet-5",
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_oauth" as const,
+    });
+    const onChange = vi.fn();
+    const view = render(
+      <Stateful
+        credentials={two}
+        agents={[served("goose"), served("aider")]}
+        initial={[native("goose"), native("aider")]}
+        onChange={onChange}
+      />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "goose route" }), "self-hosted:unknown");
+    expect(onChange).toHaveBeenLastCalledWith([
+      { harness: "goose", providerModelId: alias, gateway: "litellm" },
+      { harness: "aider", providerModelId: alias, gateway: "litellm" },
+    ]);
+
+    view.unmount();
+    render(
+      <Stateful
+        credentials={two}
+        agents={[served("goose"), claude]}
+        initial={[native("goose"), native("claude-code")]}
+      />,
+    );
+    expect(
+      within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", {
+        name: "Self-hosted (cannot run claude-code)",
+      }),
+    ).toBeDisabled();
+  });
+
   it("replaces a self-hosted model when the run moves to a native credential (Codex, PR 346)", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -2616,6 +2672,53 @@ describe("Studio load form (studio-load layer 2)", () => {
       },
     };
   }
+
+  it("disables a provider entry when its only row, the current pick, is unavailable (Codex P2, PR 413 r10)", () => {
+    // The current CheaperInference pick is the provider's only row and it is
+    // unavailable; re-selecting the provider must not reuse it.
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("goose", false)]}
+        targets={[{ harness: "goose", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(
+      within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", {
+        name: "CheaperInference · platform key (no selectable model)",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("tells two same-labelled keys apart in the route dropdown (Codex P2, PR 413 r10)", () => {
+    const THIRD = "c0ffee00-0000-4000-8000-000000000003";
+    const route = (credentialId: string) => ({
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference" as const,
+      credentialId,
+      credentialLabel: "main key",
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        choices: [],
+        freshness: "fresh" as const,
+        models: [model("cheaperinference/acme/model")],
+      },
+    });
+    render(
+      <AgentSelector
+        agents={[{ ...twoProviderAgent("goose"), modelRoutes: [route(OTHER_CREDENTIAL_ID), route(THIRD)] }]}
+        targets={[{ harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    const names = within(screen.getByRole("combobox", { name: "goose route" }))
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(names).toEqual(
+      expect.arrayContaining(["CheaperInference · main key · 9a9e3327", "CheaperInference · main key · c0ffee00"]),
+    );
+  });
 
   it("keeps a live OpenRouter pick outside the embedded page on the OpenRouter route (Codex P1, PR 413 r3)", () => {
     render(

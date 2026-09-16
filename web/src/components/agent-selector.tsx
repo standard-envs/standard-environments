@@ -779,23 +779,44 @@ export function AgentSelector({
           const selfHostedSources = uniqueSelfHostedSources(agent, endpoints);
           // A server with nothing selectable is listed, disabled with its reason,
           // like the BYOK and platform entries (Codex P2, PR 413 r7).
-          const selfHostedRefusalFor = (key: string): string | undefined => {
-            const served = (agent.selfHostedModels?.models ?? []).filter(
-              (model) => selfHostedSource(endpoints, model.providerModelId).key === key,
-            );
-            if (selfHostedCatalogFresh(agent) && served.some((model) => model.available)) {
-              return undefined;
-            }
-            const reason =
-              agent.selfHostedModels?.reason ??
-              served.find((model) => model.availabilityReason)?.availabilityReason;
-            return reason ? probeReasonLabel(reason) : "no selectable model";
-          };
           // Listed, not proven: a stale server's alias still selects its route so
           // the disabled row and its reason stay visible.
           const selfHostedListed = (agent.selfHostedModels?.models ?? []).some(
             (model) => model.providerModelId === target.providerModelId,
           );
+          // The alias a server entry selects: the current one if it is that
+          // server's, else the server's first available alias.
+          const selfHostedPickFor = (key: string): string | undefined => {
+            const served = (agent.selfHostedModels?.models ?? []).filter(
+              (model) => selfHostedSource(endpoints, model.providerModelId).key === key,
+            );
+            const keep =
+              selfHostedListed && selfHostedSource(endpoints, target.providerModelId).key === key
+                ? served.find((model) => model.providerModelId === target.providerModelId)
+                : undefined;
+            const pick = keep?.available ? keep : served.find((model) => model.available);
+            return selfHostedCatalogFresh(agent) ? pick?.providerModelId : undefined;
+          };
+          // Every ordered target moves to that alias, so a peer that cannot run it
+          // disables the entry (Codex P1, PR 413 r10).
+          const selfHostedRefusalFor = (key: string): string | undefined => {
+            const pick = selfHostedPickFor(key);
+            if (!pick) {
+              const served = (agent.selfHostedModels?.models ?? []).filter(
+                (model) => selfHostedSource(endpoints, model.providerModelId).key === key,
+              );
+              const reason =
+                agent.selfHostedModels?.reason ??
+                served.find((model) => model.availabilityReason)?.availabilityReason;
+              return reason ? probeReasonLabel(reason) : "no selectable model";
+            }
+            const blocked = targets.find((item, itemIndex) => {
+              if (itemIndex === index) return false;
+              const itemAgent = agents.find((candidate) => candidate.name === item.harness);
+              return !itemAgent || !agentUsesGatewayRoute(itemAgent, pick, "litellm");
+            });
+            return blocked ? `cannot run ${blocked.harness}` : undefined;
+          };
           // A gateway pick outside the embedded page came from the live
           // OpenRouter search (Codex P1, PR 413 r3), so it stays on that route.
           const targetProvider =
@@ -810,13 +831,20 @@ export function AgentSelector({
               : undefined);
           // The model a provider entry selects: the current one if it is that
           // provider's, else its first available row, else OpenRouter's smoke model.
+          const currentRow =
+            (agent.gatewayModels?.models ?? []).find(
+              (model) => model.providerModelId === target.providerModelId,
+            ) ?? liveModels[target.providerModelId ?? ""];
+          // An unavailable current pick is not reused (Codex P2, PR 413 r10).
+          const currentUsable = currentRow
+            ? currentRow.available
+            : target.providerModelId === gatewayModel;
           const platformPickFor = (provider: string): string | undefined =>
-            targetProvider === provider
-              ? target.providerModelId
-              : ((agent.gatewayModels?.models ?? []).find(
-                  (model) => model.provider === provider && model.available,
-                )?.providerModelId ??
-                (provider === PLATFORM_KEY_PROVIDER ? gatewayModel : undefined));
+            (targetProvider === provider && currentUsable ? target.providerModelId : undefined) ??
+            (agent.gatewayModels?.models ?? []).find(
+              (model) => model.provider === provider && model.available,
+            )?.providerModelId ??
+            (provider === PLATFORM_KEY_PROVIDER ? gatewayModel : undefined);
           // Every ordered target moves to that model, so a peer that cannot run
           // it disables the entry (Codex P1/P2, PR 413 r3).
           const platformRefusalFor = (provider: string): string | undefined => {
@@ -942,28 +970,14 @@ export function AgentSelector({
                         if (event.target.value.startsWith("self-hosted:")) {
                           const key = event.target.value.slice("self-hosted:".length);
                           if (selfHostedRefusalFor(key)) return;
-                          const candidates = (agent.selfHostedModels?.models ?? []).filter(
-                            (model) => selfHostedSource(endpoints, model.providerModelId).key === key,
-                          );
-                          const keep =
-                            selfHostedListed &&
-                            selfHostedSource(endpoints, target.providerModelId).key === key
-                              ? target.providerModelId
-                              : undefined;
-                          const next =
-                            keep ??
-                            candidates.find((model) => model.available)?.providerModelId ??
-                            candidates[0]?.providerModelId;
+                          const next = selfHostedPickFor(key);
+                          // One exact model across gateway targets (runTargetRefusal).
                           onTargetsChange(
-                            targets.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? {
-                                    harness: item.harness,
-                                    ...(next ? { providerModelId: next } : {}),
-                                    gateway: "litellm" as const,
-                                  }
-                                : item,
-                            ),
+                            targets.map((item) => ({
+                              harness: item.harness,
+                              ...(next ? { providerModelId: next } : {}),
+                              gateway: "litellm" as const,
+                            })),
                           );
                           return;
                         }
@@ -1046,6 +1060,10 @@ export function AgentSelector({
                       ) : null}
                       {byokRoutes.map((route) => {
                         const refusal = byokRouteRefusal(route);
+                        // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
+                        const twin = byokRoutes.some(
+                          (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),
+                        );
                         return (
                           <option
                             key={`byok:${route.credentialId}`}
@@ -1053,6 +1071,7 @@ export function AgentSelector({
                             disabled={Boolean(refusal)}
                           >
                             {byokRouteLabel(route)}
+                            {twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}
                             {refusal ? ` (${refusal})` : ""}
                           </option>
                         );

@@ -522,16 +522,25 @@ export function OpenRouterModelCombobox({
     (labelUses.get(group.label) ?? 0) > 1
       ? `${group.label} · ${group.key.split(":").at(-1)?.slice(0, 8) ?? ""}`
       : group.label;
-  // The caller's own credential is its own source, apart from the platform-
-  // funded copies of the same rows (Codex P1, PR 413 r4). It comes from the
-  // roster, not the post-verdict rows, so an outage empties it rather than
-  // dropping it (Codex P1, PR 413 r8).
+  // Sources come from the roster, not the post-verdict rows, so an outage
+  // empties a source instead of dropping it (Codex P1, PR 413 r4/r8/r10).
   const offersDirect =
     directOptions.length > 0 ||
     Boolean(agent.satisfyingCredentialId) ||
     (agent.credentialChoices?.length ?? 0) > 0;
   if (offersDirect) {
     catalogGroups.push({ key: DIRECT_SOURCE, label: routeLabel("direct", agent, undefined, endpoints), rank: 2 });
+  }
+  for (const route of agent.modelRoutes ?? []) {
+    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) continue;
+    const key = `byok:${route.credentialId}`;
+    if (catalogGroups.some((group) => group.key === key)) continue;
+    const credentialLabel = route.credentialLabel ?? "Your API key";
+    catalogGroups.push({
+      key,
+      label: route.provider ? `${providerLabel(route.provider)} · ${credentialLabel}` : credentialLabel,
+      rank: 1,
+    });
   }
   function rowMatchesSource(option: OpenRouterModelOption, key: string): boolean {
     if (key === DIRECT_SOURCE) {
