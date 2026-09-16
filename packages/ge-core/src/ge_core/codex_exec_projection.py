@@ -17,17 +17,11 @@ from ge_core.codex_projection import (
     Projection,
     ProjectionState,
     TailLimitError,
+    omitted_note,
 )
 
 _NO_RESULT = "[no result recorded]"
 _NO_OUTPUT = "[no output recorded]"
-
-
-def _omitted_note(what: str, size: int) -> str:
-    return (
-        f"[{what} omitted from live preview: {size} bytes; "
-        "download raw agent output for full retained evidence.]"
-    )
 
 
 class CodexExecProjector:
@@ -180,7 +174,7 @@ class IncrementalCodexExecProjector:
             if oversized is not None:
                 # The whole record exceeded the line budget; keep the call,
                 # replace the payload (the browser did the same at 16 KiB).
-                content = _omitted_note("Tool result", oversized)
+                content = omitted_note("Tool result", oversized)
             step["tool_calls"] = [
                 {
                     "tool_call_id": call_id,

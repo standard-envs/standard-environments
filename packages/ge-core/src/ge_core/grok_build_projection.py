@@ -1,9 +1,5 @@
-"""Deterministic grok-build JSONL to live-ATIF projection (414).
-
-Moved from the browser (`projectGrokBuildFrames`). Text deltas coalesce into one
-step; a tool call stays pending until its `tool_call_update`; tracing log lines
-become status steps so an auth failure is visible instead of an empty stream.
-"""
+"""Deterministic grok-build JSONL to live-ATIF projection (414), moved from the
+browser: text deltas coalesce, a call waits for its update, tracing lines are steps."""
 
 from __future__ import annotations
 
@@ -20,6 +16,7 @@ from ge_core.codex_projection import (
     Projection,
     ProjectionState,
     TailLimitError,
+    omitted_note,
 )
 from ge_core.goose_projection import (
     MAX_PENDING_TOOL_BYTES,
@@ -32,13 +29,6 @@ _TRACING = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+((?:WARN|ERROR|INFO|DEBUG|TRACE)\b.*)$"
 )
 _BOOKKEEPING = frozenset({"available_commands"})
-
-
-def _omitted_note(what: str, size: int) -> str:
-    return (
-        f"[{what} omitted from live preview: {size} bytes; "
-        "download raw agent output for full retained evidence.]"
-    )
 
 
 class GrokBuildProjector:
@@ -133,7 +123,7 @@ class IncrementalGrokBuildProjector:
             self._flush_call(steps, None)
             rendered = json.dumps(event)
             if len(rendered) > MAX_SYSTEM_MESSAGE_CHARS:
-                rendered = rendered[:MAX_SYSTEM_MESSAGE_CHARS] + _omitted_note(
+                rendered = rendered[:MAX_SYSTEM_MESSAGE_CHARS] + omitted_note(
                     "Rest of event", line_bytes
                 )
             self._emit(
@@ -164,7 +154,7 @@ class IncrementalGrokBuildProjector:
         captured = _TRACING.match(plain)
         message = f"Status: {captured.group(1)}" if captured else plain
         if len(message) > MAX_SYSTEM_MESSAGE_CHARS:
-            message = message[:MAX_SYSTEM_MESSAGE_CHARS] + _omitted_note(
+            message = message[:MAX_SYSTEM_MESSAGE_CHARS] + omitted_note(
                 "Rest of line", len(line.encode())
             )
         self._emit(steps, source="system", message=message)
@@ -185,7 +175,7 @@ class IncrementalGrokBuildProjector:
         }
         if len(json.dumps(call).encode()) > MAX_PENDING_TOOL_BYTES:
             call["arguments"] = {
-                "raw_arguments": _omitted_note(
+                "raw_arguments": omitted_note(
                     "Tool input", len(json.dumps(arguments).encode())
                 )
             }
@@ -255,7 +245,7 @@ class IncrementalGrokBuildProjector:
 
 def _update_output(event: dict[str, Any], oversized: bool, line_bytes: int) -> str:
     if oversized:
-        return _omitted_note("Tool result", line_bytes)
+        return omitted_note("Tool result", line_bytes)
     raw = event.get("rawOutput")
     if isinstance(raw, str):
         text = raw
@@ -264,5 +254,5 @@ def _update_output(event: dict[str, Any], oversized: bool, line_bytes: int) -> s
     else:
         text = json.dumps(raw)
     if len(text.encode()) > MAX_PENDING_TOOL_BYTES:
-        return _omitted_note("Tool result", len(text.encode()))
+        return omitted_note("Tool result", len(text.encode()))
     return text

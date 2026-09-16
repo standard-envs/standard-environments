@@ -15,6 +15,7 @@ from ge_core.codex_projection import (
     Projection,
     ProjectionState,
     TailLimitError,
+    omitted_note,
 )
 from ge_core.goose_projection import MAX_PENDING_TOOL_BYTES
 
@@ -25,13 +26,6 @@ _FALLBACK_RESULT_BYTES = len(json.dumps(_FALLBACK_RESULT).encode())
 _ERROR_NOTE = "[error] tool reported failure"
 #: `tool_use_result` keys Harbor folds into the result text; the rest is metadata.
 _STREAM_KEYS = ("stdout", "stderr", "exitCode", "exit_code", "interrupted")
-
-
-def _omitted_note(what: str, size: int) -> str:
-    return (
-        f"[{what} omitted from live preview: {size} bytes; "
-        "download raw agent output for full retained evidence.]"
-    )
 
 
 class ClaudeCodeProjector:
@@ -242,7 +236,7 @@ class IncrementalClaudeCodeProjector:
         if call_id not in self.pending_tool_results:
             self._release_tool_bytes(_FALLBACK_RESULT_BYTES)  # replaces the fallback
         if not self._charge_tool_bytes(len(text.encode())):
-            text = _omitted_note("Tool result", len(text.encode()))
+            text = omitted_note("Tool result", len(text.encode()))
             if not self._charge_tool_bytes(len(text.encode())):
                 return
         self.pending_tool_results[call_id] = text
@@ -263,7 +257,7 @@ class IncrementalClaudeCodeProjector:
             call_id = block.get("tool_use_id")
             if not isinstance(call_id, str) or call_id not in pending_ids:
                 continue
-            omitted = _omitted_note("Tool result", line_bytes)
+            omitted = omitted_note("Tool result", line_bytes)
             if self._charge_tool_bytes(len(omitted.encode())):
                 self.pending_tool_results[call_id] = omitted
         return matched

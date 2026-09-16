@@ -16,6 +16,7 @@ from ge_core.codex_projection import (
     Projection,
     ProjectionState,
     TailLimitError,
+    omitted_note,
 )
 
 logger = logging.getLogger(__name__)
@@ -29,13 +30,6 @@ _FALLBACK_RESULT = "[no output recorded]"
 _FALLBACK_RESULT_BYTES = len(json.dumps(_FALLBACK_RESULT).encode())
 #: Tool data may take at most half the pending budget so narration always fits.
 MAX_PENDING_TOOL_BYTES = MAX_PENDING_MESSAGE_BYTES // 2
-
-
-def _omitted_note(what: str, size: int) -> str:
-    return (
-        f"[{what} omitted from live preview: {size} bytes; "
-        "download raw agent output for full retained evidence.]"
-    )
 
 
 class GooseProjector:
@@ -119,7 +113,7 @@ class IncrementalGooseProjector:
             # not corruption -- it stays visible as its own step (181).
             self._flush_pending(steps)
             if len(line) > MAX_SYSTEM_MESSAGE_CHARS:
-                line = line[:MAX_SYSTEM_MESSAGE_CHARS] + _omitted_note(
+                line = line[:MAX_SYSTEM_MESSAGE_CHARS] + omitted_note(
                     "Rest of line", len(line.encode())
                 )
             self.system_bytes += len(line.encode())
@@ -130,7 +124,7 @@ class IncrementalGooseProjector:
                         steps,
                         source="system",
                         timestamp=None,
-                        message=_omitted_note(
+                        message=omitted_note(
                             "Further non-JSON output", self.system_bytes
                         ),
                     )
@@ -221,7 +215,7 @@ class IncrementalGooseProjector:
         if call_id not in self.pending_tool_results:
             self._release_tool_bytes(_FALLBACK_RESULT_BYTES)  # replaces the fallback
         if not self._charge_tool_bytes(len(text.encode())):
-            text = _omitted_note("Tool result", len(text.encode()))
+            text = omitted_note("Tool result", len(text.encode()))
             if not self._charge_tool_bytes(len(text.encode())):
                 return
         self.pending_tool_results[call_id] = text
@@ -258,7 +252,7 @@ class IncrementalGooseProjector:
             matched = True  # a toolResponse line is consumed even when unmatched
             if not isinstance(call_id, str) or call_id not in pending_ids:
                 continue
-            omitted = _omitted_note("Tool result", line_bytes)
+            omitted = omitted_note("Tool result", line_bytes)
             if self._charge_tool_bytes(len(omitted.encode())):
                 self.pending_tool_results[call_id] = omitted
         return matched
