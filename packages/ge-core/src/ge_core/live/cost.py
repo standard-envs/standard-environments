@@ -17,7 +17,10 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 # thing that reads .env, so opt out unless the operator explicitly set a mode.
 os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
-import litellm  # noqa: E402 -- the offline-map policy must precede this import
+try:
+    import litellm  # noqa: E402 -- the offline-map policy must precede this import
+except ImportError:  # the batch runner image ships no litellm: estimates stay None
+    litellm = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +46,8 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
             return None
         tokens[field] = value
     if tokens["cached_input_tokens"] > tokens["input_tokens"]:
+        return None
+    if litellm is None:
         return None
 
     try:

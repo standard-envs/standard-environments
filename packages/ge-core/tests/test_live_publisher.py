@@ -12,8 +12,10 @@ from uuid import uuid4
 
 import pytest
 
-import ge_worker.live_publisher as publisher_module
-import ge_worker.native_tail as native_tail_module
+import ge_core.live.native_tail as native_tail_module
+import ge_core.live.publisher as publisher_module
+from ge_core.live.native_tail import CodexNativeTailer
+from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -24,8 +26,6 @@ from ge_core.live_trajectory import (
     write_meta,
 )
 from ge_core.scrubber import Scrubber
-from ge_worker.live_publisher import LiveTrialPublisher
-from ge_worker.native_tail import CodexNativeTailer
 
 
 def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:
@@ -542,14 +542,7 @@ def test_raw_transcript_survives_a_publisher_restart_without_replay(
     ]
 
 
-_GOOSE_FIXTURE = (
-    Path(__file__).parents[3]
-    / "packages"
-    / "ge-core"
-    / "tests"
-    / "fixtures"
-    / "goose-1.49-stream.jsonl"
-)
+_GOOSE_FIXTURE = Path(__file__).parent / "fixtures" / "goose-1.49-stream.jsonl"
 
 
 def test_goose_agent_streams_folded_steps_not_raw_json_lines(tmp_path: Path) -> None:

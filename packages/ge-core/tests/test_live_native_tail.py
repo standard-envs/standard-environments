@@ -7,18 +7,18 @@ from pathlib import Path
 
 import pytest
 
-import ge_worker.native_tail as native_tail_module
+import ge_core.live.native_tail as native_tail_module
+from ge_core.live.native_tail import (
+    CodexNativeTailer,
+    NativeTailResult,
+    RawTextNativeTailer,
+    TailLimitError,
+)
 from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveTailCursor,
     append_step_batch,
     write_tail_cursor,
-)
-from ge_worker.native_tail import (
-    CodexNativeTailer,
-    NativeTailResult,
-    RawTextNativeTailer,
-    TailLimitError,
 )
 
 RAW_AGENT = "antigravity-cli"

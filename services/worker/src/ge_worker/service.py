@@ -123,6 +123,7 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.layer_manifest import LayerManifestError
+from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
@@ -189,7 +190,6 @@ from ge_worker.schema_gate import (
 )
 from ge_worker.settings import WorkerSettings
 from ge_worker.studio_admission import reserve_lanes, studio_admission_for_tick
-from ge_worker.trial_watcher import TrialWatcher
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "

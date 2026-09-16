@@ -12,6 +12,16 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ge_core.live.cost import estimate_live_cost
+from ge_core.live.native_tail import (
+    MAX_RAW_BYTES_PER_POLL,
+    MAX_SOURCE_BYTES,
+    CodexNativeTailer,
+    NativeTailResult,
+    RawTextNativeTailer,
+    TailLimitError,
+    verifier_stdout_matches_cursor,
+)
 from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveStreamMeta,
@@ -34,16 +44,6 @@ from ge_core.native_projection_registry import (
 )
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
-from ge_worker.live_cost import estimate_live_cost
-from ge_worker.native_tail import (
-    MAX_RAW_BYTES_PER_POLL,
-    MAX_SOURCE_BYTES,
-    CodexNativeTailer,
-    NativeTailResult,
-    RawTextNativeTailer,
-    TailLimitError,
-    verifier_stdout_matches_cursor,
-)
 
 Scrub = Callable[[str], str]
 _MAX_LABEL_BYTES = 1024

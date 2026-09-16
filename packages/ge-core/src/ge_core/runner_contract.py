@@ -47,12 +47,32 @@ _DIRECT_AGENT_SOURCE_PATHS = tuple(
     )
 )
 
+#: The VM publishes live steps itself (414): the tail, fold, and file contract
+#: it runs are part of what the image does.
+_LIVE_PATHS = tuple(
+    f"packages/ge-core/src/ge_core/{name}"
+    for name in (
+        "live/native_tail.py",
+        "live/publisher.py",
+        "live/watcher.py",
+        "live/cost.py",
+        "live_trajectory.py",
+        "native_projection_registry.py",
+        "codex_projection.py",
+        "codex_exec_projection.py",
+        "goose_projection.py",
+        "claude_code_projection.py",
+        "grok_build_projection.py",
+    )
+)
+
 CONTRACT_PATHS: tuple[str, ...] = (
     "images/batch-runner/Dockerfile",
     "packages/ge-core/src/ge_core/gcp_batch/runner.py",
     "packages/ge-core/src/ge_core/aws_batch/runner.py",
     "packages/ge-core/src/ge_core/adapters/local_runner.py",
     "packages/ge-core/src/ge_core/gcp_batch/manifest.py",
+    *_LIVE_PATHS,
     *_DIRECT_AGENT_SOURCE_PATHS,
 )
 

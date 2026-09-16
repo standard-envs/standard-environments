@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-import ge_worker.live_cost as live_cost
+import ge_core.live.cost as live_cost
 
 
 def test_missing_token_breakdown_does_not_fabricate_zero() -> None:
