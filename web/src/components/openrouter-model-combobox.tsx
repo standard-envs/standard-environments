@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { AgentCatalogModel, AgentRosterEntry, ModelEndpoint } from "@/contracts";
 import {
@@ -149,6 +149,30 @@ export interface OpenRouterModelComboboxProps {
   readonly debounceMs?: number;
 }
 
+function SourceChip({
+  pressed,
+  onClick,
+  children,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "rounded-sm border px-1.5 py-0.5 font-mono text-[10px]",
+        pressed ? "border-accent bg-accent-dim text-accent" : "border-border text-faint hover:text-muted",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 function SelectedModelName({ value, currentName }: {
   value: string;
   currentName?: string;
@@ -194,6 +218,8 @@ export function OpenRouterModelCombobox({
   const [query, setQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
   const [active, setActive] = useState(0);
+  // The chosen source chip (a group key); null shows every source.
+  const [source, setSource] = useState<string | null>(null);
   // The current query's accumulated pages (ticket 169 §3): replaced on a
   // new query/filter, appended to by "Show more".
   const [liveItems, setLiveItems] = useState<readonly AgentCatalogModel[]>([]);
@@ -471,16 +497,28 @@ export function OpenRouterModelCombobox({
 
   // One flat option list, stable-sorted into groups so keyboard indices stay
   // global: self-hosted servers, the caller's keys, then provider catalogs.
-  const rows = [...selfHostedRows, ...openRouterRows].sort((left, right) =>
+  const allRows = [...selfHostedRows, ...openRouterRows].sort((left, right) =>
     compareGroups(rowGroup(left, agent, endpoints), rowGroup(right, agent, endpoints)),
   );
-  const sections: { group: RowGroup; rows: { option: OpenRouterModelOption; index: number }[] }[] = [];
-  rows.forEach((option, index) => {
-    const group = rowGroup(option, agent, endpoints);
-    const last = sections.at(-1);
-    if (last && last.group.key === group.key) last.rows.push({ option, index });
-    else sections.push({ group, rows: [{ option, index }] });
-  });
+  type Section = { group: RowGroup; rows: { option: OpenRouterModelOption; index: number }[] };
+  function sectionize(list: readonly OpenRouterModelOption[]): Section[] {
+    const out: Section[] = [];
+    list.forEach((option, index) => {
+      const group = rowGroup(option, agent, endpoints);
+      const last = out.at(-1);
+      if (last && last.group.key === group.key) last.rows.push({ option, index });
+      else out.push({ group, rows: [{ option, index }] });
+    });
+    return out;
+  }
+  // Source chips come from every row; a chip for a source that vanished
+  // (roster refresh) falls back to "All" rather than an empty list.
+  const allSections = sectionize(allRows);
+  const activeSource = allSections.some((section) => section.group.key === source) ? source : null;
+  const rows = activeSource
+    ? allRows.filter((option) => rowGroup(option, agent, endpoints).key === activeSource)
+    : allRows;
+  const sections = sectionize(rows);
   const selectedOption = pinnedFromSelfHosted ?? pinnedFromMerged;
   // Rows kept only to show the current pick never count as matches
   // (Codex, PR 412: "OpenRouter · 3 of 2").
@@ -619,6 +657,35 @@ export function OpenRouterModelCombobox({
           Free only
         </label>
       </div>
+      {allSections.length > 1 ? (
+        <div
+          role="toolbar"
+          aria-label={`${label} sources`}
+          className="flex flex-wrap items-center gap-1"
+        >
+          <SourceChip
+            pressed={activeSource === null}
+            onClick={() => {
+              setSource(null);
+              setActive(0);
+            }}
+          >
+            All · {allRows.filter((option) => !pinnedOnly.has(option)).length}
+          </SourceChip>
+          {allSections.map(({ group, rows: groupRows }) => (
+            <SourceChip
+              key={group.key}
+              pressed={activeSource === group.key}
+              onClick={() => {
+                setSource(activeSource === group.key ? null : group.key);
+                setActive(0);
+              }}
+            >
+              {group.label} · {groupCount(group, groupRows)}
+            </SourceChip>
+          ))}
+        </div>
+      ) : null}
       <p className="font-mono text-[10px] text-faint">
         {isSearching ? "searching… · " : ""}
         {liveError ? "live search unavailable — showing last known catalog · " : ""}
