@@ -1711,6 +1711,40 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.getByText(/^showing 3 of 3$/)).toBeInTheDocument();
   });
 
+  it("keeps an OpenRouter outage out of another source's list (Codex P2, PR 413 r3)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "provider_unavailable",
+    });
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+        source={`byok:${CREDENTIAL_ID}`}
+      />,
+    );
+    await waitFor(() => expect(searchModels).toHaveBeenCalled());
+    const results = screen.getByRole("listbox", { name: /model results/ });
+    expect(within(results).queryByRole("status")).toBeNull();
+    expect(within(results).getByRole("option", { name: /cheaperinference\/acme\/model/ })).toBeEnabled();
+    await user.type(screen.getByRole("combobox", { name: "aider model" }), "zzz");
+    await waitFor(() =>
+      expect(screen.getByText(/No models match "zzz" in CheaperInference · Personal CI/)).toBeInTheDocument(),
+    );
+  });
+
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();

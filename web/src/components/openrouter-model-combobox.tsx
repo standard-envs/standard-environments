@@ -552,7 +552,14 @@ export function OpenRouterModelCombobox({
     ? liveResult!.freshness
     : agent.modelCatalog.freshness;
   const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
-  const liveUnavailable = haveLiveResult && effectiveFreshness === "unavailable";
+  // The one group the catalog total speaks for: the live OpenRouter page, or
+  // the embedded direct catalog of the agent's own provider.
+  const catalogGroupKey = `provider:${haveLiveResult ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
+  // An OpenRouter outage only speaks for the OpenRouter source (Codex P2, PR 413 r3).
+  const liveUnavailable =
+    haveLiveResult &&
+    effectiveFreshness === "unavailable" &&
+    (activeSource === null || activeSource === catalogGroupKey);
   const effectiveReasonLabel =
     catalogUnavailableReasonLabel(
       effectiveReason,
@@ -561,9 +568,6 @@ export function OpenRouterModelCombobox({
     effectiveReason;
 
   const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;
-  // The one group the catalog total speaks for: the live OpenRouter page, or
-  // the embedded direct catalog of the agent's own provider.
-  const catalogGroupKey = `provider:${haveLiveResult ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
   function groupCount(group: RowGroup, sectionRows: readonly { option: OpenRouterModelOption }[]): string {
     const shown = sectionRows.filter(({ option }) => !pinnedOnly.has(option)).length;
     return group.key === catalogGroupKey && matchTotal !== undefined

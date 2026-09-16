@@ -2502,6 +2502,117 @@ describe("Studio load form (studio-load layer 2)", () => {
     ]);
   });
 
+  function twoProviderAgent(name: string, cheaperAvailable = true): AgentRosterEntry {
+    const base = openRouterAgent(name, []);
+    return {
+      ...base,
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      routing: {
+        ...base.routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/vendor/smoke",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [
+          model("vendor/smoke", { free: true }),
+          {
+            ...model("cheaperinference/gpt-4.1-nano", { available: cheaperAvailable }),
+            provider: "cheaperinference",
+            harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+          },
+        ],
+      },
+    };
+  }
+
+  it("keeps a live OpenRouter pick outside the embedded page on the OpenRouter route (Codex P1, PR 413 r3)", () => {
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("goose")]}
+        targets={[{ harness: "goose", providerModelId: "openai/live-pick", gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "goose route" })).toHaveValue(
+      "platform:openrouter",
+    );
+  });
+
+  it("moves every ordered target to the chosen provider's model (Codex P1, PR 413 r3)", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("aider"), twoProviderAgent("goose")]}
+        targets={[
+          { harness: "aider", providerModelId: "vendor/smoke", gateway: "litellm" },
+          { harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" },
+        ]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "aider route" }),
+      "platform:cheaperinference",
+    );
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "aider", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" },
+      { harness: "goose", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" },
+    ]);
+  });
+
+  it("disables a provider entry an ordered peer cannot run, judged by that provider's model (Codex P1, PR 413 r3)", () => {
+    const gooseWithoutCheaper: AgentRosterEntry = {
+      ...twoProviderAgent("goose"),
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [model("vendor/smoke", { free: true })],
+      },
+    };
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("aider"), gooseWithoutCheaper]}
+        targets={[
+          { harness: "aider", providerModelId: "vendor/smoke", gateway: "litellm" },
+          { harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" },
+        ]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "aider route" });
+    expect(
+      within(route).getByRole("option", {
+        name: "CheaperInference · platform key (cannot run goose)",
+      }),
+    ).toBeDisabled();
+    expect(
+      within(route).getByRole("option", { name: "OpenRouter · platform key" }),
+    ).toBeEnabled();
+  });
+
+  it("disables a provider entry with no selectable model (Codex P2, PR 413 r3)", () => {
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("goose", false)]}
+        targets={[{ harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(
+      within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", {
+        name: "CheaperInference · platform key (no selectable model)",
+      }),
+    ).toBeDisabled();
+  });
+
   it("renders the load form for a Studio model", () => {
     render(
       <AgentSelector

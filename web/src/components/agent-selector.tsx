@@ -761,13 +761,39 @@ export function AgentSelector({
           const selfHostedListed = (agent.selfHostedModels?.models ?? []).some(
             (model) => model.providerModelId === target.providerModelId,
           );
+          // A gateway pick outside the embedded page came from the live
+          // OpenRouter search (Codex P1, PR 413 r3), so it stays on that route.
           const targetProvider =
             (agent.gatewayModels?.models ?? []).find(
               (model) => model.providerModelId === target.providerModelId,
             )?.provider ??
-            (target.providerModelId && target.providerModelId === gatewayModel
+            liveModels[target.providerModelId ?? ""]?.provider ??
+            (target.providerModelId &&
+            target.gateway === "litellm" &&
+            platformProviders.includes(PLATFORM_KEY_PROVIDER)
               ? PLATFORM_KEY_PROVIDER
               : undefined);
+          // The model a provider entry selects: the current one if it is that
+          // provider's, else its first available row, else OpenRouter's smoke model.
+          const platformPickFor = (provider: string): string | undefined =>
+            targetProvider === provider
+              ? target.providerModelId
+              : ((agent.gatewayModels?.models ?? []).find(
+                  (model) => model.provider === provider && model.available,
+                )?.providerModelId ??
+                (provider === PLATFORM_KEY_PROVIDER ? gatewayModel : undefined));
+          // Every ordered target moves to that model, so a peer that cannot run
+          // it disables the entry (Codex P1/P2, PR 413 r3).
+          const platformRefusalFor = (provider: string): string | undefined => {
+            const pick = platformPickFor(provider);
+            if (!pick) return "no selectable model";
+            const blocked = targets.find((item, itemIndex) => {
+              if (itemIndex === index) return false;
+              const itemAgent = agents.find((candidate) => candidate.name === item.harness);
+              return !itemAgent || !agentUsesGatewayRoute(itemAgent, pick, "litellm");
+            });
+            return blocked ? `cannot run ${blocked.harness}` : undefined;
+          };
           const routeValue: string =
             target.gateway === "litellm" &&
             target.credentialId &&
@@ -794,21 +820,6 @@ export function AgentSelector({
             selfHostedSources.length +
             byokRoutes.length +
             (offersNativeRoute ? 1 : 0);
-          const gatewayIncompatible =
-            !selfHostedTarget && gatewayModel && targets.length > 1
-              ? targets.find((item) => {
-                  const itemAgent = agents.find(
-                    (candidate) => candidate.name === item.harness,
-                  );
-                  return (
-                    !itemAgent ||
-                    !agentUsesGatewayRoute(itemAgent, gatewayModel, "litellm")
-                  );
-                })
-              : undefined;
-          const gatewayRouteRefusal = gatewayIncompatible
-            ? `cannot run ${gatewayIncompatible.harness}`
-            : undefined;
           const unavailableReason = selfHostedTarget
             ? undefined
             : selectedModel && !selectedModel.available
@@ -918,18 +929,11 @@ export function AgentSelector({
                         const chosen = routeChoices.find(
                           (c) => c.id === event.target.value,
                         );
-                        if (platformPick && gatewayRouteRefusal) {
+                        if (platformPick && platformRefusalFor(platformPick)) {
                           return;
                         }
-                        // Stay on the current model when it already belongs to the
-                        // chosen provider; otherwise its first available model.
                         const platformNext = platformPick
-                          ? targetProvider === platformPick
-                            ? target.providerModelId
-                            : ((agent.gatewayModels?.models ?? []).find(
-                                (model) => model.provider === platformPick && model.available,
-                              )?.providerModelId ??
-                              (platformPick === PLATFORM_KEY_PROVIDER ? gatewayModel : undefined))
+                          ? platformPickFor(platformPick)
                           : undefined;
                         if (
                           chosen &&
@@ -940,12 +944,12 @@ export function AgentSelector({
                         onTargetsChange(
                           targets.map((item, itemIndex) => {
                             if (platformPick) {
-                              const platformModel =
-                                itemIndex === index ? platformNext : gatewayModel;
+                              // One exact model across platform-gateway targets
+                              // (runTargetRefusal), so every target takes the pick.
                               return {
                                 harness: item.harness,
-                                ...(platformModel
-                                  ? { providerModelId: platformModel }
+                                ...(platformNext
+                                  ? { providerModelId: platformNext }
                                   : {}),
                                 gateway: "litellm" as const,
                               };
@@ -1009,16 +1013,19 @@ export function AgentSelector({
                           </option>
                         );
                       })}
-                      {platformProviders.map((provider) => (
-                        <option
-                          key={`platform:${provider}`}
-                          value={`platform:${provider}`}
-                          disabled={Boolean(gatewayRouteRefusal)}
-                        >
-                          {platformProviderLabel(provider)}
-                          {gatewayRouteRefusal ? ` (${gatewayRouteRefusal})` : ""}
-                        </option>
-                      ))}
+                      {platformProviders.map((provider) => {
+                        const refusal = platformRefusalFor(provider);
+                        return (
+                          <option
+                            key={`platform:${provider}`}
+                            value={`platform:${provider}`}
+                            disabled={Boolean(refusal)}
+                          >
+                            {platformProviderLabel(provider)}
+                            {refusal ? ` (${refusal})` : ""}
+                          </option>
+                        );
+                      })}
                       {selfHostedSources.map((sourceEntry) => (
                         <option
                           key={`self-hosted:${sourceEntry.key}`}
