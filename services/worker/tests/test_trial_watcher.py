@@ -115,7 +115,7 @@ def test_watch_job_discovers_trials_in_stable_order_and_publishes_states(
     raw = _trial(
         output,
         "a-claude",
-        agent="claude-code",
+        agent="antigravity-cli",
         model="claude-sonnet-5",
         transcript="raw preview",
     )
@@ -234,12 +234,12 @@ def test_reconcile_job_drains_final_verifier_evidence_before_sealing(
     trial = _trial(
         output,
         "claude-trial",
-        agent="claude-code",
+        agent="antigravity-cli",
         transcript="agent output",
     )
     watcher = TrialWatcher()
     watcher.watch_job(output, job_id=JOB_ID)
-    with (trial / "agent" / "claude-code.txt").open("a") as stream:
+    with (trial / "agent" / "antigravity-cli.txt").open("a") as stream:
         stream.write(" done")
     verifier = trial / "verifier"
     verifier.mkdir()
@@ -276,7 +276,7 @@ def test_reconcile_job_drains_more_than_two_verifier_stdout_chunks(
     trial = _trial(
         output,
         "claude-large-verifier",
-        agent="claude-code",
+        agent="antigravity-cli",
         transcript="agent output",
     )
     watcher = TrialWatcher()

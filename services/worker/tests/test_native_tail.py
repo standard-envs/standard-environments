@@ -905,6 +905,27 @@ def test_goose_agent_gets_the_registered_projector_not_the_raw_floor(
     assert result.projection.steps == []
 
 
+def test_claude_code_agent_gets_the_registered_projector_not_the_raw_floor(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    init = json.dumps(
+        {
+            "type": "system",
+            "subtype": "init",
+            "model": "claude-haiku-4-5-20251001",
+            "claude_code_version": "2.1.190",
+        }
+    )
+    transcript.write_text(init + "\n")
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="claude-code")
+
+    assert result.projection.agent["name"] == "claude-code"
+    assert result.projection.agent["model_name"] == "claude-haiku-4-5-20251001"
+    assert result.projection.steps == []  # init is bookkeeping, not a raw echo
+
+
 def test_goose_final_record_without_a_trailing_newline_is_consumed_at_eof(
     tmp_path: Path,
 ) -> None:

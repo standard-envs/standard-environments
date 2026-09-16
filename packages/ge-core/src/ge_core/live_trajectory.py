@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -55,6 +55,9 @@ class LiveStreamMeta(BaseModel):
     total_tokens: int | None = None
     trial_id: UUID | None = None
     detail: str | None = None
+    #: How structured the live steps are for this harness (414); None on
+    #: metadata written before the field existed.
+    live_tier: Literal["incremental", "snapshot", "raw"] | None = None
     # Reconciliation returns this to the caller, but it is never duplicated in
     # meta.json: trajectory.json stays the one authoritative durable document.
     authoritative_trajectory: dict[str, Any] | None = None
