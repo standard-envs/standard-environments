@@ -1,4 +1,6 @@
 import type {
+  AgentCatalogModel,
+  AgentModelRoute,
   AgentRosterEntry,
   CatalogUnavailableReason,
   CredentialKind,
@@ -391,6 +393,44 @@ export function nativeRouteLabel(agent?: AgentRosterEntry): string {
     SOURCE_KIND[agent.satisfyingCredentialSource ?? "unknown"] ??
     agent.credentialKinds[0];
   return kind ? `${provider} ${KIND_LABEL[kind]}` : `${provider} credential`;
+}
+
+/** A gateway row's provider id: the Harbor model name's prefix
+ *  (`openrouter/<id>`), undefined when the name does not end in the id. */
+export function catalogModelProvider(
+  model: Pick<AgentCatalogModel, "harborModelName" | "providerModelId">,
+): CredentialProvider | undefined {
+  const suffix = `/${model.providerModelId}`;
+  if (!model.harborModelName.endsWith(suffix)) return undefined;
+  return model.harborModelName.slice(0, -suffix.length) || undefined;
+}
+
+/** The provider the platform's own key funds; `gatewayModelId` strips the
+ *  same `openrouter/` prefix from the retained smoke model. */
+export const PLATFORM_KEY_PROVIDER: CredentialProvider = "openrouter";
+
+/** "OpenRouter · platform key": a gateway route named by its provider, never
+ *  by the LiteLLM orchestration behind it (principal, 2026-09-16). */
+export function platformRouteLabel(
+  agent: AgentRosterEntry | undefined,
+  providerModelId?: string,
+): string {
+  const row = agent?.gatewayModels?.models?.find(
+    (model) => model.providerModelId === providerModelId,
+  );
+  return platformProviderLabel(row && catalogModelProvider(row));
+}
+
+/** The platform-key badge for one provider id; unknown means the smoke's. */
+export function platformProviderLabel(provider?: CredentialProvider): string {
+  return `${providerLabel(provider ?? PLATFORM_KEY_PROVIDER)} · platform key`;
+}
+
+/** "CheaperInference · main key": a user-funded gateway route by provider
+ *  and credential label. */
+export function byokRouteLabel(route: AgentModelRoute): string {
+  const provider = route.provider ? providerLabel(route.provider) : "BYO key";
+  return route.credentialLabel ? `${provider} · ${route.credentialLabel}` : provider;
 }
 
 function routingLabel(

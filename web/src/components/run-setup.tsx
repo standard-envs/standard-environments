@@ -42,6 +42,8 @@ import {
   harnessOptionLabel,
   modelDiscoveryOptions,
   agentForCredential,
+  byokRouteLabel,
+  platformRouteLabel,
   type ModelDiscoveryOption,
 } from "@/lib/harness-routing";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
@@ -1447,7 +1449,9 @@ export function EmptyRun({
                 }
               >
                 <option value="credential">{nativeRouteLabel(selectedAgent)}</option>
-                <option value="litellm">Platform LiteLLM</option>
+                <option value="litellm">
+                  {platformRouteLabel(selectedAgent, selectedGatewayModel)}
+                </option>
               </select>
             </label>
           ) : null}
@@ -1478,14 +1482,16 @@ export function EmptyRun({
                   </option>
                 ) : null}
                 {selectedPlatformAvailable ? (
-                  <option value="platform">Platform LiteLLM</option>
+                  <option value="platform">
+                    {platformRouteLabel(selectedAgent, selectedModel)}
+                  </option>
                 ) : null}
                 {selectedByokRoutes.map((route) => (
                   <option
                     key={route.credentialId}
                     value={`byok:${route.credentialId}`}
                   >
-                    CheaperInference · {route.credentialLabel ?? "Your API key"}
+                    {byokRouteLabel(route)}
                   </option>
                 ))}
               </select>

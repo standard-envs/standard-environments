@@ -2,15 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { AgentCatalogModel, AgentRosterEntry } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry, ModelEndpoint } from "@/contracts";
 import {
   fetchOpenRouterModelSearch,
   type OpenRouterModelSearchResult,
 } from "@/data/client";
 import { providerLabel } from "@/lib/credential-catalog";
 import {
+  PLATFORM_KEY_PROVIDER,
   catalogUnavailableReasonLabel,
   gatewayModelId,
+  platformProviderLabel,
 } from "@/lib/harness-routing";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import {
@@ -24,7 +26,7 @@ import {
   type ModelRoute,
   type OpenRouterModelOption,
 } from "@/lib/model-search";
-import { probeReasonLabel } from "@/lib/self-hosted";
+import { probeReasonLabel, selfHostedSourceLabel } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
@@ -39,15 +41,56 @@ export type SearchOpenRouterModels = (
   signal?: AbortSignal,
 ) => Promise<OpenRouterModelSearchResult>;
 
+/** Routes read as provider and key ("OpenRouter · platform key"), never as
+ *  the LiteLLM orchestration behind them (principal, 2026-09-16). */
 function routeLabel(
   route: ModelRoute,
   agent: AgentRosterEntry,
-  option?: OpenRouterModelOption,
+  option: OpenRouterModelOption | undefined,
+  endpoints: readonly ModelEndpoint[] | undefined,
 ): string {
-  if (route === "platform") return "Platform LiteLLM";
-  if (route === "byo_api_key")
-    return `CheaperInference · ${option?.credentialLabel ?? "Your API key"}`;
+  if (route === "platform") {
+    if (option?.selfHosted) return selfHostedSourceLabel(endpoints, option.providerModelId);
+    return platformProviderLabel(option?.provider);
+  }
+  if (route === "byo_api_key") {
+    const key = option?.credentialLabel ?? "Your API key";
+    return option?.credentialProvider
+      ? `${providerLabel(option.credentialProvider)} · ${key}`
+      : key;
+  }
   return agent.credentialProvider ? `Direct ${providerLabel(agent.credentialProvider)}` : "Native provider";
+}
+
+interface RowGroup {
+  readonly key: string;
+  readonly label: string;
+  /** Self-hosted servers, then the caller's own keys, then provider catalogs. */
+  readonly rank: 0 | 1 | 2;
+}
+
+function rowGroup(
+  option: OpenRouterModelOption,
+  agent: AgentRosterEntry,
+  endpoints: readonly ModelEndpoint[] | undefined,
+): RowGroup {
+  if (option.selfHosted) {
+    const label = selfHostedSourceLabel(endpoints, option.providerModelId);
+    return { key: `self-hosted:${label}`, label, rank: 0 };
+  }
+  if (option.credentialId) {
+    const label = routeLabel("byo_api_key", agent, option, endpoints);
+    return { key: `byok:${option.credentialId}`, label, rank: 1 };
+  }
+  const provider =
+    option.provider ??
+    (option.routes.includes("direct") ? agent.credentialProvider : undefined) ??
+    PLATFORM_KEY_PROVIDER;
+  return { key: `provider:${provider}`, label: providerLabel(provider), rank: 2 };
+}
+
+function compareGroups(left: RowGroup, right: RowGroup): number {
+  return left.rank - right.rank || left.label.localeCompare(right.label);
 }
 
 function optionSummary(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
@@ -63,10 +106,14 @@ function optionSummary(option: OpenRouterModelOption, agent: AgentRosterEntry): 
   return [tier, price, context].filter(Boolean).join(" · ");
 }
 
-function optionAccessibleName(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
+function optionAccessibleName(
+  option: OpenRouterModelOption,
+  agent: AgentRosterEntry,
+  endpoints: readonly ModelEndpoint[] | undefined,
+): string {
   const summary = optionSummary(option, agent);
   const routes = option.routes
-    .map((route) => routeLabel(route, agent, option))
+    .map((route) => routeLabel(route, agent, option, endpoints))
     .join(" + ");
   const reason = !option.available ? ` — ${option.availabilityReason ?? "unavailable"}` : "";
   return `${option.displayName} (${option.providerModelId})${summary ? ` — ${summary}` : ""} — ${routes}${reason}`;
@@ -79,6 +126,9 @@ export interface OpenRouterModelComboboxProps {
   readonly value: string;
   readonly credentialId?: string;
   readonly disabled?: boolean;
+  /** Names each self-hosted row's server ("Unsloth Studio · <endpoint>");
+   *  omitted, those rows group under a plain "Self-hosted". */
+  readonly endpoints?: readonly ModelEndpoint[];
   /** Hands back the full option, not just its id -- a live-only pick
    *  carries its own routes into target construction (ticket 169 §2). */
   readonly onSelect: (option: OpenRouterModelOption) => void;
@@ -114,6 +164,7 @@ export function OpenRouterModelCombobox({
   value,
   credentialId,
   disabled = false,
+  endpoints,
   onSelect,
   devUserId,
   searchModels,
@@ -324,9 +375,10 @@ export function OpenRouterModelCombobox({
 
   const rawSelfHostedOptions = useMemo<readonly OpenRouterModelOption[]>(() => {
     const models = agent.selfHostedModels?.models ?? [];
-    // A self-hosted alias always runs through the platform LiteLLM gateway
+    // A self-hosted alias always runs through the platform gateway
     // (targetForSelectedOption), so it carries that real route, not none.
     return models.map((model) => ({
+      selfHosted: true,
       providerModelId: model.providerModelId,
       displayName: model.displayName,
       isFree: model.isFree,
@@ -405,9 +457,19 @@ export function OpenRouterModelCombobox({
       ? [pinnedFromSelfHosted, ...selfHostedOptions]
       : selfHostedOptions;
 
-  const rows = [...openRouterRows, ...selfHostedRows];
+  // One flat option list, stable-sorted into groups so keyboard indices stay
+  // global: self-hosted servers, the caller's keys, then provider catalogs.
+  const rows = [...selfHostedRows, ...openRouterRows].sort((left, right) =>
+    compareGroups(rowGroup(left, agent, endpoints), rowGroup(right, agent, endpoints)),
+  );
+  const sections: { group: RowGroup; rows: { option: OpenRouterModelOption; index: number }[] }[] = [];
+  rows.forEach((option, index) => {
+    const group = rowGroup(option, agent, endpoints);
+    const last = sections.at(-1);
+    if (last && last.group.key === group.key) last.rows.push({ option, index });
+    else sections.push({ group, rows: [{ option, index }] });
+  });
   const selectedOption = pinnedFromSelfHosted ?? pinnedFromMerged;
-  const openRouterCount = openRouterRows.length;
   // Derived, not stored: a shrinking result set must not leave `active`
   // pointing past the end without a render-time effect writing state back.
   const activeIndex = Math.min(active, Math.max(rows.length - 1, 0));
@@ -428,8 +490,9 @@ export function OpenRouterModelCombobox({
   );
 
   function selectableAt(index: number): boolean {
-    if (index < openRouterCount) return openRouterRows[index]?.available ?? false;
-    return selfHostedFresh && (selfHostedRows[index - openRouterCount]?.available ?? false);
+    const option = rows[index];
+    if (!option) return false;
+    return option.selfHosted ? selfHostedFresh && option.available : option.available;
   }
 
   // A live result speaks for itself once it exists: its own freshness and
@@ -448,6 +511,14 @@ export function OpenRouterModelCombobox({
     effectiveReason;
 
   const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;
+  // The one group the catalog total speaks for: the live OpenRouter page, or
+  // the embedded direct catalog of the agent's own provider.
+  const catalogGroupKey = `provider:${haveLiveResult ? "openrouter" : (agent.credentialProvider ?? PLATFORM_KEY_PROVIDER)}`;
+  function groupCount(group: RowGroup, shown: number): string {
+    return group.key === catalogGroupKey && matchTotal !== undefined
+      ? `${shown} of ${matchTotal}`
+      : `${shown}`;
+  }
   const hasMore =
     haveLiveResult && liveItemsCurrent && liveItems.length < liveResult!.total;
 
@@ -549,8 +620,16 @@ export function OpenRouterModelCombobox({
             No models match{query ? ` "${query}"` : ""}.
           </p>
         ) : (
-          rows.map((option, index) => {
-            const isSelfHosted = index >= openRouterCount;
+          sections.map(({ group, rows: sectionRows }) => (
+            <div key={group.key} role="group" aria-label={group.label} className="grid min-w-0 gap-0.5">
+              <div
+                aria-hidden="true"
+                className="px-1.5 pt-1.5 pb-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-faint"
+              >
+                {group.label} · {groupCount(group, sectionRows.length)}
+              </div>
+          {sectionRows.map(({ option, index }) => {
+            const isSelfHosted = Boolean(option.selfHosted);
             const enabled = isSelfHosted ? selfHostedFresh && option.available : option.available;
             const reason = enabled
               ? undefined
@@ -576,7 +655,7 @@ export function OpenRouterModelCombobox({
                 type="button"
                 id={`${id}-option-${index}`}
                 role="option"
-                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reasonLabel }, agent)}
+                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reasonLabel }, agent, endpoints)}
                 aria-selected={isCurrent}
                 disabled={!enabled}
                 title={reasonLabel}
@@ -594,14 +673,16 @@ export function OpenRouterModelCombobox({
                   <span className="break-words font-semibold">{option.displayName}</span>
                   <span className="break-all text-[10px] text-faint">{option.providerModelId}</span>
                   <span className="text-[10px] text-faint">
-                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent, option)).join(" + ")].filter(Boolean).join(" · ")}
+                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent, option, endpoints)).join(" + ")].filter(Boolean).join(" · ")}
                   </span>
                   {reasonLabel ? <span className="text-[10px] text-warn">{reasonLabel}</span> : null}
                 </span>
                 {isCurrent ? <span aria-hidden="true" className="shrink-0 font-semibold">✓ Selected</span> : null}
               </button>
             );
-          })
+          })}
+            </div>
+          ))
         )}
       </div>
       {hasMore ? (

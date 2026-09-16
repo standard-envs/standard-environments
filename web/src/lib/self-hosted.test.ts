@@ -9,6 +9,7 @@ import {
   isSelfHostedAlias,
   lastSeenNote,
   probeReasonLabel,
+  selfHostedSourceLabel,
   serverKindLabel,
   statusPresentation,
 } from "./self-hosted";
@@ -210,5 +211,35 @@ describe("findStudioLoadModel", () => {
   it("returns undefined when nothing matches the alias", () => {
     expect(findStudioLoadModel([], "sh-nope")).toBeUndefined();
     expect(findStudioLoadModel([endpointWith("sh-a", null)], undefined)).toBeUndefined();
+  });
+});
+
+describe("selfHostedSourceLabel", () => {
+  const endpoint = (overrides: Partial<ModelEndpoint> = {}): ModelEndpoint => ({
+    id: "1a2b3c4d-0000-4000-8000-000000000001",
+    label: "studio box",
+    access: "relay",
+    serverKind: "unsloth_studio",
+    hasUpstreamKey: true,
+    anthropicDialect: true,
+    status: "connected",
+    createdAt: "2026-09-02T10:00:00Z",
+    models: [model()],
+    ...overrides,
+  });
+
+  it("names the server kind and endpoint behind a run-surface alias", () => {
+    expect(selfHostedSourceLabel([endpoint()], "sh-1a2b3c4d-qwen-qwen3.8-27b")).toBe(
+      "Unsloth Studio · studio box",
+    );
+  });
+
+  it("falls back to Self-hosted for an unknown alias, an unresolved list, or an unprobed kind", () => {
+    expect(selfHostedSourceLabel([endpoint()], "sh-ffffffff-other")).toBe("Self-hosted");
+    expect(selfHostedSourceLabel(undefined, "sh-1a2b3c4d-qwen-qwen3.8-27b")).toBe("Self-hosted");
+    expect(selfHostedSourceLabel([endpoint()], undefined)).toBe("Self-hosted");
+    expect(
+      selfHostedSourceLabel([endpoint({ serverKind: undefined })], "sh-1a2b3c4d-qwen-qwen3.8-27b"),
+    ).toBe("Self-hosted · studio box");
   });
 });

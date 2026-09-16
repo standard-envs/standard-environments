@@ -205,6 +205,22 @@ export function findStudioLoadModel(
   return undefined;
 }
 
+/** The server behind a run-surface alias, for picker groups and route
+ *  labels: "Unsloth Studio · <endpoint label>", or "Self-hosted" when unknown. */
+export function selfHostedSourceLabel(
+  endpoints: readonly ModelEndpoint[] | undefined,
+  gatewayAlias: string | undefined,
+): string {
+  const endpoint = gatewayAlias
+    ? endpoints?.find((candidate) =>
+        candidate.models.some((model) => model.gatewayAlias === gatewayAlias),
+      )
+    : undefined;
+  if (!endpoint) return "Self-hosted";
+  const kind = endpoint.serverKind ? serverKindLabel(endpoint.serverKind) : "Self-hosted";
+  return `${kind} · ${endpoint.label}`;
+}
+
 function formatCompact(value: number): string {
   return new Intl.NumberFormat("en-US", {
     notation: "compact",

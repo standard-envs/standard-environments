@@ -695,13 +695,13 @@ describe("harness routing", () => {
     expect(
       within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
     ).toBeVisible();
-    expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+    expect(within(route).getByRole("option", { name: "OpenRouter · platform key" })).toBeVisible();
 
     await userEvent.selectOptions(route, "litellm");
     expect(onPickModel).toHaveBeenCalledWith(model, "litellm");
   });
 
-  it("names the Codex OAuth route beside its platform LiteLLM route", async () => {
+  it("names the Codex OAuth route beside its platform-key route", async () => {
     const model = "inclusionai/ling-3.0-flash-fin:free";
     const credentialId = "0f1d3a6e-6d5c-4c0e-9a3f-2f7d4d3a9b11";
     const codex: AgentRosterEntry = {
@@ -739,7 +739,7 @@ describe("harness routing", () => {
     expect(
       within(route).getByRole("option", { name: "OpenAI OAuth subscription" }),
     ).toBeVisible();
-    expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
+    expect(within(route).getByRole("option", { name: "OpenRouter · platform key" })).toBeVisible();
     expect(within(route).queryByRole("option", { name: "Anthropic credential" })).toBeNull();
 
     await userEvent.selectOptions(route, "litellm");

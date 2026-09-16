@@ -25,6 +25,8 @@ import {
   selfHostedCatalogFresh,
   agentOffersByokModel,
   agentForCredential,
+  byokRouteLabel,
+  platformRouteLabel,
 } from "@/lib/harness-routing";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
@@ -33,7 +35,11 @@ import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
-import { findStudioLoadModel, probeReasonLabel } from "@/lib/self-hosted";
+import {
+  findStudioLoadModel,
+  probeReasonLabel,
+  selfHostedSourceLabel,
+} from "@/lib/self-hosted";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
   if (!selfHostedCatalogFresh(agent)) return undefined;
@@ -465,7 +471,7 @@ function targetForCredential(
 }
 
 /** A BYO gateway route (CheaperInference and kin) picked as a route: the run
- *  goes through Platform LiteLLM funded by that credential. */
+ *  goes through the platform gateway funded by that credential. */
 function targetForByokRoute(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
@@ -485,11 +491,6 @@ function targetForByokRoute(
     ...(route.credentialId ? { credentialId: route.credentialId } : {}),
     credentialSource: "byo_api_key",
   };
-}
-
-function byokRouteLabel(route: AgentModelRoute): string {
-  const provider = route.provider ? providerLabel(route.provider) : "BYO key";
-  return `${provider}${route.credentialLabel ? ` · ${route.credentialLabel}` : ""} — via Platform LiteLLM`;
 }
 
 /** A BYO gateway route with nothing selectable stays listed, disabled with the
@@ -799,6 +800,7 @@ export function AgentSelector({
                       value={target.providerModelId ?? ""}
                       credentialId={target.credentialId}
                       disabled={nothingSelectable}
+                      endpoints={endpoints}
                       devUserId={devUserId}
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
@@ -890,17 +892,18 @@ export function AgentSelector({
                           disabled={!model.available}
                           title={modelUnavailableReason(model, agent)}
                         >
-                          {modelLabel(model, agent, target)} — Platform LiteLLM
+                          {modelLabel(model, agent, target)} —{" "}
+                          {platformRouteLabel(agent, model.providerModelId)}
                         </option>
                       ))}
                       {gatewayChoices?.map((choice) => (
                         <option key={`gateway-${choice}`} value={choice}>
-                          {choice} — Platform LiteLLM
+                          {choice} — {platformRouteLabel(agent, choice)}
                         </option>
                       ))}
                       {gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
-                          {gatewayModel} — Platform LiteLLM
+                          {gatewayModel} — {platformRouteLabel(agent, gatewayModel)}
                         </option>
                       ) : null}
                       <SelfHostedOptions agent={agent} />
@@ -971,12 +974,12 @@ export function AgentSelector({
                       ))}
                       {gatewayChoices?.map((choice) => (
                         <option key={`gateway-${choice}`} value={choice}>
-                          {choice} — Platform LiteLLM
+                          {choice} — {platformRouteLabel(agent, choice)}
                         </option>
                       ))}
                       {gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
-                          {gatewayModel} — Platform LiteLLM
+                          {gatewayModel} — {platformRouteLabel(agent, gatewayModel)}
                         </option>
                       ) : null}
                       <SelfHostedOptions agent={agent} />
@@ -1172,8 +1175,8 @@ export function AgentSelector({
                           disabled={Boolean(gatewayRouteRefusal)}
                         >
                           {selfHostedTarget
-                            ? "Self-hosted via Platform LiteLLM"
-                            : "Platform LiteLLM"}
+                            ? selfHostedSourceLabel(endpoints, target.providerModelId)
+                            : platformRouteLabel(agent, target.providerModelId)}
                           {gatewayRouteRefusal
                             ? ` (${gatewayRouteRefusal})`
                             : ""}

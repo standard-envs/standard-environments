@@ -13,8 +13,11 @@ import {
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
+  byokRouteLabel,
+  catalogModelProvider,
   catalogUnavailableReasonLabel,
   harnessOptionLabel,
+  platformRouteLabel,
   modelDiscoveryOptions,
   nativeRouteLabel,
   studioLoadRefusal,
@@ -494,5 +497,66 @@ describe("catalogUnavailableReasonLabel", () => {
     expect(catalogUnavailableReasonLabel("platform_key_unusable")).toBe(
       "The provider rejected the operator's enumeration key; only the operator can fix this.",
     );
+  });
+});
+
+describe("route labels name the provider, not the gateway (principal, 2026-09-16)", () => {
+  const row = (harborModelName: string, providerModelId: string) => ({
+    harborModelName,
+    providerModelId,
+  });
+
+  it("reads a gateway row's provider from the Harbor model name prefix", () => {
+    expect(catalogModelProvider(row("openrouter/acme/one", "acme/one"))).toBe("openrouter");
+    expect(catalogModelProvider(row("cheaperinference/acme/one", "acme/one"))).toBe(
+      "cheaperinference",
+    );
+    expect(catalogModelProvider(row("acme/one", "acme/one"))).toBeUndefined();
+    expect(catalogModelProvider(row("openrouter/other", "acme/one"))).toBeUndefined();
+  });
+
+  it("labels the platform route by the row's provider, defaulting to the smoke's OpenRouter", () => {
+    const withRows = agent({
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [
+          {
+            providerModelId: "acme/ci",
+            harborModelName: "cheaperinference/acme/ci",
+            displayName: "Acme CI",
+            contextLength: null,
+            inputModalities: [],
+            outputModalities: [],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: false,
+            available: true,
+          },
+        ],
+      },
+    });
+    expect(platformRouteLabel(withRows, "acme/ci")).toBe("CheaperInference · platform key");
+    expect(platformRouteLabel(withRows, "acme/unknown")).toBe("OpenRouter · platform key");
+    expect(platformRouteLabel(undefined, undefined)).toBe("OpenRouter · platform key");
+  });
+
+  it("labels a user-funded route by provider and credential, with no gateway suffix", () => {
+    const catalog = { state: "gateway_proven", choices: [], freshness: "fresh" } as const;
+    expect(
+      byokRouteLabel({
+        fundingRoute: "byo_api_key",
+        provider: "cheaperinference",
+        credentialId: "c1",
+        credentialLabel: "main key",
+        gateway: "litellm",
+        catalog,
+      }),
+    ).toBe("CheaperInference · main key");
+    expect(
+      byokRouteLabel({ fundingRoute: "byo_api_key", credentialId: "c1", gateway: "litellm", catalog }),
+    ).toBe("BYO key");
   });
 });

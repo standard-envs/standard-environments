@@ -276,7 +276,7 @@ describe("AgentSelector", () => {
       within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
     ).toBeVisible();
     expect(
-      within(route).getByRole("option", { name: "Platform LiteLLM" }),
+      within(route).getByRole("option", { name: "OpenRouter · platform key" }),
     ).toBeVisible();
 
     await user.selectOptions(route, "litellm");
@@ -414,7 +414,7 @@ describe("AgentSelector", () => {
     });
 
     const gatewayOption = within(results).getByRole("option", {
-      name: new RegExp(`${gateway}.*Platform LiteLLM`),
+      name: new RegExp(`${gateway}.*OpenRouter · platform key`),
     });
     expect(gatewayOption).toBeVisible();
     await user.click(gatewayOption);
@@ -1286,7 +1286,7 @@ describe("native route credential choice", () => {
       }),
     ).toBeVisible();
     expect(
-      within(route()).getByRole("option", { name: "Platform LiteLLM" }),
+      within(route()).getByRole("option", { name: "OpenRouter · platform key" }),
     ).toBeVisible();
     expect(route()).toHaveValue(CREDENTIAL_ID);
   });
@@ -1452,7 +1452,7 @@ describe("native route credential choice", () => {
       within(
         screen.getByRole("combobox", { name: "aider route" }),
       ).getByRole("option", {
-        name: "Platform LiteLLM (cannot run goose)",
+        name: "OpenRouter · platform key (cannot run goose)",
       }),
     ).toBeDisabled();
   });
@@ -1750,7 +1750,7 @@ describe("native route credential choice", () => {
     expect(selfHostedRoute).toHaveValue("litellm");
     expect(
       within(selfHostedRoute).getByRole("option", {
-        name: "Self-hosted via Platform LiteLLM",
+        name: "Self-hosted",
       }),
     ).toBeVisible();
   });
@@ -2114,7 +2114,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
       }),
     ).toBeVisible();
     expect(
-      within(route()).getByRole("option", { name: "Platform LiteLLM" }),
+      within(route()).getByRole("option", { name: "OpenRouter · platform key" }),
     ).toBeVisible();
   });
 
@@ -2160,7 +2160,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     );
     expect(
       within(route()).getByRole("option", {
-        name: /main key — via Platform LiteLLM \(credential_unusable\)/,
+        name: /CheaperInference · main key \(credential_unusable\)/,
       }),
     ).toBeDisabled();
   });
@@ -2170,7 +2170,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     const onChange = vi.fn();
     render(<Stateful onChange={onChange} />);
     const option = within(route()).getByRole("option", {
-      name: /main key — via Platform LiteLLM/,
+      name: /CheaperInference · main key/,
     });
     await user.selectOptions(route(), option);
     expect(onChange).toHaveBeenLastCalledWith([
@@ -2392,6 +2392,26 @@ describe("Studio load form (studio-load layer 2)", () => {
       ],
     };
   }
+
+  it("names the self-hosted route by server kind and endpoint, never by the gateway (principal, 2026-09-16)", () => {
+    render(
+      <AgentSelector
+        agents={[studioAgent()]}
+        targets={[{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[{ ...studioEndpoint(null), serverKind: "unsloth_studio" }]}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(route).toHaveValue("litellm");
+    expect(
+      within(route).getByRole("option", { name: "Unsloth Studio · studio box" }),
+    ).toBeVisible();
+    expect(within(route).queryByRole("option", { name: /LiteLLM/ })).toBeNull();
+    expect(
+      screen.getByRole("group", { name: "Unsloth Studio · studio box" }),
+    ).toBeInTheDocument();
+  });
 
   it("renders the load form for a Studio model", () => {
     render(
