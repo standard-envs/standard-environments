@@ -28,6 +28,7 @@ from ge_core.ports.model_gateway import (
     ModelPrice,
 )
 from ge_core.scrubber import CredentialTooShort, require_credential_shape
+from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
 # Observed on 1.97.0: delete -> "Model with id=<x> not found in db",
@@ -519,10 +520,11 @@ class LiteLlmProxyClient:
                 headers["X-Serverless-Authorization"] = (
                     f"Bearer {await self._identity_token_provider()}"
                 )
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 -- cause kept, scrubbed (418 finding 2)
+                cause = shape_scrub(f"{type(exc).__name__}: {exc}")[:300]
                 raise LiteLlmProxyError(
-                    "LiteLLM identity token was unavailable"
-                ) from None
+                    f"LiteLLM identity token was unavailable: {cause}"
+                ) from exc
         try:
             if self._http is not None:
                 response = await self._http.request(

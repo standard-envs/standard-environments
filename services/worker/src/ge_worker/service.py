@@ -486,6 +486,9 @@ class JobService:
                 runner.registry_credentials.lock = RegistryRefreshLock(sessionmaker)
         self._trial_watcher = trial_watcher or TrialWatcher()
         self._last_reconcile_at: float | None = None
+        #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
+        self._gateway_release_backoff: dict[UUID, float] = {}
+        self._gateway_release_escalated: set[UUID] = set()
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -714,14 +717,23 @@ class JobService:
             return False
         row.released_at = datetime.now(UTC)
         row.release_error = None
+        self._gateway_release_backoff.pop(job.job_id, None)
+        self._gateway_release_escalated.discard(job.job_id)
         return True
 
     def _record_gateway_release_failure(
         self, job_id: UUID, row: JobGatewayRoute, diagnostic: str
     ) -> None:
+        """Back off the next attempt (418 finding 1) and escalate at most once."""
         row.release_attempts += 1
         row.release_error = diagnostic
-        if row.release_attempts >= self._settings.gateway_release_escalation_attempts:
+        backoff_seconds = min(2**row.release_attempts, 300)
+        self._gateway_release_backoff[job_id] = time.monotonic() + backoff_seconds
+        escalated = (
+            row.release_attempts >= self._settings.gateway_release_escalation_attempts
+        )
+        if escalated and job_id not in self._gateway_release_escalated:
+            self._gateway_release_escalated.add(job_id)
             logger.error(
                 "gateway release requires operator attention for %s: %s",
                 job_id,
@@ -807,8 +819,14 @@ class JobService:
                 .with_for_update(of=JobGatewayRoute, skip_locked=True)
             )
         )
-        await asyncio.gather(*(self._release_gateway_route(job) for job in jobs))
-        return len(jobs)
+        now = time.monotonic()
+        due = [
+            job
+            for job in jobs
+            if now >= self._gateway_release_backoff.get(job.job_id, 0.0)
+        ]
+        await asyncio.gather(*(self._release_gateway_route(job) for job in due))
+        return len(due)
 
     # -- run -------------------------------------------------------------
 
