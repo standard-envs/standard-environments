@@ -14,6 +14,7 @@ from ge_core.codex_projection import (
     Projection,
 )
 from ge_core.goose_projection import IncrementalGooseProjector
+from ge_core.grok_build_projection import IncrementalGrokBuildProjector
 
 
 class IncrementalProjector(Protocol):
@@ -111,6 +112,12 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
             LiveSource.AGENT_TXT,
             IncrementalClaudeCodeProjector,
         ),
+        HarnessLiveProfile(
+            "grok-build",
+            LiveTier.INCREMENTAL,
+            LiveSource.AGENT_TXT,
+            IncrementalGrokBuildProjector,
+        ),
         # Text-only floors, declared rather than defaulted: a harness missing
         # here fails `test_every_runnable_harness_has_a_live_profile`.
         *(
@@ -131,7 +138,6 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
                 "eve",
                 "fx",
                 "gemini-cli",
-                "grok-build",
                 "hermes",
                 "junie",
                 "kimi-cli",
