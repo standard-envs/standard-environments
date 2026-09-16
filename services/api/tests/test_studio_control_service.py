@@ -17,3 +17,45 @@ def test_load_transport_uses_the_studio_load_timeout_when_none_injected() -> Non
 def test_load_transport_passes_through_an_injected_transport() -> None:
     sentinel = object()
     assert _load_transport(sentinel) is sentinel
+
+
+def test_truncate_error_bounds_a_long_message() -> None:
+    from ge_api.services.studio_control import _MAX_ERROR_LENGTH, _truncate_error
+
+    long_message = "x" * (_MAX_ERROR_LENGTH * 3)
+    truncated = _truncate_error(long_message)
+    assert len(truncated) == _MAX_ERROR_LENGTH
+    assert truncated.endswith("[truncated]")
+
+
+def test_truncate_error_leaves_a_short_message_untouched() -> None:
+    from ge_api.services.studio_control import _truncate_error
+
+    assert _truncate_error("short") == "short"
+
+
+def test_registry_cap_evicts_the_oldest_terminal_jobs_first() -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from ge_api.services.studio_control import (
+        _MAX_JOBS,
+        StudioLoadJob,
+        _enforce_registry_cap,
+    )
+
+    t0 = datetime(2026, 9, 16, tzinfo=UTC)
+    oldest_id = uuid4()
+    live_id = uuid4()
+    jobs = {
+        oldest_id: StudioLoadJob("req-0", "a", t0, state="failed"),
+        live_id: StudioLoadJob("req-l", "a", t0, state="loading"),
+    }
+    for i in range(_MAX_JOBS):
+        job = StudioLoadJob(f"req-{i + 1}", "a", t0 + timedelta(seconds=i + 1))
+        job.state = "loaded"
+        jobs[uuid4()] = job
+    _enforce_registry_cap(jobs)
+    assert len(jobs) == _MAX_JOBS
+    assert oldest_id not in jobs
+    assert live_id in jobs

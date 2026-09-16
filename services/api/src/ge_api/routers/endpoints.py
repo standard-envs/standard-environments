@@ -40,7 +40,7 @@ from ge_api.services.endpoints import (
     routing_snapshot,
     update_endpoint,
 )
-from ge_api.services.studio_control import load_options_for
+from ge_api.services.studio_control import evict_job, load_options_for
 from ge_core.relay.connector_config import run_commands
 from ge_core.relay.release import pinned_frp_release
 
@@ -318,6 +318,7 @@ async def revoke_user_endpoint(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    request: Request,
 ) -> EndpointRead:
     endpoint = await _owned(session, endpoint_id, principal.user_id)
     try:
@@ -330,6 +331,9 @@ async def revoke_user_endpoint(
     body = _read(revoked)
     await _commit(session)
     await _destroy_material(session, services.secrets, revoked)
+    studio_loads = getattr(request.app.state, "studio_loads", None)
+    if studio_loads is not None:
+        evict_job(studio_loads, endpoint_id)
     return body
 
 

@@ -52,12 +52,18 @@ __all__ = [
     "StudioLoadJob",
     "StudioProgressView",
     "begin_load",
+    "evict_job",
     "load_options_for",
     "progress",
     "unload",
 ]
 
 _State = Literal["loading", "loaded", "failed", "idle"]
+#: Studio's error.message is attacker-sized; bound what a job retains.
+_MAX_ERROR_LENGTH = 2000
+_TRUNCATION_SUFFIX = "...[truncated]"
+#: Terminal jobs beyond this many are evicted, oldest first.
+_MAX_JOBS = 256
 
 
 @dataclass
@@ -122,6 +128,32 @@ def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
     return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
 
 
+def _truncate_error(message: str) -> str:
+    """Bound a Studio-supplied error to a fixed length before it is retained."""
+    if len(message) <= _MAX_ERROR_LENGTH:
+        return message
+    return message[: _MAX_ERROR_LENGTH - len(_TRUNCATION_SUFFIX)] + _TRUNCATION_SUFFIX
+
+
+def evict_job(jobs: dict[UUID, StudioLoadJob], endpoint_id: UUID) -> None:
+    """Drop a job on revoke; a revoked endpoint never loads again."""
+    jobs.pop(endpoint_id, None)
+
+
+def _enforce_registry_cap(jobs: dict[UUID, StudioLoadJob]) -> None:
+    """Evict the oldest terminal jobs once the registry exceeds its cap; a
+    job still loading is never evicted."""
+    overflow = len(jobs) - _MAX_JOBS
+    if overflow <= 0:
+        return
+    terminal = sorted(
+        (item for item in jobs.items() if item[1].state != "loading"),
+        key=lambda item: item[1].started_at,
+    )
+    for endpoint_id, _job in terminal[:overflow]:
+        jobs.pop(endpoint_id, None)
+
+
 def load_options_for(
     endpoint: ModelEndpoint, model: EndpointModel
 ) -> StudioLoadOptionsRead | None:
@@ -168,6 +200,7 @@ async def begin_load(
         started_at=datetime.now(UTC),
     )
     jobs[endpoint.endpoint_id] = job
+    _enforce_registry_cap(jobs)
     endpoint_id = endpoint.endpoint_id
     model_id = model.model_id
 
@@ -178,13 +211,13 @@ async def begin_load(
             )
         except StudioControlError as exc:
             job.state = "failed"
-            job.error = exc.message
+            job.error = _truncate_error(exc.message)
             return
         except Exception as exc:
             # A connect/read/TLS failure must not strand the job in
             # "loading" forever -- the next load would 409 until restart.
             job.state = "failed"
-            job.error = str(exc)
+            job.error = _truncate_error(str(exc))
             logger.exception(
                 "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
             )

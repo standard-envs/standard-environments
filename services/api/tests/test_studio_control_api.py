@@ -863,3 +863,31 @@ async def test_a_partial_gateway_refusal_after_load_still_persists_first_row(
     assert alias_b not in aliases
     a_model = next(m for m in models if m["gateway_alias"] == alias_a)
     assert a_model["loaded"] is True
+
+
+async def test_revoking_an_endpoint_evicts_its_load_job(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    from datetime import UTC, datetime
+
+    from ge_api.services.studio_control import StudioLoadJob
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
+    # A terminal job left over from an earlier load, not tied to this revoke.
+    api_app.state.studio_loads[endpoint_uuid] = StudioLoadJob(
+        "req-x", "some-alias", datetime.now(UTC), state="loaded"
+    )
+
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200, revoked.text
+    assert endpoint_uuid not in api_app.state.studio_loads
