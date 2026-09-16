@@ -109,6 +109,8 @@ REPROBE_BACKOFF = timedelta(minutes=2)
 REPROBE_WAIT = 4.0
 _reprobe_attempts: dict[UUID, datetime] = {}
 _reprobe_inflight: dict[UUID, asyncio.Event] = {}
+#: Per user, the undated endpoint tried last, so undated ones take turns.
+_reprobe_cursor: dict[str, UUID] = {}
 #: Live (unrevoked) endpoints one user may hold; the list route is unpaged.
 MAX_LIVE_ENDPOINTS = 16
 
@@ -723,17 +725,29 @@ async def reprobe_stale_endpoints(
         i for i, at in _reprobe_attempts.items() if now - at >= REPROBE_BACKOFF
     ]:
         del _reprobe_attempts[stale_id]
-    # Ids first: a rollback below expires every loaded row, so each candidate
-    # is re-read fresh before it is probed.
-    candidates = [
-        (endpoint.endpoint_id, endpoint.last_probe_at)
-        for endpoint in await list_endpoints(session, user_id=user_id)
-        if endpoint.access is EndpointAccess.PUBLIC_URL
-    ]
-    # Dated (stale) endpoints first: an undated one failed its last probe and
-    # must not spend the whole budget ahead of a healthy peer (Codex, r2).
-    candidates.sort(key=lambda item: (item[1] is None, item[1] or now))
-    for endpoint_id, last_probe_at in candidates:
+    # Columns only (no model rows): each candidate is re-read under its lock.
+    listed = (
+        await session.execute(
+            sa.select(ModelEndpoint.endpoint_id, ModelEndpoint.last_probe_at)
+            .where(
+                ModelEndpoint.user_id == user_id,
+                ModelEndpoint.access == EndpointAccess.PUBLIC_URL,
+                ModelEndpoint.revoked_at.is_(None),
+            )
+            .order_by(ModelEndpoint.endpoint_id)
+        )
+    ).all()
+    # Dated (stale) endpoints first, oldest probe first; undated ones (a failed
+    # or never-finished probe) after them, rotating past the one tried last.
+    dated = sorted(
+        ((i, at) for i, at in listed if at is not None), key=lambda item: item[1]
+    )
+    undated = [(i, None) for i, at in listed if at is None]
+    cursor = _reprobe_cursor.get(user_id)
+    if cursor is not None:
+        after = [item for item in undated if item[0] > cursor]
+        undated = after + undated[: len(undated) - len(after)]
+    for endpoint_id, last_probe_at in [*dated, *undated]:
         now = datetime.now(UTC)
         if last_probe_at is not None and now - last_probe_at <= CATALOG_FRESH:
             continue
@@ -751,6 +765,8 @@ async def reprobe_stale_endpoints(
         if attempted is not None and now - attempted < REPROBE_BACKOFF:
             continue
         _reprobe_attempts[endpoint_id] = now
+        if last_probe_at is None:
+            _reprobe_cursor[user_id] = endpoint_id
         event = asyncio.Event()
         _reprobe_inflight[endpoint_id] = event
         try:
@@ -771,9 +787,7 @@ async def reprobe_stale_endpoints(
                     deadline=deadline,
                     wait_for_lock=False,
                     skip_if_fresh=CATALOG_FRESH,
-                    # No date means the last probe or its registration never
-                    # completed, so every row is registered again (Codex, r2).
-                    reregister_unchanged=previous_probe_at is None,
+                    reregister_unchanged=False,
                 )
             except ProbeSuperseded:
                 _reprobe_attempts.pop(endpoint_id, None)
@@ -822,6 +836,9 @@ async def refresh_endpoint(
         and datetime.now(UTC) - endpoint.last_probe_at <= skip_if_fresh
     ):
         raise ProbeSuperseded("probed by another refresh while waiting for the lock")
+    # No date under the lock means the last probe or its registration never
+    # completed (a route edit clears it), so every row is registered again.
+    reregister_unchanged = reregister_unchanged or endpoint.last_probe_at is None
     if expected_routing is not None and routing_snapshot(endpoint) != expected_routing:
         raise EditSuperseded("a newer edit changed the routing; nothing to reprobe")
     now = datetime.now(UTC)
