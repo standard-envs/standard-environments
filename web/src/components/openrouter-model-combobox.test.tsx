@@ -1708,6 +1708,53 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
   });
 
+  it("reports the visible count for the chosen source and the catalog count for All (Codex P2, PR 413)", async () => {
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/^showing 3 of 3$/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Unsloth Studio/ }));
+    expect(screen.getByText("showing 1 in Unsloth Studio · studio box")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^All/ }));
+    expect(screen.getByText(/^showing 3 of 3$/)).toBeInTheDocument();
+  });
+
+  it("moves between chips with the arrow keys and keeps one tab stop (Codex P2, PR 413)", async () => {
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
+    const chips = within(toolbar).getAllByRole("button");
+    expect(chips.map((chip) => chip.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1"]);
+    chips[0]?.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(chips[1]);
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(chips[3]);
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(chips[0]);
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(chips[1]).toHaveAttribute("aria-pressed", "true");
+    expect(chips[1]).toHaveAttribute("tabindex", "0");
+    expect(chips[0]).toHaveAttribute("tabindex", "-1");
+  });
+
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();

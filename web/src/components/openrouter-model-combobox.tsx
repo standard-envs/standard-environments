@@ -162,6 +162,8 @@ function SourceChip({
     <button
       type="button"
       aria-pressed={pressed}
+      // Roving focus: the pressed chip is the toolbar's single tab stop.
+      tabIndex={pressed ? 0 : -1}
       onClick={onClick}
       className={cn(
         "rounded-sm border px-1.5 py-0.5 font-mono text-[10px]",
@@ -512,9 +514,8 @@ export function OpenRouterModelCombobox({
     return out;
   }
   const allSections = sectionize(allRows);
-  // Chips come from the unfiltered catalog, so a chosen source survives a
-  // query that matches nothing in it (Codex P1, PR 413); only a source that
-  // left the roster falls back to "All".
+  // Chips come from the unfiltered catalog so a chosen source survives a
+  // no-match query (Codex P1, PR 413); only a source gone from the roster resets.
   const catalogGroups: RowGroup[] = [];
   for (const group of [...rawSelfHostedOptions, ...merged]
     .map((option) => rowGroup(option, agent, endpoints))
@@ -682,6 +683,17 @@ export function OpenRouterModelCombobox({
           role="toolbar"
           aria-label={`${label} sources`}
           className="flex flex-wrap items-center gap-1"
+          onKeyDown={(event) => {
+            if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+            const chips = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+            const current = chips.indexOf(document.activeElement as HTMLButtonElement);
+            if (current < 0) return;
+            event.preventDefault();
+            const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+            const next =
+              event.key === "Home" ? 0 : event.key === "End" ? chips.length - 1 : (current + step + chips.length) % chips.length;
+            chips[next]?.focus();
+          }}
         >
           <SourceChip
             pressed={activeSource === null}
@@ -710,7 +722,9 @@ export function OpenRouterModelCombobox({
       <p className="font-mono text-[10px] text-faint">
         {isSearching ? "searching… · " : ""}
         {liveError ? "live search unavailable — showing last known catalog · " : ""}
-        showing {ranked.length} of {matchTotal ?? ranked.length}
+        {activeGroup
+          ? `showing ${rows.filter((option) => !pinnedOnly.has(option)).length} in ${displayLabel(activeGroup)}`
+          : `showing ${ranked.length} of ${matchTotal ?? ranked.length}`}
         {effectiveFreshness === "stale" ? " · stale catalog" : ""}
       </p>
       <div
