@@ -8,7 +8,7 @@ import logging
 import secrets as _secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint
+from ge_api.schemas import StudioLoadOptionsRead
 from ge_api.services.endpoints import (
     EndpointNotFound,
     EndpointRefused,
@@ -109,18 +110,18 @@ async def _target(
 
 def load_options_for(
     endpoint: ModelEndpoint, model: EndpointModel
-) -> dict[str, Any] | None:
+) -> StudioLoadOptionsRead | None:
     """The Studio launcher's prefill; null for every other server kind."""
     if endpoint.server_kind is not ServerKind.UNSLOTH_STUDIO:
         return None
-    return {
-        "native_context_length": model.training_context_length,
-        "context_length": model.context_length,
-        "parallel_slots": model.parallel_slots,
-        "gguf_variant": model.effective_quantization,
-        "speculative_decoding": model.speculative_decoding,
-        "server_build": model.server_build,
-    }
+    return StudioLoadOptionsRead(
+        native_context_length=model.training_context_length,
+        context_length=model.context_length,
+        parallel_slots=model.parallel_slots,
+        gguf_variant=model.effective_quantization,
+        speculative_decoding=model.speculative_decoding,
+        server_build=model.server_build,
+    )
 
 
 async def begin_load(
