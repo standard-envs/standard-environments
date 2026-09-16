@@ -2530,16 +2530,20 @@ class BrokenServer(FakeServer):
         raise OSError("secret store offline")
 
 
-def _counting_proxy(refuse: bool = False):
-    """A gateway client whose transport counts registrations; `refuse` fails them."""
+def _counting_proxy(refuse: bool | str = False, delay: float = 0.0):
+    """A gateway client whose transport counts registrations; `refuse` fails
+    them all (True) or those naming one alias (str); `delay` sleeps first."""
     from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 
     registrations: list[str] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    async def respond(request: httpx.Request) -> httpx.Response:
+        if delay:
+            await asyncio.sleep(delay)
         if request.url.path in ("/model/update", "/model/new"):
             registrations.append(request.url.path)
-            if refuse:
+            body = request.content.decode()
+            if refuse is True or (isinstance(refuse, str) and refuse in body):
                 return httpx.Response(
                     400,
                     json={
@@ -2583,8 +2587,8 @@ async def test_a_slow_public_endpoint_cannot_stall_the_run_surface(
 async def test_a_refused_gateway_registration_does_not_read_as_fresh(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app
 ) -> None:
-    """Codex P1, PR 419: the probe's flush is rolled back, so the backoff, not
-    the 30-minute window, decides when it is tried again."""
+    """Codex P1, PR 419: the probe date is restored, so the backoff, not the
+    30-minute window, decides when it is tried again."""
     import dataclasses
 
     from ge_api.services import endpoints as endpoints_service
@@ -2708,3 +2712,120 @@ async def test_an_on_read_reprobe_registers_only_what_changed(
         assert len(registrations) == 1
     finally:
         api_app.state.services = services
+
+
+def _advertising(*extra_ids: str) -> FakeServer:
+    """The llama.cpp box advertising its model plus `extra_ids`."""
+    listing = dict(LLAMA_CPP_MODELS)
+    listing["data"] = [
+        *LLAMA_CPP_MODELS["data"],
+        *({**LLAMA_CPP_MODELS["data"][0], "id": model_id} for model_id in extra_ids),
+    ]
+    return FakeServer({**LLAMA_CPP_ROUTES, ("GET", "/v1/models"): (200, listing)})
+
+
+async def test_a_hanging_gateway_cannot_stall_the_run_surface(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """CodeRabbit, PR 419: the read's deadline bounds the gateway stage too."""
+    import dataclasses
+    import time
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    api_app.state.endpoint_transport = _advertising("second-model")
+    hanging, _ = _counting_proxy(delay=30)
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=hanging)
+    started = time.monotonic()
+    try:
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.state.services = services
+
+    assert roster.status_code == 200, roster.text
+    assert time.monotonic() - started < endpoints_service.REPROBE_WAIT + 3
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    # Unconfirmed on the gateway: the row is kept but hidden, the probe not fresh.
+    unconfirmed = next(row for row in held.models if row.model_id == "second-model")
+    assert unconfirmed.disappeared_at is not None
+    assert unconfirmed.gateway_detached_at is None
+    assert held.last_probe_at is not None
+    assert datetime.now(UTC) - held.last_probe_at > timedelta(minutes=30)
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    # Unconfirmed on the gateway: the row is kept but hidden, the probe not fresh.
+    unconfirmed = next(row for row in held.models if row.model_id == "second-model")
+    assert unconfirmed.disappeared_at is not None
+    assert unconfirmed.gateway_detached_at is None
+    assert held.last_probe_at is not None
+    assert datetime.now(UTC) - held.last_probe_at > timedelta(minutes=30)
+
+
+async def test_a_partly_refused_registration_keeps_its_rows_for_cleanup(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P2, PR 419: an accepted deployment keeps its row (revoke can find
+    it) while the probe still does not read as fresh."""
+    import dataclasses
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    session.expire_all()
+    before = (
+        await read_endpoint(
+            session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+        )
+    ).last_probe_at
+    api_app.state.endpoint_transport = _advertising("second-model", "third-model")
+    picky, _ = _counting_proxy(refuse="third-model")
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=picky)
+    try:
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.state.services = services
+
+    assert roster.status_code == 200, roster.text
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.last_probe_at == before
+    live = {row.model_id for row in held.models if row.disappeared_at is None}
+    assert "second-model" in live
+    assert "third-model" not in live
+
+
+async def test_backoff_entries_do_not_accumulate(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P2, PR 419: a success clears its entry; an expired failure is pruned."""
+    from uuid import uuid4
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    stale_failure = uuid4()
+    endpoints_service._reprobe_attempts[stale_failure] = (
+        datetime.now(UTC) - endpoints_service.REPROBE_BACKOFF - timedelta(seconds=1)
+    )
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+
+    roster = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert roster.status_code == 200, roster.text
+    assert UUID(endpoint_id) not in endpoints_service._reprobe_attempts
+    assert stale_failure not in endpoints_service._reprobe_attempts
