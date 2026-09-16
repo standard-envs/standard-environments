@@ -17,8 +17,8 @@ sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-16T00:33:14Z"
-  method: "attested 2026-09-16: studio-load layer 2 added optional endpoints/onLoadStudioModel props to agent-selector.tsx and a pure studioLoadRefusal helper to harness-routing.ts; harness admission and routing rules are untouched; then as before: PR 398 r3: live self-hosted smoke sweep on Unsloth Studio (38 agents, one at a time) and the provider identity rule it corrected; then as before: self-hosted admission inherits a platform gateway proof of the same protocol (test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness; core, roster and CLI registry suites green); then as before: PR399 artifact-storage dependency wiring: API startup reuses the existing public store by default or builds one configured original-store adapter; artifact routes receive that adapter and preserve projected fallback on failed original probes. No harness/provider selector or explicit on-demand image policy changes. The 3,667-test affected gate passed before main integration, and both current-head API CI shards passed. Prior attestation: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
+  at: "2026-09-16T17:32:09Z"
+  method: "PR 412: launcher picker and route labels name the provider, not the gateway -- rows grouped self-hosted / own keys / provider catalogs with counted headings; platformRouteLabel, byokRouteLabel and catalogModelProvider added to harness-routing.ts (provider from the Harbor model-name prefix); no admission or routing rule changed (web suite 1627 green, 25 tests red on main's sources); then as before: attested 2026-09-16: studio-load layer 2 added optional endpoints/onLoadStudioModel props to agent-selector.tsx and a pure studioLoadRefusal helper to harness-routing.ts; harness admission and routing rules are untouched; then as before: PR 398 r3: live self-hosted smoke sweep on Unsloth Studio (38 agents, one at a time) and the provider identity rule it corrected; then as before: self-hosted admission inherits a platform gateway proof of the same protocol (test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness; core, roster and CLI registry suites green); then as before: PR399 artifact-storage dependency wiring: API startup reuses the existing public store by default or builds one configured original-store adapter; artifact routes receive that adapter and preserve projected fallback on failed original probes. No harness/provider selector or explicit on-demand image policy changes. The 3,667-test affected gate passed before main integration, and both current-head API CI shards passed. Prior attestation: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -333,3 +333,18 @@ runner admits `agents[].kwargs` through it before Harbor sees them, so a Harbor
 pin bump surfaces a new flag with no edit outside the policy table. Layer 2
 publishes the options on the roster and accepts them at submission; layer 3
 renders them generically and retires `model_effort`.
+
+## Provider-named routes in the launcher — 2026-09-16 (PR 412)
+
+The picker and both route dropdowns stop saying "Platform LiteLLM": LiteLLM is
+orchestration, so a route reads `<Provider> · platform key`
+(`platformRouteLabel`), `<Provider> · <credential label>` (`byokRouteLabel`) or
+the self-hosted server's kind and endpoint label (`selfHostedSourceLabel`). The
+provider is the Harbor model-name prefix of the registry row
+(`catalogModelProvider`: `openrouter/<id>`, `cheaperinference/<id>`), so a new
+platform provider or server kind needs no picker edit; the one constant,
+`PLATFORM_KEY_PROVIDER = "openrouter"`, is what `gatewayModelId` already strips
+from the smoke model. Picker rows are stable-sorted into groups with counted
+headings -- the caller's self-hosted servers, then their own keys, then provider
+catalogs -- while keyboard indices stay global. Admission and routing rules on
+this page are untouched.
