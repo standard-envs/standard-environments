@@ -162,7 +162,7 @@ describe("DraftWorkbench", () => {
     expect(
       await screen.findByText("authored revision: not run"),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("agent")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Harness" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Submit" })).toHaveAttribute(
       "title",
