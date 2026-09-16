@@ -1,3 +1,0 @@
-Skipping image OS validation for ubuntu:24.04: docker inspect returned 1
-Collecting main service artifacts
-Skipping image OS validation for hb__68682114b16d1e0b8bf9c91ebca51e25: docker inspect returned 1

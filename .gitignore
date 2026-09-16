@@ -21,3 +21,6 @@ Plans/
 .harbor
 .brooks-lint-history.json
 .env.bak-*
+
+# Harbor execution evidence belongs in the datasets job store, never this repo.
+/docs/spike/jobs/
