@@ -424,6 +424,63 @@ async def test_progress_reports_loading_until_the_post_load_refresh_commits(
     assert after.json()["state"] == "loaded"
 
 
+async def test_a_refresh_crash_fails_the_job_instead_of_stranding_it_loading(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """(f): the generic except around the post-load refresh must fail the
+    job, or an unexpected crash leaves it reporting "loading" forever."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr("ge_api.services.studio_control.refresh_endpoint", _boom)
+
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+    assert job.state == "failed"
+    assert job.error == "model loaded but the endpoint refresh failed: disk full"
+
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "failed"
+
+
 async def test_load_on_a_non_studio_endpoint_is_refused(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:

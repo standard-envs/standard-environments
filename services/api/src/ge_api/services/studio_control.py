@@ -278,7 +278,9 @@ async def begin_load(
                 # would strand in "loading" forever, the same failure mode
                 # the load_model except blocks above guard against.
                 job.state = "failed"
-                job.error = _truncate_error(str(exc))
+                job.error = _truncate_error(
+                    f"model loaded but the endpoint refresh failed: {exc}"
+                )
                 logger.exception(
                     "post-load refresh failed for endpoint %s", endpoint_id
                 )

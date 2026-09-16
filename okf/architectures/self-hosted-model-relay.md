@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-16T14:45:57Z"
+timestamp: "2026-09-16T14:56:10Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -25,8 +25,8 @@ sources:
   - "services/api/src/ge_api/services/studio_control.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-16T14:45:57Z"
-  method: "studio-load layer 3: lane-admission ceiling and worker exclude_job_ids wiring added, job.state ordering fix noted (worker suite + API self-hosted/studio-control suites red then green); then as before: PR 409 r3: terminal progress poll (loaded/failed/idle) does the final loaded/loadOptions refresh, and give-up wires endpoints.refresh (web tests red then green); then as before: studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
+  at: "2026-09-16T14:56:10Z"
+  method: "studio-load layer 3 addendum: the generic post-load refresh except now fails the job instead of stranding it loading (API test red then green); then as before: studio-load layer 3: lane-admission ceiling and worker exclude_job_ids wiring added, job.state ordering fix noted (worker suite + API self-hosted/studio-control suites red then green); then as before: PR 409 r3: terminal progress poll (loaded/failed/idle) does the final loaded/loadOptions refresh, and give-up wires endpoints.refresh (web tests red then green); then as before: studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -215,7 +215,9 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    job's state flips to `loaded` only once that post-load refresh commits
    (or, on a partial gateway refusal, once the partial rows commit) --
    never before, so a progress poll never reports `loaded` against a still-
-   stale endpoint row (Codex finding, PR 409).
+   stale endpoint row (Codex finding, PR 409). An unexpected refresh crash
+   fails the job instead of stranding it `loading` forever ("model loaded
+   but the endpoint refresh failed: `<exc>`").
 7. **Lane admission (layer 3 of 3, ticket 415, 2026-09-16)** -- a Studio or
    bare-llama.cpp endpoint's probed `parallel_slots` (valid only while
    `loaded` is true; stale otherwise, since `refresh_endpoint`'s merge
