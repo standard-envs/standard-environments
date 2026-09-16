@@ -3,6 +3,13 @@ import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/data/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/client")>();
+  return { ...actual, fetchOpenRouterModelSearch: vi.fn(actual.fetchOpenRouterModelSearch) };
+});
+import { fetchOpenRouterModelSearch } from "@/data/client";
+
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -412,6 +419,40 @@ describe("AgentSelector", () => {
         providerModelId: canary,
         gateway: "litellm",
       }),
+    ]);
+  });
+
+  it("does not carry a live-only pick onto the platform route (Codex P1, PR 413 r12; regression guard, the reported path was not reachable)", async () => {
+    const live = "openai/live-only";
+    vi.mocked(fetchOpenRouterModelSearch).mockResolvedValueOnce({
+      items: [model(live)],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+      freshness: "fresh",
+    } as Awaited<ReturnType<typeof fetchOpenRouterModelSearch>>);
+    const base = openRouterAgent("aider");
+    const agent: AgentRosterEntry = {
+      ...base,
+      routing: { ...base.routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/free" },
+    };
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    const view = renderSelector([agent], [initialTarget], onTargetsChange, "dev-contributor");
+
+    const liveRow = await screen.findByRole("option", { name: new RegExp(live) });
+    await user.click(liveRow);
+    const picked = onTargetsChange.mock.lastCall?.[0]?.[0];
+    expect(picked).toEqual(expect.objectContaining({ providerModelId: live, credentialId: CREDENTIAL_ID }));
+
+    view.rerender(
+      <AgentSelector agents={[agent]} targets={[picked]} onTargetsChange={onTargetsChange} devUserId="dev-contributor" />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "aider route" }), "platform:openrouter");
+    // The gateway cannot vouch for a page-absent id: the platform route takes its proven smoke model.
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "aider", providerModelId: "vendor/free", gateway: "litellm" },
     ]);
   });
 

@@ -777,8 +777,6 @@ export function AgentSelector({
             ]),
           ].sort((left, right) => providerLabel(left).localeCompare(providerLabel(right)));
           const selfHostedSources = uniqueSelfHostedSources(agent, endpoints);
-          // A server with nothing selectable is listed, disabled with its reason,
-          // like the BYOK and platform entries (Codex P2, PR 413 r7).
           // Listed, not proven: a stale server's alias still selects its route so
           // the disabled row and its reason stay visible.
           const selfHostedListed = (agent.selfHostedModels?.models ?? []).some(
@@ -831,11 +829,11 @@ export function AgentSelector({
               : undefined);
           // The model a provider entry selects: the current one if it is that
           // provider's, else its first available row, else OpenRouter's smoke model.
-          const currentRow =
-            (agent.gatewayModels?.models ?? []).find(
-              (model) => model.providerModelId === target.providerModelId,
-            ) ?? liveModels[target.providerModelId ?? ""];
-          // An unavailable current pick is not reused (Codex P2, PR 413 r10).
+          const currentRow = (agent.gatewayModels?.models ?? []).find(
+            (model) => model.providerModelId === target.providerModelId,
+          );
+          // Only an embedded, available row or the smoke model is reused: a
+          // live-only id has no gateway proof to carry (Codex, PR 413 r10/r12).
           const currentUsable = currentRow
             ? currentRow.available
             : target.providerModelId === gatewayModel;

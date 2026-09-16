@@ -531,6 +531,11 @@ export function OpenRouterModelCombobox({
   if (offersDirect) {
     catalogGroups.push({ key: DIRECT_SOURCE, label: routeLabel("direct", agent, undefined, endpoints), rank: 2 });
   }
+  for (const gatewayModel of agent.gatewayModels?.models ?? []) {
+    const key = `provider:${gatewayModel.provider ?? ""}`;
+    if (catalogGroups.some((group) => group.key === key)) continue;
+    catalogGroups.push({ key, label: gatewayModel.provider ? providerLabel(gatewayModel.provider) : "Platform key", rank: 2 });
+  }
   for (const route of agent.modelRoutes ?? []) {
     if (route.fundingRoute !== "byo_api_key" || !route.credentialId) continue;
     const key = `byok:${route.credentialId}`;
@@ -602,13 +607,15 @@ export function OpenRouterModelCombobox({
   const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
   // The one group the catalog total speaks for: the live OpenRouter page, or
   // the embedded direct catalog of the agent's own provider.
-  const catalogGroupKey = `provider:${haveLiveResult ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
+  // The live transport always searches OpenRouter, whether or not a request
+  // has succeeded yet (Codex P2, PR 413 r12); without one, the embedded catalog is the agent's own.
+  const catalogGroupKey = `provider:${fetcher ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
   // The caller's own OpenRouter key reads the same live catalog as the platform key.
   const catalogSourceActive =
     activeSource === null ||
     activeSource === catalogGroupKey ||
     (activeSource === DIRECT_SOURCE &&
-      (!haveLiveResult || agent.credentialProvider === PLATFORM_KEY_PROVIDER));
+      (!fetcher || agent.credentialProvider === PLATFORM_KEY_PROVIDER));
   // An OpenRouter outage only speaks for the OpenRouter source (Codex P2, PR 413 r3).
   const liveUnavailable =
     haveLiveResult && effectiveFreshness === "unavailable" && catalogSourceActive;
@@ -710,7 +717,7 @@ export function OpenRouterModelCombobox({
         </label>
       </div>
       <p className="font-mono text-[10px] text-faint">
-        {isSearching ? "searching… · " : ""}
+        {isSearching && catalogSourceActive ? "searching… · " : ""}
         {liveError && catalogSourceActive ? "live search unavailable — showing last known catalog · " : ""}
         {activeGroup
           ? `showing ${rows.filter((option) => !pinnedOnly.has(option)).length} in ${displayLabel(activeGroup)}`

@@ -1924,6 +1924,91 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.getByText(/showing 0 in CheaperInference · Personal CI/)).toBeInTheDocument();
   });
 
+  it("keeps a platform provider source active when its catalog is unavailable (Codex P1, PR 413 r12)", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "unavailable",
+            reason: "provider_unavailable",
+            models: [
+              {
+                ...model("cheaperinference/gpt-4.1-nano", { available: false }),
+                provider: "cheaperinference",
+                harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+              },
+            ],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        source="provider:cheaperinference"
+      />,
+    );
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByText(/showing 0 in CheaperInference/)).toBeInTheDocument();
+  });
+
+  it("does not announce searching for a source the live request does not serve (Codex P2, PR 413 r12)", async () => {
+    const pending = vi.fn().mockReturnValue(new Promise(() => undefined));
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={pending}
+        debounceMs={0}
+        source={`byok:${CREDENTIAL_ID}`}
+      />,
+    );
+    await user.type(screen.getByRole("combobox", { name: "aider model" }), "acme");
+    await waitFor(() => expect(pending).toHaveBeenCalled());
+    expect(screen.queryByText(/searching/)).toBeNull();
+  });
+
+  it("owns the live catalog by transport, so a gateway-only agent sees the outage note under OpenRouter (Codex P2, PR 413 r12)", async () => {
+    const searchModels = vi.fn().mockRejectedValue(new Error("boom"));
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          name: "goose",
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [
+              model("acme/one"),
+              {
+                ...model("cheaperinference/gpt-4.1-nano"),
+                provider: "cheaperinference",
+                harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+              },
+            ],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+        source="provider:openrouter"
+      />,
+    );
+    await waitFor(() => expect(searchModels).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText(/live search unavailable/)).toBeInTheDocument());
+  });
+
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();
