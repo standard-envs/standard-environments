@@ -146,3 +146,45 @@ def test_unrecognised_events_and_plain_lines_stay_visible_as_status() -> None:
         "source": "system",
         "message": "Error: something else happened",
     }
+
+
+def test_two_outstanding_calls_each_keep_their_own_update() -> None:
+    """A second tool_call before the first update must not flush the first
+    with no output, nor lose the first's update when it arrives."""
+    projector = IncrementalGrokBuildProjector()
+    assert (
+        projector.feed_line(
+            _line(type="tool_call", toolCallId="a", toolName="read", rawInput={"p": 1})
+        )
+        == []
+    )
+    assert (
+        projector.feed_line(
+            _line(type="tool_call", toolCallId="b", toolName="read", rawInput={"p": 2})
+        )
+        == []
+    )
+    steps = projector.feed_line(
+        _line(
+            type="tool_call_update",
+            toolCallId="a",
+            status="completed",
+            content=[],
+            rawOutput={"exit_code": 0, "output": "one"},
+            locations=[],
+        )
+    )
+    steps += projector.feed_line(
+        _line(
+            type="tool_call_update",
+            toolCallId="b",
+            status="completed",
+            content=[],
+            rawOutput={"exit_code": 0, "output": "two"},
+            locations=[],
+        )
+    )
+    assert [s["tool_calls"][0]["tool_call_id"] for s in steps] == ["a", "b"]
+    outputs = [s["observation"]["results"][0]["content"] for s in steps]
+    assert "one" in outputs[0] and "two" in outputs[1]
+    assert "one" not in outputs[1]

@@ -134,3 +134,24 @@ def test_limits_are_the_shared_codex_constants() -> None:
             module.MAX_SUPPORTED_OVERSIZED_LINE_BYTES
             is codex_projection.MAX_SUPPORTED_OVERSIZED_LINE_BYTES
         )
+
+
+def test_codex_exec_oversized_record_bounds_the_arguments_too() -> None:
+    """A 1 MiB heredoc command is the reason the record is oversized; the
+    step must not carry it just because the result was the field replaced."""
+    lines = (FIXTURES / "codex-0.150.1-exec-stream.jsonl").read_text().splitlines()
+    completed = next(
+        json.loads(line)
+        for line in lines
+        if '"item.completed"' in line and '"command_execution"' in line
+    )
+    completed["item"]["command"] = "cat <<'EOF'\n" + "x" * (1024 * 1024) + "\nEOF"
+    completed["item"]["aggregated_output"] = "ok"
+    projector = IncrementalCodexExecProjector(native_line_limit=64 * 1024)
+    steps = projector.feed_line(json.dumps(completed))
+    assert len(steps) == 1
+    serialized = json.dumps(steps[0]).encode()
+    assert len(serialized) < 64 * 1024, len(serialized)
+    assert "omitted from live preview" in json.dumps(
+        steps[0]["tool_calls"][0]["arguments"]
+    )

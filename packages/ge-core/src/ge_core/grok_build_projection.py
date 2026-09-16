@@ -24,6 +24,7 @@ from ge_core.goose_projection import (
 )
 
 _NO_OUTPUT = "[no output recorded]"
+MAX_OUTSTANDING_CALLS = 64
 _ANSI = re.compile("\x1b\\[[0-9;]*m")
 _TRACING = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+((?:WARN|ERROR|INFO|DEBUG|TRACE)\b.*)$"
@@ -64,12 +65,13 @@ class IncrementalGrokBuildProjector:
         self.total_usage: dict[str, Any] | None = None
         self.pending_text: list[str] = []
         self.pending_bytes = 0
-        self.pending_call: dict[str, Any] | None = None
-        self.pending_call_title = ""
+        #: Outstanding calls by id, in order: grok may open a second call before
+        #: the first one's update arrives.
+        self.pending_calls: dict[str, tuple[dict[str, Any], str]] = {}
 
     @property
     def has_pending(self) -> bool:
-        return bool(self.pending_text) or self.pending_call is not None
+        return bool(self.pending_text) or bool(self.pending_calls)
 
     def feed(self, lines: list[str], *, finalize: bool = False) -> Projection:
         steps: list[dict[str, Any]] = []
@@ -77,7 +79,7 @@ class IncrementalGrokBuildProjector:
             steps.extend(self.feed_line(line))
         if finalize:
             self._flush_text(steps)
-            self._flush_call(steps, None)
+            self._flush_calls(steps)
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
@@ -97,7 +99,7 @@ class IncrementalGrokBuildProjector:
             return self._checked(steps)
         kind = event.get("type")
         if kind == "text" and isinstance(event.get("data"), str):
-            self._flush_call(steps, None)
+            self._flush_calls(steps)
             self.pending_bytes += len(event["data"].encode())
             if self.pending_bytes > MAX_PENDING_MESSAGE_BYTES:
                 raise TailLimitError("native pending message limit exceeded")
@@ -105,22 +107,23 @@ class IncrementalGrokBuildProjector:
             return self._checked(steps)
         self._flush_text(steps)
         if kind == "tool_call" and isinstance(event.get("toolCallId"), str):
-            self._flush_call(steps, None)
+            # A second call may open before the first update; both stay pending.
             self._open_call(event)
         elif kind == "tool_call_update" and isinstance(event.get("toolCallId"), str):
-            if (
-                self.pending_call is not None
-                and self.pending_call["tool_call_id"] == event["toolCallId"]
-            ):
-                self._flush_call(steps, _update_output(event, oversized, line_bytes))
+            if event["toolCallId"] in self.pending_calls:
+                self._flush_call(
+                    steps,
+                    event["toolCallId"],
+                    _update_output(event, oversized, line_bytes),
+                )
             # An update for a call already flushed is dropped, as the browser did.
         elif kind == "error" and isinstance(event.get("message"), str):
-            self._flush_call(steps, None)
+            self._flush_calls(steps)
             self._emit(steps, source="agent", message=f"Error: {event['message']}")
         elif kind in _BOOKKEEPING:
             pass
         else:
-            self._flush_call(steps, None)
+            self._flush_calls(steps)
             rendered = json.dumps(event)
             if len(rendered) > MAX_SYSTEM_MESSAGE_CHARS:
                 rendered = rendered[:MAX_SYSTEM_MESSAGE_CHARS] + omitted_note(
@@ -149,7 +152,7 @@ class IncrementalGrokBuildProjector:
 
     def _consume_plain(self, line: str, steps: list[dict[str, Any]]) -> None:
         self._flush_text(steps)
-        self._flush_call(steps, None)
+        self._flush_calls(steps)
         plain = _ANSI.sub("", line)
         captured = _TRACING.match(plain)
         message = f"Status: {captured.group(1)}" if captured else plain
@@ -179,9 +182,13 @@ class IncrementalGrokBuildProjector:
                     "Tool input", len(json.dumps(arguments).encode())
                 )
             }
-        self.pending_call = call
+        if len(self.pending_calls) >= MAX_OUTSTANDING_CALLS:
+            raise TailLimitError("native pending tool call limit exceeded")
         title = event.get("title")
-        self.pending_call_title = title if isinstance(title, str) else ""
+        self.pending_calls[call["tool_call_id"]] = (
+            call,
+            title if isinstance(title, str) else "",
+        )
 
     def _flush_text(self, steps: list[dict[str, Any]]) -> None:
         if not self.pending_text:
@@ -192,15 +199,19 @@ class IncrementalGrokBuildProjector:
         if message:
             self._emit(steps, source="agent", message=message)
 
-    def _flush_call(self, steps: list[dict[str, Any]], output: str | None) -> None:
-        call = self.pending_call
-        if call is None:
-            return
-        self.pending_call = None
+    def _flush_calls(self, steps: list[dict[str, Any]]) -> None:
+        """Text or a new turn arrived: every outstanding call closes without output."""
+        for call_id in list(self.pending_calls):
+            self._flush_call(steps, call_id, None)
+
+    def _flush_call(
+        self, steps: list[dict[str, Any]], call_id: str, output: str | None
+    ) -> None:
+        call, title = self.pending_calls.pop(call_id)
         self._emit(
             steps,
             source="agent",
-            message=self.pending_call_title,
+            message=title,
             tool_calls=[call],
             observation={
                 "results": [
@@ -211,7 +222,6 @@ class IncrementalGrokBuildProjector:
                 ]
             },
         )
-        self.pending_call_title = ""
 
     def _emit(
         self,

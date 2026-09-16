@@ -42,6 +42,7 @@ class _TrialPushState:
     offset: int = 0
     sequence: int = 0
     meta_digest: str | None = None
+    resumed: bool = False  # the sequence continues from what the store holds
 
 
 class LiveRelayPush:
@@ -70,6 +71,11 @@ class LiveRelayPush:
 
     async def _sync_trial(self, name: str, trial: Path) -> int:
         state = self._trials.setdefault(name, _TrialPushState())
+        if not state.resumed:
+            # A retried VM pushes over what the first one left: continue, never
+            # overwrite (a spot preemption retries the same task, gcp_batch/client).
+            state.sequence = await self._highest_sequence(name)
+            state.resumed = True
         written = 0
         records, offset = read_step_records(trial, after_offset=state.offset)
         for record in records:  # the sequence never restarts, even on a rewrite
@@ -90,6 +96,15 @@ class LiveRelayPush:
                 state.meta_digest = digest
                 written += 1
         return written
+
+    async def _highest_sequence(self, name: str) -> int:
+        highest = 0
+        prefix = f"{self._prefix}{name}/batches/"
+        async for object_name in self._store.names(prefix):
+            match = _BATCH_NAME.fullmatch(object_name[len(f"{self._prefix}{name}/") :])
+            if match is not None:
+                highest = max(highest, int(match.group(1)))
+        return highest
 
     async def _sync_log(self, harbor_log: Path) -> int:
         try:
@@ -146,10 +161,12 @@ class LiveRelayPull:
                 continue
             trial_dir.mkdir(mode=0o700, exist_ok=True)
             report.trials.append(trial)
-            report.batches_applied += await self._apply_batches(
+            applied, complete = await self._apply_batches(
                 trial_dir, sorted(batches.get(trial, []))
             )
-            if trial in metas:
+            report.batches_applied += applied
+            if trial in metas and complete:
+                # Meta advertising step N lands only once every batch up to N did.
                 await self._apply_meta(trial_dir, metas[trial])
         if log_name is not None:
             try:
@@ -160,7 +177,8 @@ class LiveRelayPull:
 
     async def _apply_batches(
         self, trial_dir: Path, ordered: list[tuple[int, str]]
-    ) -> int:
+    ) -> tuple[int, bool]:
+        """(batches applied, whether every listed batch is now applied)."""
         cursor = read_relay_cursor(trial_dir)
         applied = 0
         for sequence, name in ordered:
@@ -177,7 +195,7 @@ class LiveRelayPull:
                 # Never advance past a batch that did not apply: it is retried
                 # on the next pull, and a later batch is never applied before it.
                 logger.warning("live relay batch %s unreadable: %s", name, exc)
-                break
+                return applied, False
             latest = read_latest_step_batch(trial_dir)
             already = latest is not None and batch.last_step_id <= latest.last_step_id
             if not already:
@@ -188,7 +206,7 @@ class LiveRelayPull:
                 applied += 1
             cursor = sequence
             write_relay_cursor(trial_dir, cursor)
-        return applied
+        return applied, True
 
     async def _apply_meta(self, trial_dir: Path, name: str) -> None:
         try:

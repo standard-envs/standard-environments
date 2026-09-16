@@ -249,3 +249,55 @@ async def test_push_keeps_its_sequence_when_the_steps_file_is_rewritten(
     assert names[-1] == f"{prefix}task__trial/batches/00000003.jsonl"
     assert (await pull.pull(worker_out)).batches_applied == 1
     assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2, 3]
+
+
+async def test_push_resumes_the_sequence_a_previous_process_left_in_the_store(
+    tmp_path: Path,
+) -> None:
+    """A retried VM (spot preemption) starts a fresh push over a fresh job dir;
+    it must continue the sequence, never overwrite what the first VM pushed."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    first = await store.read(f"{prefix}task__trial/batches/00000001.jsonl")
+    second = await store.read(f"{prefix}task__trial/batches/00000002.jsonl")
+
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    retried = _trial(retry_out)
+    _publish_step(retried, 1)  # the retried phase starts its stream over
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+    names = [n async for n in store.names(f"{prefix}task__trial/batches/")]
+    assert names[-1] == f"{prefix}task__trial/batches/00000003.jsonl"
+    assert await store.read(f"{prefix}task__trial/batches/00000001.jsonl") == first
+    assert await store.read(f"{prefix}task__trial/batches/00000002.jsonl") == second
+
+
+async def test_pull_defers_meta_until_every_earlier_batch_applied(
+    tmp_path: Path,
+) -> None:
+    """Meta advertising last_step_id=2 must not land while step 1 is unreadable."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    first = f"{prefix}task__trial/batches/00000001.jsonl"
+    good = await store.read(first)
+    await store.write(first, b"not json\n")
+
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    await pull.pull(worker_out)
+    assert read_meta(worker_out / "task__trial") is None
+
+    await store.write(first, good)
+    await pull.pull(worker_out)
+    mirrored = read_meta(worker_out / "task__trial")
+    assert mirrored is not None and mirrored.last_step_id == 2

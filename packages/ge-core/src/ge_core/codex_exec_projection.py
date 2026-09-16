@@ -24,6 +24,9 @@ _NO_RESULT = "[no result recorded]"
 _NO_OUTPUT = "[no output recorded]"
 
 
+MAX_ARGUMENT_BYTES = 16 * 1024
+
+
 class CodexExecProjector:
     """Project the ATIF preview subset from a whole codex exec transcript."""
 
@@ -173,8 +176,13 @@ class IncrementalCodexExecProjector:
             content = result if result is not None else _NO_RESULT
             if oversized is not None:
                 # The whole record exceeded the line budget; keep the call,
-                # replace the payload (the browser did the same at 16 KiB).
+                # bound every field (the browser did the same at 16 KiB).
                 content = omitted_note("Tool result", oversized)
+                encoded = json.dumps(arguments or {}, ensure_ascii=False).encode()
+                if len(encoded) > MAX_ARGUMENT_BYTES:
+                    arguments = {
+                        "raw_arguments": omitted_note("Tool input", len(encoded))
+                    }
             step["tool_calls"] = [
                 {
                     "tool_call_id": call_id,
