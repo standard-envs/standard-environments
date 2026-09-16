@@ -568,6 +568,10 @@ async def update_endpoint(
     return endpoint, old_ref, reprobe
 
 
+class ProbeSuperseded(EndpointRefused):
+    """Another refresh dated the endpoint while this one waited for the lock."""
+
+
 class EditSuperseded(EndpointRefused):
     """A newer edit committed other routing; this edit's follow-up work is moot."""
 
@@ -695,6 +699,7 @@ async def _lock(
             "label",
             "public_url",
             "upstream_key_secret_ref",
+            "last_probe_at",
         ],
     )
 
@@ -725,6 +730,9 @@ async def reprobe_stale_endpoints(
         for endpoint in await list_endpoints(session, user_id=user_id)
         if endpoint.access is EndpointAccess.PUBLIC_URL
     ]
+    # Dated (stale) endpoints first: an undated one failed its last probe and
+    # must not spend the whole budget ahead of a healthy peer (Codex, r2).
+    candidates.sort(key=lambda item: (item[1] is None, item[1] or now))
     for endpoint_id, last_probe_at in candidates:
         now = datetime.now(UTC)
         if last_probe_at is not None and now - last_probe_at <= CATALOG_FRESH:
@@ -762,8 +770,13 @@ async def reprobe_stale_endpoints(
                     resolver=resolver,
                     deadline=deadline,
                     wait_for_lock=False,
-                    reregister_unchanged=False,
+                    skip_if_fresh=CATALOG_FRESH,
+                    # No date means the last probe or its registration never
+                    # completed, so every row is registered again (Codex, r2).
+                    reregister_unchanged=previous_probe_at is None,
                 )
+            except ProbeSuperseded:
+                _reprobe_attempts.pop(endpoint_id, None)
             except EndpointRefused as exc:
                 # Rows the gateway did accept stay for revoke and the next probe
                 # to reconcile; the restored probe date keeps the catalog unfresh.
@@ -795,6 +808,7 @@ async def refresh_endpoint(
     expected_routing: tuple[str | None, str | None] | None = None,
     deadline: float | None = None,
     wait_for_lock: bool = True,
+    skip_if_fresh: timedelta | None = None,
     reregister_unchanged: bool = True,
 ) -> tuple[ModelEndpoint, ProbeResult]:
     """Probe the server, upsert its models, and register them on the gateway.
@@ -802,6 +816,12 @@ async def refresh_endpoint(
     await _lock(session, endpoint, wait=wait_for_lock)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("a revoked endpoint cannot be refreshed")
+    if (
+        skip_if_fresh is not None
+        and endpoint.last_probe_at is not None
+        and datetime.now(UTC) - endpoint.last_probe_at <= skip_if_fresh
+    ):
+        raise ProbeSuperseded("probed by another refresh while waiting for the lock")
     if expected_routing is not None and routing_snapshot(endpoint) != expected_routing:
         raise EditSuperseded("a newer edit changed the routing; nothing to reprobe")
     now = datetime.now(UTC)
@@ -1013,8 +1033,8 @@ async def refresh_endpoint(
         # A failed delete leaves the row undetached; the next refresh or the
         # revoke retries it.
         try:
-            await _detach(proxy, row, now)
-        except (LiteLlmProxyError, EndpointRefused) as exc:
+            await _within(deadline, _detach(proxy, row, now))
+        except (LiteLlmProxyError, EndpointRefused, TimeoutError) as exc:
             logger.warning(
                 "gateway kept %s after it disappeared: %s", row.gateway_alias, exc
             )

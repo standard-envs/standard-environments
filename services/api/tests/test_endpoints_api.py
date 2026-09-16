@@ -2829,3 +2829,156 @@ async def test_backoff_entries_do_not_accumulate(
     assert roster.status_code == 200, roster.text
     assert UUID(endpoint_id) not in endpoints_service._reprobe_attempts
     assert stale_failure not in endpoints_service._reprobe_attempts
+
+
+async def _date_probe(session, endpoint_id: str, value: datetime | None) -> None:
+    """Set `last_probe_at` outright (None reads as a failed or interrupted probe)."""
+    import sqlalchemy as _sa
+
+    from ge_api.db.tables import ModelEndpoint
+
+    await session.execute(
+        _sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
+        .values(last_probe_at=value)
+    )
+    await session.commit()
+    session.expire_all()
+
+
+async def test_disappeared_model_detaches_are_bounded_by_the_read_deadline(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P1, PR 419 r2: the cleanup of a vanished model's deployment shares
+    the read's deadline instead of each delete's own transport timeout."""
+    import dataclasses
+    import time
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    listing = dict(LLAMA_CPP_MODELS)
+    listing["data"] = [{**LLAMA_CPP_MODELS["data"][0], "id": "replacement"}]
+    api_app.state.endpoint_transport = FakeServer(
+        {**LLAMA_CPP_ROUTES, ("GET", "/v1/models"): (200, listing)}
+    )
+    hanging, _ = _counting_proxy(delay=30)
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=hanging)
+    started = time.monotonic()
+    try:
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.state.services = services
+
+    assert roster.status_code == 200, roster.text
+    assert time.monotonic() - started < endpoints_service.REPROBE_WAIT + 3
+
+
+async def test_a_budget_exhausting_endpoint_does_not_starve_a_stale_peer(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P2, PR 419 r2: an undated (failed) endpoint is probed after the
+    dated stale ones, so it cannot eat the whole budget on every read."""
+    from urllib.parse import urlsplit
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    first_id = await _public_endpoint(client, users, api_app)
+    api_app.state.endpoint_resolver = FakeResolver(
+        {"models.example.com": ("1.1.1.1",), "second.example.com": ("1.1.1.2",)}
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Second",
+            "access": "public_url",
+            "public_url": "https://second.example.com",
+        },
+        headers=headers,
+    )
+    second_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{second_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    await _date_probe(session, first_id, None)
+    await _backdate_probe(session, second_id, timedelta(minutes=31))
+
+    class SlowHost(FakeServer):
+        async def request(self, method, url, **kwargs):  # type: ignore[override]
+            if urlsplit(str(url)).hostname == "models.example.com":
+                await asyncio.sleep(30)
+            return await super().request(method, url, **kwargs)
+
+    api_app.state.endpoint_transport = SlowHost(LLAMA_CPP_ROUTES)
+
+    roster = await client.get("/agents", headers=headers)
+
+    assert roster.status_code == 200, roster.text
+    session.expire_all()
+    second = await read_endpoint(
+        session, endpoint_id=UUID(second_id), user_id=users["contributor"]
+    )
+    assert second.last_probe_at is not None
+    assert datetime.now(UTC) - second.last_probe_at < timedelta(minutes=1)
+
+
+async def test_an_undated_endpoint_re_registers_its_whole_catalog_on_read(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P2, PR 419 r2: a committed route change whose follow-up refresh
+    failed leaves no probe date; the on-read probe then registers every row."""
+    import dataclasses
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _date_probe(session, endpoint_id, None)
+    proxy, registrations = _counting_proxy()
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=proxy)
+    try:
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.state.services = services
+
+    assert roster.status_code == 200, roster.text
+    assert len(registrations) == len(LLAMA_CPP_MODELS["data"])
+
+
+async def test_a_probe_made_fresh_under_the_lock_is_not_repeated(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app, monkeypatch
+) -> None:
+    """Codex P2, PR 419 r2: another process's fresh probe, seen once the lock
+    is held, is kept rather than overwritten by this read's failing probe."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    api_app.state.endpoint_transport = BrokenServer(LLAMA_CPP_ROUTES)
+    original_lock = endpoints_service._lock
+
+    async def lock_that_finds_a_fresh_probe(session_, endpoint, **kwargs):
+        await original_lock(session_, endpoint, **kwargs)
+        endpoint.last_probe_at = datetime.now(UTC)
+
+    monkeypatch.setattr(endpoints_service, "_lock", lock_that_finds_a_fresh_probe)
+    probes_before = _probes(api_app)
+
+    roster = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert roster.status_code == 200, roster.text
+    assert _probes(api_app) == probes_before
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.last_probe_at is not None
+    assert datetime.now(UTC) - held.last_probe_at < timedelta(minutes=1)
