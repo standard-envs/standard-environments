@@ -1430,3 +1430,33 @@ def test_stream_openapi_declares_only_sse_response(api_app) -> None:
     operation = api_app.openapi()["paths"]["/trials/{trial_id}/stream"]["get"]
 
     assert set(operation["responses"]["200"]["content"]) == {"text/event-stream"}
+
+
+async def test_stream_notices_a_seal_the_file_watcher_never_reported(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """macOS watchers go quiet (mise.toml forces polling for the dev API); a
+    quiet tick must re-read the meta or a sealed stream stays open (414)."""
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    running = read_meta(trial)
+    assert running is not None
+    complete = running.model_copy(update={"state": LiveStreamState.COMPLETE})
+
+    async def deaf_watcher(*_args, **_kwargs):
+        yield set()  # a timeout tick: nothing reported
+        write_meta(trial, complete)  # the worker seals; the watcher says nothing
+        for _ in range(2 * trials_router._QUIET_TICKS_BEFORE_REREAD):
+            yield set()
+
+    monkeypatch.setattr(trials_router, "awatch", deaf_watcher)
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert '"message":"authoritative answer"' in response.text
