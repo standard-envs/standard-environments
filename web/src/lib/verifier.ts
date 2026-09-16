@@ -79,13 +79,37 @@ export interface DerivedVerdict {
   readonly hasDisagreement: boolean;
 }
 
-/** A dimension is an object with its own numeric `score` (419) — a bare
- *  number or an unscored nested object is a task's own report shape. */
-function isDimensionShaped(value: unknown): value is RewardDimension {
+function optionalString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+function isCriterionShaped(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const criterion = value as Record<string, unknown>;
   return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { score?: unknown }).score === "number"
+    typeof criterion.value === "number" &&
+    typeof criterion.weight === "number" &&
+    optionalString(criterion.description) &&
+    optionalString(criterion.reasoning)
+  );
+}
+
+/** A dimension carries a numeric `score` and only the field shapes
+ *  `deriveDimension` reads (419; Codex P2, PR 415); anything else is a task's own report. */
+function isDimensionShaped(value: unknown): value is RewardDimension {
+  if (typeof value !== "object" || value === null) return false;
+  const dimension = value as Record<string, unknown>;
+  const criteria = dimension.criteria;
+  return (
+    typeof dimension.score === "number" &&
+    (criteria === undefined ||
+      criteria === null ||
+      (Array.isArray(criteria) && criteria.every(isCriterionShaped))) &&
+    optionalString(dimension.kind) &&
+    optionalString(dimension.note) &&
+    (dimension.judge === undefined ||
+      dimension.judge === null ||
+      typeof dimension.judge === "object")
   );
 }
 

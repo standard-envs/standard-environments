@@ -1193,24 +1193,32 @@ export function useLiveTranscript(
         // 419: no ATIF projector for this agent — still `complete`, never
         // "error"; fall back to the recorded transcript for a readable view.
         const forId = event.data.trial_id ?? trialId;
-        const notice = (transcript: Transcript) =>
+        const notice = (transcript: Transcript, shown: "recorded" | "preview") =>
           withNotice(
             transcript,
             "no-structured-trajectory",
             "No structured trajectory",
-            "No structured trajectory for this agent; showing the recorded transcript.",
+            shown === "recorded"
+              ? "No structured trajectory for this agent; showing the recorded transcript."
+              : "No structured trajectory for this agent; showing the live preview until the trial is ingested.",
           );
         void (async () => {
-          try {
-            const source = await fetchRecordedTrajectory(forId);
-            if (active && source !== null && source.kind === "trajectory") {
-              publish(notice(transcriptFromAtif(forId, source.trajectory, "complete")));
-              return;
+          // The recorded transcript lives under the ingested UUID; a live
+          // reference has none yet (Codex P2, PR 415).
+          if (!isLiveTrialReference(forId)) {
+            try {
+              const source = await fetchRecordedTrajectory(forId);
+              if (active && source !== null && source.kind === "trajectory") {
+                publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
+                return;
+              }
+            } catch {
+              // fall through to the live preview fallback below
             }
-          } catch {
-            // fall through to the live preview fallback below
           }
-          if (active) publish(notice(transcriptFromPreview(trialId, state, steps, "complete")));
+          if (active) {
+            publish(notice(transcriptFromPreview(trialId, state, steps, "complete"), "preview"));
+          }
         })();
         return;
       }

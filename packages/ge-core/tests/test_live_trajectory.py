@@ -436,6 +436,21 @@ def test_authoritative_trajectory_state_reports_refused_for_a_hardlinked_copy(
     )
 
 
+def test_authoritative_trajectory_state_reports_refused_for_invalid_utf8(
+    tmp_path: Path,
+) -> None:
+    """Codex P2, PR 415: a UnicodeDecodeError is a refusal, not an aborted stream."""
+    trial = _trial(tmp_path)
+    stream_ref = make_stream_ref(JOB_ID, trial.name)
+    write_authoritative(trial, {"schema_version": "ATIF-v1.7"}, stream_ref=stream_ref)
+    (trial / ".ge-live" / "trajectory.json").write_bytes(b'{"stream_ref": "\xff"}')
+
+    assert authoritative_trajectory_state(trial, stream_ref=stream_ref) == (
+        TrajectoryAvailability.REFUSED,
+        None,
+    )
+
+
 def test_authoritative_trajectory_state_reports_present_for_a_sealed_document(
     tmp_path: Path,
 ) -> None:

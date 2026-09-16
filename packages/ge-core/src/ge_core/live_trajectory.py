@@ -221,7 +221,7 @@ def authoritative_trajectory_state(
         return TrajectoryAvailability.REFUSED, None
     try:
         value = json.loads(raw)
-    except json.JSONDecodeError:
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError alike
         return TrajectoryAvailability.REFUSED, None
     if (
         not isinstance(value, dict)

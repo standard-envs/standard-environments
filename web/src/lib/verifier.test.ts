@@ -322,6 +322,17 @@ describe("deriveVerdict — task-specific reward-details.json (419)", () => {
     expect(verdict.reward).toBe(0.36);
   });
 
+  it("does not treat a scored entry with non-array criteria or a numeric note as a dimension (Codex P2, PR 415)", () => {
+    const details = {
+      rubric: { score: 0.5, criteria: { accuracy: 1 } },
+      remark: { score: 1, note: 7 },
+    } as unknown as RewardDetails;
+    expect(() => deriveVerdict({ reward: 0.5 }, details)).not.toThrow();
+    const verdict = deriveVerdict({ reward: 0.5 }, details);
+    expect(verdict.dimensions).toHaveLength(0);
+    expect(verdict.foreignDetails).toBe(true);
+  });
+
   it("still treats the platform's own {dim: {score}} shape as dimensions", () => {
     const verdict = deriveVerdict(
       { reward: 1, tests: 1 },

@@ -337,7 +337,8 @@ const failedSchema = z
     state: z.literal("failed"),
     detail: nullableString,
     trial_id: z.string().uuid().nullable().optional(),
-    trajectory: trajectorySchema.optional(),
+    // null: absent trajectory on a failed attempt (419; Codex P1, PR 415).
+    trajectory: trajectorySchema.nullable().optional(),
   })
   .passthrough();
 
@@ -346,7 +347,7 @@ const cancelledSchema = z
     state: z.literal("cancelled"),
     detail: nullableString,
     trial_id: z.string().uuid().nullable().optional(),
-    trajectory: trajectorySchema.optional(),
+    trajectory: trajectorySchema.nullable().optional(),
   })
   .passthrough();
 
