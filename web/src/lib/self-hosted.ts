@@ -205,20 +205,33 @@ export function findStudioLoadModel(
   return undefined;
 }
 
+export interface SelfHostedSource {
+  /** Endpoint identity; labels are editable and need not be unique. */
+  readonly key: string;
+  readonly label: string;
+}
+
 /** The server behind a run-surface alias, for picker groups and route
  *  labels: "Unsloth Studio · <endpoint label>", or "Self-hosted" when unknown. */
-export function selfHostedSourceLabel(
+export function selfHostedSource(
   endpoints: readonly ModelEndpoint[] | undefined,
   gatewayAlias: string | undefined,
-): string {
+): SelfHostedSource {
   const endpoint = gatewayAlias
     ? endpoints?.find((candidate) =>
         candidate.models.some((model) => model.gatewayAlias === gatewayAlias),
       )
     : undefined;
-  if (!endpoint) return "Self-hosted";
+  if (!endpoint) return { key: "unknown", label: "Self-hosted" };
   const kind = endpoint.serverKind ? serverKindLabel(endpoint.serverKind) : "Self-hosted";
-  return `${kind} · ${endpoint.label}`;
+  return { key: `endpoint:${endpoint.id}`, label: `${kind} · ${endpoint.label}` };
+}
+
+export function selfHostedSourceLabel(
+  endpoints: readonly ModelEndpoint[] | undefined,
+  gatewayAlias: string | undefined,
+): string {
+  return selfHostedSource(endpoints, gatewayAlias).label;
 }
 
 function formatCompact(value: number): string {

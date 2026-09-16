@@ -26,7 +26,7 @@ import {
   type ModelRoute,
   type OpenRouterModelOption,
 } from "@/lib/model-search";
-import { probeReasonLabel, selfHostedSourceLabel } from "@/lib/self-hosted";
+import { probeReasonLabel, selfHostedSource, selfHostedSourceLabel } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
@@ -75,8 +75,8 @@ function rowGroup(
   endpoints: readonly ModelEndpoint[] | undefined,
 ): RowGroup {
   if (option.selfHosted) {
-    const label = selfHostedSourceLabel(endpoints, option.providerModelId);
-    return { key: `self-hosted:${label}`, label, rank: 0 };
+    const source = selfHostedSource(endpoints, option.providerModelId);
+    return { key: `self-hosted:${source.key}`, label: source.label, rank: 0 };
   }
   if (option.credentialId) {
     const label = routeLabel("byo_api_key", agent, option, endpoints);

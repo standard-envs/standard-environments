@@ -1632,6 +1632,40 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ providerModelId: ALIAS }));
   });
 
+  it("keeps two same-labelled endpoints in two groups, keyed by endpoint id (Codex/CodeRabbit, PR 412)", () => {
+    const OTHER = "sh-89abcdef-qwen-other";
+    const twin: ModelEndpoint = {
+      ...endpoint,
+      id: "89abcdef-0000-4000-8000-000000000002",
+      models: [{ ...endpoint.models[0], gatewayAlias: OTHER, harborModelName: `openai/${OTHER}` }],
+    };
+    const base = grouped();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={{
+          ...base,
+          selfHostedModels: {
+            state: "gateway_proven",
+            choices: [ALIAS, OTHER],
+            freshness: "fresh",
+            models: [
+              model(ALIAS, { harborModelName: `openai/${ALIAS}`, displayName: "Qwen local" }),
+              model(OTHER, { harborModelName: `openai/${OTHER}`, displayName: "Qwen other" }),
+            ],
+          },
+        }}
+        endpoints={[endpoint, twin]}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    const labels = screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"));
+    expect(labels.slice(0, 2)).toEqual(["Unsloth Studio · studio box", "Unsloth Studio · studio box"]);
+    expect(screen.getAllByText("Unsloth Studio · studio box · 1")).toHaveLength(2);
+  });
+
   it("falls back to a plain Self-hosted group when the endpoint list is unknown", () => {
     render(
       <OpenRouterModelCombobox
