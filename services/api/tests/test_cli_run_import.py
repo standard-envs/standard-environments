@@ -1801,14 +1801,26 @@ async def test_typed_call_drift_refuses_before_any_storage_write(
     await _publication(session)
     inventory = _inventory(tmp_path)
     first = inventory.trials[0]
+    # The ATIF is mandatory only when it rescues a completed zero-usage phase.
+    payload = dict(first.trial_candidate.result)
+    payload["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    payload["agent_execution"] = {"finished_at": payload["finished_at"]}
     first = replace(
         first,
         trial_candidate=replace(
             first.trial_candidate,
+            result=payload,
             evidence=_typed_calls_evidence(first.source_trial_dir),
         ),
     )
-    _validate_typed_call_source(first)
+    assert (
+        _validate_typed_call_source(first)
+        == first.trial_candidate.evidence.agent_model_calls_digest
+    )
     path = first.source_trial_dir / "agent/trajectory.json"
     if mutation == "change":
         path.write_text('{"steps": []}')
