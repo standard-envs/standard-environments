@@ -1200,24 +1200,22 @@ export function useLiveTranscript(
             "No structured trajectory",
             shown === "recorded"
               ? "No structured trajectory for this agent; showing the recorded transcript."
-              : "No structured trajectory for this agent; showing the live preview until the trial is ingested.",
+              : "No structured trajectory for this agent; showing the live preview.",
           );
+        // Completion is the job's word: publish it now, upgrade to the recorded
+        // transcript when it arrives (Codex P2, PR 415 r2).
+        publish(notice(transcriptFromPreview(trialId, state, steps, "complete"), "preview"));
+        // The recorded transcript lives under the ingested UUID; a live
+        // reference has none yet (Codex P2, PR 415).
+        if (isLiveTrialReference(forId)) return;
         void (async () => {
-          // The recorded transcript lives under the ingested UUID; a live
-          // reference has none yet (Codex P2, PR 415).
-          if (!isLiveTrialReference(forId)) {
-            try {
-              const source = await fetchRecordedTrajectory(forId);
-              if (active && source !== null && source.kind === "trajectory") {
-                publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
-                return;
-              }
-            } catch {
-              // fall through to the live preview fallback below
+          try {
+            const source = await fetchRecordedTrajectory(forId);
+            if (active && source !== null && source.kind === "trajectory") {
+              publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
             }
-          }
-          if (active) {
-            publish(notice(transcriptFromPreview(trialId, state, steps, "complete"), "preview"));
+          } catch {
+            // the completed preview already stands
           }
         })();
         return;
