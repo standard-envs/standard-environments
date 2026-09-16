@@ -106,14 +106,15 @@ function SpeechIcon() {
   );
 }
 
-/** The nearest ancestor that scrolls, or the document; the module owns none. */
+/**
+ * The nearest ancestor that can scroll, or the document; the module owns none.
+ * Picked by overflow style alone: a panel that fits at mount overflows later.
+ */
 function scrollParent(node: HTMLElement | null): HTMLElement | null {
   let current = node?.parentElement ?? null;
   while (current) {
     const { overflowY } = getComputedStyle(current);
-    if ((overflowY === "auto" || overflowY === "scroll") && current.scrollHeight > current.clientHeight) {
-      return current;
-    }
+    if (overflowY === "auto" || overflowY === "scroll") return current;
     current = current.parentElement;
   }
   return (document.scrollingElement as HTMLElement | null) ?? null;

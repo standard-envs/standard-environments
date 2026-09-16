@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -405,6 +405,40 @@ describe("turn-by-turn registers", () => {
     rerender(view([{ ...call, result: "1\n2\n3" }]));
 
     expect(screen.getByText(/1 new step/)).toBeInTheDocument();
+  });
+
+  it("follows the overflow ancestor that only starts scrolling once rows arrive (Codex, PR 420)", () => {
+    const panel = document.createElement("div");
+    panel.style.overflowY = "auto";
+    document.body.appendChild(panel);
+    const size = (scrollHeight: number) => {
+      Object.defineProperty(panel, "scrollHeight", { configurable: true, value: scrollHeight });
+      Object.defineProperty(panel, "clientHeight", { configurable: true, value: 400 });
+    };
+    size(400); // nothing to scroll yet at mount
+    const rows = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" }),
+      );
+    const view = (n: number) => (
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(rows(n), { status: "running" }) }}
+        actions={{}}
+        capabilities={CAPS}
+      />
+    );
+    const { rerender, unmount } = render(view(2), { container: panel });
+
+    size(1000); // the panel now overflows; the reader scrolls up
+    panel.scrollTop = 0;
+    fireEvent.scroll(panel);
+    rerender(view(3));
+
+    expect(screen.getByText(/1 new step/)).toBeInTheDocument();
+    unmount();
+    panel.remove();
   });
 
   it("marks thinking with the brain and opens it on its line", async () => {

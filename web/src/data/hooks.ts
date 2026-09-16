@@ -1516,7 +1516,10 @@ function transcriptFromAtifView(
   const raw =
     !liveProjectionStructured &&
     !ordered.some(
-      (step) => step.tool_calls?.length || parseObservation(step.observation).length,
+      (step) =>
+        step.tool_calls?.length ||
+        step.reasoning_content?.trim() ||
+        parseObservation(step.observation).length,
     );
   const converted: TranscriptStep[] = [];
   ordered.forEach((step, index) => {
@@ -1603,7 +1606,11 @@ function transcriptFromAtifView(
       let pick = observations.findIndex(
         (result, i) => !used.has(i) && result.source_call_id === call.tool_call_id,
       );
-      if (pick < 0 && calls.length === 1) pick = observations.findIndex((_, i) => !used.has(i));
+      // A lone call may claim an unkeyed result; one keyed to another call is
+      // evidence of its own and stays a separate row.
+      if (pick < 0 && calls.length === 1) {
+        pick = observations.findIndex((result, i) => !used.has(i) && !result.source_call_id);
+      }
       if (pick >= 0) used.add(pick);
       const result = pick >= 0 ? observations[pick] : undefined;
       const argumentsRedacted = redactArtifact(call.arguments ?? {});

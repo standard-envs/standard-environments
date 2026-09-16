@@ -2218,6 +2218,59 @@ describe("useWorkspace with a live trial", () => {
     ]);
   });
 
+  it("keeps a trajectory that only reasons and answers structured, reasoning row included (Codex, PR 420)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "pi" },
+        steps: [
+          { step_id: 1, source: "user", message: "What is 2+2?" },
+          { step_id: 2, source: "agent", reasoning_content: "arithmetic", message: "4" },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.liveTier).not.toBe("raw");
+    expect(transcript.steps.map((s) => [s.kind, s.detail])).toEqual([
+      ["setup", "Context collapsed"],
+      ["reasoning", "arithmetic"],
+      ["final", "4"],
+    ]);
+  });
+
+  it("leaves a keyed observation that names another call as its own row, never the lone call's result (Codex, PR 420)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            tool_calls: [{ tool_call_id: "a", function_name: "bash", arguments: { command: "ls" } }],
+            observation: { results: [{ source_call_id: "zzz", content: "stale" }] },
+          },
+          {
+            step_id: 2,
+            source: "agent",
+            tool_calls: [{ tool_call_id: "b", function_name: "bash", arguments: { command: "pwd" } }],
+            observation: { results: [{ source_call_id: "", content: "/app" }] },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => [s.name, s.detail, s.result])).toEqual([
+      ["bash", "ls", undefined],
+      ["Tool result", "zzz", "[zzz] stale"], // the recorded view prefixes a keyed result
+      ["bash", "pwd", "/app"],
+    ]);
+  });
+
   it("projects a structureless agent trajectory to raw output steps", () => {
     const transcript = transcriptFromAtif(
       liveRef,
