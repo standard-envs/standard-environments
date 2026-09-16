@@ -195,3 +195,7 @@ def test_worker_digest_is_unknown_when_a_contract_path_is_missing(
     unknown = [r for r in caplog.records if "runner contract unknown" in r.message]
     assert len(unknown) == 1
     assert "images/batch-runner/Dockerfile" in unknown[0].message
+
+
+def test_contract_hashes_the_named_object_store_the_live_relay_depends_on() -> None:
+    assert "packages/ge-core/src/ge_core/gcp_batch/objects.py" in CONTRACT_PATHS

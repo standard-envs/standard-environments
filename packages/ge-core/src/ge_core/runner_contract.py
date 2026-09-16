@@ -58,6 +58,7 @@ _LIVE_PATHS = tuple(
         "live/cost.py",
         "live/vm.py",
         "live_relay.py",
+        "gcp_batch/objects.py",
         "live_trajectory.py",
         "native_projection_registry.py",
         "codex_projection.py",

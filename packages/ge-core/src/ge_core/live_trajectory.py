@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,7 +27,12 @@ _MAX_LIVE_OUTPUT_ENTRIES = 4096
 _MAX_LIVE_STREAMS = 256
 
 
-LiveTierName = Literal["incremental", "snapshot", "raw"]
+class LiveTier(StrEnum):
+    """How much structure a harness's live stream carries (414)."""
+
+    INCREMENTAL = "incremental"
+    SNAPSHOT = "snapshot"
+    RAW = "raw"
 
 
 class LiveStreamState(StrEnum):
@@ -60,7 +65,7 @@ class LiveStreamMeta(BaseModel):
     detail: str | None = None
     #: How structured the live steps are for this harness (414); None on
     #: metadata written before the field existed.
-    live_tier: LiveTierName | None = None
+    live_tier: LiveTier | None = None
     # Reconciliation returns this to the caller, but it is never duplicated in
     # meta.json: trajectory.json stays the one authoritative durable document.
     authoritative_trajectory: dict[str, Any] | None = None
@@ -308,8 +313,7 @@ def read_steps(trial_dir: Path, *, after: int = 0) -> list[dict[str, Any]]:
 def read_step_records(trial_dir: Path, *, after_offset: int) -> tuple[list[bytes], int]:
     """Complete `steps.jsonl` lines past `after_offset`, and the new offset (414).
 
-    The relay pushes each durable record as one object; a file shorter than
-    the offset means it was rewritten, and the relay starts over from zero.
+    A file shorter than the offset was rewritten: reading restarts at zero.
     """
     try:
         payload = _read_control(

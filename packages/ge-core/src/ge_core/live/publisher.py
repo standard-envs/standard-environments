@@ -26,7 +26,7 @@ from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveStreamMeta,
     LiveStreamState,
-    LiveTierName,
+    LiveTier,
     append_step_batch,
     live_publication_lock,
     make_stream_ref,
@@ -40,7 +40,6 @@ from ge_core.live_trajectory import (
 )
 from ge_core.native_projection_registry import (
     LiveSource,
-    LiveTier,
     live_profile_for,
 )
 from ge_core.scrubber import scrub as shape_scrub
@@ -545,10 +544,9 @@ class LiveTrialPublisher:
         return stream_ref, previous, published, last_step_id
 
 
-def _live_tier(agent_name: str) -> LiveTierName:
+def _live_tier(agent_name: str) -> LiveTier:
     profile = live_profile_for(agent_name)
-    tier = profile.tier if profile is not None else LiveTier.RAW
-    return tier.value
+    return profile.tier if profile is not None else LiveTier.RAW
 
 
 def _same_stream(value: str | None, expected: str) -> bool:

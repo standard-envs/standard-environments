@@ -15,6 +15,7 @@ from ge_core.codex_projection import (
 )
 from ge_core.goose_projection import IncrementalGooseProjector
 from ge_core.grok_build_projection import IncrementalGrokBuildProjector
+from ge_core.live_trajectory import LiveTier
 
 
 class IncrementalProjector(Protocol):
@@ -48,14 +49,6 @@ class IncrementalProjectorFactory(Protocol):
         estimate_cost: CostEstimator | None = None,
         native_line_limit: int | None = None,
     ) -> IncrementalProjector: ...
-
-
-class LiveTier(StrEnum):
-    """How much structure the live stream carries for a harness."""
-
-    INCREMENTAL = "incremental"
-    SNAPSHOT = "snapshot"
-    RAW = "raw"
 
 
 class LiveSource(StrEnum):

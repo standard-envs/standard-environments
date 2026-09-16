@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 from harbor.models.agent.name import AgentName
 
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.live_trajectory import (
+    LiveStreamMeta,
+    LiveStreamState,
+    LiveTier,
+    make_stream_ref,
+)
 from ge_core.native_projection_registry import (
     HARNESS_LIVE_PROFILES,
     HarnessLiveProfile,
     LiveSource,
-    LiveTier,
     incremental_projector_for,
     live_profile_for,
 )
@@ -82,3 +89,21 @@ def test_codex_declares_both_its_rollout_and_its_agent_txt_projector() -> None:
     # `agent/codex.txt` is the fallback when no rollout tree is mounted.
     assert isinstance(incremental_projector_for("codex"), IncrementalCodexExecProjector)
     assert {"codex", "goose", "claude-code", "grok-build"} == SAME_FILE_PROJECTED_AGENTS
+
+
+def test_live_tier_is_one_type_shared_with_the_stream_meta() -> None:
+    meta = LiveStreamMeta(
+        stream_ref=make_stream_ref(uuid4(), "trial"),
+        trial_name="trial",
+        agent_name="pi",
+        model_name=None,
+        state=LiveStreamState.RUNNING,
+        last_step_id=0,
+        live_tier="raw",
+    )
+    assert meta.live_tier is LiveTier.RAW
+    assert (
+        LiveStreamMeta.model_validate_json(meta.model_dump_json()).live_tier
+        is LiveTier.RAW
+    )
+    assert '"live_tier":"raw"' in meta.model_dump_json()
