@@ -56,6 +56,8 @@ _LIVE_PATHS = tuple(
         "live/publisher.py",
         "live/watcher.py",
         "live/cost.py",
+        "live/vm.py",
+        "live_relay.py",
         "live_trajectory.py",
         "native_projection_registry.py",
         "codex_projection.py",
