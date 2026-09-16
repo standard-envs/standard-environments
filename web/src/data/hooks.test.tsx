@@ -2799,6 +2799,48 @@ describe("useWorkspace with a live trial", () => {
     mounted.unmount();
   });
 
+  it("shows the retained trajectory tail when the recorded document is truncated (Codex P2, PR 415 r5)", async () => {
+    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
+      kind: "truncated",
+      text: "retained tail text",
+      sizeBytes: 70 * 1024 * 1024,
+    });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "goose-0",
+            agent_name: "goose",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        await onEvent({
+          type: "complete",
+          data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null },
+        });
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "agent/trajectory.json", detail: expect.stringContaining("retained tail text") }),
+          expect.objectContaining({ kind: "setup", name: "Trajectory truncated" }),
+        ]),
+      ),
+    );
+    expect(mounted.result.current.transcript?.status).toBe("complete");
+    mounted.unmount();
+  });
+
   it("shows the live preview, not a failed /trials lookup, when complete has no trial id yet (Codex P2, PR 415)", async () => {
     const fetchRecorded = vi
       .spyOn(streamApi, "fetchRecordedTrajectory")

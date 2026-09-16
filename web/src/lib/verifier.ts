@@ -114,6 +114,23 @@ function isDimensionShaped(value: unknown): value is RewardDimension {
   );
 }
 
+/** RewardKit's list form (one detail per retry) is one dimension with pooled
+ *  criteria, as reward_details.py reads it; its score is the summary's (Codex P2, PR 415 r5). */
+function normalizedDimension(value: unknown, summaryScore: unknown): RewardDimension | null {
+  if (isDimensionShaped(value)) return value;
+  // A list item without `criteria` is a task's own record (pi's case_outcomes), not a retry.
+  const judged = (item: unknown): item is RewardDimension =>
+    isDimensionShaped(item) && Array.isArray(item.criteria);
+  if (!Array.isArray(value) || value.length === 0 || !value.every(judged)) return null;
+  const last = value[value.length - 1] as RewardDimension;
+  return {
+    ...value[0],
+    ...last,
+    score: typeof summaryScore === "number" ? summaryScore : last.score,
+    criteria: value.flatMap((item) => (item as RewardDimension).criteria ?? []),
+  };
+}
+
 /** `judge.agent` / `judge.model` reach EntityChip as strings (Codex P2, PR 415 r3). */
 function isJudgeShaped(value: unknown): boolean {
   if (value === undefined || value === null) return true;
@@ -187,7 +204,8 @@ export function deriveVerdict(
 ): DerivedVerdict {
   const entries = Object.entries(details ?? {});
   const dimensions = entries
-    .filter((entry): entry is [string, RewardDimension] => isDimensionShaped(entry[1]))
+    .map(([name, value]) => [name, normalizedDimension(value, reward?.[name])] as const)
+    .filter((entry): entry is readonly [string, RewardDimension] => entry[1] !== null)
     .map(([name, dimension]) => deriveDimension(name, dimension, scoreReason))
     .sort((a, b) => a.name.localeCompare(b.name));
 

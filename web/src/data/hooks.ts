@@ -1211,9 +1211,19 @@ export function useLiveTranscript(
         void (async () => {
           try {
             const source = await fetchRecordedTrajectory(forId);
-            if (active && source !== null && source.kind === "trajectory") {
-              publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
+            if (!active || source === null) return;
+            if (source.kind === "truncated") {
+              // Too large to seal live, still retained: the tail plus its
+              // download notice, as the ingested path renders it (Codex P2, PR 415 r5).
+              publish(
+                notice(
+                  truncatedTranscript(transcriptFromPreview(trialId, state, [], "complete"), source),
+                  "recorded",
+                ),
+              );
+              return;
             }
+            publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
           } catch {
             // the completed preview already stands
           }

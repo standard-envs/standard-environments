@@ -349,6 +349,45 @@ describe("deriveVerdict — task-specific reward-details.json (419)", () => {
     expect(verdict.foreignDetails).toBe(true);
   });
 
+  it("folds RewardKit's list-form dimension (retries) into one dimension with pooled criteria (Codex P2, PR 415 r5)", () => {
+    // Cut from services/worker/tests/data/harbor_criterion_judged_v1/recovery/
+    // task-recovery__Lp7bgke/verifier/reward-details.json (reward.json: quality 0.25).
+    const details = {
+      quality: [
+        {
+          score: 1.0,
+          criteria: [
+            { id: "quality-recovered", name: "recovered", value: 1.0, raw: "yes", weight: 2.0, reasoning: "recovered after two rate limits: recovered" },
+            { id: "quality-evidence", name: "evidence", value: 1.0, raw: "yes", weight: 1.0, reasoning: "recovered after two rate limits: evidence" },
+          ],
+          kind: "llm",
+          judge: { model: "openai/gpt-5-mini", reasoning_effort: "medium", timeout: 10, files: [], atif_trajectory: null, reference: null, mode: "batched" },
+          status: "scored",
+          attempts: 3,
+        },
+        {
+          score: 0.0,
+          criteria: [
+            { id: "quality-empty-agent", name: "empty_agent", value: 0.0, raw: false, weight: 4.0, reasoning: "No agent evidence was produced; judge was not called." },
+          ],
+          kind: "llm",
+          judge: { model: "openai/gpt-5-mini", mode: "individual" },
+          status: "scored",
+          attempts: 0,
+        },
+      ],
+      real_zero: { score: 0.0, criteria: [{ id: "real-zero", name: "real_zero", value: 0.0, raw: "no", weight: 1.0 }], kind: "llm", judge: { model: "openai/gpt-5-nano" } },
+    } as unknown as RewardDetails;
+    const verdict = deriveVerdict({ quality: 0.25, real_zero: 0.0 }, details);
+    expect(verdict.foreignDetails).toBe(false);
+    expect(verdict.hasDetails).toBe(true);
+    expect(verdict.dimensions.map((d) => d.name)).toEqual(["quality", "real_zero"]);
+    const quality = verdict.dimensions[0]!;
+    expect(quality.criteria.map((c) => c.id)).toEqual(["quality-recovered", "quality-evidence", "quality-empty-agent"]);
+    expect(quality.score).toBe(0.25);
+    expect(quality.judgeModel).toBe("openai/gpt-5-mini");
+  });
+
   it("still treats the platform's own {dim: {score}} shape as dimensions", () => {
     const verdict = deriveVerdict(
       { reward: 1, tests: 1 },
