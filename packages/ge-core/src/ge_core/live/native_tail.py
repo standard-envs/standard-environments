@@ -31,6 +31,7 @@ from ge_core.native_projection_registry import (
     agent_log_name,
     incremental_projector_for,
 )
+from ge_core.universal_projection import UniversalProjector
 
 MAX_SOURCE_BYTES, MAX_READ_BYTES_PER_POLL = 64 * 1024 * 1024, 1024 * 1024
 MAX_LINE_BYTES, MAX_SOURCE_EVENTS, MAX_EVENTS_PER_POLL = 256 * 1024, 100_000, 10_000
@@ -506,23 +507,22 @@ class RawTextNativeTailer:
         for index, line in enumerate(lines):
             terminator = 0 if unterminated and index == last_index else 1
             line_end = line_start + len(line) + terminator
-            produced = False
+            decoded = ""
             if line:
                 state.event_count += 1
                 try:
                     decoded = line.decode("utf-8")
                 except UnicodeDecodeError as exc:
                     raise TailLimitError("native log is not valid UTF-8") from exc
-                before = len(steps)
-                try:
-                    steps.extend(state.projector.feed_line(decoded, strict=True))
-                except TailLimitError as exc:
-                    if len(line) > MAX_LINE_BYTES:
-                        raise TailLimitError(
-                            "native line length limit exceeded"
-                        ) from exc
-                    raise
-                produced = len(steps) > before
+            before = len(steps)
+            try:
+                # An empty line reaches the projector too: it is a paragraph break.
+                steps.extend(state.projector.feed_line(decoded, strict=True))
+            except TailLimitError as exc:
+                if len(line) > MAX_LINE_BYTES:
+                    raise TailLimitError("native line length limit exceeded") from exc
+                raise
+            produced = len(steps) > before
             if state.projector.has_pending:
                 if produced:
                     # This line also opened the still-pending next turn;
@@ -1049,6 +1049,11 @@ def _restore_raw_state(
         projector.model_name = published.model_name
         projector.agent_version = published.agent_version or "unknown"
         projector.agent_extra = dict(published.agent_extra)
+        if published.total_tokens is not None:
+            # Totals continue from the durable batch, as the codex restore does.
+            projector.total_usage = {"total_tokens": published.total_tokens}
+            if isinstance(projector, UniversalProjector):
+                projector.total_tokens = published.total_tokens
     state = _RawTailState(
         source=source,
         identity=identity,

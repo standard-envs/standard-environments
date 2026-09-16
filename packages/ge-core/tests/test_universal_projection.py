@@ -45,6 +45,9 @@ SHAPED = {
         user_steps=1,  # one message_end with role user
         first_tool="bash",
         agent_steps_min=4,  # turn_end events (a fifth turn is still open)
+        model="openrouter/nex-agi/nex-n2.5-pro:free",
+        total_tokens="message_end.usage",
+        metrics_steps_min=4,
     ),
     "copilot-cli": dict(
         fixture="copilot-cli-stream.jsonl",
@@ -98,7 +101,7 @@ SHAPED = {
         results=41,
         error_results=11,
         model="gemini-3.7-flash-medium",
-        final_contains="Legal Evaluation",
+        any_contains="Legal Evaluation",
     ),
 }
 
@@ -148,7 +151,19 @@ def test_shaped_fixture_projects_the_trajectory_the_log_describes(harness: str) 
             sum(1 for r in results if r["content"].startswith("[error]"))
             == want["error_results"]
         )
-    if want.get("total_tokens") == "step_finish":
+    if "metrics_steps_min" in want:
+        assert (
+            sum(1 for s in agent_steps if s.get("metrics")) >= want["metrics_steps_min"]
+        )
+    if want.get("total_tokens") == "message_end.usage":
+        counted = sum(
+            json.loads(line)["message"]["usage"]["totalTokens"]
+            for line in _lines(want["fixture"])
+            if line.startswith('{"type":"message_end"')
+            and json.loads(line)["message"]["role"] == "assistant"
+        )
+        assert counted > 0 and projection.total_tokens == counted
+    elif want.get("total_tokens") == "step_finish":
         counted = sum(
             json.loads(line)["part"]["tokens"]["total"]
             for line in _lines(want["fixture"])
@@ -284,3 +299,79 @@ def test_flush_idle_shows_prose_that_is_still_waiting_for_a_paragraph_break() ->
     assert [s["message"] for s in steps] == ["thinking out loud"]
     assert not projector.has_pending
     assert projector.flush_idle() == []
+
+
+def test_flush_idle_closes_a_structured_turn_with_nothing_outstanding() -> None:
+    """kimi-code's final assistant record has no boundary after it; at EOF the
+    answer must show and the tail must be able to commit past it (Codex P1)."""
+    kimi_code = _lines("kimi-code-0.43.1-stream.jsonl")
+    projector = shaped(HARNESS_SHAPES["kimi-code"])()
+    assert projector.feed_line('{"role":"assistant","content":"Done."}') == []
+    assert projector.has_pending
+    steps = projector.flush_idle()
+    assert [s["message"] for s in steps] == ["Done."]
+    assert not projector.has_pending
+
+    # An unanswered tool call keeps the turn open: its result is still coming.
+    with_call = next(line for line in kimi_code if '"tool_calls"' in line)
+    assert projector.feed_line(with_call) == []
+    assert projector.flush_idle() == []
+    assert projector.has_pending
+
+    # A message still arriving as deltas is not closed mid-sentence either.
+    kimi_cli = _lines("kimi-cli-stream.jsonl")
+    streaming = shaped(HARNESS_SHAPES["kimi-cli"])()
+    first_delta = next(line for line in kimi_cli if '"ContentPart"' in line)
+    assert streaming.feed_line(first_delta) == []
+    assert streaming.flush_idle() == []
+    assert streaming.has_pending
+
+
+def test_antigravity_tool_error_without_output_keeps_the_error_message() -> None:
+    """An ERROR step update may carry only `tool_info.error.message`; the
+    viewer needs that text, not the literal state (Codex)."""
+    lines = _lines("antigravity-cli-stream.jsonl")
+    event = next(
+        e
+        for e in (json.loads(line) for line in lines if line.strip())
+        if e.get("step_update", {}).get("state") == "ERROR"
+    )
+    message = event["step_update"]["tool_info"]["error"]["message"]
+    del event["step_update"]["tool_info"]["output"]
+    projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
+    projection = projector.feed([json.dumps(event)], finalize=True)
+    results = _results(projection.steps)
+    assert [r["content"] for r in results] == [f"[error] {message}"]
+
+
+def test_antigravity_result_adds_only_what_the_deltas_did_not_stream() -> None:
+    """The final `result.response` repeats the streamed `text_delta` prefix; only
+    the remainder is new, so the answer is not shown twice (Codex)."""
+    lines = _lines("antigravity-cli-stream.jsonl")
+    events = [json.loads(line) for line in lines if line.strip()]
+    response = next(e for e in events if e.get("event") == "result")["result"][
+        "response"
+    ]
+    last_agent = max(
+        i
+        for i, e in enumerate(events)
+        if e.get("step_update", {}).get("step_type") == "agent_response"
+        and e["step_update"]["state"] == "DONE"
+    )
+    streamed = "".join(
+        e["step_update"]["text_delta"]
+        for e in events[:last_agent]
+        if e.get("step_update", {}).get("state") == "ACTIVE"
+        and e["step_update"]["step_type"] == "agent_response"
+        and e["step_update"]["step_index"]
+        == events[last_agent]["step_update"]["step_index"]
+    )
+    assert response.startswith(streamed) and len(response) > len(streamed)
+
+    projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
+    projection = projector.feed(lines, finalize=True)
+    agent_steps = [s for s in projection.steps if s["source"] == "agent"]
+    heading = "# Legal Evaluation: Chances"
+    assert sum(1 for s in agent_steps if heading in s["message"]) == 1
+    assert agent_steps[-2]["message"] == streamed.strip()
+    assert agent_steps[-1]["message"] == response[len(streamed) :].strip()

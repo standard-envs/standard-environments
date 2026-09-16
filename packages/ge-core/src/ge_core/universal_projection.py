@@ -121,6 +121,7 @@ class EventRule:
     delta: bool = False  # text and thinking append to the pending turn
     opens: bool = False  # flush the pending turn before applying this event
     boundary: bool = False  # flush the pending turn after applying this event
+    replay: bool = False  # text repeats the last agent message; keep the remainder
 
     def paths(self) -> list[str]:
         own = [
@@ -175,6 +176,7 @@ class _Event:
     delta: bool = False
     opens: bool = False
     boundary: bool = False
+    replay: bool = False
 
 
 _TEXT_KEYS = (
@@ -351,7 +353,11 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
     if rule is None:
         return None
     event = _Event(
-        role=rule.role, delta=rule.delta, opens=rule.opens, boundary=rule.boundary
+        role=rule.role,
+        delta=rule.delta,
+        opens=rule.opens,
+        boundary=rule.boundary,
+        replay=rule.replay,
     )
     if rule.model:
         model = resolve_path(obj, rule.model)
@@ -430,6 +436,8 @@ class UniversalProjector:
         self.pending_results: dict[str | None, str] = {}
         self.pending_bytes = 0
         self.pending_usage: dict[str, Any] | None = None
+        self.pending_delta = False  # text is still arriving piecewise
+        self.last_agent_message = ""
         self.prose: list[str] = []
         self.prose_chars = 0
         self.saw_content = False
@@ -472,10 +480,21 @@ class UniversalProjector:
         return steps
 
     def flush_idle(self) -> list[dict[str, Any]]:
-        """The tail reached the end of the file: show prose waiting for a break."""
+        """The tail reached the end of the file: show prose waiting for a break,
+        and a turn that is whole (every call answered, no delta in flight)."""
         steps: list[dict[str, Any]] = []
         self._flush_prose(steps)
+        if self.saw_content and not self.pending_delta and self._calls_answered:
+            self._flush(steps)
         return steps
+
+    @property
+    def _calls_answered(self) -> bool:
+        if len(self.pending_calls) == 1 and None in self.pending_results:
+            return True
+        return all(
+            c["tool_call_id"] in self.pending_results for c in self.pending_calls
+        )
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         cost = None
@@ -569,8 +588,14 @@ class UniversalProjector:
             self.saw_content = True
         if event.thinking:
             self._append(self.pending_thinking, event.thinking, event.delta)
-        if event.text and not event.results:
-            self._append(self.pending_text, event.text, event.delta)
+        text = event.text
+        if event.replay and text and self.last_agent_message:
+            # antigravity's `result.response` repeats the streamed deltas.
+            whole = text.lstrip()
+            if whole.startswith(self.last_agent_message):
+                text = whole[len(self.last_agent_message) :]
+        if text and not event.results:
+            self._append(self.pending_text, text, event.delta)
         if event.boundary:
             self._flush(steps)
 
@@ -579,6 +604,7 @@ class UniversalProjector:
             return  # the same block reported twice (message_end after message_start)
         self._charge(len(text.encode()))
         if delta:
+            self.pending_delta = True
             parts.append(text)
         else:
             parts[:] = [*parts, text] if parts and "".join(parts).strip() else [text]
@@ -638,6 +664,7 @@ class UniversalProjector:
         self.pending_results = {}
         self.pending_bytes = 0
         self.pending_usage = None
+        self.pending_delta = False
         self.saw_content = False
 
     def _emit(
@@ -673,6 +700,8 @@ class UniversalProjector:
             step["metrics"] = metrics
         steps.append(step)
         self.next_step_id += 1
+        if source == "agent":
+            self.last_agent_message = message
 
 
 def _usage_total(usage: Mapping[str, Any]) -> int | None:

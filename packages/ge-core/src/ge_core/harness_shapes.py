@@ -23,6 +23,8 @@ HARNESS_SHAPES: dict[str, EventShape] = {
                 call_id="id",
                 call_name="name",
                 call_args="arguments",
+                model="message.model",
+                usage="message.usage",
             ),
             "tool_execution_end": EventRule(
                 result_id="toolCallId",
@@ -154,10 +156,11 @@ HARNESS_SHAPES: dict[str, EventShape] = {
                 call_name="step_update.tool_info.parameters.ToolName|step_update.tool_name",
                 call_args="step_update.tool_info.parameters",
                 result_id="step_update.step_index",
-                result="step_update.tool_info.output|step_update.error|step_update.state",
+                result="step_update.tool_info.output"
+                "|step_update.tool_info.error.message|step_update.state",
                 error=True,
             ),
-            "result": EventRule(text="result.response", boundary=True),
+            "result": EventRule(text="result.response", replay=True, boundary=True),
         },
     ),
 }
