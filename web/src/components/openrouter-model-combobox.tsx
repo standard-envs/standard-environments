@@ -605,10 +605,8 @@ export function OpenRouterModelCombobox({
     ? liveResult!.freshness
     : agent.modelCatalog.freshness;
   const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
-  // The one group the catalog total speaks for: the live OpenRouter page, or
-  // the embedded direct catalog of the agent's own provider.
-  // A live transport always searches OpenRouter (Codex P2, PR 413 r12); without
-  // one the catalog is the agent's own, which for an OpenRouter key is the same list.
+  // The group the catalog total speaks for: a live transport always searches
+  // OpenRouter; without one it is the agent's own embedded catalog (Codex, PR 413 r12).
   const catalogGroupKey = `provider:${fetcher ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
   const catalogSourceActive =
     activeSource === null ||
