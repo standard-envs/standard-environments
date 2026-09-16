@@ -1,0 +1,70 @@
+"""`names(prefix)` on the named object store, for pulling a live prefix (414)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectStore
+
+
+async def test_local_store_lists_names_under_a_prefix_sorted(tmp_path: Path) -> None:
+    store = LocalNamedObjectStore(tmp_path)
+    await store.write("jobs/j1/agent/live/t1/batches/00000002.jsonl", b"b")
+    await store.write("jobs/j1/agent/live/t1/batches/00000001.jsonl", b"a")
+    await store.write("jobs/j1/agent/live/t1/meta.json", b"{}")
+    await store.write("jobs/j1/agent/live/t2/meta.json", b"{}")
+    await store.write("jobs/j2/agent/live/t1/meta.json", b"{}")
+
+    listed = [name async for name in store.names("jobs/j1/agent/live/t1/")]
+
+    assert listed == [
+        "jobs/j1/agent/live/t1/batches/00000001.jsonl",
+        "jobs/j1/agent/live/t1/batches/00000002.jsonl",
+        "jobs/j1/agent/live/t1/meta.json",
+    ]
+    assert [name async for name in store.names("jobs/none/")] == []
+    assert isinstance(store, NamedObjectStore)
+
+
+async def test_local_store_refuses_an_escaping_prefix(tmp_path: Path) -> None:
+    store = LocalNamedObjectStore(tmp_path)
+    try:
+        [name async for name in store.names("../")]
+    except ValueError as exc:
+        assert "unsafe object name" in str(exc)
+    else:
+        raise AssertionError("an escaping prefix must be refused")
+
+
+class _FakeBlob:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _FakeGcsClient:
+    def __init__(self, names: list[str]) -> None:
+        self._names = names
+
+    def bucket(self, name: str) -> str:
+        return name
+
+    def list_blobs(self, bucket: str, *, prefix: str) -> list[_FakeBlob]:
+        assert bucket == "live-bucket"
+        return [_FakeBlob(n) for n in self._names if n.startswith(prefix)]
+
+
+async def test_gcs_names_lists_the_prefix_sorted() -> None:
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    client = _FakeGcsClient(
+        [
+            "jobs/j/agent/live/t/meta.json",
+            "jobs/j/agent/live/t/batches/00000001.jsonl",
+            "jobs/j/agent/done.json",
+        ]
+    )
+    store = GcsNamedObjectStore("live-bucket", project="p", client=client)
+    assert [n async for n in store.names("jobs/j/agent/live/")] == [
+        "jobs/j/agent/live/t/batches/00000001.jsonl",
+        "jobs/j/agent/live/t/meta.json",
+    ]

@@ -56,6 +56,14 @@ class TailLimitError(ValueError):
     """A native stream cannot be previewed safely within fixed bounds."""
 
 
+def omitted_note(what: str, size: int) -> str:
+    """The placeholder every projector substitutes for an oversized payload."""
+    return (
+        f"[{what} omitted from live preview: {size} bytes; "
+        "download raw agent output for full retained evidence.]"
+    )
+
+
 class IncrementalCodexProjector:
     """Incremental state machine matching Harbor's Codex grouping semantics."""
 
@@ -296,10 +304,7 @@ class IncrementalCodexProjector:
         if completed is None:
             return False
         call_id, _content = completed
-        self.pending_tool_results[call_id] = (
-            f"[Tool result omitted from live preview: {line_bytes} bytes; "
-            "download raw agent output for full retained evidence.]"
-        )
+        self.pending_tool_results[call_id] = omitted_note("Tool result", line_bytes)
         self.saw_model_output = True
         return True
 

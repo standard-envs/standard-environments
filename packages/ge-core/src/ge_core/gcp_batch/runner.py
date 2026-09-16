@@ -48,9 +48,11 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.image_build import cleanup_image_builds
+from ge_core.live.vm import VmLivePublication
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.scrubber import Scrubber, scrub_materials
 from ge_core.source_token_channel import SourceTokenChannel
 
 logger = logging.getLogger(__name__)
@@ -168,6 +170,7 @@ async def run_phase(
     secret: SecretPayload | None,
     harbor_bin: str = "harbor",
     poll_seconds: float = 5.0,
+    live_poll_seconds: float = 1.0,
     stop: asyncio.Event | None = None,
     runner_image: str | None = None,
     source_build_gcp_registry_host: str | None = None,
@@ -275,6 +278,22 @@ async def run_phase(
         if before_submit is not None:
             await before_submit()
         handle: RunHandle = await runner.submit(spec)
+        # 414: the agent phase publishes live steps to the job's prefix as it
+        # runs; the grader phase streams nothing new.
+        live: VmLivePublication | None = None
+        live_stop = asyncio.Event()
+        live_task: asyncio.Task[None] | None = None
+        if phase is BatchPhase.AGENT:
+            live = VmLivePublication(
+                named,
+                job_id=job_id,
+                phase=phase.value,
+                output_dir=runner.job_dir(job_id) / LOCAL_JOBS_SUBDIR / str(job_id),
+                harbor_log=runner.job_dir(job_id) / "harbor.log",
+                scrub=Scrubber(scrub_materials(spec)),
+                poll_seconds=live_poll_seconds,
+            )
+            live_task = asyncio.create_task(live.run(live_stop))
         try:
             if on_started is not None:
                 try:
@@ -296,7 +315,14 @@ async def run_phase(
                 handle = await runner.status(handle)
             if channel is not None and channel.failed:
                 cleanup_error = "source registry authentication renewal failed"
+            if live is not None and live_task is not None:
+                live_stop.set()
+                await live_task
+                await live.finish()
         finally:
+            if live_task is not None and not live_task.done():
+                live_stop.set()
+                live_task.cancel()
             # Only the role-credential material goes; the evidence state dir is
             # part of the receipt and must ship (`discard_secrets` would GC it).
             try:

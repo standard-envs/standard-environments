@@ -1,0 +1,20 @@
+[2m2026-09-03T17:24:46.453856Z[0m [33m WARN[0m Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")
+[2m2026-09-03T17:24:46.454025Z[0m [33m WARN[0m model refresh failed, leaving existing models unchanged
+[2m2026-09-03T17:24:46.661567Z[0m [33m WARN[0m --effort/--reasoning-effort: model does not support reasoning effort; ignoring [3mmodel[0m[2m=[0mopenrouter/inclusionai/ling-3.0-flash-fin:free [3mtoken[0m[2m=[0m"high"
+{"type":"available_commands","tools":["run_terminal_command","read_file","search_replace","list_dir","grep","kill_command_or_subagent","todo_write","get_command_or_subagent_output","spawn_subagent","scheduler_create","scheduler_delete","scheduler_list","monitor","search_tool","use_tool","workflow","enter_plan_mode","exit_plan_mode","ask_user_question","image_gen","image_edit","image_to_video","reference_to_video","write"],"commands":["compact","always-approve","context","session-info","feedback","deep-research","workflow","goal","loop"]}
+{"type":"available_commands","tools":["run_terminal_command","read_file","search_replace","list_dir","grep","kill_command_or_subagent","todo_write","get_command_or_subagent_output","spawn_subagent","scheduler_create","scheduler_delete","scheduler_list","monitor","search_tool","use_tool","workflow","enter_plan_mode","exit_plan_mode","ask_user_question","image_gen","image_edit","image_to_video","reference_to_video","write"],"commands":["compact","always-approve","context","session-info","feedback","deep-research","workflow","goal","loop"]}
+[2m2026-09-03T17:24:51.455899Z[0m [33m WARN[0m Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")
+[2m2026-09-03T17:24:51.456083Z[0m [33m WARN[0m model refresh failed, leaving existing models unchanged
+[2m2026-09-03T17:24:56.665400Z[0m [33m WARN[0m ensure_prefix_ready: background task not ready, sync fallback [3msession_id[0m[2m=[0m7f580658-4de9-4c66-b4bb-90ca71615910 [3mtimeout_ms[0m[2m=[0m10000
+[2m2026-09-03T17:24:56.691377Z[0m [33m WARN[0m session title generation failed, falling back to truncated user text [3mmodel[0m[2m=[0mopenrouter/inclusionai/ling-3.0-flash-fin:free [3merror[0m[2m=[0mrequest error: error sending request for url (http://host.docker.internal:4000/v1/chat/completions)
+[2m2026-09-03T17:25:01.457567Z[0m [33m WARN[0m Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")
+[2m2026-09-03T17:25:01.457642Z[0m [33m WARN[0m model refresh failed, leaving existing models unchanged
+[2m2026-09-03T17:25:21.459815Z[0m [33m WARN[0m Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")
+[2m2026-09-03T17:25:21.459898Z[0m [33m WARN[0m model refresh failed, leaving existing models unchanged
+[2m2026-09-03T17:26:01.462502Z[0m [33m WARN[0m Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")
+[2m2026-09-03T17:26:01.462580Z[0m [33m WARN[0m model refresh failed, leaving existing models unchanged
+[2m2026-09-03T17:26:01.462629Z[0m [33m WARN[0m Execution failed after 5 attempts
+[2m2026-09-03T17:30:19.771796Z[0m [31mERROR[0m [3merror[0m[2m=[0mInternal error: "reqwest error stream: error sending request for url (http://host.docker.internal:4000/v1/chat/completions)"
+[2m2026-09-03T17:30:19.771851Z[0m [31mERROR[0m [3merror[0m[2m=[0mInternal error: "reqwest error stream: error sending request for url (http://host.docker.internal:4000/v1/chat/completions)"
+{"type":"error","message":"Internal error: \"reqwest error stream: error sending request for url (http://host.docker.internal:4000/v1/chat/completions)\""}
+Error: Internal error: "reqwest error stream: error sending request for url (http://host.docker.internal:4000/v1/chat/completions)"

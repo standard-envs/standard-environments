@@ -12,13 +12,13 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
     make_stream_ref,
 )
 from ge_core.scrubber import scrub as shape_scrub
-from ge_worker.live_publisher import LiveTrialPublisher
 
 logger = logging.getLogger(__name__)
 

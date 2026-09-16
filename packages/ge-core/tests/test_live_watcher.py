@@ -10,8 +10,11 @@ from uuid import UUID
 import pytest
 from harbor.models.trial.paths import TrialPaths
 
-import ge_worker.native_tail as native_tail_module
-import ge_worker.trial_watcher as watcher_module
+import ge_core.live.native_tail as native_tail_module
+import ge_core.live.watcher as watcher_module
+from ge_core.live.native_tail import CodexNativeTailer
+from ge_core.live.publisher import LiveTrialPublisher
+from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import (
     LiveStreamState,
     read_authoritative,
@@ -19,9 +22,6 @@ from ge_core.live_trajectory import (
     read_steps,
 )
 from ge_core.scrubber import Scrubber
-from ge_worker.live_publisher import LiveTrialPublisher
-from ge_worker.native_tail import CodexNativeTailer
-from ge_worker.trial_watcher import TrialWatcher
 
 JOB_ID = UUID("11111111-2222-4333-8444-555555555555")
 FIXTURE = Path(__file__).parent / "data" / "codex_live"
@@ -115,7 +115,7 @@ def test_watch_job_discovers_trials_in_stable_order_and_publishes_states(
     raw = _trial(
         output,
         "a-claude",
-        agent="claude-code",
+        agent="antigravity-cli",
         model="claude-sonnet-5",
         transcript="raw preview",
     )
@@ -234,12 +234,12 @@ def test_reconcile_job_drains_final_verifier_evidence_before_sealing(
     trial = _trial(
         output,
         "claude-trial",
-        agent="claude-code",
+        agent="antigravity-cli",
         transcript="agent output",
     )
     watcher = TrialWatcher()
     watcher.watch_job(output, job_id=JOB_ID)
-    with (trial / "agent" / "claude-code.txt").open("a") as stream:
+    with (trial / "agent" / "antigravity-cli.txt").open("a") as stream:
         stream.write(" done")
     verifier = trial / "verifier"
     verifier.mkdir()
@@ -276,7 +276,7 @@ def test_reconcile_job_drains_more_than_two_verifier_stdout_chunks(
     trial = _trial(
         output,
         "claude-large-verifier",
-        agent="claude-code",
+        agent="antigravity-cli",
         transcript="agent output",
     )
     watcher = TrialWatcher()

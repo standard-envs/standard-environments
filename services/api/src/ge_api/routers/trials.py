@@ -189,6 +189,10 @@ class EventStreamResponse(StreamingResponse):
     media_type = "text/event-stream"
 
 
+#: Watch timeouts (250 ms each) tolerated before the meta is re-read unprompted.
+_QUIET_TICKS_BEFORE_REREAD = 4
+
+
 @router.get(
     "/{trial_id}/stream",
     summary="Live ATIF trajectory preview",
@@ -259,6 +263,7 @@ async def stream_trial(
                 return
             previous_meta = initial_snapshot
             files_changed = True
+            quiet_ticks = 0
             yield _sse("state", _public_meta(previous_meta))
             while True:
                 if resolved.draft_id is not None and not await getattr(
@@ -387,6 +392,12 @@ async def stream_trial(
                     files_changed = bool(await next_change)
                 except StopAsyncIteration:
                     return
+                quiet_ticks = 0 if files_changed else quiet_ticks + 1
+                if quiet_ticks >= _QUIET_TICKS_BEFORE_REREAD:
+                    # macOS watchers go deaf (mise.toml forces polling for the
+                    # dev API); a seal must not wait on one, so re-read anyway.
+                    files_changed = True
+                    quiet_ticks = 0
                 next_change = asyncio.create_task(anext(watcher))
         finally:
             next_change.cancel()

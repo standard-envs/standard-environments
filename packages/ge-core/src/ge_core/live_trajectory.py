@@ -27,6 +27,14 @@ _MAX_LIVE_OUTPUT_ENTRIES = 4096
 _MAX_LIVE_STREAMS = 256
 
 
+class LiveTier(StrEnum):
+    """How much structure a harness's live stream carries (414)."""
+
+    INCREMENTAL = "incremental"
+    SNAPSHOT = "snapshot"
+    RAW = "raw"
+
+
 class LiveStreamState(StrEnum):
     SUPPORTED = "supported"
     RUNNING = "running"
@@ -55,6 +63,9 @@ class LiveStreamMeta(BaseModel):
     total_tokens: int | None = None
     trial_id: UUID | None = None
     detail: str | None = None
+    #: How structured the live steps are for this harness (414); None on
+    #: metadata written before the field existed.
+    live_tier: LiveTier | None = None
     # Reconciliation returns this to the caller, but it is never duplicated in
     # meta.json: trajectory.json stays the one authoritative durable document.
     authoritative_trajectory: dict[str, Any] | None = None
@@ -297,6 +308,44 @@ def read_steps(trial_dir: Path, *, after: int = 0) -> list[dict[str, Any]]:
             ):
                 steps.append(step)
     return steps
+
+
+def read_step_records(trial_dir: Path, *, after_offset: int) -> tuple[list[bytes], int]:
+    """Complete `steps.jsonl` lines past `after_offset`, and the new offset (414).
+
+    A file shorter than the offset was rewritten: reading restarts at zero.
+    """
+    try:
+        payload = _read_control(
+            trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, shared_lock=True
+        )
+    except (FileNotFoundError, OSError, ValueError):
+        return [], after_offset
+    if after_offset > len(payload):
+        after_offset = 0
+    chunk = payload[after_offset:]
+    lines = chunk.split(b"\n")
+    tail = lines.pop()
+    records = [line + b"\n" for line in lines if line]
+    return records, after_offset + len(chunk) - len(tail)
+
+
+def write_relay_cursor(trial_dir: Path, sequence: int) -> None:
+    """The last relay batch sequence applied to this trial (414)."""
+    _atomic_write_control(
+        trial_dir, "relay-cursor.json", json.dumps({"sequence": sequence}).encode()
+    )
+
+
+def read_relay_cursor(trial_dir: Path) -> int:
+    try:
+        value = json.loads(
+            _read_control(trial_dir, "relay-cursor.json", _MAX_CURSOR_BYTES)
+        )
+    except (FileNotFoundError, OSError, ValueError):
+        return 0
+    sequence = value.get("sequence") if isinstance(value, dict) else None
+    return sequence if type(sequence) is int and sequence >= 0 else 0
 
 
 def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:

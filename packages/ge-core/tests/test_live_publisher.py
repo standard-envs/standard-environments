@@ -12,8 +12,10 @@ from uuid import uuid4
 
 import pytest
 
-import ge_worker.live_publisher as publisher_module
-import ge_worker.native_tail as native_tail_module
+import ge_core.live.native_tail as native_tail_module
+import ge_core.live.publisher as publisher_module
+from ge_core.live.native_tail import CodexNativeTailer
+from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -24,8 +26,6 @@ from ge_core.live_trajectory import (
     write_meta,
 )
 from ge_core.scrubber import Scrubber
-from ge_worker.live_publisher import LiveTrialPublisher
-from ge_worker.native_tail import CodexNativeTailer
 
 
 def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:
@@ -454,7 +454,7 @@ def test_default_publisher_prices_known_model_usage(tmp_path: Path) -> None:
     assert math.isfinite(meta.estimated_cost_usd)
 
 
-def _raw_trial(tmp_path: Path, *, agent: str = "claude-code") -> tuple[Path, Path]:
+def _raw_trial(tmp_path: Path, *, agent: str = "antigravity-cli") -> tuple[Path, Path]:
     trial = tmp_path / "task__trial"
     (trial / "agent").mkdir(parents=True)
     return trial, trial / "agent" / f"{agent}.txt"
@@ -472,14 +472,14 @@ def test_agent_without_a_projector_waits_for_its_transcript_then_streams_it(
         return publisher.publish(
             trial,
             job_id=job_id,
-            agent_name="claude-code",
+            agent_name="antigravity-cli",
             model_name="claude-sonnet-5",
             scrub=Scrubber([secret]),
         )
 
     waiting = publish()
     assert waiting.state is LiveStreamState.RUNNING
-    assert waiting.agent_name == "claude-code"
+    assert waiting.agent_name == "antigravity-cli"
     assert waiting.model_name == "claude-sonnet-5"
     assert waiting.last_step_id == 0
     assert read_meta(trial) == waiting
@@ -495,7 +495,7 @@ def test_agent_without_a_projector_waits_for_its_transcript_then_streams_it(
     assert first.total_tokens is None
     batch = read_latest_step_batch(trial)
     assert batch is not None
-    assert batch.cursor.source == "agent/claude-code.txt"
+    assert batch.cursor.source == "agent/antigravity-cli.txt"
     assert batch.agent_version is None
     assert batch.agent_extra == {}
     assert secret not in json.dumps(batch.model_dump())
@@ -527,12 +527,12 @@ def test_raw_transcript_survives_a_publisher_restart_without_replay(
     trial, transcript = _raw_trial(tmp_path)
     transcript.write_text("published before the crash")
     job_id = uuid4()
-    LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="claude-code")
+    LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="antigravity-cli")
     with transcript.open("a") as stream:
         stream.write(" and this came after")
 
     recovered = LiveTrialPublisher().publish(
-        trial, job_id=job_id, agent_name="claude-code"
+        trial, job_id=job_id, agent_name="antigravity-cli"
     )
 
     assert recovered.last_step_id == 2
@@ -542,14 +542,7 @@ def test_raw_transcript_survives_a_publisher_restart_without_replay(
     ]
 
 
-_GOOSE_FIXTURE = (
-    Path(__file__).parents[3]
-    / "packages"
-    / "ge-core"
-    / "tests"
-    / "fixtures"
-    / "goose-1.49-stream.jsonl"
-)
+_GOOSE_FIXTURE = Path(__file__).parent / "fixtures" / "goose-1.49-stream.jsonl"
 
 
 def test_goose_agent_streams_folded_steps_not_raw_json_lines(tmp_path: Path) -> None:
@@ -659,7 +652,7 @@ def test_verifier_transition_waits_for_split_utf8_agent_output(tmp_path: Path) -
     transcript.write_text("agent output")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     verifier = trial / "verifier"
     verifier.mkdir()
     (verifier / "test-stdout.txt").write_text("verifier output\n")
@@ -667,17 +660,17 @@ def test_verifier_transition_waits_for_split_utf8_agent_output(tmp_path: Path) -
     with transcript.open("ab") as stream:
         stream.write(encoded[:1])
 
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
 
     partial = read_latest_step_batch(trial)
     assert partial is not None
-    assert partial.cursor.source == "agent/claude-code.txt"
+    assert partial.cursor.source == "agent/antigravity-cli.txt"
     assert [step["message"] for step in read_steps(trial)] == ["agent output"]
 
     with transcript.open("ab") as stream:
         stream.write(encoded[1:])
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
 
     assert [step["message"] for step in read_steps(trial)] == [
         "agent output",
@@ -698,7 +691,7 @@ def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(
     publisher.publish(
         trial,
         job_id=job_id,
-        agent_name="claude-code",
+        agent_name="antigravity-cli",
         scrub=Scrubber([secret]),
     )
     with transcript.open("a") as stream:
@@ -722,13 +715,13 @@ def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(
     drained = publisher.publish(
         trial,
         job_id=job_id,
-        agent_name="claude-code",
+        agent_name="antigravity-cli",
         scrub=Scrubber([secret]),
     )
     graded = publisher.publish(
         trial,
         job_id=job_id,
-        agent_name="claude-code",
+        agent_name="antigravity-cli",
         scrub=Scrubber([secret]),
     )
     (verifier / "reward-details.json").write_text(
@@ -745,7 +738,7 @@ def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(
     recovered = publisher.publish(
         trial,
         job_id=job_id,
-        agent_name="claude-code",
+        agent_name="antigravity-cli",
         scrub=Scrubber([secret]),
     )
 
@@ -822,7 +815,7 @@ def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(
     restarted = LiveTrialPublisher().publish(
         trial,
         job_id=job_id,
-        agent_name="claude-code",
+        agent_name="antigravity-cli",
         scrub=Scrubber([secret]),
     )
 
@@ -837,7 +830,7 @@ def test_judge_snapshot_waits_until_preceding_verifier_stdout_is_published(
     transcript.write_text("agent complete")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     verifier = trial / "verifier"
     verifier.mkdir()
     chunk = native_tail_module.MAX_RAW_BYTES_PER_POLL
@@ -847,15 +840,15 @@ def test_judge_snapshot_waits_until_preceding_verifier_stdout_is_published(
         json.dumps({"quality": {"kind": "llm", "status": "scored", "attempts": 1}})
     )
 
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
 
     before_eof = read_steps(trial)
     assert not any(
         step.get("extra", {}).get("kind") == "judge_attempts" for step in before_eof
     )
 
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
 
     verifier_steps = [
         step
@@ -874,7 +867,7 @@ def test_cumulative_judge_snapshots_emit_only_new_or_changed_entries(
     transcript.write_text("agent complete")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     verifier = trial / "verifier"
     verifier.mkdir()
     (verifier / "test-stdout.txt").write_text("done\n")
@@ -882,7 +875,7 @@ def test_cumulative_judge_snapshots_emit_only_new_or_changed_entries(
     details.write_text(
         json.dumps({"quality": {"kind": "llm", "status": "errored", "attempts": 1}})
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     details.write_text(
         json.dumps(
             {
@@ -891,7 +884,7 @@ def test_cumulative_judge_snapshots_emit_only_new_or_changed_entries(
             }
         )
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     details.write_text(
         json.dumps(
             {
@@ -900,7 +893,7 @@ def test_cumulative_judge_snapshots_emit_only_new_or_changed_entries(
             }
         )
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
 
     judge_messages = [
         step["message"]
@@ -921,7 +914,7 @@ def test_judge_snapshot_rechecks_stdout_after_snapshot_read(
     transcript.write_text("agent complete")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     verifier = trial / "verifier"
     verifier.mkdir()
     stdout = verifier / "test-stdout.txt"
@@ -955,13 +948,13 @@ def test_judge_snapshot_rechecks_stdout_after_snapshot_read(
 
     monkeypatch.setattr(publisher_module, "_read_verifier_details", read_during_append)
 
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     assert not any(
         step.get("extra", {}).get("kind") == "judge_attempts"
         for step in read_steps(trial)
     )
 
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
 
     verifier_output = [
         step["message"]
@@ -981,12 +974,12 @@ def test_terminal_drain_retries_a_fence_rejected_no_progress_snapshot(
     transcript.write_text("agent complete")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     verifier = trial / "verifier"
     verifier.mkdir()
     stdout = verifier / "test-stdout.txt"
     stdout.write_text("before drain\n")
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     details = verifier / "reward-details.json"
     details.write_text(
         json.dumps({"quality": {"kind": "llm", "status": "scored", "attempts": 1}})
@@ -1005,7 +998,7 @@ def test_terminal_drain_retries_a_fence_rejected_no_progress_snapshot(
 
     monkeypatch.setattr(publisher_module, "_read_verifier_details", read_during_append)
 
-    publisher.drain(trial, job_id=job_id, agent_name="claude-code")
+    publisher.drain(trial, job_id=job_id, agent_name="antigravity-cli")
     publisher.publish_terminal(
         trial,
         job_id=job_id,
@@ -1049,7 +1042,7 @@ def test_duplicate_judge_components_keep_identity_when_snapshot_order_changes(
     transcript.write_text("agent complete")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     verifier = trial / "verifier"
     verifier.mkdir()
     (verifier / "test-stdout.txt").write_text("done\n")
@@ -1064,7 +1057,7 @@ def test_duplicate_judge_components_keep_identity_when_snapshot_order_changes(
             }
         )
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     details.write_text(
         json.dumps(
             {
@@ -1075,7 +1068,7 @@ def test_duplicate_judge_components_keep_identity_when_snapshot_order_changes(
             }
         )
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     details.write_text(
         json.dumps(
             {
@@ -1086,7 +1079,7 @@ def test_duplicate_judge_components_keep_identity_when_snapshot_order_changes(
             }
         )
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
 
     judge_messages = [
         step["message"]
@@ -1125,7 +1118,7 @@ def test_identical_judge_components_retain_multiplicity_across_reordering(
     transcript.write_text("agent complete")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     verifier = trial / "verifier"
     verifier.mkdir()
     (verifier / "test-stdout.txt").write_text("done\n")
@@ -1133,16 +1126,16 @@ def test_identical_judge_components_retain_multiplicity_across_reordering(
     details.write_text(
         json.dumps({"quality": [component("errored", 1), component("scored", 1)]})
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     details.write_text(
         json.dumps({"quality": [component("scored", 1), component("errored", 1)]})
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     details.write_text(
         json.dumps({"quality": [component("scored", 1), component("scored", 1)]})
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
 
     judge_messages = [
         step["message"]
@@ -1164,7 +1157,7 @@ def test_identical_judge_components_retain_multiplicity_across_reordering(
     assert len(duplicate_keys) == 2
 
     details.write_text(json.dumps({"quality": [component("scored", 1)]}))
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     shrunk = read_latest_step_batch(trial)
     assert shrunk is not None
     assert (
@@ -1181,7 +1174,7 @@ def test_identical_judge_components_retain_multiplicity_across_reordering(
     details.write_text(
         json.dumps({"quality": [component("scored", 1), component("scored", 1)]})
     )
-    publisher.publish(trial, job_id=job_id, agent_name="claude-code")
+    publisher.publish(trial, job_id=job_id, agent_name="antigravity-cli")
     assert (
         len(
             [
@@ -1205,7 +1198,7 @@ def test_raw_transcript_limit_degrades_exactly_like_the_codex_tail_limit(
     meta = publisher.publish(
         trial,
         job_id=uuid4(),
-        agent_name="claude-code",
+        agent_name="antigravity-cli",
         model_name="claude-sonnet-5",
     )
 
@@ -1234,11 +1227,24 @@ def test_codex_keeps_its_structured_projector_beside_a_raw_transcript(
     ]
 
 
-def test_codex_without_a_structured_session_streams_its_raw_transcript(
+def _exec_message(text: str, *, item_id: str = "item_0") -> str:
+    return json.dumps(
+        {
+            "type": "item.completed",
+            "item": {"id": item_id, "type": "agent_message", "text": text},
+        },
+        separators=(",", ":"),
+    )
+
+
+def test_codex_without_a_structured_session_streams_exec_steps_from_its_transcript(
     tmp_path: Path,
 ) -> None:
+    """`agent/codex.txt` is exec JSONL: it folds server-side now (414), no
+    longer a raw floor the browser had to re-parse."""
     trial, transcript = _raw_trial(tmp_path, agent="codex")
-    transcript.write_text("raw codex output")
+    transcript.write_text("Reading additional input from stdin...\n")
+    transcript.write_text(transcript.read_text() + _exec_message("hello") + "\n")
 
     meta = LiveTrialPublisher().publish(
         trial,
@@ -1247,13 +1253,9 @@ def test_codex_without_a_structured_session_streams_its_raw_transcript(
     )
 
     assert meta.state is LiveStreamState.RUNNING
+    assert meta.live_tier == "incremental"
     assert read_steps(trial) == [
-        {
-            "step_id": 1,
-            "timestamp": None,
-            "source": "agent",
-            "message": "raw codex output",
-        }
+        {"step_id": 1, "timestamp": None, "source": "agent", "message": "hello"}
     ]
     batch = read_latest_step_batch(trial)
     assert batch is not None
@@ -1293,11 +1295,11 @@ def test_empty_codex_transcript_does_not_preempt_a_later_session(
     assert batch.cursor.source == "agent/sessions/2026/08/27/rollout.jsonl"
 
 
-def test_codex_raw_selection_stays_raw_when_a_session_appears(
+def test_codex_transcript_selection_stays_put_when_a_session_appears(
     tmp_path: Path,
 ) -> None:
     trial, transcript = _raw_trial(tmp_path, agent="codex")
-    transcript.write_text("shared output")
+    transcript.write_text(_exec_message("shared output") + "\n")
     publisher = LiveTrialPublisher()
     job_id = uuid4()
     publisher.publish(trial, job_id=job_id, agent_name="codex")
@@ -1307,17 +1309,53 @@ def test_codex_raw_selection_stays_raw_when_a_session_appears(
     native = sessions / "rollout.jsonl"
     native.write_text(_message("user", "shared output") + "\n")
     with transcript.open("a") as stream:
-        stream.write(" continued")
+        stream.write(_exec_message("continued", item_id="item_1") + "\n")
     stable = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="codex")
 
     assert stable.last_step_id == 2
     assert [step["message"] for step in read_steps(trial)] == [
         "shared output",
-        " continued",
+        "continued",
     ]
     batch = read_latest_step_batch(trial)
     assert batch is not None
     assert batch.cursor.source == "agent/codex.txt"
+
+
+_CLAUDE_FIXTURE = _GOOSE_FIXTURE.with_name("claude-code-2.1.190-stream.jsonl")
+
+
+def test_claude_code_streams_folded_steps_from_its_real_stream(tmp_path: Path) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+    publisher = LiveTrialPublisher()
+
+    meta = publisher.drain(trial, job_id=uuid4(), agent_name="claude-code")
+
+    assert meta.state is LiveStreamState.RUNNING
+    assert meta.live_tier == "incremental"
+    assert meta.model_name == "claude-haiku-4-5-20251001"
+    steps = read_steps(trial)
+    assert [s["source"] for s in steps].count("agent") == 24
+    assert [s["source"] for s in steps].count("user") == 1
+    assert steps[0]["tool_calls"][0]["function_name"] == "Read"
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.agent_version == "2.1.190"
+    assert batch.cursor.source == "agent/claude-code.txt"
+
+
+def test_meta_reports_the_raw_tier_for_a_text_only_harness(tmp_path: Path) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="antigravity-cli")
+    transcript.write_text("plain text")
+
+    meta = LiveTrialPublisher().publish(
+        trial, job_id=uuid4(), agent_name="antigravity-cli"
+    )
+
+    assert meta.live_tier == "raw"
+    assert read_meta(trial) is not None
+    assert read_meta(trial).live_tier == "raw"
 
 
 def test_malformed_complete_native_record_degrades_categorically(

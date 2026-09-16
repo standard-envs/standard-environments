@@ -7,18 +7,18 @@ from pathlib import Path
 
 import pytest
 
-import ge_worker.native_tail as native_tail_module
+import ge_core.live.native_tail as native_tail_module
+from ge_core.live.native_tail import (
+    CodexNativeTailer,
+    NativeTailResult,
+    RawTextNativeTailer,
+    TailLimitError,
+)
 from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveTailCursor,
     append_step_batch,
     write_tail_cursor,
-)
-from ge_worker.native_tail import (
-    CodexNativeTailer,
-    NativeTailResult,
-    RawTextNativeTailer,
-    TailLimitError,
 )
 
 RAW_AGENT = "antigravity-cli"
@@ -903,6 +903,27 @@ def test_goose_agent_gets_the_registered_projector_not_the_raw_floor(
     assert result.projection.agent["name"] == "goose"
     # Nothing flushes yet -- the projector is folding, not raw-echoing lines.
     assert result.projection.steps == []
+
+
+def test_claude_code_agent_gets_the_registered_projector_not_the_raw_floor(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    init = json.dumps(
+        {
+            "type": "system",
+            "subtype": "init",
+            "model": "claude-haiku-4-5-20251001",
+            "claude_code_version": "2.1.190",
+        }
+    )
+    transcript.write_text(init + "\n")
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="claude-code")
+
+    assert result.projection.agent["name"] == "claude-code"
+    assert result.projection.agent["model_name"] == "claude-haiku-4-5-20251001"
+    assert result.projection.steps == []  # init is bookkeeping, not a raw echo
 
 
 def test_goose_final_record_without_a_trailing_newline_is_consumed_at_eof(

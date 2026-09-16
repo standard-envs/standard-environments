@@ -546,6 +546,30 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     return masked
 
 
+def scrub_materials(spec: Any) -> list[str]:
+    """Every credential-shaped value a job spec or VM secret payload carries.
+
+    One list for the worker's live preview, its retained-log redaction, and the
+    VM's own live publication (414), so no scrubber can miss what another had.
+    """
+    materials: list[str] = []
+    for credential in (
+        getattr(spec, "credential", None),
+        getattr(spec, "judge_credential", None),
+    ):
+        env = getattr(credential, "env", None)
+        if isinstance(env, dict):
+            materials.extend(v for v in env.values() if has_credential_shape(v))
+    runtime = getattr(spec, "gateway_runtime", None)
+    key = getattr(runtime, "key", None)
+    if isinstance(key, str) and has_credential_shape(key):
+        materials.append(key)
+    litellm_key = getattr(spec, "litellm_key", None)
+    if isinstance(litellm_key, str) and has_credential_shape(litellm_key):
+        materials.append(litellm_key)
+    return materials
+
+
 class Scrubber:
     """A reusable scrubber over a fixed set of registered secrets.
 

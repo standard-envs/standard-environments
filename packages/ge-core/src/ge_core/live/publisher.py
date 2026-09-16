@@ -12,10 +12,21 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ge_core.live.cost import estimate_live_cost
+from ge_core.live.native_tail import (
+    MAX_RAW_BYTES_PER_POLL,
+    MAX_SOURCE_BYTES,
+    CodexNativeTailer,
+    NativeTailResult,
+    RawTextNativeTailer,
+    TailLimitError,
+    verifier_stdout_matches_cursor,
+)
 from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveStreamMeta,
     LiveStreamState,
+    LiveTier,
     append_step_batch,
     live_publication_lock,
     make_stream_ref,
@@ -27,18 +38,12 @@ from ge_core.live_trajectory import (
     write_authoritative,
     write_meta,
 )
+from ge_core.native_projection_registry import (
+    LiveSource,
+    live_profile_for,
+)
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
-from ge_worker.live_cost import estimate_live_cost
-from ge_worker.native_tail import (
-    MAX_RAW_BYTES_PER_POLL,
-    MAX_SOURCE_BYTES,
-    CodexNativeTailer,
-    NativeTailResult,
-    RawTextNativeTailer,
-    TailLimitError,
-    verifier_stdout_matches_cursor,
-)
 
 Scrub = Callable[[str], str]
 _MAX_LABEL_BYTES = 1024
@@ -126,6 +131,7 @@ class LiveTrialPublisher:
                 else None
             ),
             detail=_safe_label(detail, scrub) or "live preview unavailable",
+            live_tier=_live_tier(agent_name),
         )
         return write_meta(trial, meta)
 
@@ -280,6 +286,7 @@ class LiveTrialPublisher:
                 last_step_id=next_last_step_id,
                 estimated_cost_usd=estimated_cost,
                 total_tokens=total_tokens,
+                live_tier=_live_tier(agent_name),
             )
             return write_meta(trial, meta)
         except TailLimitError as exc:
@@ -312,6 +319,7 @@ class LiveTrialPublisher:
                     else None
                 ),
                 detail=str(exc),
+                live_tier=_live_tier(agent_name),
             )
             return write_meta(trial, meta)
         except Exception:
@@ -364,13 +372,19 @@ class LiveTrialPublisher:
         last_step_id: int,
         published: LiveStepBatch | None,
     ) -> NativeTailResult:
-        if agent_name == "codex":
+        profile = live_profile_for(agent_name)
+        if profile is not None and profile.source is LiveSource.SESSIONS_DIR:
+            # The rollout tree is the structured source; `agent/<name>.txt` is
+            # the declared fallback and, once chosen, stays chosen.
             if published is not None and published.cursor.source.startswith(
                 "agent/sessions/"
             ):
                 self._raw_tailer.evict(trial)
                 return self._tailer.tail(trial, last_step_id=last_step_id)
-            if published is not None and published.cursor.source == "agent/codex.txt":
+            if (
+                published is not None
+                and published.cursor.source == f"agent/{agent_name}.txt"
+            ):
                 self._tailer.evict(trial)
                 return self._raw_tailer.tail(
                     trial, last_step_id=last_step_id, agent_name=agent_name
@@ -497,6 +511,7 @@ class LiveTrialPublisher:
                 ),
                 trial_id=trial_id,
                 detail=detail,
+                live_tier=previous.live_tier if previous is not None else None,
                 authoritative_trajectory=authoritative,
             )
             durable = write_meta(trial, meta)
@@ -527,6 +542,11 @@ class LiveTrialPublisher:
             published.last_step_id if published is not None else 0,
         )
         return stream_ref, previous, published, last_step_id
+
+
+def _live_tier(agent_name: str) -> LiveTier:
+    profile = live_profile_for(agent_name)
+    return profile.tier if profile is not None else LiveTier.RAW
 
 
 def _same_stream(value: str | None, expected: str) -> bool:

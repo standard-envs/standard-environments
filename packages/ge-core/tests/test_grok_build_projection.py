@@ -1,0 +1,190 @@
+"""grok-build ACP-style JSONL (`agent/grok-build.txt`) -> live ATIF steps (414).
+
+Moved from the browser's `projectGrokBuildFrames`. The retained fixture is an
+auth-failure run: tracing log lines, two `available_commands` events, one error.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ge_core.codex_projection import ProjectionState
+from ge_core.grok_build_projection import (
+    GrokBuildProjector,
+    IncrementalGrokBuildProjector,
+)
+
+FIXTURE = Path(__file__).parent / "fixtures" / "grok-build-1.0.13-stream.txt"
+
+
+def _line(**event: object) -> str:
+    return json.dumps(event, separators=(",", ":"))
+
+
+def test_projection_of_the_real_auth_failure_run() -> None:
+    projection = GrokBuildProjector().project(FIXTURE.read_text().splitlines())
+    assert projection.state is ProjectionState.SUPPORTED
+    assert projection.agent["name"] == "grok-build"
+    steps = projection.steps
+    assert [s["step_id"] for s in steps] == list(range(1, len(steps) + 1))
+    statuses = [s for s in steps if s["message"].startswith("Status: ")]
+    # 14 WARN + 2 ERROR tracing lines, ANSI stripped, timestamp dropped.
+    assert len(statuses) == 16
+    assert statuses[0]["message"] == (
+        "Status: WARN Failed to fetch models: "
+        'Auth("No auth credentials for cli-chat-proxy")'
+    )
+    assert statuses[0]["source"] == "system"
+    assert statuses[-1]["message"].startswith("Status: ERROR error=Internal error")
+    errors = [s for s in steps if s["message"].startswith("Error: Internal error")]
+    # The JSON `error` event and the plain `Error:` line the CLI prints after it.
+    assert len(errors) == 2
+    assert errors[0]["source"] == "agent"
+    assert not any("available_commands" in s["message"] for s in steps)
+
+
+def test_text_deltas_coalesce_until_a_non_text_event() -> None:
+    projector = IncrementalGrokBuildProjector()
+    assert projector.feed_line(_line(type="text", data="A leap")) == []
+    assert projector.has_pending
+    assert projector.feed_line(_line(type="text", data=" year")) == []
+    steps = projector.feed_line(_line(type="text", data=" has 366 days."))
+    assert steps == []
+    final = projector.feed([], finalize=True)
+    assert [s["message"] for s in final.steps] == ["A leap year has 366 days."]
+    assert final.steps[0]["source"] == "agent"
+    assert not projector.has_pending
+
+
+def test_a_tool_call_waits_for_its_update_then_carries_the_output() -> None:
+    projector = IncrementalGrokBuildProjector()
+    steps: list[dict] = []
+    steps.extend(
+        projector.feed_line(_line(type="text", data="Checking the workspace."))
+    )
+    steps.extend(
+        projector.feed_line(
+            _line(
+                type="tool_call",
+                toolCallId="shell-1",
+                title="Run pwd",
+                kind="execute",
+                status="in_progress",
+                toolName="run_terminal_command",
+                rawInput={"command": "pwd"},
+                content=[],
+                locations=[],
+            )
+        )
+    )
+    # The text flushed when the call arrived; the call itself is still open.
+    assert [s["message"] for s in steps] == ["Checking the workspace."]
+    assert projector.has_pending
+    steps.extend(
+        projector.feed_line(
+            _line(
+                type="tool_call_update",
+                toolCallId="shell-1",
+                status="completed",
+                content=[],
+                rawOutput={"exit_code": 0, "output": "/app"},
+                locations=[],
+            )
+        )
+    )
+    assert not projector.has_pending
+    assert steps[1] == {
+        "step_id": 2,
+        "timestamp": None,
+        "source": "agent",
+        "message": "Run pwd",
+        "tool_calls": [
+            {
+                "tool_call_id": "shell-1",
+                "function_name": "run_terminal_command",
+                "arguments": {"command": "pwd"},
+            }
+        ],
+        "observation": {
+            "results": [
+                {
+                    "source_call_id": "shell-1",
+                    "content": '{"exit_code": 0, "output": "/app"}',
+                }
+            ]
+        },
+    }
+    steps.extend(projector.feed_line(_line(type="text", data=" Done.")))
+    assert projector.feed([], finalize=True).steps[0]["message"] == " Done."
+    assert projector.next_step_id == 4
+
+
+def test_an_unfinished_tool_call_flushes_with_no_result_recorded() -> None:
+    projector = IncrementalGrokBuildProjector()
+    projector.feed_line(
+        _line(type="tool_call", toolCallId="t1", toolName="read_file", rawInput="x.py")
+    )
+    final = projector.feed([], finalize=True)
+    assert final.steps[0]["tool_calls"][0]["arguments"] == {"raw_arguments": "x.py"}
+    assert (
+        final.steps[0]["observation"]["results"][0]["content"] == "[no output recorded]"
+    )
+
+
+def test_unrecognised_events_and_plain_lines_stay_visible_as_status() -> None:
+    projector = IncrementalGrokBuildProjector()
+    steps = projector.feed_line(_line(type="mystery", payload=1))
+    assert (
+        steps[0]["message"]
+        == 'Status: Unrecognized grok event: {"type": "mystery", "payload": 1}'
+    )
+    steps = projector.feed_line("Error: something else happened")
+    assert steps[0] == {
+        "step_id": 2,
+        "timestamp": None,
+        "source": "system",
+        "message": "Error: something else happened",
+    }
+
+
+def test_two_outstanding_calls_each_keep_their_own_update() -> None:
+    """A second tool_call before the first update must not flush the first
+    with no output, nor lose the first's update when it arrives."""
+    projector = IncrementalGrokBuildProjector()
+    assert (
+        projector.feed_line(
+            _line(type="tool_call", toolCallId="a", toolName="read", rawInput={"p": 1})
+        )
+        == []
+    )
+    assert (
+        projector.feed_line(
+            _line(type="tool_call", toolCallId="b", toolName="read", rawInput={"p": 2})
+        )
+        == []
+    )
+    steps = projector.feed_line(
+        _line(
+            type="tool_call_update",
+            toolCallId="a",
+            status="completed",
+            content=[],
+            rawOutput={"exit_code": 0, "output": "one"},
+            locations=[],
+        )
+    )
+    steps += projector.feed_line(
+        _line(
+            type="tool_call_update",
+            toolCallId="b",
+            status="completed",
+            content=[],
+            rawOutput={"exit_code": 0, "output": "two"},
+            locations=[],
+        )
+    )
+    assert [s["tool_calls"][0]["tool_call_id"] for s in steps] == ["a", "b"]
+    outputs = [s["observation"]["results"][0]["content"] for s in steps]
+    assert "one" in outputs[0] and "two" in outputs[1]
+    assert "one" not in outputs[1]

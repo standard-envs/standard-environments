@@ -8,6 +8,7 @@ named store: GCS in production, a directory in tests.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -27,6 +28,10 @@ class NamedObjectStore(Protocol):
     async def write(self, name: str, data: bytes) -> None: ...
 
     async def exists(self, name: str) -> bool: ...
+
+    def names(self, prefix: str) -> AsyncIterator[str]:
+        """Every object name under `prefix`, in name order."""
+        ...
 
     async def delete_prefix(self, prefix: str) -> int:
         """Delete every object under `prefix`; return how many."""
@@ -58,6 +63,13 @@ class LocalNamedObjectStore:
 
     async def exists(self, name: str) -> bool:
         return self._path(name).is_file()
+
+    async def names(self, prefix: str) -> AsyncIterator[str]:
+        root = self._path(prefix)
+        if not root.is_dir():
+            return
+        for file in sorted(p for p in root.rglob("*") if p.is_file()):
+            yield file.relative_to(self._root).as_posix()
 
     async def delete_prefix(self, prefix: str) -> int:
         root = self._path(prefix)
@@ -98,6 +110,16 @@ class GcsNamedObjectStore:
 
     async def exists(self, name: str) -> bool:
         return bool(await asyncio.to_thread(self._bucket.blob(name).exists))
+
+    async def names(self, prefix: str) -> AsyncIterator[str]:
+        def _list() -> list[str]:
+            return sorted(
+                blob.name
+                for blob in self._client.list_blobs(self._bucket, prefix=prefix)
+            )
+
+        for name in await asyncio.to_thread(_list):
+            yield name
 
     async def delete_prefix(self, prefix: str) -> int:
         def _run() -> int:

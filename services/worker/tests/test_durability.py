@@ -61,6 +61,7 @@ from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarbor
 from ge_core.config import GcpBatchSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState, read_authoritative, read_meta
 from ge_core.models.credential import (
     CredentialKind,
@@ -76,7 +77,6 @@ from ge_worker.ingest import ingest_job_result as real_ingest_job_result
 from ge_worker.schema_gate import WorkerRestartRequired
 from ge_worker.service import JobService, PollOutcome
 from ge_worker.settings import WorkerSettings
-from ge_worker.trial_watcher import TrialWatcher
 
 
 class FakeRunner:

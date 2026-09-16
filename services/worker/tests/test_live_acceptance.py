@@ -29,7 +29,9 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-FIXTURE = Path(__file__).parent / "data" / "codex_live"
+FIXTURE = (
+    Path(__file__).parents[3] / "packages" / "ge-core" / "tests" / "data" / "codex_live"
+)
 
 
 class _Sessionmaker:
