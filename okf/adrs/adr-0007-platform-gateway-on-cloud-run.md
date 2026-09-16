@@ -23,8 +23,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-13T16:10:00Z"
-  method: "PR357 source review: the ADR was reconciled with the inference-only runtime facade and IAM-only management topology. Live apply remains pending."
+  at: "2026-09-16T18:49:10Z"
+  method: "ticket 418: worker gateway-route release retries back off per route (min(2**attempts, 300)s, worker-local) and escalate to ERROR once; LiteLlmProxyClient keeps the scrubbed identity-token failure cause instead of 'from None' (worker suite 19 focused green, proxy suite 44 green); Cloud Run identity flow itself unchanged; then as before: PR357 source review: the ADR was reconciled with the inference-only runtime facade and IAM-only management topology. Live apply remains pending."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
