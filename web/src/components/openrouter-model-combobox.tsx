@@ -128,6 +128,9 @@ function optionAccessibleName(
   return `${option.displayName} (${option.providerModelId})${summary ? ` — ${summary}` : ""} — ${routes}${reason}`;
 }
 
+/** The caller's own credential as a picker source (Codex P1, PR 413 r4). */
+export const DIRECT_SOURCE = "direct";
+
 export interface OpenRouterModelComboboxProps {
   readonly id: string;
   readonly label: string;
@@ -138,6 +141,9 @@ export interface OpenRouterModelComboboxProps {
   /** Names each self-hosted row's server ("Unsloth Studio · <endpoint>");
    *  omitted, those rows group under a plain "Self-hosted". */
   readonly endpoints?: readonly ModelEndpoint[];
+  /** A group key from the route dropdown ("provider:openrouter", "byok:<credential>",
+   *  "self-hosted:endpoint:<id>", DIRECT_SOURCE); null shows every source. */
+  readonly source?: string | null;
   /** Hands back the full option, not just its id -- a live-only pick
    *  carries its own routes into target construction (ticket 169 §2). */
   readonly onSelect: (option: OpenRouterModelOption) => void;
@@ -174,6 +180,7 @@ export function OpenRouterModelCombobox({
   credentialId,
   disabled = false,
   endpoints,
+  source = null,
   onSelect,
   devUserId,
   searchModels,
@@ -193,7 +200,21 @@ export function OpenRouterModelCombobox({
   // never starts pre-filtered to just the selected row (ticket 169 §5).
   const [query, setQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
-  const [active, setActive] = useState(0);
+  // The active row is keyed by source: a new source is a new list and starts
+  // over, with no effect writing state back (Codex P2, PR 413 r7).
+  const [activeRow, setActiveRow] = useState<{ source: string | null; index: number }>({
+    source,
+    index: 0,
+  });
+  const active = activeRow.source === source ? activeRow.index : 0;
+  const setActive = useCallback(
+    (next: number | ((current: number) => number)) =>
+      setActiveRow((state) => {
+        const current = state.source === source ? state.index : 0;
+        return { source, index: typeof next === "function" ? next(current) : next };
+      }),
+    [source],
+  );
   // The current query's accumulated pages (ticket 169 §3): replaced on a
   // new query/filter, appended to by "Show more".
   const [liveItems, setLiveItems] = useState<readonly AgentCatalogModel[]>([]);
@@ -471,16 +492,79 @@ export function OpenRouterModelCombobox({
 
   // One flat option list, stable-sorted into groups so keyboard indices stay
   // global: self-hosted servers, the caller's keys, then provider catalogs.
-  const rows = [...selfHostedRows, ...openRouterRows].sort((left, right) =>
+  const allRows = [...selfHostedRows, ...openRouterRows].sort((left, right) =>
     compareGroups(rowGroup(left, agent, endpoints), rowGroup(right, agent, endpoints)),
   );
-  const sections: { group: RowGroup; rows: { option: OpenRouterModelOption; index: number }[] }[] = [];
-  rows.forEach((option, index) => {
-    const group = rowGroup(option, agent, endpoints);
-    const last = sections.at(-1);
-    if (last && last.group.key === group.key) last.rows.push({ option, index });
-    else sections.push({ group, rows: [{ option, index }] });
-  });
+  type Section = { group: RowGroup; rows: { option: OpenRouterModelOption; index: number }[] };
+  function sectionize(list: readonly OpenRouterModelOption[]): Section[] {
+    const out: Section[] = [];
+    list.forEach((option, index) => {
+      const group = rowGroup(option, agent, endpoints);
+      const last = out.at(-1);
+      if (last && last.group.key === group.key) last.rows.push({ option, index });
+      else out.push({ group, rows: [{ option, index }] });
+    });
+    return out;
+  }
+  // Sources come from the unfiltered catalog so the dropdown's choice survives
+  // a no-match query; only a source gone from the roster falls back to all.
+  const catalogGroups: RowGroup[] = [];
+  for (const group of [...rawSelfHostedOptions, ...merged]
+    .map((option) => rowGroup(option, agent, endpoints))
+    .sort(compareGroups)) {
+    if (!catalogGroups.some((known) => known.key === group.key)) catalogGroups.push(group);
+  }
+  const labelUses = new Map<string, number>();
+  for (const group of catalogGroups) labelUses.set(group.label, (labelUses.get(group.label) ?? 0) + 1);
+  // Two sources may share a label (editable endpoint and credential labels);
+  // the key's identity tail keeps their chips and headings distinct (Codex P2).
+  const displayLabel = (group: RowGroup): string =>
+    (labelUses.get(group.label) ?? 0) > 1
+      ? `${group.label} · ${group.key.split(":").at(-1)?.slice(0, 8) ?? ""}`
+      : group.label;
+  // Sources come from the roster, not the post-verdict rows, so an outage
+  // empties a source instead of dropping it (Codex P1, PR 413 r4/r8/r10).
+  const offersDirect =
+    directOptions.length > 0 ||
+    Boolean(agent.satisfyingCredentialId) ||
+    (agent.credentialChoices?.length ?? 0) > 0;
+  if (offersDirect) {
+    catalogGroups.push({ key: DIRECT_SOURCE, label: routeLabel("direct", agent, undefined, endpoints), rank: 2 });
+  }
+  for (const gatewayModel of agent.gatewayModels?.models ?? []) {
+    const provider = gatewayModel.provider ?? PLATFORM_KEY_PROVIDER;
+    const key = `provider:${provider}`;
+    if (catalogGroups.some((group) => group.key === key)) continue;
+    catalogGroups.push({ key, label: providerLabel(provider), rank: 2 });
+  }
+  for (const route of agent.modelRoutes ?? []) {
+    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) continue;
+    const key = `byok:${route.credentialId}`;
+    if (catalogGroups.some((group) => group.key === key)) continue;
+    const credentialLabel = route.credentialLabel ?? "Your API key";
+    catalogGroups.push({
+      key,
+      label: route.provider ? `${providerLabel(route.provider)} · ${credentialLabel}` : credentialLabel,
+      rank: 1,
+    });
+  }
+  function rowMatchesSource(option: OpenRouterModelOption, key: string): boolean {
+    if (key === DIRECT_SOURCE) {
+      return !option.selfHosted && !option.credentialId && option.routes.includes("direct");
+    }
+    if (rowGroup(option, agent, endpoints).key !== key) return false;
+    return !key.startsWith("provider:") || option.routes.includes("platform");
+  }
+  const activeSource = catalogGroups.some((group) => group.key === source) ? source : null;
+  const activeGroup = catalogGroups.find((group) => group.key === activeSource);
+  const rows = activeSource
+    ? allRows.filter((option) => rowMatchesSource(option, activeSource))
+    : allRows;
+  const sections: Section[] = activeGroup
+    ? rows.length > 0
+      ? [{ group: activeGroup, rows: rows.map((option, index) => ({ option, index })) }]
+      : []
+    : sectionize(rows);
   const selectedOption = pinnedFromSelfHosted ?? pinnedFromMerged;
   // Rows kept only to show the current pick never count as matches
   // (Codex, PR 412: "OpenRouter · 3 of 2").
@@ -522,7 +606,17 @@ export function OpenRouterModelCombobox({
     ? liveResult!.freshness
     : agent.modelCatalog.freshness;
   const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
-  const liveUnavailable = haveLiveResult && effectiveFreshness === "unavailable";
+  // The group the catalog total speaks for: a live transport always searches
+  // OpenRouter; without one it is the agent's own embedded catalog (Codex, PR 413 r12).
+  const catalogGroupKey = `provider:${fetcher ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
+  const catalogSourceActive =
+    activeSource === null ||
+    activeSource === catalogGroupKey ||
+    (activeSource === DIRECT_SOURCE &&
+      (!fetcher || agent.credentialProvider === PLATFORM_KEY_PROVIDER));
+  // An OpenRouter outage only speaks for the OpenRouter source (Codex P2, PR 413 r3).
+  const liveUnavailable =
+    haveLiveResult && effectiveFreshness === "unavailable" && catalogSourceActive;
   const effectiveReasonLabel =
     catalogUnavailableReasonLabel(
       effectiveReason,
@@ -531,17 +625,18 @@ export function OpenRouterModelCombobox({
     effectiveReason;
 
   const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;
-  // The one group the catalog total speaks for: the live OpenRouter page, or
-  // the embedded direct catalog of the agent's own provider.
-  const catalogGroupKey = `provider:${haveLiveResult ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
   function groupCount(group: RowGroup, sectionRows: readonly { option: OpenRouterModelOption }[]): string {
     const shown = sectionRows.filter(({ option }) => !pinnedOnly.has(option)).length;
-    return group.key === catalogGroupKey && matchTotal !== undefined
-      ? `${shown} of ${matchTotal}`
-      : `${shown}`;
+    const speaksForCatalog =
+      group.key === catalogGroupKey || (group.key === DIRECT_SOURCE && catalogSourceActive);
+    return speaksForCatalog && matchTotal !== undefined ? `${shown} of ${matchTotal}` : `${shown}`;
   }
+  // "Show more" only extends the live catalog's own source (Codex P2, PR 413).
   const hasMore =
-    haveLiveResult && liveItemsCurrent && liveItems.length < liveResult!.total;
+    haveLiveResult &&
+    liveItemsCurrent &&
+    liveItems.length < liveResult!.total &&
+    catalogSourceActive;
 
   return (
     <div className="grid min-w-0 gap-1">
@@ -620,10 +715,12 @@ export function OpenRouterModelCombobox({
         </label>
       </div>
       <p className="font-mono text-[10px] text-faint">
-        {isSearching ? "searching… · " : ""}
-        {liveError ? "live search unavailable — showing last known catalog · " : ""}
-        showing {ranked.length} of {matchTotal ?? ranked.length}
-        {effectiveFreshness === "stale" ? " · stale catalog" : ""}
+        {isSearching && catalogSourceActive ? "searching… · " : ""}
+        {liveError && catalogSourceActive ? "live search unavailable — showing last known catalog · " : ""}
+        {activeGroup
+          ? `showing ${rows.filter((option) => !pinnedOnly.has(option)).length} in ${displayLabel(activeGroup)}`
+          : `showing ${ranked.length} of ${matchTotal ?? ranked.length}`}
+        {effectiveFreshness === "stale" && catalogSourceActive ? " · stale catalog" : ""}
       </p>
       <div
         id={listboxId}
@@ -638,16 +735,17 @@ export function OpenRouterModelCombobox({
         ) : null}
         {rows.length === 0 && !liveUnavailable ? (
           <p className="px-1 py-1 font-mono text-[10.5px] text-faint">
-            No models match{query ? ` "${query}"` : ""}.
+            No models match{query ? ` "${query}"` : ""}
+            {activeGroup ? ` in ${displayLabel(activeGroup)}` : ""}.
           </p>
         ) : (
           sections.map(({ group, rows: sectionRows }) => (
-            <div key={group.key} role="group" aria-label={group.label} className="grid min-w-0 gap-0.5">
+            <div key={group.key} role="group" aria-label={displayLabel(group)} className="grid min-w-0 gap-0.5">
               <div
                 aria-hidden="true"
                 className="px-1.5 pt-1.5 pb-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-faint"
               >
-                {group.label} · {groupCount(group, sectionRows)}
+                {displayLabel(group)} · {groupCount(group, sectionRows)}
               </div>
               {sectionRows.map(({ option, index }) => {
                 const isSelfHosted = Boolean(option.selfHosted);

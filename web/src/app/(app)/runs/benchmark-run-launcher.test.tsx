@@ -424,9 +424,11 @@ describe("BenchmarkRunLauncher", () => {
     const precedes = (left: Element, right: Element) =>
       Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-    expect(precedes(harness, model)).toBe(true);
-    expect(precedes(model, credential)).toBe(true);
-    expect(precedes(credential, judge)).toBe(true);
+    // Harness, then the credential / route dropdown, then the model list it
+    // filters (Dave, 2026-09-16), then the judge.
+    expect(precedes(harness, credential)).toBe(true);
+    expect(precedes(credential, model)).toBe(true);
+    expect(precedes(model, judge)).toBe(true);
     expect(precedes(judge, rounds)).toBe(true);
     expect(precedes(rounds, runOn)).toBe(true);
     expect(precedes(runOn, launch)).toBe(true);

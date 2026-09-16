@@ -26,10 +26,12 @@ import {
   agentOffersByokModel,
   agentForCredential,
   byokRouteLabel,
+  PLATFORM_KEY_PROVIDER,
+  platformProviderLabel,
   platformRouteLabel,
 } from "@/lib/harness-routing";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
-import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import { DIRECT_SOURCE, OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
@@ -38,7 +40,8 @@ import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import {
   findStudioLoadModel,
   probeReasonLabel,
-  selfHostedSourceLabel,
+  selfHostedSource,
+  type SelfHostedSource,
 } from "@/lib/self-hosted";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
@@ -262,9 +265,43 @@ function modelUnavailableReason(
   );
 }
 
+/** One route entry per self-hosted server behind the agent's aliases. */
+function uniqueSelfHostedSources(
+  agent: AgentRosterEntry,
+  endpoints: readonly ModelEndpoint[] | undefined,
+): SelfHostedSource[] {
+  const out: SelfHostedSource[] = [];
+  for (const model of agent.selfHostedModels?.models ?? []) {
+    const found = selfHostedSource(endpoints, model.providerModelId);
+    if (!out.some((known) => known.key === found.key)) out.push(found);
+  }
+  // Editable labels can collide; the endpoint id tail keeps two servers apart
+  // (Codex P2, PR 413 r4), as the picker headings already do.
+  const uses = new Map<string, number>();
+  for (const source of out) uses.set(source.label, (uses.get(source.label) ?? 0) + 1);
+  return out.map((source) =>
+    (uses.get(source.label) ?? 0) > 1
+      ? { ...source, label: `${source.label} · ${source.key.split(":").at(-1)?.slice(0, 8) ?? ""}` }
+      : source,
+  );
+}
+
 /** The caller's self-hosted models this harness may run, grouped. */
-function SelfHostedOptions({ agent }: { agent: AgentRosterEntry }) {
-  const models = agent.selfHostedModels?.models ?? [];
+function SelfHostedOptions({
+  agent,
+  endpoints,
+  sourceKey,
+}: {
+  agent: AgentRosterEntry;
+  endpoints?: readonly ModelEndpoint[];
+  /** Only this server's aliases (Codex P2, PR 413 r8). */
+  sourceKey?: string;
+}) {
+  const models = (agent.selfHostedModels?.models ?? []).filter(
+    (model) =>
+      sourceKey === undefined ||
+      selfHostedSource(endpoints, model.providerModelId).key === sourceKey,
+  );
   if (models.length === 0) return null;
   const fresh = selfHostedCatalogFresh(agent);
   const reason = agent.selfHostedModels?.reason;
@@ -729,21 +766,136 @@ export function AgentSelector({
             agent,
             target.providerModelId,
           );
-          const gatewayIncompatible =
-            !selfHostedTarget && gatewayModel && targets.length > 1
-              ? targets.find((item) => {
-                  const itemAgent = agents.find(
-                    (candidate) => candidate.name === item.harness,
-                  );
-                  return (
-                    !itemAgent ||
-                    !agentUsesGatewayRoute(itemAgent, gatewayModel, "litellm")
-                  );
-                })
-              : undefined;
-          const gatewayRouteRefusal = gatewayIncompatible
-            ? `cannot run ${gatewayIncompatible.harness}`
-            : undefined;
+          // Route entries are sources (Dave, 2026-09-16): one per platform
+          // provider and per self-hosted server; LiteLLM itself is never listed.
+          const platformProviders = [
+            ...new Set([
+              ...(agent.gatewayModels?.models ?? []).map(
+                (model) => model.provider ?? PLATFORM_KEY_PROVIDER,
+              ),
+              ...(gatewayModel ? [PLATFORM_KEY_PROVIDER] : []),
+            ]),
+          ].sort((left, right) => providerLabel(left).localeCompare(providerLabel(right)));
+          const selfHostedSources = uniqueSelfHostedSources(agent, endpoints);
+          // Listed, not proven: a stale server's alias still selects its route so
+          // the disabled row and its reason stay visible.
+          const selfHostedListed = (agent.selfHostedModels?.models ?? []).some(
+            (model) => model.providerModelId === target.providerModelId,
+          );
+          // The alias a server entry selects: the current one if it is that
+          // server's, else the server's first available alias.
+          const selfHostedPickFor = (key: string): string | undefined => {
+            const served = (agent.selfHostedModels?.models ?? []).filter(
+              (model) => selfHostedSource(endpoints, model.providerModelId).key === key,
+            );
+            const keep =
+              selfHostedListed && selfHostedSource(endpoints, target.providerModelId).key === key
+                ? served.find((model) => model.providerModelId === target.providerModelId)
+                : undefined;
+            const pick = keep?.available ? keep : served.find((model) => model.available);
+            return selfHostedCatalogFresh(agent) ? pick?.providerModelId : undefined;
+          };
+          // Every ordered target moves to that alias, so a peer that cannot run it
+          // disables the entry (Codex P1, PR 413 r10).
+          const selfHostedRefusalFor = (key: string): string | undefined => {
+            const pick = selfHostedPickFor(key);
+            if (!pick) {
+              const served = (agent.selfHostedModels?.models ?? []).filter(
+                (model) => selfHostedSource(endpoints, model.providerModelId).key === key,
+              );
+              const reason =
+                agent.selfHostedModels?.reason ??
+                served.find((model) => model.availabilityReason)?.availabilityReason;
+              return reason ? probeReasonLabel(reason) : "no selectable model";
+            }
+            const blocked = targets.find((item, itemIndex) => {
+              if (itemIndex === index) return false;
+              const itemAgent = agents.find((candidate) => candidate.name === item.harness);
+              return !itemAgent || !agentUsesGatewayRoute(itemAgent, pick, "litellm");
+            });
+            return blocked ? `cannot run ${blocked.harness}` : undefined;
+          };
+          // A gateway pick outside the embedded page came from the live
+          // OpenRouter search (Codex P1, PR 413 r3), so it stays on that route.
+          const embeddedRow = (agent.gatewayModels?.models ?? []).find(
+            (model) => model.providerModelId === target.providerModelId,
+          );
+          // An unstamped embedded row is the platform key's (PR 413 r14).
+          const targetProvider =
+            (embeddedRow ? (embeddedRow.provider ?? PLATFORM_KEY_PROVIDER) : undefined) ??
+            liveModels[target.providerModelId ?? ""]?.provider ??
+            (target.providerModelId &&
+            target.gateway === "litellm" &&
+            platformProviders.includes(PLATFORM_KEY_PROVIDER)
+              ? PLATFORM_KEY_PROVIDER
+              : undefined);
+          // The model a provider entry selects: the current one if it is that
+          // provider's, else its first available row, else OpenRouter's smoke model.
+          const currentRow = (agent.gatewayModels?.models ?? []).find(
+            (model) => model.providerModelId === target.providerModelId,
+          );
+          // Only an embedded, available row or the smoke model is reused: a
+          // live-only id has no gateway proof to carry (Codex, PR 413 r10/r12).
+          const currentUsable = currentRow
+            ? currentRow.available
+            : target.providerModelId === gatewayModel;
+          const platformPickFor = (provider: string): string | undefined =>
+            (targetProvider === provider && currentUsable ? target.providerModelId : undefined) ??
+            (agent.gatewayModels?.models ?? []).find(
+              (model) =>
+                (model.provider ?? PLATFORM_KEY_PROVIDER) === provider && model.available,
+            )?.providerModelId ??
+            (provider === PLATFORM_KEY_PROVIDER ? gatewayModel : undefined);
+          // Every ordered target moves to that model, so a peer that cannot run
+          // it disables the entry (Codex P1/P2, PR 413 r3).
+          const platformRefusalFor = (provider: string): string | undefined => {
+            const pick = platformPickFor(provider);
+            if (!pick) return "no selectable model";
+            const blocked = targets.find((item, itemIndex) => {
+              if (itemIndex === index) return false;
+              const itemAgent = agents.find((candidate) => candidate.name === item.harness);
+              return !itemAgent || !agentUsesGatewayRoute(itemAgent, pick, "litellm");
+            });
+            return blocked ? `cannot run ${blocked.harness}` : undefined;
+          };
+          const routeValue: string =
+            target.gateway === "litellm" &&
+            target.credentialId &&
+            byokRoutes.some((r) => r.credentialId === target.credentialId)
+              ? `byok:${target.credentialId}`
+              : selfHostedListed
+                ? `self-hosted:${selfHostedSource(endpoints, target.providerModelId).key}`
+                : target.gateway === "litellm"
+                  ? `platform:${targetProvider ?? platformProviders[0] ?? PLATFORM_KEY_PROVIDER}`
+                  : routeChoices.some((c) => c.id === target.credentialId)
+                    ? (target.credentialId ?? "credential")
+                    : "credential";
+          const pickerSource = routeValue.startsWith("byok:")
+            ? routeValue
+            : routeValue.startsWith("self-hosted:")
+              ? routeValue
+              : routeValue.startsWith("platform:")
+                ? `provider:${routeValue.slice("platform:".length)}`
+                : offersNativeRoute
+                  ? DIRECT_SOURCE
+                  : null;
+          // An unavailable source is not offered (Dave, 2026-09-16: "only present
+          // to user when available"); only the run's current route stays, disabled.
+          const offered = (value: string, refusal: string | undefined) =>
+            !refusal || value === routeValue;
+          // The fallback selects follow the route dropdown too (Codex P2, PR 413 r8).
+          const showNativeRows = pickerSource === null || pickerSource === DIRECT_SOURCE;
+          const showPlatformRows = pickerSource === null || pickerSource.startsWith("provider:");
+          const selfHostedOnly = pickerSource?.startsWith("self-hosted:")
+            ? pickerSource.slice("self-hosted:".length)
+            : pickerSource === null
+              ? undefined
+              : "";
+          const sourceCount =
+            platformProviders.length +
+            selfHostedSources.length +
+            byokRoutes.length +
+            (offersNativeRoute ? 1 : 0);
           const unavailableReason = selfHostedTarget
             ? undefined
             : selectedModel && !selectedModel.available
@@ -781,6 +933,202 @@ export function AgentSelector({
               <span className="font-mono text-[11px] text-muted">
                 {target.harness}
               </span>
+              <div data-launch-step="credential" className="grid min-w-0 gap-1">
+                <span className="font-mono text-[10.5px] text-faint">
+                  Credential / route
+                </span>
+                {sourceCount > 1 ||
+                ((offersNativeRoute || byokRoutes.length > 0) &&
+                  (gatewayModel ||
+                    selfHostedTarget ||
+                    routeChoices.length > 1 ||
+                    byokRoutes.length > 0 ||
+                    choiceMissing ||
+                    currentCredentialGone)) ? (
+                  <>
+                    <label
+                      htmlFor={`target-${index}-route`}
+                      className="sr-only"
+                    >
+                      {target.harness} route
+                    </label>
+                    <select
+                      id={`target-${index}-route`}
+                      aria-label={`${target.harness} route`}
+                      className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
+                      value={routeValue}
+                      onChange={(event) => {
+                        if (event.target.value.startsWith("byok:")) {
+                          const byok = byokRoutes.find(
+                            (r) => `byok:${r.credentialId}` === event.target.value,
+                          );
+                          if (!byok) return;
+                          onTargetsChange(
+                            targets.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? targetForByokRoute(agent, item, byok)
+                                : item,
+                            ),
+                          );
+                          return;
+                        }
+                        if (event.target.value.startsWith("self-hosted:")) {
+                          const key = event.target.value.slice("self-hosted:".length);
+                          if (selfHostedRefusalFor(key)) return;
+                          const next = selfHostedPickFor(key);
+                          // One exact model across gateway targets (runTargetRefusal).
+                          onTargetsChange(
+                            targets.map((item) => ({
+                              harness: item.harness,
+                              ...(next ? { providerModelId: next } : {}),
+                              gateway: "litellm" as const,
+                            })),
+                          );
+                          return;
+                        }
+                        const platformPick = event.target.value.startsWith("platform:")
+                          ? event.target.value.slice("platform:".length)
+                          : undefined;
+                        const chosen = routeChoices.find(
+                          (c) => c.id === event.target.value,
+                        );
+                        if (platformPick && platformRefusalFor(platformPick)) {
+                          return;
+                        }
+                        const platformNext = platformPick
+                          ? platformPickFor(platformPick)
+                          : undefined;
+                        if (
+                          chosen &&
+                          credentialRouteRefusal(chosen, targets, agents)
+                        ) {
+                          return;
+                        }
+                        onTargetsChange(
+                          targets.map((item, itemIndex) => {
+                            if (platformPick) {
+                              // One exact model across platform-gateway targets
+                              // (runTargetRefusal), so every target takes the pick.
+                              return {
+                                harness: item.harness,
+                                ...(platformNext
+                                  ? { providerModelId: platformNext }
+                                  : {}),
+                                gateway: "litellm" as const,
+                              };
+                            }
+                            if (itemIndex !== index) {
+                              // One credential per run (runTargetRefusal):
+                              // the pick moves every target to its native route.
+                              const itemAgent = agents.find(
+                                (candidate) => candidate.name === item.harness,
+                              );
+                              return chosen && itemAgent
+                                ? targetForCredential(itemAgent, item, chosen)
+                                : item;
+                            }
+                            if (chosen) {
+                              return targetForCredential(agent, item, chosen);
+                            }
+                            return targetFor(
+                              agent,
+                              undefined,
+                              undefined,
+                            ) ?? item;
+                          }),
+                        );
+                      }}
+                    >
+                      {routeChoices.length > 0 ? (
+                        <>
+                          {currentCredentialGone || choiceMissing ? (
+                            <option value="credential" disabled>
+                              choose a credential…
+                            </option>
+                          ) : null}
+                          {routeChoices.map((credential) => {
+                            const refusal = routeRefusals.get(credential.id);
+                            return (
+                              <option
+                                key={credential.id}
+                                value={credential.id}
+                                disabled={Boolean(refusal)}
+                              >
+                                {credentialRouteLabel(credential)}
+                                {refusal ? ` (${refusal})` : ""}
+                              </option>
+                            );
+                          })}
+                        </>
+                      ) : offersNativeRoute ? (
+                        <option value="credential">{nativeRouteLabel(agent)}</option>
+                      ) : null}
+                      {byokRoutes.map((route) => {
+                        const refusal = byokRouteRefusal(route);
+                        if (!offered(`byok:${route.credentialId}`, refusal)) return null;
+                        // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
+                        const twin = byokRoutes.some(
+                          (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),
+                        );
+                        return (
+                          <option
+                            key={`byok:${route.credentialId}`}
+                            value={`byok:${route.credentialId}`}
+                            disabled={Boolean(refusal)}
+                          >
+                            {byokRouteLabel(route)}
+                            {twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}
+                            {refusal ? ` (${refusal})` : ""}
+                          </option>
+                        );
+                      })}
+                      {platformProviders.map((provider) => {
+                        const refusal = platformRefusalFor(provider);
+                        if (!offered(`platform:${provider}`, refusal)) return null;
+                        return (
+                          <option
+                            key={`platform:${provider}`}
+                            value={`platform:${provider}`}
+                            disabled={Boolean(refusal)}
+                          >
+                            {platformProviderLabel(provider)}
+                            {refusal ? ` (${refusal})` : ""}
+                          </option>
+                        );
+                      })}
+                      {selfHostedSources.map((sourceEntry) => {
+                        const refusal = selfHostedRefusalFor(sourceEntry.key);
+                        if (!offered(`self-hosted:${sourceEntry.key}`, refusal)) return null;
+                        return (
+                          <option
+                            key={`self-hosted:${sourceEntry.key}`}
+                            value={`self-hosted:${sourceEntry.key}`}
+                            disabled={Boolean(refusal)}
+                          >
+                            {sourceEntry.label}
+                            {refusal ? ` (${refusal})` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </>
+                ) : null}
+                {agent.credentialChoiceOverflow ? (
+                  <span className="font-mono text-[9px] text-faint">
+                    {agent.credentialChoiceOverflow} more usable credential(s)
+                    not listed; mark one default in Settings.
+                  </span>
+                ) : null}
+                {target.credentialId ? (
+                  <span
+                    className="font-mono text-[9px] text-faint"
+                    title={`Credential ${target.credentialId}`}
+                  >
+                    {chosenCredential ? `${chosenCredential.label} · ` : ""}
+                    {target.credentialSource} credential
+                  </span>
+                ) : null}
+              </div>
               <div data-launch-step="model" className="grid min-w-0 gap-1">
                 <span className="font-mono text-[10.5px] text-faint">
                   Model
@@ -801,6 +1149,7 @@ export function AgentSelector({
                       credentialId={target.credentialId}
                       disabled={nothingSelectable}
                       endpoints={endpoints}
+                      source={pickerSource}
                       devUserId={devUserId}
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
@@ -875,38 +1224,46 @@ export function AgentSelector({
                           choose a model…
                         </option>
                       ) : null}
-                      {models?.map((model) => (
-                        <option
-                          key={model.providerModelId}
-                          value={model.providerModelId}
-                          disabled={!model.available}
-                          title={modelUnavailableReason(model, agent)}
-                        >
-                          {modelLabel(model, agent, target)}
-                        </option>
-                      ))}
-                      {gatewayModels?.map((model) => (
-                        <option
-                          key={`gateway-${model.providerModelId}`}
-                          value={model.providerModelId}
-                          disabled={!model.available}
-                          title={modelUnavailableReason(model, agent)}
-                        >
-                          {modelLabel(model, agent, target)} —{" "}
-                          {platformRouteLabel(agent, model.providerModelId)}
-                        </option>
-                      ))}
-                      {gatewayChoices?.map((choice) => (
-                        <option key={`gateway-${choice}`} value={choice}>
-                          {choice} — {platformRouteLabel(agent, choice)}
-                        </option>
-                      ))}
-                      {gatewayModel && !gatewayModelIsListed ? (
+                      {showNativeRows
+                        ? models?.map((model) => (
+                            <option
+                              key={model.providerModelId}
+                              value={model.providerModelId}
+                              disabled={!model.available}
+                              title={modelUnavailableReason(model, agent)}
+                            >
+                              {modelLabel(model, agent, target)}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows
+                        ? gatewayModels?.map((model) => (
+                            <option
+                              key={`gateway-${model.providerModelId}`}
+                              value={model.providerModelId}
+                              disabled={!model.available}
+                              title={modelUnavailableReason(model, agent)}
+                            >
+                              {modelLabel(model, agent, target)} —{" "}
+                              {platformRouteLabel(agent, model.providerModelId)}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows
+                        ? gatewayChoices?.map((choice) => (
+                            <option key={`gateway-${choice}`} value={choice}>
+                              {choice} — {platformRouteLabel(agent, choice)}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows && gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
                           {gatewayModel} — {platformRouteLabel(agent, gatewayModel)}
                         </option>
                       ) : null}
-                      <SelfHostedOptions agent={agent} />
+                      {selfHostedOnly === "" ? null : (
+                        <SelfHostedOptions agent={agent} endpoints={endpoints} sourceKey={selfHostedOnly} />
+                      )}
                     </select>
                     {selectedModel ? (
                       <details className="font-mono text-[10px] text-faint">
@@ -967,22 +1324,28 @@ export function AgentSelector({
                           choose a model…
                         </option>
                       ) : null}
-                      {agent.modelCatalog.choices.map((choice) => (
-                        <option key={choice} value={choice}>
-                          {choice}
-                        </option>
-                      ))}
-                      {gatewayChoices?.map((choice) => (
-                        <option key={`gateway-${choice}`} value={choice}>
-                          {choice} — {platformRouteLabel(agent, choice)}
-                        </option>
-                      ))}
-                      {gatewayModel && !gatewayModelIsListed ? (
+                      {showNativeRows
+                        ? agent.modelCatalog.choices.map((choice) => (
+                            <option key={choice} value={choice}>
+                              {choice}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows
+                        ? gatewayChoices?.map((choice) => (
+                            <option key={`gateway-${choice}`} value={choice}>
+                              {choice} — {platformRouteLabel(agent, choice)}
+                            </option>
+                          ))
+                        : null}
+                      {showPlatformRows && gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
                           {gatewayModel} — {platformRouteLabel(agent, gatewayModel)}
                         </option>
                       ) : null}
-                      <SelfHostedOptions agent={agent} />
+                      {selfHostedOnly === "" ? null : (
+                        <SelfHostedOptions agent={agent} endpoints={endpoints} sourceKey={selfHostedOnly} />
+                      )}
                     </select>
                     <LaunchOptionControls
                       agent={agent}
@@ -1031,182 +1394,6 @@ export function AgentSelector({
                     );
                   })()
                 : null}
-              <div data-launch-step="credential" className="grid min-w-0 gap-1">
-                <span className="font-mono text-[10.5px] text-faint">
-                  Credential / route
-                </span>
-                {(offersNativeRoute || byokRoutes.length > 0) &&
-                (gatewayModel ||
-                  selfHostedTarget ||
-                  routeChoices.length > 1 ||
-                  byokRoutes.length > 0 ||
-                  choiceMissing ||
-                  currentCredentialGone) ? (
-                  <>
-                    <label
-                      htmlFor={`target-${index}-route`}
-                      className="sr-only"
-                    >
-                      {target.harness} route
-                    </label>
-                    <select
-                      id={`target-${index}-route`}
-                      aria-label={`${target.harness} route`}
-                      className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
-                      value={
-                        target.gateway === "litellm" &&
-                        target.credentialId &&
-                        byokRoutes.some((r) => r.credentialId === target.credentialId)
-                          ? `byok:${target.credentialId}`
-                          : ((selfHostedTarget ? "litellm" : target.gateway) ??
-                            (routeChoices.some((c) => c.id === target.credentialId)
-                              ? target.credentialId
-                              : "credential"))
-                      }
-                      onChange={(event) => {
-                        if (event.target.value.startsWith("byok:")) {
-                          const byok = byokRoutes.find(
-                            (r) => `byok:${r.credentialId}` === event.target.value,
-                          );
-                          if (!byok) return;
-                          onTargetsChange(
-                            targets.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? targetForByokRoute(agent, item, byok)
-                                : item,
-                            ),
-                          );
-                          return;
-                        }
-                        const chosen = routeChoices.find(
-                          (c) => c.id === event.target.value,
-                        );
-                        if (
-                          event.target.value === "litellm" &&
-                          gatewayRouteRefusal
-                        ) {
-                          return;
-                        }
-                        if (
-                          chosen &&
-                          credentialRouteRefusal(chosen, targets, agents)
-                        ) {
-                          return;
-                        }
-                        onTargetsChange(
-                          targets.map((item, itemIndex) => {
-                            if (event.target.value === "litellm") {
-                              if (selfHostedTarget && itemIndex !== index) {
-                                return item;
-                              }
-                              const platformModel = selfHostedTarget
-                                ? item.providerModelId
-                                : gatewayModel;
-                              return {
-                                harness: item.harness,
-                                ...(platformModel
-                                  ? { providerModelId: platformModel }
-                                  : {}),
-                                gateway: "litellm" as const,
-                              };
-                            }
-                            if (itemIndex !== index) {
-                              // One credential per run (runTargetRefusal):
-                              // the pick moves every target to its native route.
-                              const itemAgent = agents.find(
-                                (candidate) => candidate.name === item.harness,
-                              );
-                              return chosen && itemAgent
-                                ? targetForCredential(itemAgent, item, chosen)
-                                : item;
-                            }
-                            if (chosen) {
-                              return targetForCredential(agent, item, chosen);
-                            }
-                            return targetFor(
-                              agent,
-                              undefined,
-                              undefined,
-                            ) ?? item;
-                          }),
-                        );
-                      }}
-                    >
-                      {routeChoices.length > 0 ? (
-                        <>
-                          {currentCredentialGone || choiceMissing ? (
-                            <option value="credential" disabled>
-                              choose a credential…
-                            </option>
-                          ) : null}
-                          {routeChoices.map((credential) => {
-                            const refusal = routeRefusals.get(credential.id);
-                            return (
-                              <option
-                                key={credential.id}
-                                value={credential.id}
-                                disabled={Boolean(refusal)}
-                              >
-                                {credentialRouteLabel(credential)}
-                                {refusal ? ` (${refusal})` : ""}
-                              </option>
-                            );
-                          })}
-                        </>
-                      ) : offersNativeRoute ? (
-                        <option value="credential">{nativeRouteLabel(agent)}</option>
-                      ) : null}
-                      {byokRoutes.map((route) => {
-                        const refusal = byokRouteRefusal(route);
-                        return (
-                          <option
-                            key={`byok:${route.credentialId}`}
-                            value={`byok:${route.credentialId}`}
-                            disabled={Boolean(refusal)}
-                          >
-                            {byokRouteLabel(route)}
-                            {refusal ? ` (${refusal})` : ""}
-                          </option>
-                        );
-                      })}
-                      {gatewayModel || selfHostedTarget ? (
-                        <option
-                          value="litellm"
-                          disabled={Boolean(gatewayRouteRefusal)}
-                        >
-                          {selfHostedTarget
-                            ? selfHostedSourceLabel(endpoints, target.providerModelId)
-                            : platformRouteLabel(
-                                agent,
-                                // The option switches a native pick to the smoke model.
-                                agentOffersGatewayModel(agent, target.providerModelId)
-                                  ? target.providerModelId
-                                  : gatewayModel,
-                              )}
-                          {gatewayRouteRefusal
-                            ? ` (${gatewayRouteRefusal})`
-                            : ""}
-                        </option>
-                      ) : null}
-                    </select>
-                  </>
-                ) : null}
-                {agent.credentialChoiceOverflow ? (
-                  <span className="font-mono text-[9px] text-faint">
-                    {agent.credentialChoiceOverflow} more usable credential(s)
-                    not listed; mark one default in Settings.
-                  </span>
-                ) : null}
-                {target.credentialId ? (
-                  <span
-                    className="font-mono text-[9px] text-faint"
-                    title={`Credential ${target.credentialId}`}
-                  >
-                    {chosenCredential ? `${chosenCredential.label} · ` : ""}
-                    {target.credentialSource} credential
-                  </span>
-                ) : null}
-              </div>
               {/*
                 Every target is removable, the last one included. A target the
                 host derived rather than the contributor picked is otherwise

@@ -3,6 +3,13 @@ import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/data/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/client")>();
+  return { ...actual, fetchOpenRouterModelSearch: vi.fn(actual.fetchOpenRouterModelSearch) };
+});
+import { fetchOpenRouterModelSearch } from "@/data/client";
+
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -156,7 +163,7 @@ function renderSelector(
 }
 
 describe("AgentSelector", () => {
-  it("turns a CheaperInference BYOK model choice into a gateway target with its credential", async () => {
+  it("puts a CheaperInference key on the target when its route is chosen, then keeps it on a row click", async () => {
     const providerModelId = "cheaperinference/acme/model";
     const upstream = model(providerModelId);
     const onTargetsChange = vi.fn();
@@ -187,17 +194,41 @@ describe("AgentSelector", () => {
         },
       ],
     };
-    renderSelector(
+    const view = renderSelector(
       [routed],
       [{ harness: "goose", providerModelId, gateway: "litellm" }],
       onTargetsChange,
     );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(
+      within(route).getByRole("option", { name: "CheaperInference" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: /Acme.*Your API key/i }),
+    ).toBeNull();
 
+    await userEvent.selectOptions(route, `byok:${OTHER_CREDENTIAL_ID}`);
+    const byokTarget = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm" as const,
+      credentialId: OTHER_CREDENTIAL_ID,
+      credentialSource: "byo_api_key" as const,
+    };
+    expect(onTargetsChange).toHaveBeenLastCalledWith([byokTarget]);
+
+    view.rerender(
+      <AgentSelector
+        agents={[routed]}
+        targets={[byokTarget]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
     await userEvent.click(
       screen.getByRole("option", { name: /Acme.*Your API key/i }),
     );
 
-    expect(onTargetsChange).toHaveBeenCalledWith([
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
       {
         harness: "goose",
         providerModelId,
@@ -269,8 +300,9 @@ describe("AgentSelector", () => {
 
     const route = screen.getByRole("combobox", { name: "claude-code route" });
     const model = screen.getByRole("combobox", { name: "claude-code model" });
+    // The route dropdown sits above the model list (Dave, 2026-09-16).
     expect(
-      model.compareDocumentPosition(route) & Node.DOCUMENT_POSITION_FOLLOWING,
+      route.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(route.closest('[data-launch-step="credential"]')).not.toBeNull();
     expect(
@@ -280,7 +312,7 @@ describe("AgentSelector", () => {
       within(route).getByRole("option", { name: "OpenRouter · platform key" }),
     ).toBeVisible();
 
-    await user.selectOptions(route, "litellm");
+    await user.selectOptions(route, "platform:openrouter");
 
     expect(onTargetsChange).toHaveBeenCalledWith([
       {
@@ -390,11 +422,53 @@ describe("AgentSelector", () => {
     ]);
   });
 
-  it("renders gateway choices beside native model objects", async () => {
+  it("does not carry a live-only pick onto the platform route (Codex P1, PR 413 r12; regression guard, the reported path was not reachable)", async () => {
+    const live = "openai/live-only";
+    vi.mocked(fetchOpenRouterModelSearch).mockResolvedValueOnce({
+      items: [model(live)],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+      freshness: "fresh",
+    } as Awaited<ReturnType<typeof fetchOpenRouterModelSearch>>);
+    const base = openRouterAgent("aider");
+    const agent: AgentRosterEntry = {
+      ...base,
+      routing: { ...base.routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/free" },
+    };
+    const onTargetsChange = vi.fn();
+    const user = userEvent.setup();
+    const view = renderSelector([agent], [initialTarget], onTargetsChange, "dev-contributor");
+
+    const liveRow = await screen.findByRole("option", { name: new RegExp(live) });
+    await user.click(liveRow);
+    const picked = onTargetsChange.mock.lastCall?.[0]?.[0];
+    expect(picked).toEqual(expect.objectContaining({ providerModelId: live, credentialId: CREDENTIAL_ID }));
+
+    view.rerender(
+      <AgentSelector agents={[agent]} targets={[picked]} onTargetsChange={onTargetsChange} devUserId="dev-contributor" />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "aider route" }), "platform:openrouter");
+    // The gateway cannot vouch for a page-absent id: the platform route takes its proven smoke model.
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "aider", providerModelId: "vendor/free", gateway: "litellm" },
+    ]);
+  });
+
+  it("keeps platform-only rows off the native route and native-only rows off the platform route (Codex P1, PR 413 r4)", async () => {
     const native = "anthropic/claude-sonnet-4.6";
     const gateway = "openai/gpt-oss-120b:free";
+    const base = openRouterAgent("claude-code", [model(native)]);
+    // The API emits a row-less gateway catalog only for the retained smoke
+    // model (services/agents.py), so that is the shape used here.
     const agent: AgentRosterEntry = {
-      ...openRouterAgent("claude-code", [model(native)]),
+      ...base,
+      routing: {
+        ...base.routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${gateway}`,
+      },
       gatewayModels: {
         state: "gateway_proven",
         choices: [gateway],
@@ -409,25 +483,31 @@ describe("AgentSelector", () => {
     };
     const onTargetsChange = vi.fn();
     const user = userEvent.setup();
-    renderSelector([agent], [target], onTargetsChange);
-    const results = screen.getByRole("listbox", {
-      name: "claude-code model results",
-    });
+    const view = renderSelector([agent], [target], onTargetsChange);
+    const results = () =>
+      screen.getByRole("listbox", { name: "claude-code model results" });
 
-    // A choices-only (legacy, row-less) gateway catalog carries no provider
-    // stamp, so the badge names the key without guessing the provider.
-    const gatewayOption = within(results).getByRole("option", {
-      name: new RegExp(`${gateway}.*Platform key`),
+    // On the native credential the platform-only smoke row is not offered.
+    expect(within(results()).getByRole("option", { name: new RegExp(native) })).toBeVisible();
+    expect(within(results()).queryByRole("option", { name: new RegExp(gateway) })).toBeNull();
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "claude-code route" }),
+      "platform:openrouter",
+    );
+    const gatewayTarget = { harness: "claude-code", providerModelId: gateway, gateway: "litellm" as const };
+    expect(onTargetsChange).toHaveBeenLastCalledWith([gatewayTarget]);
+
+    view.rerender(
+      <AgentSelector agents={[agent]} targets={[gatewayTarget]} onTargetsChange={onTargetsChange} />,
+    );
+    // On the platform route the native-only row is gone and the smoke row shows its badge.
+    expect(within(results()).queryByRole("option", { name: new RegExp(native) })).toBeNull();
+    const gatewayOption = within(results()).getByRole("option", {
+      name: new RegExp(`${gateway}.*OpenRouter · platform key`),
     });
-    expect(gatewayOption).toBeVisible();
     await user.click(gatewayOption);
-    expect(onTargetsChange).toHaveBeenLastCalledWith([
-      {
-        harness: "claude-code",
-        providerModelId: gateway,
-        gateway: "litellm",
-      },
-    ]);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([gatewayTarget]);
   });
 
   it("uses the live-search combobox for a gateway-only row with no BYO credential path (193)", () => {
@@ -1078,13 +1158,7 @@ describe("self-hosted models beside a stale native catalog", () => {
 
     renderSelector(
       [agent],
-      [
-        {
-          ...initialTarget,
-          harness: "goose",
-          providerModelId: "vendor/native",
-        },
-      ],
+      [{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }],
     );
 
     expect(
@@ -1097,6 +1171,28 @@ describe("self-hosted models beside a stale native catalog", () => {
       "title",
       "the server could not be reached",
     );
+  });
+
+  it("hides a self-hosted route entry whose server has nothing selectable (Codex P2, PR 413 r7)", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: {
+        ...selfHosted,
+        freshness: "unavailable",
+        reason: "provider_unavailable",
+      },
+    };
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [agent],
+      [{ ...initialTarget, harness: "goose", providerModelId: "vendor/native" }],
+      onTargetsChange,
+    );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(within(route).queryByRole("option", { name: /Self-hosted/ })).toBeNull();
+    expect(onTargetsChange).not.toHaveBeenCalled();
   });
 
   it("keeps the live-search picker enabled when only the embedded snapshot has nothing selectable (CodeRabbit major, PR 236)", () => {
@@ -1405,7 +1501,7 @@ describe("native route credential choice", () => {
 
     await user.selectOptions(
       screen.getByRole("combobox", { name: "aider route" }),
-      "litellm",
+      "platform:openrouter",
     );
     expect(onChange).toHaveBeenLastCalledWith([
       { harness: "aider", providerModelId: gatewayModel, gateway: "litellm" },
@@ -1413,7 +1509,7 @@ describe("native route credential choice", () => {
     ]);
   });
 
-  it("disables a platform route that another ordered target cannot use (Codex, PR 346)", () => {
+  it("hides a platform route that another ordered target cannot use (Codex, PR 346; Dave, 2026-09-16: only available sources are offered)", () => {
     const gatewayModel = "vendor/free";
     const first = {
       ...openRouterAgent("aider"),
@@ -1454,10 +1550,8 @@ describe("native route credential choice", () => {
     expect(
       within(
         screen.getByRole("combobox", { name: "aider route" }),
-      ).getByRole("option", {
-        name: "OpenRouter · platform key (cannot run goose)",
-      }),
-    ).toBeDisabled();
+      ).queryByRole("option", { name: /OpenRouter · platform key/ }),
+    ).toBeNull();
   });
 
   it("labels each option and the model price from that credential's kind, not the default's (Codex, PR 346)", async () => {
@@ -1750,12 +1844,120 @@ describe("native route credential choice", () => {
     const selfHostedRoute = screen.getByRole("combobox", {
       name: "goose route",
     });
-    expect(selfHostedRoute).toHaveValue("litellm");
+    expect(selfHostedRoute).toHaveValue("self-hosted:unknown");
     expect(
       within(selfHostedRoute).getByRole("option", {
         name: "Self-hosted",
       }),
     ).toBeVisible();
+  });
+
+  it("filters the fallback model select by the chosen route source (Codex P2, PR 413 r8)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const alias = "sh-0123abcd-qwen";
+    const goose: AgentRosterEntry = {
+      ...claude,
+      name: "goose",
+      routing: {
+        ...claude.routing,
+        gatewaySmokeProven: false,
+        gatewaySmokeModel: undefined,
+        selfHostedSmokeProven: true,
+        selfHostedSmokeModel: alias,
+      },
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [alias],
+        models: [{ ...model(alias, { free: true }), harborModelName: `openai/${alias}` }],
+      },
+    };
+    render(
+      <Stateful
+        credentials={two}
+        agents={[goose]}
+        initial={[
+          {
+            harness: "goose",
+            providerModelId: "claude-sonnet-5",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_oauth",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const modelValues = () =>
+      within(screen.getByRole("combobox", { name: "goose model" }))
+        .getAllByRole("option")
+        .map((option) => (option as HTMLOptionElement).value);
+    expect(modelValues()).toEqual(["claude-sonnet-5", "claude-opus-5"]);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "goose route" }),
+      "self-hosted:unknown",
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      { harness: "goose", providerModelId: alias, gateway: "litellm" },
+    ]);
+    expect(modelValues()).toEqual([alias]);
+  });
+
+  it("moves every ordered target to the chosen server's alias, or hides it when a peer cannot run it (Codex P1, PR 413 r10)", async () => {
+    const user = userEvent.setup();
+    const alias = "sh-0123abcd-qwen";
+    const served = (name: string): AgentRosterEntry => ({
+      ...claude,
+      name,
+      routing: {
+        ...claude.routing,
+        gatewaySmokeProven: false,
+        gatewaySmokeModel: undefined,
+        selfHostedSmokeProven: true,
+        selfHostedSmokeModel: alias,
+      },
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [alias],
+        models: [{ ...model(alias, { free: true }), harborModelName: `openai/${alias}` }],
+      },
+    });
+    const native = (harness: string) => ({
+      harness,
+      providerModelId: "claude-sonnet-5",
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_oauth" as const,
+    });
+    const onChange = vi.fn();
+    const view = render(
+      <Stateful
+        credentials={two}
+        agents={[served("goose"), served("aider")]}
+        initial={[native("goose"), native("aider")]}
+        onChange={onChange}
+      />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "goose route" }), "self-hosted:unknown");
+    expect(onChange).toHaveBeenLastCalledWith([
+      { harness: "goose", providerModelId: alias, gateway: "litellm" },
+      { harness: "aider", providerModelId: alias, gateway: "litellm" },
+    ]);
+
+    view.unmount();
+    render(
+      <Stateful
+        credentials={two}
+        agents={[served("goose"), claude]}
+        initial={[native("goose"), native("claude-code")]}
+      />,
+    );
+    expect(
+      within(screen.getByRole("combobox", { name: "goose route" })).queryByRole("option", {
+        name: /Self-hosted/,
+      }),
+    ).toBeNull();
   });
 
   it("replaces a self-hosted model when the run moves to a native credential (Codex, PR 346)", async () => {
@@ -2138,7 +2340,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     expect(screen.getByText(/Main Sub · byo_oauth credential/)).toBeVisible();
   });
 
-  it("disables a BYO route whose catalog has nothing selectable (CodeRabbit, PR 379)", () => {
+  it("hides a BYO route whose catalog has nothing selectable (CodeRabbit, PR 379; Dave, 2026-09-16)", () => {
     const dead: AgentRosterEntry = {
       ...codex,
       modelRoutes: [
@@ -2162,10 +2364,8 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
       />,
     );
     expect(
-      within(route()).getByRole("option", {
-        name: /CheaperInference · main key \(credential_unusable\)/,
-      }),
-    ).toBeDisabled();
+      within(route()).queryByRole("option", { name: /CheaperInference · main key/ }),
+    ).toBeNull();
   });
 
   it("lists a CheaperInference BYO route as an explicit pick that funds the gateway", async () => {
@@ -2406,7 +2606,7 @@ describe("Studio load form (studio-load layer 2)", () => {
       />,
     );
     const route = screen.getByRole("combobox", { name: "goose route" });
-    expect(route).toHaveValue("litellm");
+    expect(route).toHaveValue(`self-hosted:endpoint:${studioEndpoint(null).id}`);
     expect(
       within(route).getByRole("option", { name: "Unsloth Studio · studio box" }),
     ).toBeVisible();
@@ -2414,6 +2614,260 @@ describe("Studio load form (studio-load layer 2)", () => {
     expect(
       screen.getByRole("group", { name: "Unsloth Studio · studio box" }),
     ).toBeInTheDocument();
+  });
+
+  it("lists every source in the route dropdown and filters the picker to the chosen one (Dave, 2026-09-16)", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const viaPlatform = "qwen/qwen3-coder";
+    const viaCheaper = "cheaperinference/gpt-4.1-nano";
+    const agent: AgentRosterEntry = {
+      ...studioAgent(),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [
+          model(viaPlatform),
+          {
+            ...model(viaCheaper),
+            provider: "cheaperinference",
+            harborModelName: `openai/${viaCheaper}`,
+          },
+        ],
+      },
+    };
+    render(
+      <AgentSelector
+        agents={[agent]}
+        targets={[{ harness: "goose", providerModelId: viaPlatform, gateway: "litellm" }]}
+        onTargetsChange={onTargetsChange}
+        endpoints={[{ ...studioEndpoint(null), serverKind: "unsloth_studio" }]}
+      />,
+    );
+
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(
+      within(route).getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "CheaperInference · platform key",
+      "OpenRouter · platform key",
+      "Unsloth Studio · studio box",
+    ]);
+    expect(route).toHaveValue("platform:openrouter");
+    const results = screen.getByRole("listbox", { name: "goose model results" });
+    expect(
+      route.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(results).getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([expect.stringContaining(viaPlatform)]);
+
+    await user.selectOptions(route, "platform:cheaperinference");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "goose", providerModelId: viaCheaper, gateway: "litellm" },
+    ]);
+    await user.selectOptions(route, `self-hosted:endpoint:${studioEndpoint(null).id}`);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "goose", providerModelId: ALIAS, gateway: "litellm" },
+    ]);
+  });
+
+  function twoProviderAgent(name: string, cheaperAvailable = true): AgentRosterEntry {
+    const base = openRouterAgent(name, []);
+    return {
+      ...base,
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      routing: {
+        ...base.routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/vendor/smoke",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [
+          model("vendor/smoke", { free: true }),
+          {
+            ...model("cheaperinference/gpt-4.1-nano", { available: cheaperAvailable }),
+            provider: "cheaperinference",
+            harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+          },
+        ],
+      },
+    };
+  }
+
+  it("keeps only the run's current route listed, disabled with its reason, when it is unavailable (Codex P2, PR 413 r10; Dave, 2026-09-16)", () => {
+    // The current CheaperInference pick is the provider's only row and it is
+    // unavailable; re-selecting the provider must not reuse it.
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("goose", false)]}
+        targets={[{ harness: "goose", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(
+      within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", {
+        name: "CheaperInference · platform key (no selectable model)",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("tells two same-labelled keys apart in the route dropdown (Codex P2, PR 413 r10)", () => {
+    const THIRD = "c0ffee00-0000-4000-8000-000000000003";
+    const route = (credentialId: string) => ({
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference" as const,
+      credentialId,
+      credentialLabel: "main key",
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        choices: [],
+        freshness: "fresh" as const,
+        models: [model("cheaperinference/acme/model")],
+      },
+    });
+    render(
+      <AgentSelector
+        agents={[{ ...twoProviderAgent("goose"), modelRoutes: [route(OTHER_CREDENTIAL_ID), route(THIRD)] }]}
+        targets={[{ harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    const names = within(screen.getByRole("combobox", { name: "goose route" }))
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(names).toEqual(
+      expect.arrayContaining(["CheaperInference · main key · 9a9e3327", "CheaperInference · main key · c0ffee00"]),
+    );
+  });
+
+  it("keeps a live OpenRouter pick outside the embedded page on the OpenRouter route (Codex P1, PR 413 r3)", () => {
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("goose")]}
+        targets={[{ harness: "goose", providerModelId: "openai/live-pick", gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "goose route" })).toHaveValue(
+      "platform:openrouter",
+    );
+  });
+
+  it("moves every ordered target to the chosen provider's model (Codex P1, PR 413 r3)", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("aider"), twoProviderAgent("goose")]}
+        targets={[
+          { harness: "aider", providerModelId: "vendor/smoke", gateway: "litellm" },
+          { harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" },
+        ]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "aider route" }),
+      "platform:cheaperinference",
+    );
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "aider", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" },
+      { harness: "goose", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" },
+    ]);
+  });
+
+  it("hides a provider entry an ordered peer cannot run, judged by that provider's model (Codex P1, PR 413 r3)", () => {
+    const gooseWithoutCheaper: AgentRosterEntry = {
+      ...twoProviderAgent("goose"),
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [model("vendor/smoke", { free: true })],
+      },
+    };
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("aider"), gooseWithoutCheaper]}
+        targets={[
+          { harness: "aider", providerModelId: "vendor/smoke", gateway: "litellm" },
+          { harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" },
+        ]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "aider route" });
+    expect(within(route).queryByRole("option", { name: /CheaperInference/ })).toBeNull();
+    expect(
+      within(route).getByRole("option", { name: "OpenRouter · platform key" }),
+    ).toBeEnabled();
+  });
+
+  it("hides a provider entry with no selectable model (Codex P2, PR 413 r3)", () => {
+    render(
+      <AgentSelector
+        agents={[twoProviderAgent("goose", false)]}
+        targets={[{ harness: "goose", providerModelId: "vendor/smoke", gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(
+      within(screen.getByRole("combobox", { name: "goose route" })).queryByRole("option", {
+        name: /CheaperInference/,
+      }),
+    ).toBeNull();
+  });
+
+  it("tells two same-labelled servers apart in the route dropdown (Codex P2, PR 413 r4)", () => {
+    const OTHER = "sh-89abcdef-qwen-other";
+    const base = studioAgent();
+    const first = { ...studioEndpoint(null), serverKind: "unsloth_studio" as const };
+    const twin: ModelEndpoint = {
+      ...first,
+      id: "89abcdef-0000-4000-8000-000000000002",
+      models: [{ ...first.models[0]!, gatewayAlias: OTHER, harborModelName: `openai/${OTHER}` }],
+    };
+    render(
+      <AgentSelector
+        agents={[
+          {
+            ...base,
+            selfHostedModels: {
+              ...base.selfHostedModels!,
+              choices: [ALIAS, OTHER],
+              models: [
+                ...base.selfHostedModels!.models!,
+                { ...base.selfHostedModels!.models![0]!, providerModelId: OTHER, harborModelName: `openai/${OTHER}` },
+              ],
+            },
+          },
+        ]}
+        targets={[{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[first, twin]}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(
+      within(route).getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "OpenRouter API key",
+      "Unsloth Studio · studio box · 1a2b3c4d",
+      "Unsloth Studio · studio box · 89abcdef",
+    ]);
   });
 
   it("renders the load form for a Studio model", () => {
@@ -2557,5 +3011,30 @@ describe("Studio load form (studio-load layer 2)", () => {
       />,
     );
     expect(screen.queryByLabelText(/context length/i)).toBeNull();
+  });
+  it("keeps a providerless platform row listed under the platform key's source (Codex P2, PR 413 r14)", () => {
+    const providerModelId = "vendor/unstamped";
+    const unstamped = { ...model(providerModelId), provider: undefined };
+    const agent: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      credentialChoices: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [model("vendor/stamped"), unstamped],
+      },
+    };
+    renderSelector([agent], [{ harness: "goose", providerModelId, gateway: "litellm" }]);
+
+    // The selected row must not vanish behind the platform-key filter.
+    expect(
+      screen.getByRole("option", { name: new RegExp(`Display ${providerModelId}`) }),
+    ).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Platform key" })).toBeNull();
   });
 });
