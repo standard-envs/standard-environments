@@ -672,6 +672,75 @@ describe("studio load gating (ticket 421)", () => {
       ),
     );
   });
+
+  it("names a failed endpoint query instead of checking forever (Codex, PR 421 r1)", async () => {
+    const alias = "sh-1a2b3c4d-qwen-model";
+    const agent: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: [],
+        credentialChannel: "harbor_env",
+        gatewaySmokeProven: false,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      selfHostedModels: {
+        state: "gateway_proven",
+        choices: [alias],
+        models: [
+          {
+            providerModelId: alias,
+            harborModelName: `openai/${alias}`,
+            displayName: "Self-hosted model",
+            contextLength: null,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    };
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockRejectedValue(new Error("endpoints down"));
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(
+      () => useRunSetupController("task-id", "dev-contributor"),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    act(() => {
+      result.current.setTarget({
+        harness: "goose",
+        providerModelId: alias,
+        gateway: "litellm",
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current.targetRefusal).toMatch(/could not be loaded.*endpoints down/),
+    );
+  });
 });
 
 function credential(id: string, isDefault: boolean): Credential {

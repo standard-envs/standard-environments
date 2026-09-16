@@ -50,17 +50,33 @@ function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
     ?.providerModelId;
 }
 
-function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
-  const live = agent.modelCatalog.models;
-  if (live) {
-    if (agent.modelCatalog.freshness !== "fresh")
-      return firstSelfHostedModel(agent);
-    return (
-      live.find((model) => model.available)?.providerModelId ??
-      firstSelfHostedModel(agent)
-    );
+/** The first route a fresh pick can run: native, then self-hosted, then the
+ *  platform gateway, then the caller's own keys (Codex, PR 421 r1). */
+function firstSelectableRoute(
+  agent: AgentRosterEntry,
+): { providerModelId: string; gateway?: "litellm"; credentialId?: string } | undefined {
+  const native = firstSelectableNativeModel(agent) ?? firstSelfHostedModel(agent);
+  if (native) return { providerModelId: native };
+  const gateway = agent.gatewayModels;
+  if (gateway && gateway.freshness !== "unavailable") {
+    const id = gateway.models
+      ? gateway.models.find((model) => model.available)?.providerModelId
+      : gateway.choices[0];
+    if (id) return { providerModelId: id, gateway: "litellm" };
   }
-  return agent.modelCatalog.choices[0] ?? firstSelfHostedModel(agent);
+  for (const route of agent.modelRoutes ?? []) {
+    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) continue;
+    if (route.catalog.freshness === "unavailable") continue;
+    const id = route.catalog.models
+      ? route.catalog.models.find((model) => model.available)?.providerModelId
+      : route.catalog.choices[0];
+    if (id) return { providerModelId: id, gateway: "litellm", credentialId: route.credentialId };
+  }
+  return undefined;
+}
+
+function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
+  return firstSelectableRoute(agent)?.providerModelId;
 }
 
 function firstSelectableNativeModel(
@@ -98,11 +114,13 @@ function targetFor(
   credentialId?: string,
 ): RunTargetSelection | null {
   if (agent.state !== "available") return null;
-  const providerModelId =
-    preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId)
-      ? preferredModel
-      : firstSelectableModel(agent);
+  const preferred =
+    preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId);
+  const fallback = preferred ? undefined : firstSelectableRoute(agent);
+  const providerModelId = preferred ? preferredModel : fallback?.providerModelId;
   if (agent.modelCatalog.models && !providerModelId) return null;
+  gateway = gateway ?? fallback?.gateway;
+  credentialId = credentialId ?? fallback?.credentialId;
   const gatewayRouted = agentUsesGatewayRoute(
     agent,
     providerModelId,
@@ -594,22 +612,24 @@ export function AgentSelector({
     {},
   );
   const atCap = maxTargets !== undefined && targets.length >= maxTargets;
+  // At the cap a pick replaces the last target, so that target is not a peer.
+  const peers = atCap ? targets.slice(0, -1) : targets;
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
         agent,
-        reason: harnessReason(agent, targets, agents, credentials),
+        reason: harnessReason(agent, peers, agents, credentials),
       })),
-    [agents, targets, credentials],
+    [agents, peers, credentials],
   );
 
   function addHarness(name: string) {
     const agent = agents.find((candidate) => candidate.name === name);
-    if (!agent || harnessReason(agent, targets, agents, credentials)) {
+    if (!agent || harnessReason(agent, peers, agents, credentials)) {
       setPendingHarness("");
       return;
     }
-    const selected = targets[0];
+    const selected = peers[0];
     const selectedAgent = agents.find(
       (candidate) => candidate.name === selected?.harness,
     );
@@ -627,9 +647,9 @@ export function AgentSelector({
     );
     if (!target) return;
     const routed = agentUsesOrderedRoute;
-    const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
+    const selectionIsOrdered = selectionUsesOrderedRoute(peers, agents);
     const canJoinOrdered =
-      targets.length === 0 || (selectionIsOrdered && routed(agent));
+      peers.length === 0 || (selectionIsOrdered && routed(agent));
     const selectedCredential = credentials?.find(
       (credential) => credential.id === selected?.credentialId,
     );
@@ -646,15 +666,8 @@ export function AgentSelector({
             }
         : target;
     // A non-joinable agent replaces the selection; stranding it behind remove
-    // cost the principal a session (2026-08-26). At the cap a pick replaces
-    // the last target instead of adding one (ticket 421).
-    onTargetsChange(
-      atCap
-        ? [...targets.slice(0, -1), target]
-        : canJoinOrdered
-          ? [...targets, joiningTarget]
-          : [target],
-    );
+    // cost the principal a session (2026-08-26).
+    onTargetsChange(canJoinOrdered ? [...peers, joiningTarget] : [target]);
     setPendingHarness("");
   }
 

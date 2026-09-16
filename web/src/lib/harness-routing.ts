@@ -60,6 +60,7 @@ export function studioLoadRefusal(
   endpoints: readonly ModelEndpoint[] | undefined,
   activeLoads: ReadonlySet<string> = new Set(),
   loadHint: "inline" | "settings" = "inline",
+  endpointsError: Error | null = null,
 ): string | null {
   const selfHostedTargets = targets.filter((target) => {
     const agent = roster.find((candidate) => candidate.name === target.harness);
@@ -67,7 +68,9 @@ export function studioLoadRefusal(
   });
   if (selfHostedTargets.length === 0) return null;
   if (endpoints === undefined) {
-    return "Checking self-hosted model state…";
+    return endpointsError
+      ? `Self-hosted model state could not be loaded (${endpointsError.message}); retry from Settings → Endpoints.`
+      : "Checking self-hosted model state…";
   }
   if (
     selfHostedTargets.some(

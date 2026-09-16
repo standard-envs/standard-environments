@@ -3041,6 +3041,27 @@ describe("Studio load form (studio-load layer 2)", () => {
   });
 });
 
+describe("AgentSelector gateway-only harnesses (Codex, PR 421 r1)", () => {
+  it("offers a harness whose native catalog expired when its gateway catalog is fresh", async () => {
+    const base = openRouterAgent("aider");
+    const agent: AgentRosterEntry = {
+      ...base,
+      routing: { ...base.routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/free" },
+      modelCatalog: { state: "credential_derived", choices: [], models: [], freshness: "unavailable", reason: "cache_expired" },
+      gatewayModels: { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/free", { free: true })] },
+    };
+    const onTargetsChange = vi.fn();
+    renderSelector([agent], [], onTargetsChange);
+    expect(screen.getByRole("option", { name: "aider" })).not.toBeDisabled();
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      { harness: "aider", providerModelId: "vendor/free", gateway: "litellm" },
+    ]);
+  });
+});
+
 describe("AgentSelector maxTargets (ticket 421)", () => {
   it("maxTargets=1 replaces the target instead of adding a second", async () => {
     const onTargetsChange = vi.fn();
@@ -3090,6 +3111,26 @@ describe("AgentSelector maxTargets (ticket 421)", () => {
     expect(
       (screen.getByRole("combobox", { name: "Harness" }) as HTMLSelectElement).value,
     ).toBe("");
+  });
+
+  it("judges a capped replacement against the peers, not the target it replaces (Codex, PR 421 r1)", async () => {
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [openRouterAgent("aider"), openRouterAgent("goose", undefined, OTHER_CREDENTIAL_ID)],
+      [initialTarget],
+      onTargetsChange,
+      undefined,
+      1,
+    );
+    const goose = screen.getByRole("option", { name: "goose" });
+    expect(goose).not.toBeDisabled();
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "goose");
+
+    expect(onTargetsChange).toHaveBeenCalledTimes(1);
+    expect(onTargetsChange.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ harness: "goose", credentialId: OTHER_CREDENTIAL_ID }),
+    ]);
   });
 
   it("leaves the picker unlimited when maxTargets is omitted", () => {

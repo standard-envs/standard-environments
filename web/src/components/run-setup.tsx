@@ -487,6 +487,7 @@ export function useRunSetupController(
     judgeSources,
     vaultCredentials,
     endpoints,
+    endpointsError,
     judgeBackend,
     judgeModel,
     judgeEffort,
@@ -524,7 +525,7 @@ export function useRunSetupController(
         confirmedDelisted,
         credentialSnapshot,
       ) ??
-      studioLoadRefusal(roster, selectedTargets, endpoints, undefined, "settings") ??
+      studioLoadRefusal(roster, selectedTargets, endpoints, undefined, "settings", endpointsError) ??
       judgeCatalogRefusal ??
       judgeConfigurationRefusal(
         judgeSources,
@@ -539,6 +540,7 @@ export function useRunSetupController(
       confirmedDelisted,
       credentialSnapshot,
       endpoints,
+      endpointsError,
       selectedTargets,
       judgeBackend,
       judgeCatalogRefusal,
@@ -690,6 +692,7 @@ export function useJudgeSetup(devUserId: string) {
     judgeChoices,
     vaultCredentials: vault.resources.credentials,
     endpoints: vault.resources.endpoints,
+    endpointsError: vault.endpointsError,
     judgeSources,
     judgeCatalogLoading,
     judgeCatalogError,

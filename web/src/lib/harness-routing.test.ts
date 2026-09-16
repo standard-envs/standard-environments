@@ -161,6 +161,12 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
     ).toBe("Load the self-hosted model in Settings → Endpoints before launching.");
   });
 
+  it("names a failed endpoint query instead of checking forever (Codex, PR 421 r1)", () => {
+    expect(
+      studioLoadRefusal([agent()], [target], undefined, undefined, "settings", new Error("boom")),
+    ).toMatch(/could not be loaded.*boom/);
+  });
+
   it("does not block once the Studio model is loaded", () => {
     expect(studioLoadRefusal([agent()], [target], [studioEndpoint(true)])).toBeNull();
   });
