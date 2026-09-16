@@ -43,6 +43,7 @@ from ge_core.live_trajectory import (
     read_authoritative,
     read_meta,
 )
+from ge_core.native_projection_registry import agent_log_name
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -409,7 +410,8 @@ def _protected_projection(
             raise ValueError(
                 "protected real-agent evidence requires safe explicit agent name"
             )
-        keep = {"agent/trajectory.json", f"agent/{agent_name}.txt"}
+        # The log the harness really writes: `agent/cline.txt` for cline-cli.
+        keep = {"agent/trajectory.json", f"agent/{agent_log_name(agent_name)}"}
     for relative in sorted(keep):
         source = source_trial / relative
         if source.is_file():

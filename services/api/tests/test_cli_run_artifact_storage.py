@@ -1518,3 +1518,24 @@ async def test_unrelated_full_snapshot_retains_existing_digest_behavior(tmp_path
     assert (stored.output_dir / name / "result.json").read_bytes() == (
         trial / "result.json"
     ).read_bytes()
+
+
+def test_protected_projection_keeps_the_mapped_log_name(tmp_path: Path) -> None:
+    """cline-cli writes `agent/cline.txt`; a protected real-agent snapshot must
+    retain that file, not look for `agent/cline-cli.txt` (CodeRabbit, 417)."""
+    source = tmp_path / "source"
+    trial = source / "task-a__trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent/trajectory.json").write_text('{"steps": []}\n')
+    (trial / "agent/cline.txt").write_text("completed\n")
+    (trial / "result.json").write_text(
+        json.dumps({"verifier_result": {"rewards": {"reward": 0.75}}})
+    )
+    staging = tmp_path / "staging"
+    staging.mkdir()
+
+    artifact_storage._protected_projection(
+        staging, "task-a__trial", "real_agent", "cline-cli", None, source
+    )
+
+    assert (staging / "task-a__trial/agent/cline.txt").read_text() == "completed\n"
