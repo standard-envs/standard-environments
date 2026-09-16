@@ -2361,6 +2361,15 @@ def test_admin_typed_call_binding_rejects_same_byte_symlink(tmp_path):
     )
 
     catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    result_path = jobs / ref / "task-a__trial/result.json"
+    payload = json.loads(result_path.read_text())
+    payload["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    payload["agent_execution"] = {"finished_at": "2026-09-15T11:59:59Z"}
+    result_path.write_text(json.dumps(payload))
     agent = jobs / ref / "task-a__trial/agent"
     agent.mkdir(exist_ok=True)
     target = tmp_path / "trajectory.json"
@@ -2415,4 +2424,41 @@ def test_zero_typed_calls_cannot_authorize_zero_usage(tmp_path, usage, accepted)
     else:
         with pytest.raises(ValueError, match="failed attempt"):
             cli_run_artifacts._validate_completed_grade(artifact.trial_candidate)
+    assert path.read_bytes() == original_result
+
+
+@pytest.mark.parametrize("usage, binds", [(0, True), (1, False), (None, False)])
+def test_optional_typed_calls_bind_only_when_rescuing_usage(tmp_path, usage, binds):
+    from ge_api.services.cli_run_import import (
+        CliRunImportConflict,
+        _validate_typed_call_source,
+    )
+
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    trial = jobs / ref / "task-a__trial"
+    path = trial / "result.json"
+    payload = json.loads(path.read_text())
+    payload["agent_result"] = (
+        {}
+        if usage is None
+        else {"n_input_tokens": usage, "n_cache_tokens": 0, "n_output_tokens": usage}
+    )
+    payload["agent_execution"] = {"finished_at": "2026-09-15T11:59:59Z"}
+    path.write_text(json.dumps(payload))
+    original_result = path.read_bytes()
+    trajectory = trial / "agent/trajectory.json"
+    trajectory.parent.mkdir(exist_ok=True)
+    trajectory.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
+    inventory = _publication_inventory(catalog, jobs)
+    assert not inventory.issues
+    artifact = inventory.datasets[0].trials[0]
+    trajectory.unlink()
+    if binds:
+        with pytest.raises(
+            CliRunImportConflict, match="typed model-call evidence changed"
+        ):
+            _validate_typed_call_source(artifact)
+    else:
+        assert _validate_typed_call_source(artifact) is None
+        cli_run_artifacts._validate_completed_grade(artifact.trial_candidate)
     assert path.read_bytes() == original_result

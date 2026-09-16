@@ -483,7 +483,9 @@ async def test_r10a_end_observation_rejects_post_end_artifact_mutation(
     }
 
 
-@pytest.mark.parametrize("drift", ["before_plan", "during_copy"])
+@pytest.mark.parametrize(
+    "drift", ["before_plan", "during_copy", "positive_usage", "unknown_usage"]
+)
 async def test_admin_host_typed_call_binding_covers_actual_attested_reader(
     tmp_path, monkeypatch, drift
 ):
@@ -506,6 +508,10 @@ async def test_admin_host_typed_call_binding_covers_actual_attested_reader(
         "n_output_tokens": 0,
         "n_cache_tokens": 0,
     }
+    if drift == "positive_usage":
+        result["agent_result"]["n_input_tokens"] = 1
+    elif drift == "unknown_usage":
+        result["agent_result"] = {}
     result["agent_execution"] = {"finished_at": result["finished_at"]}
     result["verifier_result"]["rewards"]["reward"] = 1.0
     path.write_text(json.dumps(result))
@@ -544,6 +550,13 @@ async def test_admin_host_typed_call_binding_covers_actual_attested_reader(
     _validate_completed_grade(candidate)
     trial = candidate.result_path.parent
     artifact = SimpleNamespace(trial_candidate=candidate, source_trial_dir=trial)
+    if drift in {"positive_usage", "unknown_usage"}:
+        original_result = candidate.result_path.read_bytes()
+        (trial / "agent/trajectory.json").unlink()
+        assert _validate_typed_call_source(artifact) is None
+        _validate_completed_grade(candidate)
+        assert candidate.result_path.read_bytes() == original_result
+        return
     expected_digest = _validate_typed_call_source(artifact)
     assert expected_digest == candidate.evidence.agent_model_calls_digest
     writes = []

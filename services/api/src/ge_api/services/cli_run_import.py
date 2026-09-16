@@ -7,7 +7,7 @@ import hashlib
 import json
 import math
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -430,10 +430,24 @@ def _validate_batch_call_source(artifact) -> None:
         raise CliRunImportConflict("retained Batch model-call evidence changed")
 
 
+def _typed_calls_rescue_usage(candidate) -> bool:
+    from ge_core.harbor.attempt_outcome import classify_agent_phase
+
+    evidence = candidate.evidence
+    payload = (
+        evidence.agent_record if evidence.agent_record is not None else candidate.result
+    )
+    return bool(
+        (evidence.agent_model_calls or 0) > 0
+        and isinstance(payload, Mapping)
+        and classify_agent_phase(payload) is not None
+    )
+
+
 def _batch_pre_upload_validation(artifact) -> Callable[[], None] | None:
     if (
         artifact.trial_candidate.evidence.authority == "batch_attested"
-        and artifact.trial_candidate.evidence.agent_model_calls
+        and _typed_calls_rescue_usage(artifact.trial_candidate)
     ):
         return lambda: _validate_batch_call_source(artifact)
     return None
@@ -441,7 +455,9 @@ def _batch_pre_upload_validation(artifact) -> Callable[[], None] | None:
 
 def _validate_typed_call_source(artifact) -> str | None:
     evidence = artifact.trial_candidate.evidence
-    if evidence.authority == "batch_attested" and evidence.agent_model_calls:
+    if not _typed_calls_rescue_usage(artifact.trial_candidate):
+        return None
+    if evidence.authority == "batch_attested":
         _validate_batch_call_source(artifact)
         return None
     # Batch already uses its independently attested source-agent phase tree;

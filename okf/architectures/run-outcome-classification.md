@@ -124,13 +124,15 @@ Rules that keep it honest:
   Paired analyzer imports use the same authorization. Numeric public projections
   withhold analysis diagnostics while retaining typed call counts internally for
   this classification.
+  Only positive counts needed to rescue zero usage bind source evidence.
+  Positive or incomplete usage remains independent of optional ATIF.
   Admin-authorized legacy and host-attested same-trial counts pin the exact
   bounded ATIF SHA; apply refuses
   changed/deleted/symlinked source evidence and verifies the staged snapshot
   before uploads. A cached count alone cannot authorize a changed snapshot.
   The existing Batch source-agent phase path remains separate; the grader trial
   trajectory is never used as a substitute for its agent execution.
-  Positive retained Batch call counts revalidate the original phase conjunction and retained phase
+  Positive retained Batch calls needed to rescue zero usage revalidate the phase conjunction and retained phase
   digests, receipt, count, and source-agent SHA at planning and after copying,
   before any public or private upload. Grader ATIF is never substituted.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
