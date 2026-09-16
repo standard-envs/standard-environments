@@ -1767,6 +1767,39 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.getByText("OpenRouter · 2 of 2")).toBeInTheDocument();
   });
 
+  it("keeps a pinned live-search pick under OpenRouter for a gateway-only agent when the query excludes it (Codex, PR 412 r2)", async () => {
+    const searchModels = vi.fn().mockImplementation(({ q }) =>
+      Promise.resolve({
+        items: q ? [model("acme/other")] : [model("acme/other"), model("acme/picked")],
+        total: q ? 1 : 2,
+        limit: 20,
+        offset: 0,
+        providerTotal: 2,
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+        })}
+        value="acme/picked"
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole("option", { name: /acme\/other/ })).toBeInTheDocument());
+    await user.type(screen.getByRole("combobox", { name: "goose model" }), "other");
+    await waitFor(() => expect(screen.getByText("OpenRouter · 1 of 1")).toBeInTheDocument());
+    const pinned = screen.getByRole("option", { name: /acme\/picked/ });
+    expect(pinned).toHaveTextContent("OpenRouter · platform key");
+    expect(screen.queryByRole("group", { name: "Platform key" })).toBeNull();
+  });
+
   it("keeps two same-labelled credentials in two contiguous groups (Codex, PR 412)", async () => {
     const first = "11111111-1111-4111-8111-111111111111";
     const second = "22222222-2222-4222-8222-222222222222";

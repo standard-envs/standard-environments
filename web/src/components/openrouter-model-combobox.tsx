@@ -425,17 +425,23 @@ export function OpenRouterModelCombobox({
   // (PR 236, Greptile P1): it is shown, but not selectable.
   const liveDirectBlocked =
     liveResult?.freshness === "unavailable" || liveResult?.freshness === "stale";
+  // A pin rebuilt from its id came from the live OpenRouter search, so it
+  // keeps that provider for its group and badge (Codex, PR 412 r2).
+  const livePin = (): OpenRouterModelOption => ({
+    ...idOnlyOption(value, liveRoute),
+    provider: PLATFORM_KEY_PROVIDER,
+  });
   const pinnedOpenRouter =
     pinnedFromMerged ??
     (!pinnedFromSelfHosted && value
       ? liveDirectBlocked
         ? {
-            ...idOnlyOption(value, liveRoute),
+            ...livePin(),
             available: false,
             availabilityReason: liveResult?.reason,
             availabilityReasonFromLive: Boolean(liveResult?.reason),
           }
-        : idOnlyOption(value, liveRoute)
+        : livePin()
       : undefined);
   const pinnedOpenRouterVisible = Boolean(
     pinnedOpenRouter &&
