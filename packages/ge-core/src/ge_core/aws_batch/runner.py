@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import signal
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -39,6 +40,9 @@ class PhaseObjects:
 
     async def exists(self, name: str) -> bool:
         return await self.output.exists(name)
+
+    def names(self, prefix: str) -> AsyncIterator[str]:
+        return self.output.names(prefix)
 
     async def delete_prefix(self, prefix: str) -> int:
         raise PermissionError("runtime cannot delete execution evidence")
