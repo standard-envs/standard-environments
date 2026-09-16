@@ -145,6 +145,7 @@ describe("action capabilities", () => {
     "credentials.setDefault",
     "endpoints.create",
     "endpoints.revoke",
+    "endpoints.update",
     "endpoints.refresh",
     "endpoints.certifyJudge",
     "endpoints.declareQuantization",

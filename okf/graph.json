@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T23:37:08.663989+00:00",
+    "extracted_at": "2026-09-15T23:54:54.893925+00:00",
     "root_path": ".",
     "node_count": 356,
     "edge_count": 882,
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-15T20:06:08Z",
+      "timestamp": "2026-09-15T20:04:40Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bc80c8c4dcc5913f38d6ee63dc2c45c6a6925dd712d1dfeca854317a4884987c",
+        "sha256": "f846d480b04808b1e8b07601ef4b08c38fa5a92fbdcc3daf45b15f555cef86a1",
         "word_count": 3882,
         "verified_count": 1
       }
@@ -812,13 +812,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-15T20:21:19Z",
+      "timestamp": "2026-09-15T23:54:54Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "411cfb2317d0fa7c63af9ce6fea9b246ef2e1e27d4cc09bf53c979b21c69550c",
-        "word_count": 2574,
+        "sha256": "d12b9cffb6f675dcd1e616fb4e0b6bf5fc4ed9440182c52a9e96895292f25bbd",
+        "word_count": 2775,
         "verified_count": 1
       }
     },
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-15T20:06:08Z",
+      "timestamp": "2026-09-15T20:04:40Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "010224ab8f927f57b0121b4ba928caa527d70e74f9df0fea2e88b93c7c8cfa2b",
+        "sha256": "8d08ef6456cc758edeefda32c17d6b61c867452f96407bf55cbde662d94c937f",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1532,13 +1532,13 @@
       ],
       "description": "User-facing steps to register LM Studio, Ollama, vLLM, llama.cpp, Unsloth Studio, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
       "resource": "web/src/modules/self-hosted-servers/module.tsx",
-      "timestamp": "2026-09-15T20:21:19Z",
+      "timestamp": "2026-09-15T23:47:26Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e6b9c9d7f676f07cb1b4d5d9d8012fddd937d5d72f1c4bd33ff31186c065d045",
-        "word_count": 1031,
+        "sha256": "b6a3b8598c5d1e4122a0b2c1a75b3a587ed5279197304e3d780826099d279efa",
+        "word_count": 1079,
         "verified_count": 1
       }
     },
@@ -13397,7 +13397,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 287,
+        "line_number": 306,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13411,7 +13411,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 287,
+        "line_number": 306,
         "raw_target": "security-threat-model.md"
       }
     },

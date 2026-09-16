@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TrialSummary as TaskTrialSummary,
   CredentialDraft,
   EndpointDraft,
+  EndpointPatch,
   Transcript,
   TranscriptStep,
 } from "@/contracts";
@@ -1966,6 +1967,11 @@ export function useVault(
       },
       "endpoints.revoke": async (endpointId: string) => {
         await api.revokeEndpoint(endpointId);
+        await invalidatePrivateMetadata();
+      },
+      // The token in a patch is write-only, so no useMutation here either.
+      "endpoints.update": async (endpointId: string, patch: EndpointPatch) => {
+        await api.updateEndpoint(endpointId, patch);
         await invalidatePrivateMetadata();
       },
       "endpoints.refresh": async (endpointId: string) => {

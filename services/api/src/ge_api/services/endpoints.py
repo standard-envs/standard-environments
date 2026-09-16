@@ -80,7 +80,10 @@ __all__ = [
     "SelfHostedAliasFacts",
     "certify_endpoint_judge",
     "create_endpoint",
+    "detach_stale_deployments",
     "effective_status",
+    "EditSuperseded",
+    "edit_still_current",
     "endpoint_catalog",
     "gguf_format",
     "list_endpoints",
@@ -88,8 +91,10 @@ __all__ = [
     "read_endpoint",
     "refresh_endpoint",
     "revoke_endpoint",
+    "routing_snapshot",
     "self_hosted_route_refusal",
     "sweep_pending_gateway_detaches",
+    "update_endpoint",
 ]
 
 #: How long a probe result is considered fresh for the run surface.
@@ -410,21 +415,34 @@ async def sweep_pending_secret_deletions(
 async def sweep_pending_gateway_detaches(
     session: AsyncSession, proxy: LiteLlmProxyClient | None, *, user_id: str
 ) -> int:
-    """Retry the gateway deletes a revocation could not complete."""
+    """Retry the gateway deletes a revocation, a disappearance or an edit
+    could not complete: any undetached row that is revoked or hidden."""
     if proxy is None:
         return 0
     pending = await session.scalars(
         sa.select(EndpointModel)
         .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
+        .options(selectinload(EndpointModel.endpoint))
         .where(
             ModelEndpoint.user_id == user_id,
-            ModelEndpoint.revoked_at.is_not(None),
+            sa.or_(
+                ModelEndpoint.revoked_at.is_not(None),
+                EndpointModel.disappeared_at.is_not(None),
+            ),
             EndpointModel.gateway_detached_at.is_(None),
         )
         .limit(_SWEEP_BATCH)
     )
     swept = 0
     for row in pending:
+        # A refresh may have re-registered the alias since the select; take the
+        # endpoint's lock and recheck so the sweep never deletes live routing.
+        await _lock(session, row.endpoint)
+        await session.refresh(row, ["disappeared_at", "gateway_detached_at"])
+        if row.gateway_detached_at is not None or (
+            row.endpoint.revoked_at is None and row.disappeared_at is None
+        ):
+            continue
         try:
             await _detach(proxy, row, datetime.now(UTC))
         except LiteLlmProxyError:
@@ -470,6 +488,120 @@ async def revoke_endpoint(
     await session.flush()
     await session.refresh(endpoint, ["slot", "models"])
     return endpoint
+
+
+async def update_endpoint(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    *,
+    proxy: LiteLlmProxyClient | None = None,
+    endpoint: ModelEndpoint,
+    label: str | None = None,
+    public_url: str | None = None,
+    upstream_api_key: str | None = None,
+    clear_upstream_api_key: bool = False,
+) -> tuple[ModelEndpoint, str | None, bool]:
+    """Edit label/URL/token in place; every input is validated before any row or
+    secret changes. Returns the replaced secret ref and whether routing changed."""
+    await _lock(session, endpoint)
+    if endpoint.revoked_at is not None:
+        raise EndpointRefused("endpoint is revoked")
+    if public_url is not None and endpoint.access is EndpointAccess.RELAY:
+        raise EndpointRefused("a relay endpoint takes no public URL")
+    if label is not None:
+        label = label.strip()
+        if not label:
+            raise EndpointRefused("label cannot be blank")
+    validated_url: str | None = None
+    if public_url is not None:
+        try:
+            validated_url = validate_public_base_url(public_url)
+        except ValueError as exc:
+            raise EndpointRefused(str(exc)) from exc
+    if upstream_api_key is not None and not clear_upstream_api_key:
+        try:
+            require_credential_shape(upstream_api_key)
+        except Exception as exc:
+            raise EndpointRefused(str(exc)) from exc
+
+    if label is not None:
+        endpoint.label = label
+    # Only a routing change (a new URL, a token stored or removed) re-dates
+    # the catalog; a no-op edit must not risk a needless probe.
+    reprobe = upstream_api_key is not None or (
+        clear_upstream_api_key and endpoint.upstream_key_secret_ref is not None
+    )
+    if validated_url is not None and validated_url != endpoint.public_url:
+        endpoint.public_url = validated_url
+        reprobe = True
+    old_ref: str | None = None
+    if clear_upstream_api_key:
+        old_ref = endpoint.upstream_key_secret_ref
+        endpoint.upstream_key_secret_ref = None
+    elif upstream_api_key is not None:
+        await lock_secret_registry(session)
+        old_ref = endpoint.upstream_key_secret_ref
+        endpoint.upstream_key_secret_ref = await store.put(upstream_api_key)
+    if reprobe:
+        endpoint.last_probe_at = None
+        endpoint.probe_reason = "edited; refresh models"
+        # A new URL or token is a different server; a judge certified against
+        # the old route must not keep grading through the new one.
+        for model in endpoint.models:
+            if model.judge_certified_at is not None:
+                model.judge_certified_at = None
+                model.judge_certification_reason = (
+                    "the endpoint route changed; certify again"
+                )
+    await session.flush()
+    await session.refresh(endpoint, ["slot", "models"])
+    return endpoint, old_ref, reprobe
+
+
+class EditSuperseded(EndpointRefused):
+    """A newer edit committed other routing; this edit's follow-up work is moot."""
+
+
+def routing_snapshot(endpoint: ModelEndpoint) -> tuple[str | None, str | None]:
+    """The routing fields one edit installed, to detect a newer edit later."""
+    return (endpoint.public_url, endpoint.upstream_key_secret_ref)
+
+
+async def edit_still_current(
+    session: AsyncSession,
+    endpoint: ModelEndpoint,
+    snapshot: tuple[str | None, str | None],
+) -> bool:
+    """False once a newer edit committed other routing; its owner cleans up."""
+    await session.refresh(endpoint, ["public_url", "upstream_key_secret_ref"])
+    return routing_snapshot(endpoint) == snapshot
+
+
+async def detach_stale_deployments(
+    session: AsyncSession,
+    proxy: LiteLlmProxyClient | None,
+    endpoint: ModelEndpoint,
+    *,
+    hidden_only: bool = False,
+) -> None:
+    """Drop deployments an edit invalidated (all, or only hidden rows); a failed
+    delete hides the row so `sweep_pending_gateway_detaches` retries it."""
+    now = datetime.now(UTC)
+    for model in endpoint.models:
+        if model.gateway_detached_at is not None:
+            continue
+        if hidden_only and model.disappeared_at is None:
+            continue
+        try:
+            await _detach(proxy, model, now)
+        except (LiteLlmProxyError, EndpointRefused):
+            model.disappeared_at = model.disappeared_at or now
+            logger.warning(
+                "gateway kept %s after an edit invalidated it; removal pending",
+                model.gateway_alias,
+            )
+    await session.flush()
 
 
 class Resolver:
@@ -529,7 +661,17 @@ async def _lock(session: AsyncSession, endpoint: ModelEndpoint) -> None:
         {"key": f"endpoint:{endpoint.endpoint_id}"},
     )
     await session.refresh(
-        endpoint, ["status", "revoked_at", "last_seen_at", "slot", "models"]
+        endpoint,
+        [
+            "status",
+            "revoked_at",
+            "last_seen_at",
+            "slot",
+            "models",
+            "label",
+            "public_url",
+            "upstream_key_secret_ref",
+        ],
     )
 
 
@@ -542,11 +684,15 @@ async def refresh_endpoint(
     *,
     transport: EndpointTransport | None = None,
     resolver: Resolver | None = None,
+    expected_routing: tuple[str | None, str | None] | None = None,
 ) -> tuple[ModelEndpoint, ProbeResult]:
-    """Probe the server, upsert its models, and register them on the gateway."""
+    """Probe the server, upsert its models, and register them on the gateway.
+    `expected_routing` makes a superseded edit's reprobe a no-op under the lock."""
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("a revoked endpoint cannot be refreshed")
+    if expected_routing is not None and routing_snapshot(endpoint) != expected_routing:
+        raise EditSuperseded("a newer edit changed the routing; nothing to reprobe")
     now = datetime.now(UTC)
     run_before = endpoint.relay_run_id
     target = await _probe_target(endpoint, store, settings, resolver or Resolver())

@@ -287,6 +287,14 @@ export interface EndpointDraft {
   readonly upstreamApiKey?: string;
 }
 
+/** What the edit form sends. A field left out is kept; `upstreamApiKey: null`
+ *  clears the stored token, and a string replaces it. */
+export interface EndpointPatch {
+  readonly label?: string;
+  readonly publicUrl?: string;
+  readonly upstreamApiKey?: string | null;
+}
+
 /* ── Native Harbor agents (ticket 102) ────────────────────────────────── */
 
 export type CatalogFreshness = "fresh" | "stale" | "unavailable";

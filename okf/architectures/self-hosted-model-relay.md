@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-15T20:21:19Z"
+timestamp: "2026-09-15T23:54:54Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T20:21:19Z"
-  method: "PR 400 r3: probed model_format outranks a GGUF hint in the id; null name falls back to display_name (tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 400 r2: a GGUF quantization cannot be declared on a known non-GGUF row (API test red then green); then as before: Unsloth Studio kind from /v1/status with quant/loaded per model, llamacpp kind on /props, declared quantization (recorded Studio bodies 2026-09-15; probe, API and web suites green); then as before: automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
+  at: "2026-09-15T23:54:54Z"
+  method: "PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -78,8 +78,8 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 | Plugin protocol | `ge_core/relay/plugin_protocol.py` | frp HTTP plugin request/response for `Login`, `NewProxy`, `CloseProxy`, `Ping` |
 | Plugin route | `ge_api/routers/relay_plugin.py` → `services/relay_plugin.py` | `POST /relay/plugin/<token>`; constant-time token checks; decides every login and proxy |
 | Slot allocator | `ge_api/services/relay_slots.py` | `SELECT … FOR UPDATE SKIP LOCKED` on the lowest free port in the configured range; release on revoke |
-| Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), certify judge, catalog projection |
-| Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES` (LM Studio, Ollama, Unsloth Studio via `/v1/status`, vLLM, LiteLLM, generic); pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check; safe llama.cpp build facts from `/v1/models` (`meta.ftype`, Studio's `quant` and `loaded`), `/props`, `/slots`, and Studio's `/v1/status`; a generic server that answers `/props` is reported as `llamacpp` |
+| Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), update (label, URL, token; re-probe on URL/token change), certify judge, catalog projection |
+| Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES`; pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check; safe llama.cpp build facts from `/v1/models`, `/props`, and `/slots` |
 | Judge certification | `ge_core/adapters/self_hosted_judge.py` | The exact RewardKit-shaped request through the gateway under a scoped, immediately revoked key |
 | LiteLLM client | `ge_core/adapters/litellm_proxy.py` | `add_model` / `delete_model` (`store_model_in_db`), `mint_scoped_key`, `extra_models` on route requests |
 | Harness admission | `ge_core/harbor/harness_registry.py` | `self_hosted_smoke_proven` per harness from a retained self-hosted proof or, since 2026-09-15, a platform-gateway proof of the same protocol; `self_hosted_plan(harnesses, alias)` |
@@ -165,7 +165,26 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    RewardKit-shaped request (strict `{verdict, reason}` schema,
    `reasoning_effort: "medium"`, no `max_tokens`), revoke the key, record
    pass or the upstream's reason.
-5. **Revoke** — delete every LiteLLM deployment, release the slot, delete
+5. **Edit** — `PATCH /settings/endpoints/{id}` changes label, public URL
+   (public-URL endpoints only), and/or the token in place, without revoking.
+   A URL or token change clears `last_probe_at` and re-probes after commit,
+   re-upserting LiteLLM deployments at the new `api_base`/`api_key`; a
+   label-only edit does not probe. The old token ref is destroyed only after
+   the row commits. Refused (409) for a revoked row, a relay endpoint's
+   public URL, or a blank label; an empty body is 422. Every input is
+   validated before any row or secret changes. When the re-probe fails, or
+   the gateway refuses the re-registration, the old deployments are
+   detached so nothing keeps serving the pre-edit `api_base`/`api_key`; a
+   detach the gateway refuses hides the row (`disappeared_at`) and the
+   pending-detach sweep retries it on the next mutation, under the endpoint's
+   lock with a recheck so a refresh that re-registered the alias wins. An edit
+   that changes no routing (same URL, clearing an absent token) keeps the dated
+   catalog and does not probe; an edit superseded by a newer one skips its
+   cleanup, and its reprobe is refused under the endpoint lock before it can touch
+   status or the catalog. `label: null` is 422 like `public_url: null`. A routing change also
+   clears every judge certification on the endpoint: a certified judge was
+   proven against the old route, not the new server behind it.
+6. **Revoke** — delete every LiteLLM deployment, release the slot, delete
    the secrets, status `revoked`; the row stays for receipts. Revocation
    proceeds when the gateway is unreachable: the deployments stay marked
    undetached (`gateway_detached_at IS NULL`) and are retried on the user's

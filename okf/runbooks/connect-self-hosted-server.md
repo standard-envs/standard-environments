@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-15T20:21:19Z"
+timestamp: "2026-09-15T23:47:26Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -18,8 +18,8 @@ sources:
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T20:21:19Z"
-  method: "Studio registration path rewritten for the Studio API probe (2026-09-15); then as before: automated-schema-check; steps exercised against the local API and a keyless Unsloth llama.cpp runtime through public HTTPS on 2026-09-10"
+  at: "2026-09-15T23:47:26Z"
+  method: "automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -154,6 +154,13 @@ context and build for the model that is loaded, so load it before you press
 2. Certified models appear under the **self-hosted** judge source. A
    self-hosted judge needs no credential and is accepted only on a run that
    itself rides the gateway.
+
+## Edit
+
+Press **Edit** on a live row to change its label, public URL (public-URL
+servers only), or server token without revoking it. Changing the URL or
+token drops the catalog until the next successful probe; the platform
+re-probes automatically after saving. A label-only edit does not re-probe.
 
 ## Revoke
 

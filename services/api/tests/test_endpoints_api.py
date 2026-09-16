@@ -755,6 +755,613 @@ async def test_a_revoked_endpoint_refuses_refresh_and_certification(
     assert certify.status_code == 409 and "revoked" in certify.text
 
 
+async def test_edit_changes_label_without_probing(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "label": "before",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    before_probe_at = refreshed.json()["last_probe_at"]
+    assert before_probe_at is not None
+    calls_before = len(api_app.state.endpoint_transport.calls)
+
+    patched = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": "after"}, headers=headers
+    )
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["label"] == "after"
+    assert body["last_probe_at"] == before_probe_at
+    assert len(api_app.state.endpoint_transport.calls) == calls_before
+
+
+async def test_edit_public_url_reprobes_and_reregisters_deployments(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver(
+        {
+            "models.example.com": ("1.1.1.1",),
+            "models2.example.com": ("8.8.8.8",),
+        }
+    )
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    first = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert first.status_code == 200, first.text
+    alias = first.json()["models"][0]["gateway_alias"]
+    before = [
+        body for path, body in relay_services if path in ("/model/new", "/model/update")
+    ]
+    assert before[-1]["litellm_params"]["api_base"] == "https://models.example.com/v1"
+
+    edited = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://models2.example.com"},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["public_url"] == "https://models2.example.com"
+    assert body["last_probe_at"] is not None
+    (model,) = body["models"]
+    assert model["gateway_alias"] == alias
+
+    after = [
+        body for path, body in relay_services if path in ("/model/new", "/model/update")
+    ]
+    assert after[-1]["litellm_params"]["api_base"] == "https://models2.example.com/v1"
+
+
+async def test_edit_token_replaces_and_destroys_the_old_material(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, tmp_path
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "lm-studio-token-abcdef",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    assert created.json()["endpoint"]["has_upstream_key"] is True
+    assert _stored_secret_files(tmp_path) == 1
+
+    replaced = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"upstream_api_key": "lm-studio-token-zyxwvu"},
+        headers=headers,
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["has_upstream_key"] is True
+    assert "lm-studio-token-zyxwvu" not in replaced.text
+    assert _stored_secret_files(tmp_path) == 1
+
+    cleared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"upstream_api_key": None},
+        headers=headers,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["has_upstream_key"] is False
+    assert _stored_secret_files(tmp_path) == 0
+
+
+async def test_edit_refuses_relay_url_revoked_row_and_empty_body(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services
+) -> None:
+    headers = as_user(users["contributor"])
+    relay = await client.post(
+        "/settings/endpoints",
+        json={"access": "relay", "local_port": 1234},
+        headers=headers,
+    )
+    relay_id = relay.json()["endpoint"]["endpoint_id"]
+    relay_refused = await client.patch(
+        f"/settings/endpoints/{relay_id}",
+        json={"public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    assert relay_refused.status_code == 409 and "public URL" in relay_refused.text
+
+    public = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    public_id = public.json()["endpoint"]["endpoint_id"]
+    assert (
+        await client.delete(f"/settings/endpoints/{public_id}", headers=headers)
+    ).status_code == 200
+    revoked_refused = await client.patch(
+        f"/settings/endpoints/{public_id}", json={"label": "renamed"}, headers=headers
+    )
+    assert revoked_refused.status_code == 409 and "revoked" in revoked_refused.text
+
+    empty_body = await client.patch(
+        f"/settings/endpoints/{relay_id}", json={}, headers=headers
+    )
+    assert empty_body.status_code == 422
+
+
+async def test_edit_with_a_failing_probe_keeps_the_edit(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver(
+        {
+            "models.example.com": ("1.1.1.1",),
+            "bad.example.com": ("9.9.9.9",),
+        }
+    )
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    await client.post(f"/settings/endpoints/{endpoint_id}/refresh", headers=headers)
+
+    api_app.state.endpoint_transport = FakeServer({})
+    edited = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://bad.example.com"},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["public_url"] == "https://bad.example.com"
+    assert body["last_probe_at"] is None
+    assert body["probe_reason"] is not None
+
+
+async def test_edit_refusal_persists_nothing(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    before_probe_at = created.json()["endpoint"]["last_probe_at"]
+
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://new.example.com", "upstream_api_key": "bad"},
+        headers=headers,
+    )
+    assert refused.status_code == 409, refused.text
+
+    again = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert again.json()["public_url"] == "https://models.example.com"
+    assert again.json()["last_probe_at"] == before_probe_at
+    updates = [body for path, body in relay_services if path == "/model/update"]
+    assert updates == []
+
+
+async def test_a_failed_reprobe_after_an_edit_detaches_stale_deployments(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "lm-studio-token-abcdef",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    first = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert first.status_code == 200, first.text
+    (model,) = first.json()["models"]
+    alias = model["gateway_alias"]
+    registered = [
+        body for path, body in relay_services if path in ("/model/new", "/model/update")
+    ]
+    assert registered, "expected the model to have been registered once"
+
+    api_app.state.endpoint_transport = FakeServer(
+        {("GET", "/api/v1/models"): (401, {})}
+    )
+    edited = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"upstream_api_key": "lm-studio-token-zyxwvu"},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["probe_reason"] is not None
+    deletes = [body for path, body in relay_services if path == "/model/delete"]
+    assert any(body.get("id") == alias for body in deletes)
+
+
+async def test_refresh_reads_the_routing_fields_committed_by_a_newer_edit(
+    isolated_engine,
+) -> None:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services.endpoints import _lock
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="editor", role=Role.CONTRIBUTOR, display_name="Editor"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="editor",
+            label="before",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://old.example.com",
+            status=EndpointStatus.PENDING,
+        )
+        setup.add(endpoint)
+
+    async with factory() as session_a, session_a.begin():
+        held = await session_a.get(ModelEndpoint, endpoint.endpoint_id)
+        async with factory() as session_b, session_b.begin():
+            newer = await session_b.get(ModelEndpoint, endpoint.endpoint_id)
+            newer.public_url = "https://new.example.com"
+        await _lock(session_a, held)
+        assert held.public_url == "https://new.example.com"
+
+
+def _proxy_answering(api_app, respond):
+    """Swap the fake LiteLLM control plane; returns the services to restore."""
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        litellm_proxy=LiteLlmProxyClient(
+            base_url="http://localhost:4000",
+            master_key="sk-master",
+            http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ),
+    )
+    return services
+
+
+async def _registered_studio_alias(client, api_app, headers) -> tuple[str, str]:
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "lm-studio-token-abcdef",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    first = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert first.status_code == 200, first.text
+    (model,) = first.json()["models"]
+    return endpoint_id, model["gateway_alias"]
+
+
+async def test_a_refused_re_registration_after_an_edit_detaches_the_old_deployment(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 r2: the probe passes but the gateway refuses the new api_base."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    deleted: list[str] = []
+
+    def refusing(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        if request.url.path in ("/model/update", "/model/new"):
+            return httpx.Response(500, json={"error": "db"})
+        if request.url.path == "/model/delete":
+            deleted.append(body["id"])
+        return httpx.Response(200, json={})
+
+    api_app.state.endpoint_resolver = FakeResolver(
+        {"models.example.com": ("1.1.1.1",), "moved.example.com": ("1.1.1.2",)}
+    )
+    services = _proxy_answering(api_app, refusing)
+    try:
+        edited = await client.patch(
+            f"/settings/endpoints/{endpoint_id}",
+            json={"public_url": "https://moved.example.com"},
+            headers=headers,
+        )
+    finally:
+        api_app.state.services = services
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["public_url"] == "https://moved.example.com"
+    assert edited.json()["probe_reason"] is None, "the probe itself succeeded"
+    assert deleted == [alias]
+
+
+async def test_a_failed_detach_after_an_edit_is_retried_by_the_sweep(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 r2: the sweep covered revoked endpoints only, never an edited one."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+
+    def delete_down(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/delete":
+            return httpx.Response(500, json={"error": "db"})
+        return httpx.Response(200, json={})
+
+    api_app.state.endpoint_transport = FakeServer(
+        {("GET", "/api/v1/models"): (401, {})}
+    )
+    services = _proxy_answering(api_app, delete_down)
+    try:
+        edited = await client.patch(
+            f"/settings/endpoints/{endpoint_id}",
+            json={"upstream_api_key": "lm-studio-token-zyxwvu"},
+            headers=headers,
+        )
+        assert edited.status_code == 200, edited.text
+    finally:
+        api_app.state.services = services
+
+    deleted: list[str] = []
+
+    def delete_up(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        if request.url.path == "/model/delete":
+            deleted.append(body["id"])
+        return httpx.Response(200, json={})
+
+    services = _proxy_answering(api_app, delete_up)
+    try:
+        # The user's next mutation runs the sweep.
+        again = await client.post(
+            "/settings/endpoints",
+            json={"access": "public_url", "public_url": "https://other.example.com"},
+            headers=headers,
+        )
+        assert again.status_code == 201, again.text
+    finally:
+        api_app.state.services = services
+    assert alias in deleted
+
+
+async def test_a_whitespace_only_label_is_refused_on_edit(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """PR 401 r2: min_length=1 let "   " through and persisted a blank label."""
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "label": "Studio",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": "   "}, headers=headers
+    )
+    assert refused.status_code == 409, refused.text
+    again = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert again.json()["label"] == "Studio"
+    trimmed = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": "  Mac  "}, headers=headers
+    )
+    assert trimmed.status_code == 200 and trimmed.json()["label"] == "Mac"
+
+
+async def test_an_explicit_null_label_is_rejected(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """PR 401 r3: `label: null` must not be a silent no-op 200."""
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": None}, headers=headers
+    )
+    assert refused.status_code == 422, refused.text
+
+
+async def test_an_edit_that_changes_no_routing_does_not_reprobe(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 r3: clearing an absent token or re-sending the same URL keeps the
+    dated catalog; a needless probe could disconnect a working endpoint."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    probed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    dated = probed.json()["last_probe_at"]
+    assert dated is not None
+
+    cleared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"upstream_api_key": None},
+        headers=headers,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["last_probe_at"] == dated
+    same_url = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://models.example.com/"},
+        headers=headers,
+    )
+    assert same_url.status_code == 200, same_url.text
+    assert same_url.json()["last_probe_at"] == dated
+
+
+async def test_a_superseded_edit_is_detected_before_it_cleans_up(
+    isolated_engine,
+) -> None:
+    """PR 401 r3: an older PATCH must not detach what a newer PATCH installed."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services.endpoints import edit_still_current, routing_snapshot
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="editor", role=Role.CONTRIBUTOR, display_name="Editor"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="editor",
+            label="before",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://old.example.com",
+            status=EndpointStatus.PENDING,
+        )
+        setup.add(endpoint)
+
+    async with factory() as older, older.begin():
+        held = await older.get(ModelEndpoint, endpoint.endpoint_id)
+        snapshot = routing_snapshot(held)
+        assert await edit_still_current(older, held, snapshot)
+        async with factory() as newer, newer.begin():
+            row = await newer.get(ModelEndpoint, endpoint.endpoint_id)
+            row.public_url = "https://new.example.com"
+        assert not await edit_still_current(older, held, snapshot)
+
+
+async def test_the_detach_sweep_rechecks_a_row_under_the_endpoint_lock(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """PR 401 r3: a refresh that re-registered the alias between the sweep's
+    select and its delete must win; the sweep locks and rechecks first."""
+    from ge_api.services import endpoints as svc
+
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+
+    def delete_down(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/delete":
+            return httpx.Response(500, json={"error": "db"})
+        return httpx.Response(200, json={})
+
+    api_app.state.endpoint_transport = FakeServer(
+        {("GET", "/api/v1/models"): (401, {})}
+    )
+    services = _proxy_answering(api_app, delete_down)
+    try:
+        edited = await client.patch(
+            f"/settings/endpoints/{endpoint_id}",
+            json={"upstream_api_key": "lm-studio-token-zyxwvu"},
+            headers=headers,
+        )
+        assert edited.status_code == 200, edited.text
+    finally:
+        api_app.state.services = services
+
+    real_lock = svc._lock  # noqa: SLF001
+
+    async def lock_then_reregister(session, endpoint):
+        # A concurrent refresh re-registered the alias while the sweep waited.
+        await real_lock(session, endpoint)
+        for model in endpoint.models:
+            if model.gateway_alias == alias:
+                model.disappeared_at = None
+                model.gateway_detached_at = None
+        await session.flush()
+
+    monkeypatch.setattr(svc, "_lock", lock_then_reregister)
+    deleted: list[str] = []
+
+    def delete_up(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        if request.url.path == "/model/delete":
+            deleted.append(body["id"])
+        return httpx.Response(200, json={})
+
+    services = _proxy_answering(api_app, delete_up)
+    try:
+        again = await client.post(
+            "/settings/endpoints",
+            json={"access": "public_url", "public_url": "https://other.example.com"},
+            headers=headers,
+        )
+        assert again.status_code == 201, again.text
+    finally:
+        api_app.state.services = services
+    assert alias not in deleted
+
+
+async def test_a_route_change_revokes_the_judge_certification(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 security review: a new URL or token is a different server; a judge
+    certified against the old route must not keep grading through the new one."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.json()["judge_certified"] is True
+
+    api_app.state.endpoint_resolver = FakeResolver(
+        {"models.example.com": ("1.1.1.1",), "moved.example.com": ("1.1.1.2",)}
+    )
+    moved = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://moved.example.com"},
+        headers=headers,
+    )
+    assert moved.status_code == 200, moved.text
+    (row,) = [m for m in moved.json()["models"] if m["gateway_alias"] == alias]
+    assert row["judge_certified"] is False
+    assert "route changed" in row["judge_certification_reason"]
+
+
 async def test_a_gguf_quantization_cannot_be_declared_on_a_known_non_gguf_model(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
@@ -808,6 +1415,353 @@ def test_an_explicit_non_gguf_format_beats_a_gguf_hint_in_the_model_id() -> None
     row.model_format = "gguf"
     row.model_id = "team/Qwen3-MLX-4bit"
     assert gguf_format(row) is True
+
+
+UNSLOTH_STUDIO_MLX_MODEL = {
+    "id": "lmstudio-community/Qwen3.8-27B-MLX-4bit",
+    "object": "model",
+    "owned_by": "unsloth-studio",
+    "loaded": False,
+    "quant": None,
+    "display_name": "Qwen3.8-27B-MLX-4bit",
+}
+
+
+UNSLOTH_STUDIO_STATUS_IDLE = {
+    "active_model": None,
+    "model_identifier": None,
+    "loaded": [],
+    "is_gguf": False,
+    "gguf_variant": None,
+    "llama_cpp_installed_tag": "b10909",
+}
+
+
+UNSLOTH_STUDIO_MODELS = {
+    "data": [
+        {
+            "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "object": "model",
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "quant": "UD-IQ1_M",
+            "display_name": "Qwen3.8-Flash-Next-GGUF",
+        },
+        {
+            "id": "lmstudio-community/Muse-Glimmer-30B-GGUF",
+            "object": "model",
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "display_name": "Muse-Glimmer-30B-GGUF",
+        },
+        {
+            "id": "openai/whisper-base",
+            "object": "model",
+            "owned_by": "unsloth-studio",
+            "task": "automatic-speech-recognition",
+            "loaded": False,
+        },
+    ]
+}
+
+
+async def test_a_studio_endpoint_reads_quant_and_a_declaration_fills_the_rest(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    from ge_api.services.endpoints import endpoint_catalog
+
+    async def offered() -> set[str]:
+        catalog = await endpoint_catalog(session, user_id=users["contributor"])
+        return {model.provider_model_id for model in catalog.models}
+
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Unsloth Studio",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "sk-unsloth-" + "0" * 32,
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    body = refreshed.json()
+    assert body["server_kind"] == "unsloth_studio"
+    by_id = {model["model_id"]: model for model in body["models"]}
+    # Speech models cannot chat and are not registered.
+    assert set(by_id) == {
+        "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "lmstudio-community/Muse-Glimmer-30B-GGUF",
+    }
+    described = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
+    assert described["quantization"] == "UD-IQ1_M"
+    assert described["quantization_source"] == "probed"
+    assert described["loaded"] is False
+    bare = by_id["lmstudio-community/Muse-Glimmer-30B-GGUF"]
+    assert bare["quantization"] is None and bare["quantization_source"] is None
+
+    # A bare GGUF row is not offered for runs until its quantization is known.
+    assert described["gateway_alias"] in await offered()
+    assert bare["gateway_alias"] not in await offered()
+
+    alias = bare["gateway_alias"]
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "4bit"},
+        headers=headers,
+    )
+    assert refused.status_code == 409
+    assert "not a recognized GGUF quantization" in refused.json()["detail"]
+
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "q4_k_m"},
+        headers=headers,
+    )
+    assert declared.status_code == 200, declared.text
+    assert declared.json()["quantization"] == "Q4_K_M"
+    assert declared.json()["declared_quantization"] == "Q4_K_M"
+    assert declared.json()["quantization_source"] == "declared"
+    assert alias in await offered()
+
+    # A later probe that still says nothing keeps the declaration.
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    kept = next(m for m in refreshed.json()["models"] if m["gateway_alias"] == alias)
+    assert (
+        kept["quantization"] == "Q4_K_M" and kept["quantization_source"] == "declared"
+    )
+
+    # A probe that does describe the build wins over the declaration.
+    described_now = json.loads(json.dumps(UNSLOTH_STUDIO_MODELS))
+    described_now["data"][1]["quant"] = "Q5_K_M"
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (
+        200,
+        described_now,
+    )
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    probed = next(m for m in refreshed.json()["models"] if m["gateway_alias"] == alias)
+    assert (
+        probed["quantization"] == "Q5_K_M" and probed["quantization_source"] == "probed"
+    )
+
+    # Another user cannot declare on this endpoint; an unknown alias is 404.
+    foreign = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=as_user(users["admin"]),
+    )
+    assert foreign.status_code == 403
+    missing = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/sh-00000000-nope",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert missing.status_code == 404
+
+    cleared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": None},
+        headers=headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["declared_quantization"] is None
+    assert cleared.json()["quantization"] == "Q5_K_M"
+
+
+async def test_a_changed_declaration_revokes_the_judge_certification(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    bare_only = {"data": [UNSLOTH_STUDIO_MODELS["data"][1]]}
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, bare_only),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    alias = model["gateway_alias"]
+    await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.json()["judge_certified"] is True
+
+    same = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert same.json()["judge_certified"] is True
+    changed = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q8_0"},
+        headers=headers,
+    )
+    assert changed.json()["judge_certified"] is False
+    assert "certify again" in changed.json()["judge_certification_reason"]
+
+
+async def test_declaring_a_quantization_requires_an_explicit_value(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 400 review: an omitted field must never clear a declaration."""
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, {"data": [UNSLOTH_STUDIO_MODELS["data"][1]]}),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    alias = model["gateway_alias"]
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert declared.json()["quantization"] == "Q4_K_M"
+
+    omitted = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}", json={}, headers=headers
+    )
+    assert omitted.status_code == 422
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    (kept,) = listed.json()["models"]
+    assert (
+        kept["quantization"] == "Q4_K_M" and kept["quantization_source"] == "declared"
+    )
+
+
+async def test_a_label_only_edit_never_probes_an_undated_endpoint(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 r4: a never-probed endpoint has no probe date, which must not read
+    as a routing change; a label edit stays metadata-only."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    assert created.json()["endpoint"]["last_probe_at"] is None
+    calls_before = len(api_app.state.endpoint_transport.calls)
+
+    renamed = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": "Studio"}, headers=headers
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["status"] == "pending"
+    assert renamed.json()["models"] == []
+    assert len(api_app.state.endpoint_transport.calls) == calls_before
+
+
+async def test_a_superseded_reprobe_mutates_nothing(isolated_engine, api_app) -> None:
+    """PR 401 r5: the older edit's redundant probe must not clear the probe date or
+    disconnect the endpoint a newer edit already refreshed."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services.endpoints import (
+        EditSuperseded,
+        refresh_endpoint,
+        routing_snapshot,
+    )
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    dated = datetime(2026, 9, 15, 20, tzinfo=UTC)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="editor", role=Role.CONTRIBUTOR, display_name="Editor"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="editor",
+            label="before",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://old.example.com",
+            status=EndpointStatus.CONNECTED,
+            last_probe_at=dated,
+        )
+        setup.add(endpoint)
+
+    async with factory() as older, older.begin():
+        held = await older.get(ModelEndpoint, endpoint.endpoint_id)
+        installed = routing_snapshot(held)
+        async with factory() as newer, newer.begin():
+            row = await newer.get(ModelEndpoint, endpoint.endpoint_id)
+            row.public_url = "https://new.example.com"
+        with pytest.raises(EditSuperseded):
+            await refresh_endpoint(
+                older,
+                api_app.state.services.secrets,
+                api_app.state.services.settings,
+                None,
+                held,
+                transport=FakeServer({("GET", "/api/v1/models"): (500, {})}),
+                resolver=FakeResolver({"new.example.com": ("1.1.1.2",)}),
+                expected_routing=installed,
+            )
+        assert held.last_probe_at == dated
+        assert held.status is EndpointStatus.CONNECTED
 
 
 async def test_endpoint_and_judge_catalogs_are_private_reads(
@@ -1417,274 +2371,3 @@ async def test_a_failed_secret_delete_is_retried_on_the_next_mutation(
     await session.refresh(row)
     assert row.connector_secret_ref is None and row.upstream_key_secret_ref is None
     assert _stored_secret_files(tmp_path) == 1
-
-
-# Recorded from a live Unsloth Studio 2026.9.4 tunnel on 2026-09-15 (nothing
-# loaded); ``quant`` and ``loaded`` are Studio's own keys. The second GGUF row
-# is a server that advertises nothing, the case a declaration exists for.
-# Recorded from the live Studio catalog (2026-09-15): an MLX row carries no quant.
-UNSLOTH_STUDIO_MLX_MODEL = {
-    "id": "lmstudio-community/Qwen3.8-27B-MLX-4bit",
-    "object": "model",
-    "owned_by": "unsloth-studio",
-    "loaded": False,
-    "quant": None,
-    "display_name": "Qwen3.8-27B-MLX-4bit",
-}
-
-UNSLOTH_STUDIO_STATUS_IDLE = {
-    "active_model": None,
-    "model_identifier": None,
-    "loaded": [],
-    "is_gguf": False,
-    "gguf_variant": None,
-    "llama_cpp_installed_tag": "b10909",
-}
-UNSLOTH_STUDIO_MODELS = {
-    "data": [
-        {
-            "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
-            "object": "model",
-            "owned_by": "unsloth-studio",
-            "loaded": False,
-            "quant": "UD-IQ1_M",
-            "display_name": "Qwen3.8-Flash-Next-GGUF",
-        },
-        {
-            "id": "lmstudio-community/Muse-Glimmer-30B-GGUF",
-            "object": "model",
-            "owned_by": "unsloth-studio",
-            "loaded": False,
-            "display_name": "Muse-Glimmer-30B-GGUF",
-        },
-        {
-            "id": "openai/whisper-base",
-            "object": "model",
-            "owned_by": "unsloth-studio",
-            "task": "automatic-speech-recognition",
-            "loaded": False,
-        },
-    ]
-}
-
-
-async def test_a_studio_endpoint_reads_quant_and_a_declaration_fills_the_rest(
-    client: httpx.AsyncClient, users: dict[str, str], api_app, session
-) -> None:
-    from ge_api.services.endpoints import endpoint_catalog
-
-    async def offered() -> set[str]:
-        catalog = await endpoint_catalog(session, user_id=users["contributor"])
-        return {model.provider_model_id for model in catalog.models}
-
-    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
-    api_app.state.endpoint_transport = FakeServer(
-        {
-            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
-            ("GET", "/version"): (200, {"version": "0.1"}),
-            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
-            ("POST", "/v1/messages"): (400, {}),
-        }
-    )
-    headers = as_user(users["contributor"])
-    created = await client.post(
-        "/settings/endpoints",
-        json={
-            "label": "Unsloth Studio",
-            "access": "public_url",
-            "public_url": "https://models.example.com",
-            "upstream_api_key": "sk-unsloth-" + "0" * 32,
-        },
-        headers=headers,
-    )
-    endpoint_id = created.json()["endpoint"]["endpoint_id"]
-    refreshed = await client.post(
-        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
-    )
-    assert refreshed.status_code == 200, refreshed.text
-    body = refreshed.json()
-    assert body["server_kind"] == "unsloth_studio"
-    by_id = {model["model_id"]: model for model in body["models"]}
-    # Speech models cannot chat and are not registered.
-    assert set(by_id) == {
-        "unsloth/Qwen3.8-Flash-Next-GGUF",
-        "lmstudio-community/Muse-Glimmer-30B-GGUF",
-    }
-    described = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
-    assert described["quantization"] == "UD-IQ1_M"
-    assert described["quantization_source"] == "probed"
-    assert described["loaded"] is False
-    bare = by_id["lmstudio-community/Muse-Glimmer-30B-GGUF"]
-    assert bare["quantization"] is None and bare["quantization_source"] is None
-
-    # A bare GGUF row is not offered for runs until its quantization is known.
-    assert described["gateway_alias"] in await offered()
-    assert bare["gateway_alias"] not in await offered()
-
-    alias = bare["gateway_alias"]
-    refused = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}",
-        json={"declared_quantization": "4bit"},
-        headers=headers,
-    )
-    assert refused.status_code == 409
-    assert "not a recognized GGUF quantization" in refused.json()["detail"]
-
-    declared = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}",
-        json={"declared_quantization": "q4_k_m"},
-        headers=headers,
-    )
-    assert declared.status_code == 200, declared.text
-    assert declared.json()["quantization"] == "Q4_K_M"
-    assert declared.json()["declared_quantization"] == "Q4_K_M"
-    assert declared.json()["quantization_source"] == "declared"
-    assert alias in await offered()
-
-    # A later probe that still says nothing keeps the declaration.
-    refreshed = await client.post(
-        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
-    )
-    kept = next(m for m in refreshed.json()["models"] if m["gateway_alias"] == alias)
-    assert (
-        kept["quantization"] == "Q4_K_M" and kept["quantization_source"] == "declared"
-    )
-
-    # A probe that does describe the build wins over the declaration.
-    described_now = json.loads(json.dumps(UNSLOTH_STUDIO_MODELS))
-    described_now["data"][1]["quant"] = "Q5_K_M"
-    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (
-        200,
-        described_now,
-    )
-    refreshed = await client.post(
-        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
-    )
-    probed = next(m for m in refreshed.json()["models"] if m["gateway_alias"] == alias)
-    assert (
-        probed["quantization"] == "Q5_K_M" and probed["quantization_source"] == "probed"
-    )
-
-    # Another user cannot declare on this endpoint; an unknown alias is 404.
-    foreign = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}",
-        json={"declared_quantization": "Q4_K_M"},
-        headers=as_user(users["admin"]),
-    )
-    assert foreign.status_code == 403
-    missing = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/sh-00000000-nope",
-        json={"declared_quantization": "Q4_K_M"},
-        headers=headers,
-    )
-    assert missing.status_code == 404
-
-    cleared = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}",
-        json={"declared_quantization": None},
-        headers=headers,
-    )
-    assert cleared.status_code == 200
-    assert cleared.json()["declared_quantization"] is None
-    assert cleared.json()["quantization"] == "Q5_K_M"
-
-
-async def test_a_changed_declaration_revokes_the_judge_certification(
-    client: httpx.AsyncClient, users: dict[str, str], api_app
-) -> None:
-    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
-    bare_only = {"data": [UNSLOTH_STUDIO_MODELS["data"][1]]}
-    api_app.state.endpoint_transport = FakeServer(
-        {
-            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
-            ("GET", "/v1/models"): (200, bare_only),
-            ("POST", "/v1/messages"): (400, {}),
-        }
-    )
-    headers = as_user(users["contributor"])
-    created = await client.post(
-        "/settings/endpoints",
-        json={"access": "public_url", "public_url": "https://models.example.com"},
-        headers=headers,
-    )
-    endpoint_id = created.json()["endpoint"]["endpoint_id"]
-    refreshed = await client.post(
-        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
-    )
-    (model,) = refreshed.json()["models"]
-    alias = model["gateway_alias"]
-    await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}",
-        json={"declared_quantization": "Q4_K_M"},
-        headers=headers,
-    )
-
-    class Judge:
-        async def post(self, url, *, headers, json_body):
-            content = '{"verdict": "pass", "reason": "READY"}'
-            return 200, json.dumps(
-                {"choices": [{"message": {"content": content}}]}
-            ).encode()
-
-    api_app.state.judge_transport = Judge()
-    certified = await client.post(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
-        headers=headers,
-    )
-    assert certified.json()["judge_certified"] is True
-
-    same = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}",
-        json={"declared_quantization": "Q4_K_M"},
-        headers=headers,
-    )
-    assert same.json()["judge_certified"] is True
-    changed = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}",
-        json={"declared_quantization": "Q8_0"},
-        headers=headers,
-    )
-    assert changed.json()["judge_certified"] is False
-    assert "certify again" in changed.json()["judge_certification_reason"]
-
-
-async def test_declaring_a_quantization_requires_an_explicit_value(
-    client: httpx.AsyncClient, users: dict[str, str], api_app
-) -> None:
-    """PR 400 review: an omitted field must never clear a declaration."""
-    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
-    api_app.state.endpoint_transport = FakeServer(
-        {
-            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
-            ("GET", "/v1/models"): (200, {"data": [UNSLOTH_STUDIO_MODELS["data"][1]]}),
-            ("POST", "/v1/messages"): (400, {}),
-        }
-    )
-    headers = as_user(users["contributor"])
-    created = await client.post(
-        "/settings/endpoints",
-        json={"access": "public_url", "public_url": "https://models.example.com"},
-        headers=headers,
-    )
-    endpoint_id = created.json()["endpoint"]["endpoint_id"]
-    refreshed = await client.post(
-        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
-    )
-    (model,) = refreshed.json()["models"]
-    alias = model["gateway_alias"]
-    declared = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}",
-        json={"declared_quantization": "Q4_K_M"},
-        headers=headers,
-    )
-    assert declared.json()["quantization"] == "Q4_K_M"
-
-    omitted = await client.patch(
-        f"/settings/endpoints/{endpoint_id}/models/{alias}", json={}, headers=headers
-    )
-    assert omitted.status_code == 422
-    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
-    (kept,) = listed.json()["models"]
-    assert (
-        kept["quantization"] == "Q4_K_M" and kept["quantization_source"] == "declared"
-    )

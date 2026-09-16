@@ -15,6 +15,7 @@ import type {
   EndpointConnector,
   EndpointDraft,
   EndpointModel,
+  EndpointPatch,
   ModelEndpoint,
 } from "@/contracts";
 import {
@@ -39,6 +40,7 @@ type Props = ModuleProps<
   "endpoints" | "agentRoster",
   | "endpoints.create"
   | "endpoints.revoke"
+  | "endpoints.update"
   | "endpoints.refresh"
   | "endpoints.certifyJudge"
   | "endpoints.declareQuantization"
@@ -160,6 +162,11 @@ export default function SelfHostedServers({
               actions["endpoints.revoke"](endpoint.id),
             )
           }
+          onEdit={(patch) =>
+            void act(`edit:${endpoint.id}`, () =>
+              actions["endpoints.update"](endpoint.id, patch),
+            )
+          }
           onCertify={(alias) =>
             void act(`certify:${alias}`, () =>
               actions["endpoints.certifyJudge"](endpoint.id, alias),
@@ -219,6 +226,7 @@ function EndpointRow({
   busy,
   onRefresh,
   onRevoke,
+  onEdit,
   onCertify,
   onDeclare,
 }: {
@@ -227,10 +235,12 @@ function EndpointRow({
   busy: ReadonlySet<string>;
   onRefresh: () => void;
   onRevoke: () => void;
+  onEdit: (patch: EndpointPatch) => void;
   onCertify: (alias: string) => void;
   onDeclare: (alias: string, value: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const revoked = Boolean(endpoint.revokedAt);
   const status = statusPresentation(endpoint.status);
   const seen = lastSeenNote(endpoint.lastSeenAt);
@@ -297,6 +307,16 @@ function EndpointRow({
         ) : null}
         {allowRevoke && !revoked ? (
           <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={editing}
+            onClick={() => setEditing((v) => !v)}
+          >
+            {editing ? "Close" : "Edit"}
+          </Button>
+        ) : null}
+        {allowRevoke && !revoked ? (
+          <Button
             variant="danger"
             size="sm"
             onClick={onRevoke}
@@ -306,6 +326,18 @@ function EndpointRow({
           </Button>
         ) : null}
       </div>
+
+      {editing ? (
+        <EditServerForm
+          endpoint={endpoint}
+          busy={busy.has(`edit:${endpoint.id}`)}
+          onCancel={() => setEditing(false)}
+          onSave={(patch) => {
+            setEditing(false);
+            onEdit(patch);
+          }}
+        />
+      ) : null}
 
       {open ? (
         <ul className="mt-2 grid gap-1.5" aria-label={`${endpoint.label} models`}>
@@ -418,6 +450,127 @@ function ModelRow({
         </Button>
       ) : null}
     </li>
+  );
+}
+
+/* ── edit in place ─────────────────────────────────────────────────────── */
+
+function EditServerForm({
+  endpoint,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  endpoint: ModelEndpoint;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (patch: EndpointPatch) => void;
+}) {
+  const [label, setLabel] = useState(endpoint.label);
+  const [publicUrl, setPublicUrl] = useState(endpoint.publicUrl ?? "");
+  const [token, setToken] = useState("");
+  const [clearToken, setClearToken] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isPublicUrl = endpoint.access === "public_url";
+
+  function save() {
+    const trimmedLabel = label.trim();
+    if (!trimmedLabel) {
+      setError("The label cannot be empty.");
+      return;
+    }
+    const trimmedUrl = publicUrl.trim();
+    if (isPublicUrl && !trimmedUrl.startsWith("https://")) {
+      setError("A public server must be reachable over https://.");
+      return;
+    }
+    const changedUrl = isPublicUrl && trimmedUrl !== (endpoint.publicUrl ?? "");
+    const tokenPatch: string | null | undefined = clearToken
+      ? null
+      : token || undefined;
+    const patch: EndpointPatch = {
+      ...(trimmedLabel !== endpoint.label ? { label: trimmedLabel } : {}),
+      ...(changedUrl ? { publicUrl: trimmedUrl } : {}),
+      ...(tokenPatch !== undefined ? { upstreamApiKey: tokenPatch } : {}),
+    };
+    if (Object.keys(patch).length === 0) {
+      onCancel();
+      return;
+    }
+    setError(null);
+    onSave(patch);
+  }
+
+  return (
+    <div className="mt-2 grid gap-2.5 rounded-[var(--radius)] border border-border-soft bg-panel px-3 py-3">
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <label className="grid gap-1">
+          <span className="font-mono text-[10.5px] text-faint">label</span>
+          <input
+            className={FIELD}
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </label>
+        {isPublicUrl ? (
+          <label className="grid gap-1">
+            <span className="font-mono text-[10.5px] text-faint">https:// address</span>
+            <input
+              aria-label="public URL"
+              className={FIELD}
+              value={publicUrl}
+              onChange={(e) => setPublicUrl(e.target.value)}
+            />
+          </label>
+        ) : null}
+      </div>
+
+      <label className="grid gap-1">
+        <span className="font-mono text-[10.5px] text-faint">
+          new server token (leave blank to keep the current one)
+        </span>
+        <input
+          aria-label="server token"
+          type="password"
+          autoComplete="off"
+          className={FIELD}
+          value={token}
+          onChange={(e) => {
+            setToken(e.target.value);
+            if (e.target.value) setClearToken(false);
+          }}
+        />
+      </label>
+
+      <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
+        <input
+          type="checkbox"
+          aria-label="clear stored token"
+          checked={clearToken}
+          disabled={!endpoint.hasUpstreamKey}
+          onChange={(e) => {
+            setClearToken(e.target.checked);
+            if (e.target.checked) setToken("");
+          }}
+        />
+        clear stored token
+      </label>
+
+      {error ? (
+        <p role="alert" className="text-[11.5px] font-medium text-err">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex items-center gap-2">
+        <Button variant="primary" size="sm" onClick={save} disabled={busy}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }
 

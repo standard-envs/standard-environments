@@ -5434,6 +5434,51 @@
         "title": "EndpointStatus",
         "type": "string"
       },
+      "EndpointUpdate": {
+        "additionalProperties": false,
+        "description": "Edit label, public URL, and/or the upstream token in place.\n\nA field left out of the body is kept; `upstream_api_key: null` clears it.\n`model_fields_set` is how the router tells \"kept\" from \"cleared\" apart.",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "upstream_api_key": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Api Key"
+          }
+        },
+        "title": "EndpointUpdate",
+        "type": "object"
+      },
       "FailureAttributionBucket": {
         "enum": [
           "task",
@@ -18487,6 +18532,57 @@
           }
         },
         "summary": "One endpoint",
+        "tags": [
+          "settings"
+        ]
+      },
+      "patch": {
+        "operationId": "updateUserEndpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndpointUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit an endpoint",
         "tags": [
           "settings"
         ]

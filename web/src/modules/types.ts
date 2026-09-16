@@ -39,6 +39,7 @@ import type {
   CriteriaSet,
   EndpointCreated,
   EndpointDraft,
+  EndpointPatch,
   ModelEndpoint,
   ForkComparison,
   GateResult,
@@ -143,6 +144,7 @@ export interface ActionMap {
    *  host no-oped the write. */
   "endpoints.create": (draft: EndpointDraft) => Promise<EndpointCreated | undefined>;
   "endpoints.revoke": (endpointId: string) => Promise<void>;
+  "endpoints.update": (endpointId: string, patch: EndpointPatch) => Promise<void>;
   "endpoints.refresh": (endpointId: string) => Promise<void>;
   "endpoints.certifyJudge": (endpointId: string, gatewayAlias: string) => Promise<void>;
   "endpoints.declareQuantization": (
@@ -205,6 +207,7 @@ export const ACTION_CAPABILITY: Readonly<
   // Same reasoning as credentials: an endpoint has no owner but the caller.
   "endpoints.create": null,
   "endpoints.revoke": null,
+  "endpoints.update": null,
   "endpoints.refresh": null,
   "endpoints.certifyJudge": null,
   "endpoints.declareQuantization": null,
