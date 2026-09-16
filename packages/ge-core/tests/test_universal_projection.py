@@ -64,6 +64,7 @@ SHAPED = {
         results=6,
         thinking_steps_min=1,
         any_contains="Submission recorded",
+        model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",  # model.id
     ),
     "kimi-cli": dict(
         fixture="kimi-cli-stream.jsonl",
@@ -375,3 +376,60 @@ def test_antigravity_result_adds_only_what_the_deltas_did_not_stream() -> None:
     assert sum(1 for s in agent_steps if heading in s["message"]) == 1
     assert agent_steps[-2]["message"] == streamed.strip()
     assert agent_steps[-1]["message"] == response[len(streamed) :].strip()
+
+
+def test_prose_budget_never_goes_negative_when_a_line_fills_it_exactly(
+    monkeypatch,
+) -> None:
+    """Counting a separator after the last line let `room` reach -1, so the next
+    line was cut to `text[:-1]` with an omission note (Codex, 417 round 2)."""
+    monkeypatch.setattr(universal_projection, "MAX_PARAGRAPH_CHARS", 8)
+    projection = UniversalProjector().feed(["abcd", "efg", "hij"], finalize=True)
+    messages = [s["message"] for s in projection.steps if s["source"] == "agent"]
+    assert messages == ["abcd\nefg", "hij"]
+
+
+def test_heuristic_lift_does_not_read_tool_payloads_as_events() -> None:
+    """A tool's arguments or result may embed `role`, `tool` and `input` keys of
+    their own; they describe data, not the turn (Codex, 417 round 2)."""
+    event = universal_projection.heuristic_lift(
+        {
+            "type": "tool_use",
+            "tool": "http_post",
+            "input": {"body": {"role": "user", "tool": "nested", "input": {"x": 1}}},
+        }
+    )
+    assert [c["function_name"] for c in event.calls] == ["http_post"]
+    assert event.role == "agent"
+
+    event = universal_projection.heuristic_lift(
+        {
+            "type": "tool_result",
+            "tool_call_id": "c1",
+            "result": {"messages": [{"role": "system", "tool": "x", "args": {}}]},
+        }
+    )
+    assert event.calls == []
+    assert event.role == "agent"
+
+
+def test_usage_keys_are_bounded_like_any_other_pending_bytes() -> None:
+    """Every distinct numeric usage key was kept forever; a log that mints a new
+    key per event grew the totals without bound (Codex, 417 round 2)."""
+    projector = UniversalProjector()
+    lines = [
+        json.dumps({"type": "turn_end", "usage": {f"k{i}": 1, "input": 1}})
+        for i in range(universal_projection.MAX_USAGE_KEYS + 50)
+    ]
+    with pytest.raises(TailLimitError, match="usage"):
+        projector.feed(lines)
+
+
+def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
+    projector = UniversalProjector()
+    lines = [
+        json.dumps({"type": "turn_end", "usage": {"input": 3, "output": i}})
+        for i in range(4)
+    ]
+    projector.feed(lines, finalize=True)
+    assert projector.total_usage == {"input": 12, "output": 6}

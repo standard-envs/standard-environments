@@ -24,6 +24,7 @@ from ge_core.codex_projection import (
 MAX_PARAGRAPH_CHARS = 4_096
 MAX_RESULT_CHARS = 16 * 1024
 MAX_PENDING_CALLS = 256
+MAX_USAGE_KEYS = 64
 _FALLBACK_RESULT = "[no result recorded in live preview]"
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _DECORATION = re.compile(r"^[\s│┃|─━┌┐└┘├┤┬┴┼╭╮╰╯═╔╗╚╝╠╣╦╩╬+\-=*#~_.·…]*$")
@@ -205,6 +206,7 @@ _USAGE_KEYS = ("usage", "tokens", "token_usage", "aggregateUsage")
 _MODEL_KEYS = ("model", "model_name", "modelName")
 _KIND_KEYS = ("type", "event", "method", "kind", "subtype")
 _NEST_KEYS = ("event", "params", "payload", "step_update", "part", "data", "item")
+_PAYLOAD_KEYS = (*_CALL_ARG_KEYS, *_RESULT_KEYS)  # tool data, never the turn's shape
 _END_WORDS = (
     "end",
     "finish",
@@ -219,15 +221,18 @@ _DELTA_WORDS = ("delta", "part", "update", "chunk", "start", "begin")
 _CALL_EXCLUDE_WORDS = ("result", "end", "complete", "response")
 
 
-def _walk(obj: Any, depth: int = 0) -> Iterator[dict[str, Any]]:
+def _walk(
+    obj: Any, depth: int = 0, *, skip: tuple[str, ...] = ()
+) -> Iterator[dict[str, Any]]:
     if isinstance(obj, dict):
         yield obj
         if depth < 5:
-            for value in obj.values():
-                yield from _walk(value, depth + 1)
+            for key, value in obj.items():
+                if key not in skip:
+                    yield from _walk(value, depth + 1, skip=skip)
     elif isinstance(obj, list) and depth < 5:
         for value in obj:
-            yield from _walk(value, depth + 1)
+            yield from _walk(value, depth + 1, skip=skip)
 
 
 def _first_str(node: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
@@ -266,7 +271,7 @@ def heuristic_lift(obj: Mapping[str, Any]) -> _Event:
     """Read an event of unknown vocabulary by the field names harnesses share."""
     event = _Event()
     kind = _heuristic_kind(obj).lower()
-    for node in _walk(obj):
+    for node in _walk(obj, skip=_PAYLOAD_KEYS):
         role = node.get("role")
         if (
             isinstance(role, str)
@@ -539,14 +544,18 @@ class UniversalProjector:
         if not text or _DECORATION.match(text):
             self._flush_prose(steps)
             return
-        room = MAX_PARAGRAPH_CHARS - self.prose_chars
+        separator = 1 if self.prose else 0
+        room = MAX_PARAGRAPH_CHARS - self.prose_chars - separator
+        if room <= 0:
+            self._flush_prose(steps)  # the paragraph is full; this line opens the next
+            separator, room = 0, MAX_PARAGRAPH_CHARS
         if len(text) > room:
             self.prose.append(text[:room] + omitted_note("Output", len(text)))
             self.prose_chars = MAX_PARAGRAPH_CHARS
             self._flush_prose(steps)
             return
         self.prose.append(text)
-        self.prose_chars += len(text) + 1
+        self.prose_chars += len(text) + separator
 
     def _flush_prose(self, steps: list[dict[str, Any]]) -> None:
         if not self.prose:
@@ -619,12 +628,15 @@ class UniversalProjector:
             raise TailLimitError("native pending message limit exceeded")
 
     def _add_usage(self, usage: dict[str, Any]) -> None:
+        self._charge(len(json.dumps(usage, default=str).encode()))
         self.pending_usage = usage
         total = self.total_usage or {}
         for key, value in usage.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
             total[key] = total.get(key, 0) + value
+        if len(total) > MAX_USAGE_KEYS:
+            raise TailLimitError("native usage key limit exceeded")
         self.total_usage = total
         counted = _usage_total(usage)
         if counted is not None:

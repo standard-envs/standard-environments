@@ -71,7 +71,7 @@ HARNESS_SHAPES: dict[str, EventShape] = {
             ),
             "agent_event.iteration_end": EventRule(boundary=True),
             "agent_event.done": EventRule(text="event.text", boundary=True),
-            "run_result": EventRule(role="ignore", usage="usage"),
+            "run_result": EventRule(role="ignore", usage="usage", model="model.id"),
         },
     ),
     # Kimi CLI: JSON-RPC events; ContentPart streams text and thinking.
