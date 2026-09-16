@@ -532,9 +532,10 @@ export function OpenRouterModelCombobox({
     catalogGroups.push({ key: DIRECT_SOURCE, label: routeLabel("direct", agent, undefined, endpoints), rank: 2 });
   }
   for (const gatewayModel of agent.gatewayModels?.models ?? []) {
-    const key = `provider:${gatewayModel.provider ?? ""}`;
+    const provider = gatewayModel.provider ?? PLATFORM_KEY_PROVIDER;
+    const key = `provider:${provider}`;
     if (catalogGroups.some((group) => group.key === key)) continue;
-    catalogGroups.push({ key, label: gatewayModel.provider ? providerLabel(gatewayModel.provider) : "Platform key", rank: 2 });
+    catalogGroups.push({ key, label: providerLabel(provider), rank: 2 });
   }
   for (const route of agent.modelRoutes ?? []) {
     if (route.fundingRoute !== "byo_api_key" || !route.credentialId) continue;

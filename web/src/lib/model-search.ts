@@ -156,13 +156,11 @@ export function platformModelOptions(
       );
     }
   }
-  // The retained smoke model is the platform key's provider whether it came
-  // from a choices-only catalog or is appended here (Codex, PR 412 r2).
+  // An unstamped platform row (choices-only catalog, retained smoke model) is
+  // the platform key's provider (Codex, PR 412 r2; PR 413 r14).
   const smoke = gatewayModelId(agent);
   const stamped = options.map((option) =>
-    option.providerModelId === smoke && !option.provider
-      ? { ...option, provider: PLATFORM_KEY_PROVIDER }
-      : option,
+    option.provider ? option : { ...option, provider: PLATFORM_KEY_PROVIDER },
   );
   if (smoke && !stamped.some((option) => option.providerModelId === smoke)) {
     stamped.push({ ...idOnlyOption(smoke, "platform"), provider: PLATFORM_KEY_PROVIDER });

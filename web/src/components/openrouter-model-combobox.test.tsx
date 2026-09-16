@@ -2126,7 +2126,7 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.queryByText(/OpenAI/)).toBeNull();
   });
 
-  it("names only the key for a platform row the API did not stamp with a provider", () => {
+  it("files a platform row the API did not stamp under the platform key's provider (Codex P2, PR 413 r14)", () => {
     render(
       <OpenRouterModelCombobox
         id="target-0-model"
@@ -2145,11 +2145,11 @@ describe("source groups (principal, 2026-09-16)", () => {
         onSelect={vi.fn()}
       />,
     );
-    expect(screen.getByRole("group", { name: "Platform key" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "OpenRouter" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /vendor\/unstamped/ })).toHaveTextContent(
-      "Platform key",
+      "OpenRouter",
     );
-    expect(screen.queryByText(/OpenRouter/)).toBeNull();
+    expect(screen.queryByText(/Platform key/)).toBeNull();
   });
 
   it("does not count a pinned off-query selection in the OpenRouter heading (Codex, PR 412)", async () => {

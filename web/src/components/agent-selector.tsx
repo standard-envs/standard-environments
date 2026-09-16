@@ -770,9 +770,9 @@ export function AgentSelector({
           // provider and per self-hosted server; LiteLLM itself is never listed.
           const platformProviders = [
             ...new Set([
-              ...(agent.gatewayModels?.models ?? [])
-                .map((model) => model.provider)
-                .filter((provider): provider is string => Boolean(provider)),
+              ...(agent.gatewayModels?.models ?? []).map(
+                (model) => model.provider ?? PLATFORM_KEY_PROVIDER,
+              ),
               ...(gatewayModel ? [PLATFORM_KEY_PROVIDER] : []),
             ]),
           ].sort((left, right) => providerLabel(left).localeCompare(providerLabel(right)));
@@ -817,10 +817,12 @@ export function AgentSelector({
           };
           // A gateway pick outside the embedded page came from the live
           // OpenRouter search (Codex P1, PR 413 r3), so it stays on that route.
+          const embeddedRow = (agent.gatewayModels?.models ?? []).find(
+            (model) => model.providerModelId === target.providerModelId,
+          );
+          // An unstamped embedded row is the platform key's (PR 413 r14).
           const targetProvider =
-            (agent.gatewayModels?.models ?? []).find(
-              (model) => model.providerModelId === target.providerModelId,
-            )?.provider ??
+            (embeddedRow ? (embeddedRow.provider ?? PLATFORM_KEY_PROVIDER) : undefined) ??
             liveModels[target.providerModelId ?? ""]?.provider ??
             (target.providerModelId &&
             target.gateway === "litellm" &&
@@ -840,7 +842,8 @@ export function AgentSelector({
           const platformPickFor = (provider: string): string | undefined =>
             (targetProvider === provider && currentUsable ? target.providerModelId : undefined) ??
             (agent.gatewayModels?.models ?? []).find(
-              (model) => model.provider === provider && model.available,
+              (model) =>
+                (model.provider ?? PLATFORM_KEY_PROVIDER) === provider && model.available,
             )?.providerModelId ??
             (provider === PLATFORM_KEY_PROVIDER ? gatewayModel : undefined);
           // Every ordered target moves to that model, so a peer that cannot run

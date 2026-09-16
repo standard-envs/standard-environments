@@ -3012,4 +3012,29 @@ describe("Studio load form (studio-load layer 2)", () => {
     );
     expect(screen.queryByLabelText(/context length/i)).toBeNull();
   });
+  it("keeps a providerless platform row listed under the platform key's source (Codex P2, PR 413 r14)", () => {
+    const providerModelId = "vendor/unstamped";
+    const unstamped = { ...model(providerModelId), provider: undefined };
+    const agent: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      credentialChoices: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [model("vendor/stamped"), unstamped],
+      },
+    };
+    renderSelector([agent], [{ harness: "goose", providerModelId, gateway: "litellm" }]);
+
+    // The selected row must not vanish behind the platform-key filter.
+    expect(
+      screen.getByRole("option", { name: new RegExp(`Display ${providerModelId}`) }),
+    ).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Platform key" })).toBeNull();
+  });
 });
