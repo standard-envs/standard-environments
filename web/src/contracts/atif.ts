@@ -60,6 +60,8 @@ export interface AtifStep {
   /** ISO-8601, UTC. Absent on some steps of a trajectory still being written. */
   readonly timestamp?: string | null;
   readonly message?: string | null;
+  /** The model's thinking, when the harness exposes it (414). */
+  readonly reasoning_content?: string | null;
   readonly model_name?: string | null;
   readonly llm_call_count?: number | null;
   readonly tool_calls?: readonly AtifToolCall[] | null;

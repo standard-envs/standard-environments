@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-17T03:37:53.504375+00:00`
+**Extracted At:** `2026-09-16T21:26:08.013765+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 365 |
-| **Total Edges** | 894 |
-| **Graph Density** | 0.006729 |
+| **Total Nodes** | 361 |
+| **Total Edges** | 887 |
+| **Graph Density** | 0.006825 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 11 (`.github`, `adrs`, `agents`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,15 +22,15 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 149 | 40.8% |
-| `research` | 71 | 19.5% |
-| `legacy` | 47 | 12.9% |
-| `external` | 35 | 9.6% |
-| `architectures` | 19 | 5.2% |
-| `runbooks` | 14 | 3.8% |
+| `codebase` | 145 | 40.2% |
+| `research` | 71 | 19.7% |
+| `legacy` | 47 | 13.0% |
+| `external` | 35 | 9.7% |
+| `architectures` | 19 | 5.3% |
+| `runbooks` | 14 | 3.9% |
 | `adrs` | 9 | 2.5% |
 | `root` | 7 | 1.9% |
-| `schemas` | 6 | 1.6% |
+| `schemas` | 6 | 1.7% |
 | `datasets` | 4 | 1.1% |
 | `agents` | 3 | 0.8% |
 | `.github` | 1 | 0.3% |
@@ -41,14 +41,14 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 311 | 34.8% |
-| `references` | 228 | 25.5% |
-| `related_to` | 191 | 21.4% |
+| `sources_from` | 304 | 34.3% |
+| `references` | 228 | 25.7% |
+| `related_to` | 191 | 21.5% |
 | `implements_resource` | 57 | 6.4% |
 | `depends_on` | 40 | 4.5% |
 | `supersedes` | 33 | 3.7% |
 | `implements` | 22 | 2.5% |
-| `contains` | 12 | 1.3% |
+| `contains` | 12 | 1.4% |
 
 ---
 
@@ -56,7 +56,7 @@
 
 | Rank | Concept ID | Domain | In-Deg | Out-Deg | Total Deg |
 | :---: | :--- | :--- | :---: | :---: | :---: |
-| 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 18 | 21 | 39 |
+| 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 18 | 18 | 36 |
 | 2 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 18 | 13 | 31 |
 | 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 11 | 26 |
 | 4 | `okf/architectures/oidc-byok-vaulting.md` | `architectures` | 14 | 18 | 32 |

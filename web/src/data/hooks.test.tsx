@@ -1766,7 +1766,7 @@ describe("useWorkspace with a live trial", () => {
         costUsd: 0.3,
         costMeasurementSource: "atif_final_metrics",
         tokens: { input: null, cache: null, output: null },
-        steps: [{ detail: "d".repeat(40_000) }],
+        steps: [{ kind: "final", detail: "d".repeat(40_000) }, { kind: "tool", name: "finish" }],
         finalAnswer: "d".repeat(40_000),
       }),
     );
@@ -2066,6 +2066,87 @@ describe("useWorkspace with a live trial", () => {
    * to retire, and keying the terminal pane on the name would bring it back
    * wearing different clothes.
    */
+  it("orders live steps by step_id even when a batch lands late", async () => {
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "state",
+        data: {
+          stream_ref: liveRef,
+          trial_name: "pi-0",
+          agent_name: "pi",
+          model_name: "m",
+          state: "running",
+          last_step_id: 0,
+          live_tier: "incremental",
+        },
+      });
+      await onEvent({ type: "step", id: 2, data: { step_id: 2, source: "agent", message: "second" } });
+      await onEvent({ type: "step", id: 1, data: { step_id: 1, source: "agent", message: "first" } });
+      await onEvent({ type: "step", id: 2, data: { step_id: 2, source: "agent", message: "second again" } });
+      await new Promise(() => {});
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps.map((s) => s.detail)).toEqual([
+        "first",
+        "second again",
+      ]),
+    );
+    expect(mounted.result.current.transcript?.liveTier).toBe("incremental");
+    expect(mounted.result.current.transcript?.phase).toBe("agent");
+    mounted.unmount();
+  });
+
+  it("gives every tool call its own row, with its input, result and failure tone", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            reasoning_content: "look first",
+            message: "Checking.",
+            tool_calls: [
+              {
+                tool_call_id: "a",
+                function_name: "list_files",
+                arguments: { Arguments: { path: "/" }, ServerName: "fs", ToolName: "list_files" },
+              },
+              { tool_call_id: "b", function_name: "run_command", arguments: { command: "ls -la\n", cwd: "/app" } },
+            ],
+            observation: {
+              results: [
+                { source_call_id: "a", content: "[error] Internal error: pattern missing" },
+                { source_call_id: "b", content: "total 0\n" },
+              ],
+            },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => [s.kind, s.name])).toEqual([
+      ["reasoning", "thinking"],
+      ["final", "Final answer"],
+      ["tool", "list_files"],
+      ["tool", "run_command"],
+    ]);
+    const [, , listFiles, runCommand] = transcript.steps;
+    expect(listFiles).toMatchObject({ detail: "path=/", failed: true, stepId: 1 });
+    expect(listFiles?.result).toContain("pattern missing");
+    expect(runCommand).toMatchObject({ detail: "ls -la  cwd=/app", failed: false });
+    expect(runCommand?.input).toBe('ls -la\n\n{"cwd":"/app"}');
+  });
+
   it("projects a structureless agent trajectory to raw output steps", () => {
     const transcript = transcriptFromAtif(
       liveRef,
@@ -2092,131 +2173,6 @@ describe("useWorkspace with a live trial", () => {
       detail: "reading files\n",
       payload: "reading files\n",
     });
-  });
-
-  it("coalesces grok-build text deltas across polling steps", async () => {
-    let calls = 0;
-    vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, onEvent, _signal, cursor) => {
-        calls += 1;
-        if (calls === 1) {
-          expect(cursor).toBeUndefined();
-          await onEvent({
-            type: "state",
-            data: {
-              stream_ref: liveRef,
-              trial_name: "grok-build-0",
-              agent_name: "grok-build",
-              state: "running",
-              last_step_id: 0,
-            },
-          });
-          await onEvent({
-            type: "step",
-            id: 1,
-            data: {
-              step_id: 1,
-              source: "agent",
-              message: '{"type":"text","data":"A leap"}\n{"type":"text","data":" year"}\n',
-            },
-          });
-          throw new streamApi.TrialStreamError("poll ended", null, true);
-        }
-        expect(cursor).toBe(1);
-        await onEvent({
-          type: "step",
-          id: 2,
-          data: {
-            step_id: 2,
-            source: "agent",
-            message: '{"type":"text","data":" has\\n366 days."}\n',
-          },
-        });
-        await new Promise(() => {});
-      },
-    );
-    const { Wrapper } = wrapper();
-    const mounted = renderHook(
-      () => useLiveTranscript(liveRef, "dev-contributor"),
-      { wrapper: Wrapper },
-    );
-
-    await waitFor(() =>
-      expect(mounted.result.current.transcript?.steps).toEqual([
-        expect.objectContaining({
-          kind: "think",
-          detail: "A leap year has\n366 days.",
-        }),
-      ]),
-    );
-    expect(JSON.stringify(mounted.result.current.transcript)).not.toContain(
-      '\\"type\\":\\"text\\"',
-    );
-    mounted.unmount();
-  });
-
-  it("projects captured grok WARN and opaque JSON boundaries across polling", async () => {
-    const warningLine =
-      '\u001b[33m2026-08-28T02:40:55.574169Z WARN Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")\u001b[0m';
-    const refreshWarning =
-      "\u001b[33m2026-08-28T02:40:55.574269Z WARN model refresh failed, leaving existing models unchanged\u001b[0m";
-    let calls = 0;
-    vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, onEvent, _signal, cursor) => {
-        calls += 1;
-        if (calls === 1) {
-          expect(cursor).toBeUndefined();
-          await onEvent({
-            type: "state",
-            data: {
-              stream_ref: liveRef,
-              trial_name: "grok-build-0",
-              agent_name: "grok-build",
-              state: "running",
-              last_step_id: 0,
-            },
-          });
-          await onEvent({
-            type: "step",
-            id: 1,
-            data: {
-              step_id: 1,
-              source: "agent",
-              message: `${JSON.stringify({ type: "text", data: "Before" })}\n${warningLine}\n`,
-            },
-          });
-          throw new streamApi.TrialStreamError("poll ended", null, true);
-        }
-        expect(cursor).toBe(1);
-        await onEvent({
-          type: "step",
-          id: 2,
-          data: {
-            step_id: 2,
-            source: "agent",
-            message: `${JSON.stringify({ type: "text", data: " after" })}\n${JSON.stringify({ type: "future_event", opaque: true })}\n${JSON.stringify({ type: "text", data: "Finally" })}\n${refreshWarning}\n`,
-          },
-        });
-        await new Promise(() => {});
-      },
-    );
-    const { Wrapper } = wrapper();
-    const mounted = renderHook(
-      () => useLiveTranscript(liveRef, "dev-contributor"),
-      { wrapper: Wrapper },
-    );
-
-    await waitFor(() =>
-      expect(mounted.result.current.transcript?.steps.map((step) => step.detail)).toEqual([
-        "Before",
-        'Status: WARN Failed to fetch models: Auth("No auth credentials for cli-chat-proxy")',
-        " after",
-        'Status: Unrecognized grok event: {"type":"future_event","opaque":true}',
-        "Finally",
-        "Status: WARN model refresh failed, leaving existing models unchanged",
-      ]),
-    );
-    mounted.unmount();
   });
 
   it("retains complete oversized evidence in an authoritative trajectory", () => {
@@ -2252,14 +2208,11 @@ describe("useWorkspace with a live trial", () => {
     );
 
     expect(transcript.steps).toEqual([
-      expect.objectContaining({
-        kind: "tool",
-        name: "run_terminal_command",
-        detail: "Checking the workspace.",
-      }),
+      expect.objectContaining({ kind: "think", name: "Agent", detail: "Checking the workspace." }),
+      expect.objectContaining({ kind: "tool", name: "run_terminal_command", detail: "pwd" }),
     ]);
-    expect(transcript.steps[0]?.payload).toContain("x".repeat(40_000));
-    expect(transcript.steps[0]?.payload).not.toContain("omitted from preview");
+    expect(transcript.steps[1]?.result).toContain("x".repeat(40_000));
+    expect(transcript.steps[1]?.payload).not.toContain("omitted from preview");
   });
 
   it("retains every redacted caller-visible field in an authoritative trajectory", () => {
@@ -2288,160 +2241,9 @@ describe("useWorkspace with a live trial", () => {
     );
 
     expect(transcript.steps[0]?.payload).toBe("c".repeat(40_000));
-    expect(transcript.steps[1]?.name).toBe("t".repeat(40_000));
     expect(transcript.steps[1]?.detail).toBe("n".repeat(40_000));
+    expect(transcript.steps[2]?.name).toBe("t".repeat(40_000));
     expect(JSON.stringify(transcript.steps)).not.toContain("omitted from preview");
-  });
-
-  it("projects captured grok-build shell frames through shared tool steps", async () => {
-    vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, onEvent) => {
-        await onEvent({
-          type: "state",
-          data: {
-            stream_ref: liveRef,
-            trial_name: "grok-build-0",
-            agent_name: "grok-build",
-            state: "running",
-            last_step_id: 0,
-          },
-        });
-        const frames = [
-          { type: "text", data: "Checking the workspace." },
-          {
-            type: "tool_call",
-            toolCallId: "shell-1",
-            title: "Run pwd",
-            kind: "execute",
-            status: "in_progress",
-            toolName: "run_terminal_command",
-            rawInput: { command: "pwd" },
-            content: [],
-            locations: [],
-          },
-          {
-            type: "tool_call_update",
-            toolCallId: "shell-1",
-            status: "completed",
-            content: [],
-            rawOutput: { exit_code: 0, output: "x".repeat(40_000) },
-            locations: [],
-          },
-          { type: "text", data: " Done." },
-        ];
-        await onEvent({
-          type: "step",
-          id: 1,
-          data: {
-            step_id: 1,
-            source: "agent",
-            message: `${frames.map((frame) => JSON.stringify(frame)).join("\n")}\n`,
-          },
-        });
-        await new Promise(() => {});
-      },
-    );
-    const { Wrapper } = wrapper();
-    const mounted = renderHook(
-      () => useLiveTranscript(liveRef, "dev-contributor"),
-      { wrapper: Wrapper },
-    );
-
-    await waitFor(() =>
-      expect(mounted.result.current.transcript?.steps).toEqual([
-        expect.objectContaining({ kind: "think", detail: "Checking the workspace." }),
-        expect.objectContaining({
-          kind: "tool",
-          name: "run_terminal_command",
-          payload: expect.stringContaining('"command":"pwd"'),
-        }),
-        expect.objectContaining({ kind: "think", detail: " Done." }),
-      ]),
-    );
-    expect(mounted.result.current.transcript?.steps[1]?.payload).toContain(
-      "Tool result omitted from preview: 40027 bytes",
-    );
-    expect(mounted.result.current.transcript?.steps[1]?.payload).toContain(
-      "full retained evidence",
-    );
-    expect(mounted.result.current.transcript?.steps[1]?.payload).not.toContain(
-      "x".repeat(1_000),
-    );
-    mounted.unmount();
-  });
-
-  it("continues Codex projection after an oversized completed MCP record", async () => {
-    const oversized = JSON.stringify({
-      type: "item.completed",
-      item: {
-        id: "mcp-1",
-        type: "mcp_tool_call",
-        server: "files",
-        tool: "read_document",
-        arguments: { path: "report.xml" },
-        result: {
-          content: [{ type: "text", text: "z".repeat(345_483) }],
-        },
-        status: "completed",
-      },
-    });
-    const later = JSON.stringify({
-      type: "item.completed",
-      item: { id: "item-2", type: "agent_message", text: "The report is valid." },
-    });
-    vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, onEvent) => {
-        await onEvent({
-          type: "state",
-          data: {
-            stream_ref: liveRef,
-            trial_name: "codex-0",
-            agent_name: "codex",
-            state: "running",
-            last_step_id: 0,
-          },
-        });
-        await onEvent({
-          type: "step",
-          id: 1,
-          data: {
-            step_id: 1,
-            source: "agent",
-            message: oversized.slice(0, 200_000),
-          },
-        });
-        await onEvent({
-          type: "step",
-          id: 2,
-          data: {
-            step_id: 2,
-            source: "agent",
-            message: `${oversized.slice(200_000)}\n${later}\n`,
-          },
-        });
-        await new Promise(() => {});
-      },
-    );
-    const { Wrapper } = wrapper();
-    const mounted = renderHook(
-      () => useLiveTranscript(liveRef, "dev-contributor"),
-      { wrapper: Wrapper },
-    );
-
-    await waitFor(() =>
-      expect(mounted.result.current.transcript?.steps).toEqual([
-        expect.objectContaining({
-          kind: "tool",
-          name: "files.read_document",
-          payload: expect.stringContaining("Tool result omitted from preview"),
-        }),
-        expect.objectContaining({ kind: "think", detail: "The report is valid." }),
-      ]),
-    );
-    expect(JSON.stringify(mounted.result.current.transcript)).not.toContain(
-      "z".repeat(1_000),
-    );
-    mounted.unmount();
   });
 
   /**

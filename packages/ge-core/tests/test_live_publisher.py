@@ -1254,9 +1254,9 @@ def test_codex_without_a_structured_session_streams_exec_steps_from_its_transcri
 
     assert meta.state is LiveStreamState.RUNNING
     assert meta.live_tier == "incremental"
-    assert read_steps(trial) == [
-        {"step_id": 1, "timestamp": None, "source": "agent", "message": "hello"}
-    ]
+    published_steps = read_steps(trial)
+    assert isinstance(published_steps[0].pop("timestamp"), str)  # arrival time (414)
+    assert published_steps == [{"step_id": 1, "source": "agent", "message": "hello"}]
     batch = read_latest_step_batch(trial)
     assert batch is not None
     assert batch.cursor.source == "agent/codex.txt"

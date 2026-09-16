@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -1186,3 +1187,20 @@ def test_universal_restart_seeds_totals_from_the_published_batch(
     )
 
     assert resumed.projection.total_tokens == first_total + second_total
+
+
+def test_structured_tail_stamps_arrival_time_on_steps_without_one(
+    tmp_path: Path,
+) -> None:
+    """Most CLI logs carry no timestamps; the console shows how long each step
+    took from when the tail saw it (414 layer 4)."""
+    trial, transcript = _raw_trial(tmp_path, agent="trae-agent")
+    transcript.write_text("first paragraph\n\nsecond paragraph\n")
+    before = datetime.now(UTC)
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="trae-agent")
+
+    stamps = [s["timestamp"] for s in result.projection.steps]
+    assert len(stamps) == 2 and all(isinstance(t, str) for t in stamps)
+    parsed = [datetime.fromisoformat(t) for t in stamps]
+    assert all(before <= t <= datetime.now(UTC) for t in parsed)

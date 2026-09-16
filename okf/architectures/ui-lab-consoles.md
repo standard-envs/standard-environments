@@ -10,7 +10,7 @@ tags:
   - nextjs
   - workbench
   - sse-streaming
-timestamp: "2026-09-10T18:00:13Z"
+timestamp: "2026-09-17T00:30:00Z"
 status: stable
 sources:
   - ".notes/planning/131-authoring-ui-spec.md"
@@ -19,8 +19,8 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
   by: "controller"
-  at: "2026-09-10T18:00:13Z"
-  method: "Published task file preview verified with focused API visibility/content tests, the complete 1,381-test Vitest suite, TypeScript, and ESLint. The index collects every manifest page; each click reads one bounded, digest-verified UTF-8 layer blob. No cloud deployment claimed."
+  at: "2026-09-17T00:30:00Z"
+  method: "414 layer 4: transcript viewer rebuilt from the approved prototype (one row per tool call with wrench, brain, person, document and speech marks; results inline; sticky turn headers with the live dot; follow-and-jump; steps merged and sorted by step_id; lane/phase/tier strip; attempt-failure and terminal-error strip; streaming job logs); browser-side codex/grok projectors deleted; the tail stamps arrival time on steps; web type-check, eslint, vitest 1636 green; ge-core tail, publisher and VM suites green; then as before: Published task file preview verified with focused API visibility/content tests, the complete 1,381-test Vitest suite, TypeScript, and ESLint. The index collects every manifest page; each click reads one bounded, digest-verified UTF-8 layer blob. No cloud deployment claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -86,10 +86,14 @@ Enables administrators to inspect, manage, and promote benchmark datasets:
 - **Conversion Monitor**: Visualizes running Temporal dataset conversion workflows, error logs, and task extraction statistics.
 - **Private MCP Promotion Gate**: Lists newly imported private MCP servers and provides approval buttons to promote them to the global public catalog.
 
-### 4. Streaming Trajectory Console (Ticket 137)
-Provides real-time terminal and tool telemetry for active evaluation trials:
-- **SSE Multiplexing**: Connects to the backend SSE endpoint (`/runs/{run_id}/stream`), receiving structured events for terminal keystrokes, tool inputs/outputs, LLM thought streams, and RewardKit judge verdicts.
-- **Zero-Refresh Updates**: Renders live cost estimations, step counters, and token counters dynamically.
+### 4. Streaming Trajectory Console (Tickets 137, 414)
+Provides real-time tool telemetry for active evaluation trials on every lane:
+- **One stream contract**: the transcript viewer reads the trial stream (`/trials/{id}/stream`) whose steps the worker already folded (`.ge-live/`); the browser holds no projector of its own since 414 layer 4. Steps are merged and sorted by `step_id` (`mergeSteps`), so a late batch never lands above an earlier one, and the `state` event's `live_tier` says whether the rows are parsed or the raw floor.
+- **One row per thing that happened** (principal, 2026-09-16, from an approved prototype): every tool call is its own line marked by a wrench, with the tool's name, what it was given (the command, or the arguments as key=value) and the result's status and size, its input and result one click away and a failing result in the error tone; thinking is one line marked by a brain; the user's request carries a person, system context a document, the agent's narration a speech mark, rendered as markdown. Nothing collapses behind a count. Raw-floor output renders inline, in sequence, never as a pane apart.
+- **Turns and following**: turn headers stick while scrolling and the active turn carries the live dot; the view follows the tail while the trial runs until the reader scrolls up, and a pill returns them and counts what arrived meanwhile.
+- **The strip**: status, lane, phase, parser tier, model, agent, wall time, tokens and cost (estimated while running) from data the stream and the job already carry; an error strip appears only when the trial carries an `attempt_failure` or the job a terminal error.
+- **Time on steps**: the worker's tail stamps arrival time on steps whose log carried none, so each row shows how long it took.
+- **Logs tab**: `GET /jobs/{id}/logs` is read every five seconds while the job runs and a log marked `streaming` shows a pulse; a batch lane answers `agent: pending` until the worker has pulled the VM's first tail.
 
 ### 5. Published Task Bundle Inspector
 

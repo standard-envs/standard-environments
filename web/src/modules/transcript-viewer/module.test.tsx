@@ -143,7 +143,7 @@ describe("derived run state", () => {
 describe("step filtering", () => {
   const steps: readonly TranscriptStep[] = [
     step({ id: "a", kind: "setup", name: "container up" }),
-    step({ id: "b", kind: "think", name: "plan the reconciliation" }),
+    step({ id: "b", kind: "reasoning", name: "plan the reconciliation" }),
     step({ id: "c", kind: "tool", name: "sheets.read" }),
     step({ id: "d", kind: "final", name: "final answer" }),
   ];
@@ -174,7 +174,7 @@ describe("step filtering", () => {
     expect(screen.getByText("row 1")).toBeInTheDocument();
   });
 
-  it("drops only thinking steps when showThinking is off", () => {
+  it("drops only reasoning steps when showThinking is off", () => {
     renderViewer(transcriptWith(steps), { showThinking: false });
     expect(screen.queryByText("plan the reconciliation")).not.toBeInTheDocument();
     expect(screen.getByText("container up")).toBeInTheDocument();
@@ -183,7 +183,7 @@ describe("step filtering", () => {
   });
 
   it("falls back to the empty state when the filter removes everything", () => {
-    renderViewer(transcriptWith([step({ id: "b", kind: "think" })]), {
+    renderViewer(transcriptWith([step({ id: "b", kind: "reasoning" })]), {
       showThinking: false,
     });
     expect(screen.getByText("No steps recorded for this trial.")).toBeInTheDocument();
@@ -231,23 +231,23 @@ describe("raw agent output", () => {
     step({ id: "2", kind: "output", name: "antigravity-cli", detail: "second chunk\n", payload: "second chunk\n" }),
   ]);
 
-  it("joins chunks into one terminal pane instead of N step rows", () => {
+  it("renders raw chunks inline, in sequence, never as a pane apart", () => {
     const { container } = renderViewer(raw);
-    const pane = screen.getByLabelText("raw agent output");
+    const panes = screen.getAllByLabelText("raw agent output");
 
-    expect(pane.textContent).toBe("first chunk\nsecond chunk\n");
-    expect(pane).toHaveClass("whitespace-pre-wrap");
-    expect(container.querySelector("#tv-output")).toBe(pane);
+    expect(panes.map((pane) => pane.textContent)).toEqual(["first chunk\n", "second chunk\n"]);
+    expect(panes[0]).toHaveClass("whitespace-pre-wrap");
+    expect(container.querySelector("#tv-1-output")).toBe(panes[0]);
   });
 
   it("survives showThinking: false, which the trial-review layout sets", () => {
     renderViewer(raw, { showThinking: false });
-    expect(screen.getByLabelText("raw agent output").textContent).toContain(
+    expect(screen.getAllByLabelText("raw agent output")[1]?.textContent).toContain(
       "second chunk",
     );
   });
 
-  it("keeps step rows for a structured agent and shows no pane", () => {
+  it("keeps step rows for a structured agent and shows no raw chunk", () => {
     renderViewer(
       transcriptWith([step({ id: "t", kind: "tool", name: "sheets.read" })]),
     );
@@ -255,7 +255,7 @@ describe("raw agent output", () => {
     expect(screen.queryByLabelText("raw agent output")).not.toBeInTheDocument();
   });
 
-  it("renders notices beside the pane as rows, never as errors", () => {
+  it("renders notices beside the output as rows, never as errors", () => {
     renderViewer(
       transcriptWith([
         step({ id: "1", kind: "output", detail: "output\n", payload: "output\n" }),
@@ -338,25 +338,64 @@ describe("turn-by-turn registers", () => {
     expect(screen.getByText("48213.66").tagName).toBe("CODE");
   });
 
-  it("collapses a run of more than three tool calls behind its count", async () => {
-    renderViewer(transcriptWith(toolRun(5)));
-
-    const summary = screen.getByRole("button", { name: /5 tool calls/ });
-    expect(summary).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("cmd 4")).not.toBeInTheDocument();
-
-    await userEvent.click(summary);
-    expect(screen.getByText("cmd 4")).toBeInTheDocument();
-  });
-
-  it("leaves a short run expanded with no collapse chrome at all", () => {
-    renderViewer(transcriptWith(toolRun(3)));
+  it("gives every tool call its own line, never a count to click through", () => {
+    renderViewer(transcriptWith(toolRun(20)));
 
     expect(screen.queryByRole("button", { name: /tool calls/ })).not.toBeInTheDocument();
-    expect(screen.getByText("cmd 2")).toBeInTheDocument();
+    expect(screen.getByText("cmd 19")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("tool call")).toHaveLength(20);
   });
 
-  it("shows turn chrome only once a second turn exists", () => {
+  it("opens a tool call's input and result on its own line, failed results in error tone", async () => {
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "c",
+          kind: "tool",
+          name: "list_files",
+          detail: "path=/",
+          input: '{\n  "path": "/"\n}',
+          result: "[error] Internal error: pattern missing",
+          failed: true,
+        }),
+      ]),
+    );
+
+    expect(screen.getByText("failed")).toBeInTheDocument();
+    expect(screen.queryByText(/pattern missing/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /list_files/ }));
+    expect(screen.getByText(/pattern missing/)).toBeInTheDocument();
+    expect(screen.getByText("result · failed")).toHaveClass("text-err");
+  });
+
+  it("marks thinking with the brain and opens it on its line", async () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "r", kind: "reasoning", name: "thinking", detail: "look **first**" }),
+      ]),
+    );
+
+    expect(screen.getByLabelText("thinking")).toBeInTheDocument();
+    expect(screen.queryByText("first")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /thinking/ }));
+    expect(screen.getByText("first").tagName).toBe("STRONG");
+  });
+
+  it("marks the user's request and the agent's words with their own icons", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "u", kind: "setup", name: "User request" }),
+        step({ id: "s", kind: "setup", name: "System context" }),
+        step({ id: "a", kind: "think", name: "Agent", detail: "on it" }),
+      ]),
+    );
+
+    expect(screen.getByLabelText("user")).toBeInTheDocument();
+    expect(screen.getByLabelText("system context")).toBeInTheDocument();
+    expect(screen.getByLabelText("agent message")).toBeInTheDocument();
+  });
+
+  it("shows turn chrome only once a second turn exists, or while running", () => {
     const single = renderViewer(
       transcriptWith([
         step({ id: "1", kind: "setup", name: "User request" }),
@@ -365,6 +404,18 @@ describe("turn-by-turn registers", () => {
     );
     expect(screen.queryByText("turn 1")).not.toBeInTheDocument();
     single.unmount();
+
+    const live = renderViewer(
+      transcriptWith(
+        [
+          step({ id: "1", kind: "setup", name: "User request" }),
+          step({ id: "2", kind: "tool", name: "bash" }),
+        ],
+        { status: "running" },
+      ),
+    );
+    expect(screen.getByText("turn 1")).toBeInTheDocument();
+    live.unmount();
 
     renderViewer(
       transcriptWith([
@@ -388,6 +439,29 @@ describe("turn-by-turn registers", () => {
     expect(screen.queryByText("raw thought")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "+ detail" }));
     expect(screen.getByText("raw thought")).toBeInTheDocument();
+  });
+
+  it("names the lane, phase and parser tier in the strip and shows the failure strip", () => {
+    renderViewer(
+      transcriptWith([step({ id: "t", kind: "tool", name: "bash" })], {
+        lane: "gcpbatch",
+        phase: "agent",
+        liveTier: "incremental",
+        attemptFailure: {
+          phase: "agent",
+          code: "agent_never_reached_model",
+          message: "gateway returned 502",
+          retryable: true,
+        },
+      }),
+    );
+
+    expect(screen.getByText("gcpbatch")).toBeInTheDocument();
+    expect(screen.getByText("agent phase")).toBeInTheDocument();
+    expect(screen.getByText("parsed")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /agent attempt failed.*agent_never_reached_model: gateway returned 502.*retryable/,
+    );
   });
 });
 

@@ -228,6 +228,7 @@ const stepSchema: z.ZodType<AtifStep> = z
     source: z.enum(["system", "user", "agent"]),
     timestamp: nullableString,
     message: nullableString,
+    reasoning_content: nullableString,
     model_name: nullableString,
     llm_call_count: z.number().int().nonnegative().nullable().optional(),
     tool_calls: z.array(toolCallSchema).nullable().optional(),
@@ -321,6 +322,7 @@ const liveStateSchema = z
     total_tokens: z.number().int().nonnegative().nullable().optional(),
     trial_id: z.string().uuid().nullable().optional(),
     detail: nullableString,
+    live_tier: z.enum(["incremental", "snapshot", "raw"]).nullable().optional(),
   })
   .passthrough();
 

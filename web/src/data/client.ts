@@ -1864,6 +1864,7 @@ const jobLogSchema = z.object({
   status: z.enum(["available", "missing", "unavailable", "too_large", "withheld", "pending"]),
   content: z.string().nullable(),
   truncated: z.boolean(),
+  streaming: z.boolean().optional(),
 });
 
 export async function fetchJobLogs(jobId: string) {
