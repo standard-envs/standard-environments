@@ -4,10 +4,11 @@ import type {
   CredentialKind,
   CredentialProvider,
   CredentialSource,
+  ModelEndpoint,
   RunTargetSelection,
 } from "@/contracts";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
-import { isSelfHostedAlias } from "@/lib/self-hosted";
+import { findStudioLoadModel, isSelfHostedAlias } from "@/lib/self-hosted";
 
 // The server's list of self-hosted aliases is the admission decision; nothing
 // here re-derives it from `routing`.
@@ -33,6 +34,24 @@ export function agentOffersSelfHostedModel(
     selfHostedCatalogFresh(agent) &&
     agent.selfHostedModels?.choices.includes(providerModelId),
   );
+}
+
+/** A Studio model with a chosen target must be loaded before it can run a
+ *  trial; the inline load form is how the contributor unblocks this. */
+export function studioLoadRefusal(
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+  endpoints: readonly ModelEndpoint[],
+): string | null {
+  const blocked = targets.some((target) => {
+    const agent = roster.find((candidate) => candidate.name === target.harness);
+    if (!agentOffersSelfHostedModel(agent, target.providerModelId)) return false;
+    const found = findStudioLoadModel(endpoints, target.providerModelId);
+    return Boolean(found) && found?.model.loaded !== true;
+  });
+  return blocked
+    ? "Load the self-hosted model before launching (see its Load button above)."
+    : null;
 }
 
 export function agentOffersModel(

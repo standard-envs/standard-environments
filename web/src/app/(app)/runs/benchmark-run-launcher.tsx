@@ -13,7 +13,8 @@ import {
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
-import { useAgentRoster, useCorpusTasks } from "@/data/hooks";
+import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
+import { studioLoadRefusal } from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
   submitRunGroup,
@@ -86,7 +87,11 @@ function BenchmarkRunLauncherIntent({
   );
   const agents = useAgentRoster(devUserId);
   const judge = useJudgeSetup(devUserId);
+  // Shares the query cache with `useJudgeSetup`'s own vault call; this one
+  // reads the endpoint list the studio load form and launch gate both need.
+  const vault = useVault(devUserId);
   const roster = agents.data ?? [];
+  const endpoints = vault.resources.endpoints ?? [];
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -140,6 +145,7 @@ function BenchmarkRunLauncherIntent({
       confirmedDelisted,
       credentialSnapshot,
     ) ??
+    studioLoadRefusal(roster, targets, endpoints) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
       judge.judgeSources,
@@ -428,6 +434,10 @@ function BenchmarkRunLauncherIntent({
           isLoading={agents.isPending || agents.isError || isSubmitting}
           devUserId={devUserId}
           credentials={credentialSnapshot}
+          endpoints={endpoints}
+          onLoadStudioModel={vault.actions["endpoints.load"]}
+          onUnloadStudioModel={vault.actions["endpoints.unload"]}
+          onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

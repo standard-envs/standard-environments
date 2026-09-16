@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { EndpointModel, EndpointStatus } from "@/contracts";
+import type { EndpointModel, EndpointStatus, ModelEndpoint } from "@/contracts";
 
 import {
   needsQuantization,
   capabilityChips,
+  findStudioLoadModel,
   isSelfHostedAlias,
   lastSeenNote,
   probeReasonLabel,
@@ -35,6 +36,7 @@ function model(overrides: Partial<EndpointModel> = {}): EndpointModel {
     serverBuild: null,
     judgeCertified: false,
     seenAt: "2026-09-02T10:00:00Z",
+    loadOptions: null,
     ...overrides,
   };
 }
@@ -167,5 +169,46 @@ describe("presentation tables", () => {
     expect(lastSeenNote("2026-09-02T11:35:00Z", now)).toBe("seen 25 min ago");
     expect(lastSeenNote("2026-09-02T09:00:00Z", now)).toBe("seen 3 h ago");
     expect(lastSeenNote("2026-08-28T12:00:00Z", now)).toBe("seen 5 days ago");
+  });
+});
+
+describe("findStudioLoadModel", () => {
+  function endpointWith(gatewayAlias: string, loadOptions: EndpointModel["loadOptions"]): ModelEndpoint {
+    return {
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "studio box",
+      access: "relay",
+      hasUpstreamKey: true,
+      anthropicDialect: true,
+      status: "connected",
+      createdAt: "2026-09-02T10:00:00Z",
+      models: [model({ gatewayAlias, loadOptions })],
+    };
+  }
+
+  it("finds the endpoint and model behind a Studio alias", () => {
+    const endpoint = endpointWith("sh-1a2b3c4d-qwen-qwen3.8-27b", {
+      nativeContextLength: 262144,
+      contextLength: 40553,
+      parallelSlots: 4,
+      ggufVariant: "UD-IQ1_M",
+      speculativeDecoding: true,
+      serverBuild: "b10840-58670d128",
+    });
+
+    const found = findStudioLoadModel([endpoint], "sh-1a2b3c4d-qwen-qwen3.8-27b");
+
+    expect(found?.endpointId).toBe(endpoint.id);
+    expect(found?.model.gatewayAlias).toBe("sh-1a2b3c4d-qwen-qwen3.8-27b");
+  });
+
+  it("returns undefined for a non-Studio alias (loadOptions null)", () => {
+    const endpoint = endpointWith("sh-1a2b3c4d-gemma", null);
+    expect(findStudioLoadModel([endpoint], "sh-1a2b3c4d-gemma")).toBeUndefined();
+  });
+
+  it("returns undefined when nothing matches the alias", () => {
+    expect(findStudioLoadModel([], "sh-nope")).toBeUndefined();
+    expect(findStudioLoadModel([endpointWith("sh-a", null)], undefined)).toBeUndefined();
   });
 });

@@ -1,0 +1,292 @@
+"use client";
+
+/**
+ * Load/unload controls for one Unsloth Studio model (studio-load layer 2).
+ * Lanes and context length are a user specification: this form prefills from
+ * what the server currently reports and never invents a number.
+ */
+
+import { useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { EndpointModel, StudioLoadRequest, StudioLoadStatus } from "@/contracts";
+
+const POLL_INTERVAL_MS = 2_000;
+
+const FIELD =
+  "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
+
+function idleStatus(state: StudioLoadStatus["state"], error: string | null = null): StudioLoadStatus {
+  return {
+    state,
+    phase: null,
+    fraction: null,
+    bytesLoaded: null,
+    bytesTotal: null,
+    error,
+    startedAt: null,
+  };
+}
+
+function parseExtraArgs(raw: string): readonly string[] {
+  return raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+function blankToNull(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export interface StudioLoadFormProps {
+  readonly endpointId: string;
+  readonly model: EndpointModel;
+  readonly onLoad: (
+    endpointId: string,
+    gatewayAlias: string,
+    request: StudioLoadRequest,
+  ) => Promise<StudioLoadStatus>;
+  readonly onUnload: (endpointId: string, gatewayAlias: string) => Promise<void>;
+  readonly onLoadProgress: (
+    endpointId: string,
+    gatewayAlias: string,
+  ) => Promise<StudioLoadStatus>;
+  /** Called once the poll (or the load call itself) reports `loaded`. */
+  readonly onLoaded?: () => void;
+}
+
+export function StudioLoadForm({
+  endpointId,
+  model,
+  onLoad,
+  onUnload,
+  onLoadProgress,
+  onLoaded,
+}: StudioLoadFormProps) {
+  const options = model.loadOptions;
+  const [contextLength, setContextLength] = useState(
+    options?.contextLength != null
+      ? String(options.contextLength)
+      : options?.nativeContextLength != null
+        ? String(options.nativeContextLength)
+        : "",
+  );
+  // Never a literal default: empty when the server reports nothing loaded.
+  const [lanes, setLanes] = useState(
+    options?.parallelSlots != null ? String(options.parallelSlots) : "",
+  );
+  const [ggufVariant, setGgufVariant] = useState(options?.ggufVariant ?? "");
+  const [cacheTypeKv, setCacheTypeKv] = useState("");
+  const [speculativeType, setSpeculativeType] = useState("");
+  const [gpuMemoryMode, setGpuMemoryMode] = useState("");
+  const [extraArgs, setExtraArgs] = useState("");
+  const [status, setStatus] = useState<StudioLoadStatus | null>(null);
+  const [unloading, setUnloading] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  function stopPolling() {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }
+
+  useEffect(() => stopPolling, []);
+
+  const contextValue = Number(contextLength);
+  const lanesValue = Number(lanes);
+  const contextValid =
+    contextLength.trim() !== "" &&
+    Number.isInteger(contextValue) &&
+    contextValue >= 1024;
+  const lanesValid =
+    lanes.trim() !== "" &&
+    Number.isInteger(lanesValue) &&
+    lanesValue >= 1 &&
+    lanesValue <= 64;
+  const loading = status?.state === "loading";
+  const canSubmit = contextValid && lanesValid && !loading;
+
+  function startPolling() {
+    stopPolling();
+    pollRef.current = setInterval(() => {
+      onLoadProgress(endpointId, model.gatewayAlias)
+        .then((next) => {
+          setStatus(next);
+          if (next.state === "loaded") {
+            stopPolling();
+            onLoaded?.();
+          } else if (next.state === "failed") {
+            stopPolling();
+          }
+        })
+        .catch((error: unknown) => {
+          stopPolling();
+          setStatus(
+            idleStatus(
+              "failed",
+              error instanceof Error ? error.message : "load progress failed",
+            ),
+          );
+        });
+    }, POLL_INTERVAL_MS);
+  }
+
+  async function handleLoad() {
+    const request: StudioLoadRequest = {
+      contextLength: contextValue,
+      lanes: lanesValue,
+      ggufVariant: blankToNull(ggufVariant),
+      cacheTypeKv: blankToNull(cacheTypeKv),
+      speculativeType: blankToNull(speculativeType),
+      gpuMemoryMode: blankToNull(gpuMemoryMode),
+      llamaExtraArgs: parseExtraArgs(extraArgs),
+    };
+    try {
+      const initial = await onLoad(endpointId, model.gatewayAlias, request);
+      setStatus(initial);
+      if (initial.state === "loading") startPolling();
+      else if (initial.state === "loaded") onLoaded?.();
+    } catch (error) {
+      setStatus(
+        idleStatus("failed", error instanceof Error ? error.message : "load failed"),
+      );
+    }
+  }
+
+  async function handleUnload() {
+    stopPolling();
+    setUnloading(true);
+    try {
+      await onUnload(endpointId, model.gatewayAlias);
+      setStatus(null);
+    } finally {
+      setUnloading(false);
+    }
+  }
+
+  return (
+    <form
+      className="grid gap-1.5"
+      aria-label={`Load ${model.displayName}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleLoad();
+      }}
+    >
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          Context length
+          <input
+            aria-label="Context length"
+            className={FIELD}
+            type="number"
+            min={1024}
+            step={1}
+            value={contextLength}
+            onChange={(event) => setContextLength(event.target.value)}
+            disabled={loading}
+          />
+          {options?.nativeContextLength != null ? (
+            <span>native max {options.nativeContextLength.toLocaleString()}</span>
+          ) : null}
+        </label>
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          Lanes
+          <input
+            aria-label="Lanes"
+            className={FIELD}
+            type="number"
+            min={1}
+            max={64}
+            step={1}
+            value={lanes}
+            onChange={(event) => setLanes(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          GGUF variant
+          <input
+            aria-label="GGUF variant"
+            className={FIELD}
+            value={ggufVariant}
+            onChange={(event) => setGgufVariant(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          KV cache type
+          <input
+            aria-label="KV cache type"
+            className={FIELD}
+            value={cacheTypeKv}
+            onChange={(event) => setCacheTypeKv(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          Speculative decoding
+          <input
+            aria-label="Speculative decoding"
+            className={FIELD}
+            value={speculativeType}
+            onChange={(event) => setSpeculativeType(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          GPU memory mode
+          <input
+            aria-label="GPU memory mode"
+            className={FIELD}
+            value={gpuMemoryMode}
+            onChange={(event) => setGpuMemoryMode(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+      </div>
+      <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+        Extra arguments (one per line)
+        <textarea
+          aria-label="Extra arguments"
+          className={`${FIELD} h-14 resize-none`}
+          value={extraArgs}
+          onChange={(event) => setExtraArgs(event.target.value)}
+          disabled={loading}
+        />
+      </label>
+      <div className="flex items-center gap-1.5">
+        <Button type="submit" variant="primary" size="sm" disabled={!canSubmit}>
+          {loading ? "Loading…" : model.loaded ? "Reload" : "Load"}
+        </Button>
+        {model.loaded ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void handleUnload()}
+            disabled={unloading}
+          >
+            {unloading ? "Unloading…" : "Unload"}
+          </Button>
+        ) : null}
+      </div>
+      {status?.state === "loading" ? (
+        <p role="status" className="font-mono text-[10.5px] text-faint">
+          {status.phase ?? "loading"}
+          {status.fraction != null ? ` · ${Math.round(status.fraction * 100)}%` : ""}
+        </p>
+      ) : null}
+      {status?.state === "failed" && status.error ? (
+        <p role="alert" className="font-mono text-[10.5px] text-err">
+          {status.error}
+        </p>
+      ) : null}
+    </form>
+  );
+}

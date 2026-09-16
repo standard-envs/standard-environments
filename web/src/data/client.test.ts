@@ -2674,6 +2674,7 @@ describe("self-hosted endpoints (ticket 144)", () => {
             serverBuild: "b10840-58670d128",
             judgeCertified: false,
             seenAt: "2026-09-02T10:05:00Z",
+            loadOptions: null,
           },
         ],
       },
@@ -2885,6 +2886,189 @@ describe("self-hosted endpoints (ticket 144)", () => {
     // A pre-144 server omits both: a credential is assumed, no prefix known.
     expect(sources[1]).toMatchObject({ id: "codex", credentialRequired: true });
     expect(sources[1]).not.toHaveProperty("judgeRoutePrefix");
+  });
+});
+
+describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
+  const ENDPOINT_ID = "1a2b3c4d-0000-4000-8000-000000000001";
+  const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
+
+  it("maps load_options to loadOptions for a Studio model", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify([
+            {
+              endpoint_id: ENDPOINT_ID,
+              label: "studio box",
+              access: "relay",
+              server_kind: "unsloth_studio",
+              public_url: null,
+              relay_port: 20000,
+              has_upstream_key: true,
+              anthropic_dialect: true,
+              status: "connected",
+              created_at: "2026-09-02T10:00:00Z",
+              last_seen_at: "2026-09-02T10:05:00Z",
+              last_probe_at: "2026-09-02T10:05:00Z",
+              revoked_at: null,
+              probe_reason: null,
+              models: [
+                {
+                  model_id: "qwen/qwen3.8-27b",
+                  display_name: "Qwen 3.8 27B",
+                  gateway_alias: ALIAS,
+                  harbor_model_name: `openai/${ALIAS}`,
+                  supports_tools: true,
+                  supports_vision: false,
+                  supports_reasoning: null,
+                  context_length: 40553,
+                  loaded: true,
+                  judge_certified: false,
+                  judge_certified_at: null,
+                  judge_certification_reason: null,
+                  seen_at: "2026-09-02T10:05:00Z",
+                  disappeared_at: null,
+                  load_options: {
+                    native_context_length: 262144,
+                    context_length: 40553,
+                    parallel_slots: 4,
+                    gguf_variant: "UD-IQ1_M",
+                    speculative_decoding: true,
+                    server_build: "b10840-58670d128",
+                  },
+                },
+              ],
+            },
+          ]),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const [endpoint] = await client.fetchEndpoints();
+
+    expect(endpoint.models[0].loadOptions).toEqual({
+      nativeContextLength: 262144,
+      contextLength: 40553,
+      parallelSlots: 4,
+      ggufVariant: "UD-IQ1_M",
+      speculativeDecoding: true,
+      serverBuild: "b10840-58670d128",
+    });
+  });
+
+  it("sends the exact load request body and maps the 202 status", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ state: "loading", started_at: "2026-09-15T00:00:00Z" }),
+        { status: 202 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const status = await client.loadStudioModel(ENDPOINT_ID, ALIAS, {
+      contextLength: 8192,
+      lanes: 2,
+      ggufVariant: "UD-IQ1_M",
+      cacheTypeKv: null,
+      speculativeType: null,
+      gpuMemoryMode: null,
+      llamaExtraArgs: [],
+    });
+
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      apiUrl(`/settings/endpoints/${ENDPOINT_ID}/models/${ALIAS}/load`),
+    );
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({
+      context_length: 8192,
+      lanes: 2,
+      gguf_variant: "UD-IQ1_M",
+      cache_type_kv: null,
+      speculative_type: null,
+      gpu_memory_mode: null,
+      llama_extra_args: [],
+    });
+    expect(status).toEqual({
+      state: "loading",
+      phase: null,
+      fraction: null,
+      bytesLoaded: null,
+      bytesTotal: null,
+      error: null,
+      startedAt: "2026-09-15T00:00:00Z",
+    });
+  });
+
+  it("unloads against the documented route and returns the refreshed endpoint", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          endpoint_id: ENDPOINT_ID,
+          label: "studio box",
+          access: "relay",
+          server_kind: "unsloth_studio",
+          public_url: null,
+          relay_port: 20000,
+          has_upstream_key: true,
+          anthropic_dialect: true,
+          status: "connected",
+          created_at: "2026-09-02T10:00:00Z",
+          last_seen_at: "2026-09-02T10:05:00Z",
+          last_probe_at: "2026-09-02T10:05:00Z",
+          revoked_at: null,
+          probe_reason: null,
+          models: [],
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const endpoint = await client.unloadStudioModel(ENDPOINT_ID, ALIAS);
+
+    expect(fetch).toHaveBeenCalledWith(
+      apiUrl(`/settings/endpoints/${ENDPOINT_ID}/models/${ALIAS}/unload`),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(endpoint.id).toBe(ENDPOINT_ID);
+  });
+
+  it("polls load-progress and surfaces phase/fraction/error", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          state: "loading",
+          phase: "downloading",
+          fraction: 0.42,
+          bytes_loaded: 420,
+          bytes_total: 1000,
+          error: null,
+          started_at: "2026-09-15T00:00:00Z",
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const status = await client.studioLoadProgress(ENDPOINT_ID, ALIAS);
+
+    expect(fetch).toHaveBeenCalledWith(
+      apiUrl(`/settings/endpoints/${ENDPOINT_ID}/models/${ALIAS}/load-progress`),
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(status).toEqual({
+      state: "loading",
+      phase: "downloading",
+      fraction: 0.42,
+      bytesLoaded: 420,
+      bytesTotal: 1000,
+      error: null,
+      startedAt: "2026-09-15T00:00:00Z",
+    });
   });
 });
 

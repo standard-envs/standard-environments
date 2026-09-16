@@ -29,6 +29,8 @@ import type {
   ModelEndpoint,
   Page,
   RunTargetSelection,
+  StudioLoadRequest,
+  StudioLoadStatus,
   Task,
   TaskProvenance,
   TaskSummary,
@@ -1490,6 +1492,14 @@ export async function setDefaultCredential(
  * Mirrors `/settings/endpoints` field for field. No secret is readable here:
  * the read model carries shadows (`has_upstream_key`), never material.
  */
+const studioLoadOptionsWireSchema = z.object({
+  native_context_length: z.number().int().positive().nullable(),
+  context_length: z.number().int().positive().nullable(),
+  parallel_slots: z.number().int().positive().nullable(),
+  gguf_variant: z.string().nullable(),
+  speculative_decoding: z.boolean().nullable(),
+  server_build: z.string().nullable(),
+});
 const endpointModelWireSchema = z.object({
   model_id: z.string().min(1),
   display_name: z.string(),
@@ -1515,6 +1525,7 @@ const endpointModelWireSchema = z.object({
   judge_certification_reason: z.string().nullable(),
   seen_at: z.string(),
   disappeared_at: z.string().nullable(),
+  load_options: studioLoadOptionsWireSchema.nullable().default(null),
 });
 const endpointWireSchema = z.object({
   endpoint_id: z.string().uuid(),
@@ -1610,6 +1621,16 @@ function endpointFromWire(
           ? { judgeCertificationReason: model.judge_certification_reason }
           : {}),
         seenAt: model.seen_at,
+        loadOptions: model.load_options
+          ? {
+              nativeContextLength: model.load_options.native_context_length,
+              contextLength: model.load_options.context_length,
+              parallelSlots: model.load_options.parallel_slots,
+              ggufVariant: model.load_options.gguf_variant,
+              speculativeDecoding: model.load_options.speculative_decoding,
+              serverBuild: model.load_options.server_build,
+            }
+          : null,
       })),
   };
 }
@@ -1754,6 +1775,85 @@ export async function certifyEndpointJudge(
     { method: "POST" },
   );
   endpointModelWireSchema.parse(await endpointResponse(response));
+}
+
+const studioLoadStatusWireSchema = z.object({
+  state: z.enum(["loading", "loaded", "failed", "idle"]),
+  phase: z.string().nullable().optional(),
+  fraction: z.number().nullable().optional(),
+  bytes_loaded: z.number().int().nullable().optional(),
+  bytes_total: z.number().int().nullable().optional(),
+  error: z.string().nullable().optional(),
+  started_at: z.string().nullable().optional(),
+});
+
+function studioLoadStatusFromWire(
+  wire: z.infer<typeof studioLoadStatusWireSchema>,
+): StudioLoadStatus {
+  return {
+    state: wire.state,
+    phase: wire.phase ?? null,
+    fraction: wire.fraction ?? null,
+    bytesLoaded: wire.bytes_loaded ?? null,
+    bytesTotal: wire.bytes_total ?? null,
+    error: wire.error ?? null,
+    startedAt: wire.started_at ?? null,
+  };
+}
+
+/** Begin loading a model on an Unsloth Studio endpoint. 202: the job runs in
+    the background and `loadProgress` polls it. */
+export async function loadStudioModel(
+  endpointId: string,
+  gatewayAlias: string,
+  request: StudioLoadRequest,
+): Promise<StudioLoadStatus> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}/load`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        context_length: request.contextLength,
+        lanes: request.lanes,
+        gguf_variant: request.ggufVariant,
+        cache_type_kv: request.cacheTypeKv,
+        speculative_type: request.speculativeType,
+        gpu_memory_mode: request.gpuMemoryMode,
+        llama_extra_args: request.llamaExtraArgs,
+      }),
+    },
+  );
+  return studioLoadStatusFromWire(
+    studioLoadStatusWireSchema.parse(await endpointResponse(response)),
+  );
+}
+
+/** Unload the running model; returns the endpoint the way `refresh` does. */
+export async function unloadStudioModel(
+  endpointId: string,
+  gatewayAlias: string,
+): Promise<ModelEndpoint> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}/unload`,
+    { method: "POST" },
+  );
+  return endpointFromWire(
+    endpointWireSchema.parse(await endpointResponse(response)),
+  );
+}
+
+export async function studioLoadProgress(
+  endpointId: string,
+  gatewayAlias: string,
+): Promise<StudioLoadStatus> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}/load-progress`,
+    { method: "GET" },
+  );
+  return studioLoadStatusFromWire(
+    studioLoadStatusWireSchema.parse(await endpointResponse(response)),
+  );
 }
 
 const jobLogSchema = z.object({

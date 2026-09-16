@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-16T00:07:54Z"
+timestamp: "2026-09-16T00:33:14Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-16T00:07:54Z"
-  method: "studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
+  at: "2026-09-16T00:33:14Z"
+  method: "studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -83,7 +83,7 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 | Judge certification | `ge_core/adapters/self_hosted_judge.py` | The exact RewardKit-shaped request through the gateway under a scoped, immediately revoked key |
 | LiteLLM client | `ge_core/adapters/litellm_proxy.py` | `add_model` / `delete_model` (`store_model_in_db`), `mint_scoped_key`, `extra_models` on route requests |
 | Harness admission | `ge_core/harbor/harness_registry.py` | `self_hosted_smoke_proven` per harness from a retained self-hosted proof or, since 2026-09-15, a platform-gateway proof of the same protocol; `self_hosted_plan(harnesses, alias)` |
-| Web | `web/src/modules/self-hosted-servers/`, `web/src/lib/harness-routing.ts` | Settings module; launcher grouping; judge picker driven by `credential_required` and `judge_route_prefix` |
+| Web | `web/src/modules/self-hosted-servers/`, `web/src/lib/harness-routing.ts` | Settings module; launcher grouping; judge picker driven by `credential_required` and `judge_route_prefix`; `web/src/components/studio-load-form.tsx` renders Studio load/unload on both surfaces (studio-load layer 2) |
 
 ## Tables (migration `144a1b2c3d4e`, judge column `144b1c2d3e4f`)
 
@@ -303,6 +303,37 @@ process-specific. Four 128,512-token slots had speculative decoding enabled;
 the chat template advertised tool calls, parallel tool calls, preserved
 reasoning, and reasoning-effort support. The quick-tunnel setup must be
 refreshed after a model reload.
+
+## Studio load/unload UI (2026-09-15, studio-load layer 2)
+
+`EndpointModelRead.load_options` (layer 1) maps to `EndpointModel.loadOptions`
+in `web/src/data/client.ts`, non-null only for `unsloth_studio`. The shared
+`StudioLoadForm` component (`web/src/components/studio-load-form.tsx`) renders
+wherever a model's `loadOptions` is non-null: the settings card
+(`self-hosted-servers/module.tsx`, per model row) and the run launcher
+(`agent-selector.tsx`, inline under the model picker for a chosen self-hosted
+target). Context length and lanes are never defaulted by the client — the
+form prefills from `loadOptions.contextLength`/`parallelSlots` only when the
+server reports them non-null, otherwise the field starts empty and required.
+The module action registry gained `endpoints.load` / `endpoints.unload` /
+`endpoints.loadProgress`, self-scoped (`null` capability) like the other
+endpoint writes; `useVault` implements them against `loadStudioModel` /
+`unloadStudioModel` / `studioLoadProgress`, invalidating the endpoint list on
+load and unload so a settings-card or launcher refresh reflects the new
+`loaded`/`loadOptions` state without a manual refresh call.
+
+Two scope notes from the layer-2 build: the agent roster's self-hosted catalog
+(`AgentRosterEntry.selfHostedModels`, `AgentCatalogModel`) carries no
+`load_options` field — it is a materially different wire shape from
+`EndpointModelRead` — so the launcher cross-references the chosen alias
+against the vault's `endpoints` resource (`findStudioLoadModel` in
+`web/src/lib/self-hosted.ts`) rather than reading load state off the roster
+entry directly. And `RunTargetSelection` carries no context/lanes field, so
+the launcher does not auto-load or diff a requested configuration before
+submit; `studioLoadRefusal` (`web/src/lib/harness-routing.ts`) instead blocks
+Launch whenever a chosen Studio target reports `loaded: false`, pointing the
+contributor at the inline form to load it first. Per-endpoint lane/context
+persistence beyond the load request is layer 3.
 
 ## Known shortcomings and follow-ups (2026-09-02)
 

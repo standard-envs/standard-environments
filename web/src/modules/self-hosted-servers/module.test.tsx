@@ -79,6 +79,7 @@ function endpoint(overrides: Partial<ModelEndpoint> = {}): ModelEndpoint {
         judgeCertified: false,
         judgeCertificationReason: "empty content from a thinking model",
         seenAt: "2026-09-02T10:00:00Z",
+        loadOptions: null,
       },
     ],
     ...overrides,
@@ -122,6 +123,29 @@ function renderModule(
   const refresh = actions["endpoints.refresh"] ?? vi.fn(async () => {});
   const certify = actions["endpoints.certifyJudge"] ?? vi.fn(async () => {});
   const declare = actions["endpoints.declareQuantization"] ?? vi.fn(async () => {});
+  const load =
+    actions["endpoints.load"] ??
+    vi.fn(async () => ({
+      state: "loading" as const,
+      phase: null,
+      fraction: null,
+      bytesLoaded: null,
+      bytesTotal: null,
+      error: null,
+      startedAt: null,
+    }));
+  const unload = actions["endpoints.unload"] ?? vi.fn(async () => {});
+  const loadProgress =
+    actions["endpoints.loadProgress"] ??
+    vi.fn(async () => ({
+      state: "loading" as const,
+      phase: null,
+      fraction: null,
+      bytesLoaded: null,
+      bytesTotal: null,
+      error: null,
+      startedAt: null,
+    }));
   const result = render(
     <SelfHostedServers
       instanceId="sh"
@@ -134,11 +158,25 @@ function renderModule(
         "endpoints.refresh": refresh,
         "endpoints.certifyJudge": certify,
         "endpoints.declareQuantization": declare,
+        "endpoints.load": load,
+        "endpoints.unload": unload,
+        "endpoints.loadProgress": loadProgress,
       }}
       capabilities={CAPS}
     />,
   );
-  return { ...result, create, revoke, update, refresh, certify, declare };
+  return {
+    ...result,
+    create,
+    revoke,
+    update,
+    refresh,
+    certify,
+    declare,
+    load,
+    unload,
+    loadProgress,
+  };
 }
 
 describe("what the servers panel shows", () => {
@@ -532,5 +570,67 @@ describe("declared quantization and server kinds", () => {
     ]);
     expect(screen.getByText("Unsloth Studio")).toBeInTheDocument();
     expect(screen.getByText("llama.cpp")).toBeInTheDocument();
+  });
+});
+
+describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
+  function studioModel(overrides: Partial<ModelEndpoint["models"][number]> = {}) {
+    return {
+      ...endpoint().models[0],
+      loadOptions: {
+        nativeContextLength: 262144,
+        contextLength: 40553,
+        parallelSlots: 4,
+        ggufVariant: "UD-IQ1_M",
+        speculativeDecoding: true,
+        serverBuild: "b10840-58670d128",
+      },
+      ...overrides,
+    };
+  }
+
+  it("shows the load form only for a Studio model, not a plain LM Studio one", async () => {
+    const user = userEvent.setup();
+    renderModule([
+      endpoint({ serverKind: "unsloth_studio", models: [studioModel()] }),
+      endpoint({
+        id: "1a2b3c4d-0000-4000-8000-000000000002",
+        label: "plain box",
+        models: [endpoint().models[0]],
+      }),
+    ]);
+    const toggles = screen.getAllByRole("button", { name: "Models" });
+    await user.click(toggles[0]);
+    await user.click(toggles[1]);
+    expect(screen.getAllByLabelText(/context length/i)).toHaveLength(1);
+  });
+
+  it("Load calls endpoints.load with the endpoint id and alias", async () => {
+    const user = userEvent.setup();
+    const { load } = renderModule([
+      endpoint({
+        serverKind: "unsloth_studio",
+        models: [studioModel({ loaded: false })],
+      }),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    await user.click(screen.getByRole("button", { name: /^load$/i }));
+    expect(load).toHaveBeenCalledWith(
+      "1a2b3c4d-0000-4000-8000-000000000001",
+      ALIAS,
+      expect.objectContaining({ contextLength: 40553, lanes: 4 }),
+    );
+  });
+
+  it("Unload only renders once the model is loaded", async () => {
+    const user = userEvent.setup();
+    renderModule([
+      endpoint({
+        serverKind: "unsloth_studio",
+        models: [studioModel({ loaded: false })],
+      }),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    expect(screen.queryByRole("button", { name: /^unload$/i })).toBeNull();
   });
 });

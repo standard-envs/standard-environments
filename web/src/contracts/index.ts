@@ -222,6 +222,44 @@ export interface EndpointModel {
   readonly judgeCertifiedAt?: string;
   readonly judgeCertificationReason?: string;
   readonly seenAt: string;
+  /** Prefill for the Studio load form; null off every other server kind. */
+  readonly loadOptions: StudioLoadOptions | null;
+}
+
+/** What the launcher and settings card prefill from; null off a non-Studio
+ *  endpoint (SPEC studio-load layer 1). */
+export interface StudioLoadOptions {
+  readonly nativeContextLength: number | null;
+  readonly contextLength: number | null;
+  readonly parallelSlots: number | null;
+  readonly ggufVariant: string | null;
+  readonly speculativeDecoding: boolean | null;
+  readonly serverBuild: string | null;
+}
+
+/** ``POST .../models/{gatewayAlias}/load`` body. Lanes and context length are
+ *  a user specification — never defaulted by the client. */
+export interface StudioLoadRequest {
+  readonly contextLength: number;
+  readonly lanes: number;
+  readonly ggufVariant: string | null;
+  readonly cacheTypeKv: string | null;
+  readonly speculativeType: string | null;
+  readonly gpuMemoryMode: string | null;
+  readonly llamaExtraArgs: readonly string[];
+}
+
+export type StudioLoadState = "loading" | "loaded" | "failed" | "idle";
+
+/** Load/unload progress, combining the process-local job and the live poll. */
+export interface StudioLoadStatus {
+  readonly state: StudioLoadState;
+  readonly phase: string | null;
+  readonly fraction: number | null;
+  readonly bytesLoaded: number | null;
+  readonly bytesTotal: number | null;
+  readonly error: string | null;
+  readonly startedAt: string | null;
 }
 
 /**

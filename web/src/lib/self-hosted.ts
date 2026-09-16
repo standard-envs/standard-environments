@@ -8,6 +8,7 @@ import type {
   EndpointModel,
   EndpointStatus,
   KnownServerKind,
+  ModelEndpoint,
   ServerKind,
 } from "@/contracts";
 
@@ -187,6 +188,21 @@ export function isGgufModel(model: EndpointModel): boolean {
 /** A GGUF build the platform will not run until its quantization is known. */
 export function needsQuantization(model: EndpointModel): boolean {
   return !model.quantization && isGgufModel(model);
+}
+
+/** The endpoint and model behind a run-surface alias, when it is a Studio
+ *  model (`loadOptions` non-null). The gateway alias is unique across every
+ *  caller's endpoints, so this is the launcher's only lookup key. */
+export function findStudioLoadModel(
+  endpoints: readonly ModelEndpoint[],
+  gatewayAlias: string | undefined,
+): { endpointId: string; model: EndpointModel } | undefined {
+  if (!gatewayAlias) return undefined;
+  for (const endpoint of endpoints) {
+    const model = endpoint.models.find((m) => m.gatewayAlias === gatewayAlias);
+    if (model?.loadOptions) return { endpointId: endpoint.id, model };
+  }
+  return undefined;
 }
 
 function formatCompact(value: number): string {

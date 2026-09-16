@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, ModelEndpoint, RunTargetSelection } from "@/contracts";
 import {
   judgeEnvironment,
   judgeConfigurationRefusal,
@@ -17,6 +17,7 @@ import {
   harnessOptionLabel,
   modelDiscoveryOptions,
   nativeRouteLabel,
+  studioLoadRefusal,
 } from "./harness-routing";
 
 const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
@@ -101,6 +102,84 @@ describe("self-hosted aliases on the roster", () => {
         agent({ routing: { ...agent().routing, selfHostedSmokeProven: false } }),
       ),
     ).not.toContain("self-hosted proven");
+  });
+});
+
+describe("studioLoadRefusal (studio-load layer 2)", () => {
+  const target: RunTargetSelection = { harness: "goose", providerModelId: ALIAS };
+
+  function studioEndpoint(loaded: boolean): ModelEndpoint {
+    return {
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "workstation",
+      access: "relay",
+      hasUpstreamKey: true,
+      anthropicDialect: true,
+      status: "connected",
+      createdAt: "2026-09-02T10:00:00Z",
+      models: [
+        {
+          modelId: "qwen/qwen3.8-27b",
+          displayName: "Qwen 3.8 27B",
+          gatewayAlias: ALIAS,
+          harborModelName: `openai/${ALIAS}`,
+          supportsTools: null,
+          supportsVision: null,
+          supportsReasoning: null,
+          contextLength: 40553,
+          loaded,
+          modelFormat: "gguf",
+          quantization: "UD-IQ1_M",
+          declaredQuantization: null,
+          quantizationSource: "probed",
+          trainingContextLength: 262144,
+          parameterCount: null,
+          sizeBytes: null,
+          parallelSlots: 4,
+          speculativeDecoding: true,
+          serverBuild: null,
+          judgeCertified: false,
+          seenAt: "2026-09-02T10:00:00Z",
+          loadOptions: {
+            nativeContextLength: 262144,
+            contextLength: 40553,
+            parallelSlots: 4,
+            ggufVariant: "UD-IQ1_M",
+            speculativeDecoding: true,
+            serverBuild: null,
+          },
+        },
+      ],
+    };
+  }
+
+  it("blocks launch when the target's Studio model is not loaded", () => {
+    expect(
+      studioLoadRefusal([agent()], [target], [studioEndpoint(false)]),
+    ).toMatch(/load the self-hosted model/i);
+  });
+
+  it("does not block once the Studio model is loaded", () => {
+    expect(studioLoadRefusal([agent()], [target], [studioEndpoint(true)])).toBeNull();
+  });
+
+  it("does not block a self-hosted target that is not a Studio model", () => {
+    const endpoint = studioEndpoint(false);
+    const plain: ModelEndpoint = {
+      ...endpoint,
+      models: [{ ...endpoint.models[0], loadOptions: null }],
+    };
+    expect(studioLoadRefusal([agent()], [target], [plain])).toBeNull();
+  });
+
+  it("does not block a target that is not self-hosted at all", () => {
+    const nativeTarget: RunTargetSelection = {
+      harness: "goose",
+      providerModelId: "vendor/native",
+    };
+    expect(
+      studioLoadRefusal([agent()], [nativeTarget], [studioEndpoint(false)]),
+    ).toBeNull();
   });
 });
 

@@ -15,6 +15,8 @@ import type { TrialSummary as TaskTrialSummary,
   CredentialDraft,
   EndpointDraft,
   EndpointPatch,
+  StudioLoadRequest,
+  StudioLoadStatus,
   Transcript,
   TranscriptStep,
 } from "@/contracts";
@@ -1994,6 +1996,26 @@ export function useVault(
         );
         await invalidatePrivateMetadata();
       },
+      "endpoints.load": async (
+        endpointId: string,
+        gatewayAlias: string,
+        request: StudioLoadRequest,
+      ): Promise<StudioLoadStatus> => {
+        const loadStatus = await api.loadStudioModel(
+          endpointId,
+          gatewayAlias,
+          request,
+        );
+        await invalidatePrivateMetadata();
+        return loadStatus;
+      },
+      "endpoints.unload": async (endpointId: string, gatewayAlias: string) => {
+        await api.unloadStudioModel(endpointId, gatewayAlias);
+        await invalidatePrivateMetadata();
+      },
+      // Deliberately no cache invalidation: this is a 2s poll, not a write.
+      "endpoints.loadProgress": (endpointId: string, gatewayAlias: string) =>
+        api.studioLoadProgress(endpointId, gatewayAlias),
     }),
     [invalidatePrivateMetadata],
   );

@@ -10,16 +10,17 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-15T23:47:26Z"
+timestamp: "2026-09-16T00:33:14Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
+  - "web/src/components/studio-load-form.tsx"
   - "services/api/src/ge_api/routers/endpoints.py"
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T23:47:26Z"
-  method: "automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
+  at: "2026-09-16T00:33:14Z"
+  method: "studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -154,6 +155,20 @@ context and build for the model that is loaded, so load it before you press
 2. Certified models appear under the **self-hosted** judge source. A
    self-hosted judge needs no credential and is accepted only on a run that
    itself rides the gateway.
+
+## Load or unload a Studio model (studio-load layer 2)
+
+An Unsloth Studio row's model carries a **Load** (or **Reload**, once
+something is loaded) and **Unload** control, identical on the server's model
+list here and inline in the run launcher once you pick that model. Context
+length and lanes (llama.cpp parallel slots) are required fields: the form
+prefills them only from what the server currently reports loaded, never a
+platform default, so the first load of a given model always asks. GGUF
+variant, KV cache type, speculative decoding, GPU memory mode, and extra
+llama.cpp arguments are optional. Press **Load** to start it; the form polls
+progress (phase and percent) until the server reports loaded or failed, and
+**Unload** appears once it is. The launcher blocks **Launch run group** on an
+unloaded Studio target and points back at this control.
 
 ## Edit
 
