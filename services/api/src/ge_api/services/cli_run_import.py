@@ -408,7 +408,12 @@ def _resolve_evidence_policy(
 
 def _validate_typed_call_source(artifact) -> str | None:
     evidence = artifact.trial_candidate.evidence
-    if evidence.authority != "legacy_unverified" or not evidence.agent_model_calls:
+    # Batch already uses its independently attested source-agent phase tree;
+    # never substitute the grader trial's trajectory for that different source.
+    if (
+        evidence.authority not in {"legacy_unverified", "host_attested"}
+        or not evidence.agent_model_calls
+    ):
         return None
     from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
 

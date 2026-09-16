@@ -124,9 +124,12 @@ Rules that keep it honest:
   Paired analyzer imports use the same authorization. Numeric public projections
   withhold analysis diagnostics while retaining typed call counts internally for
   this classification.
-  The admin compatibility count pins the exact bounded ATIF SHA; apply refuses
+  Admin-authorized legacy and host-attested same-trial counts pin the exact
+  bounded ATIF SHA; apply refuses
   changed/deleted/symlinked source evidence and verifies the staged snapshot
   before uploads. A cached count alone cannot authorize a changed snapshot.
+  The existing Batch source-agent phase path remains separate; the grader trial
+  trajectory is never used as a substitute for its agent execution.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with
