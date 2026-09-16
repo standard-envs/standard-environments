@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import tarfile
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -406,8 +407,40 @@ def _resolve_evidence_policy(
     raise CliRunImportConflict("unknown evidence policy")
 
 
+def _validate_batch_call_source(artifact) -> None:
+    from ge_api.services.results import _read_trial_results
+
+    candidate = artifact.trial_candidate
+    batch = _read_trial_results(
+        artifact.source_trial_dir.parent,
+        included_directories=frozenset({artifact.source_trial_dir.name}),
+    )
+    if len(batch.candidates) != 1:
+        raise CliRunImportConflict("retained Batch model-call evidence changed")
+    fresh = batch.candidates[0].evidence
+    cached = candidate.evidence
+    if (
+        fresh.authority != "batch_attested"
+        or fresh.receipt_digest != cached.receipt_digest
+        or fresh.batch_phase_digests != cached.batch_phase_digests
+        or fresh.agent_model_calls != cached.agent_model_calls
+        or fresh.agent_model_calls_digest != cached.agent_model_calls_digest
+        or fresh.agent_record != cached.agent_record
+    ):
+        raise CliRunImportConflict("retained Batch model-call evidence changed")
+
+
+def _batch_pre_upload_validation(artifact) -> Callable[[], None] | None:
+    if artifact.trial_candidate.evidence.authority == "batch_attested":
+        return lambda: _validate_batch_call_source(artifact)
+    return None
+
+
 def _validate_typed_call_source(artifact) -> str | None:
     evidence = artifact.trial_candidate.evidence
+    if evidence.authority == "batch_attested":
+        _validate_batch_call_source(artifact)
+        return None
     # Batch already uses its independently attested source-agent phase tree;
     # never substitute the grader trial's trajectory for that different source.
     if (
@@ -1044,6 +1077,7 @@ async def _preserve_artifacts(
     expected_trial_digest: str | None = None,
     expected_job_digest: str | None = None,
     expected_trajectory_digest: str | None = None,
+    before_upload: Callable[[], None] | None = None,
     storage: ObjectStorage,
     artifact_cache_root: Path,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
@@ -1082,6 +1116,7 @@ async def _preserve_artifacts(
             expected_trial_digest=expected_trial_digest,
             expected_job_digest=expected_job_digest,
             expected_trajectory_digest=expected_trajectory_digest,
+            before_upload=before_upload,
             expected_projection=(job.harbor_job_config or {}).get(PROJECTION_KEY)
             if evidence_policy != "full"
             else None,
@@ -1186,6 +1221,7 @@ async def apply_cli_run_import(
                     expected_trajectory_digest=_validate_typed_call_source(
                         item.artifact
                     ),
+                    before_upload=_batch_pre_upload_validation(item.artifact),
                     agent_name=_safe_job_config(_candidate_payload(item.artifact))[
                         "agents"
                     ][0]["name"],
@@ -1221,6 +1257,7 @@ async def apply_cli_run_import(
                     expected_trajectory_digest=_validate_typed_call_source(
                         item.artifact.analysis
                     ),
+                    before_upload=_batch_pre_upload_validation(item.artifact.analysis),
                     analysis_report=item.artifact.analysis.report,
                     source_analysis_report_path=item.artifact.analysis.source_report_path,
                     expected_analysis_report_digest=item.artifact.analysis.report_digest,

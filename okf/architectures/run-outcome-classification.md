@@ -130,6 +130,9 @@ Rules that keep it honest:
   before uploads. A cached count alone cannot authorize a changed snapshot.
   The existing Batch source-agent phase path remains separate; the grader trial
   trajectory is never used as a substitute for its agent execution.
+  Batch import revalidates the original phase conjunction and retained phase
+  digests, receipt, count, and source-agent SHA at planning and after copying,
+  before any public or private upload. Grader ATIF is never substituted.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with

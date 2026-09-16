@@ -1,0 +1,164 @@
+"""Retained Batch call proof uses the agent phase, never the grader ATIF."""
+
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from ge_api.services import cli_run_artifact_storage as storage_module
+from ge_api.services.cli_run_artifact_storage import store_cli_trial_artifacts
+from ge_api.services.cli_run_artifacts import (
+    _artifact_digest,
+    _validate_completed_grade,
+)
+from ge_api.services.cli_run_import import (
+    CliRunImportConflict,
+    _admin_projection_candidate,
+    _batch_pre_upload_validation,
+    _validate_typed_call_source,
+)
+from ge_api.services.results import _read_trial_results
+from ge_core.adapters.local_storage import LocalFileStorage
+
+
+def _batch_artifact(tmp_path):
+    fixture_path = (
+        Path(__file__).parents[3] / "packages/ge-core/tests/test_gcp_batch_evidence.py"
+    )
+    spec = importlib.util.spec_from_file_location("batch_fixture", fixture_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    tree = module.Tree(tmp_path)
+    source = next(tree.agent_out.glob("trial-*"))
+    grader = next(tree.grader_out.glob("trial-*"))
+    payload = json.loads((source / "result.json").read_text())
+    payload.update(
+        finished_at="2026-09-15T12:00:00Z",
+        agent_result={"n_input_tokens": 0, "n_cache_tokens": 0, "n_output_tokens": 0},
+        agent_execution={"finished_at": "2026-09-15T11:59:59Z"},
+    )
+    (source / "result.json").write_text(json.dumps(payload))
+    payload = json.loads((grader / "result.json").read_text())
+    payload["finished_at"] = "2026-09-15T12:00:00Z"
+    (grader / "result.json").write_text(json.dumps(payload))
+    trajectory = source / "agent/trajectory.json"
+    trajectory.parent.mkdir()
+    trajectory.write_text(
+        json.dumps(
+            {"steps": [{"source": "agent", "model_name": "google/gemini-flash"}]}
+        )
+    )
+    # Deliberately different: this cannot replace the attested agent proof.
+    (grader / "agent").mkdir()
+    (grader / "agent/trajectory.json").write_text('{"steps":[]}')
+    tree.write_handle()
+    candidate = _read_trial_results(
+        tree.grader_out, expected_platform_job_id=tree.job_id
+    ).candidates[0]
+    assert candidate.evidence.authority == "batch_attested"
+    assert candidate.evidence.agent_model_calls == 1
+    return (
+        tree,
+        trajectory,
+        SimpleNamespace(trial_candidate=candidate, source_trial_dir=grader),
+    )
+
+
+def _mutate(tree, trajectory, mutation):
+    if mutation == "deleted":
+        trajectory.unlink()
+    elif mutation == "changed":
+        trajectory.write_text('{"steps":[]}')
+    elif mutation == "phase":
+        (tree.job_dir / "agent/unexpected.txt").write_text("changed phase")
+    elif mutation == "handle":
+        (tree.job_dir / "agent/unexpected.txt").write_text("changed phase")
+        tree.write_handle()  # Rehashing an altered phase is not the original proof.
+
+
+def test_unchanged_batch_uses_original_agent_phase(tmp_path):
+    _, _, artifact = _batch_artifact(tmp_path)
+    _validate_completed_grade(
+        _admin_projection_candidate(
+            artifact.trial_candidate, "numeric-grading-v1", "analysis"
+        )
+    )
+    assert _validate_typed_call_source(artifact) is None
+    _batch_pre_upload_validation(artifact)()
+
+
+@pytest.mark.parametrize("mutation", ["deleted", "changed", "phase", "handle"])
+def test_batch_source_drift_rejected_before_apply(tmp_path, mutation):
+    tree, trajectory, artifact = _batch_artifact(tmp_path)
+    _mutate(tree, trajectory, mutation)
+    with pytest.raises(CliRunImportConflict, match="Batch model-call evidence changed"):
+        _validate_typed_call_source(artifact)
+
+
+@pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
+@pytest.mark.parametrize("mutation", ["deleted", "changed", "phase", "handle"])
+async def test_batch_source_drift_during_copy_uploads_nothing(
+    tmp_path, monkeypatch, policy, mutation
+):
+    tree, trajectory, artifact = _batch_artifact(tmp_path / "source")
+    report = {
+        "checks": {
+            "reward_hacking": {"outcome": "pass"},
+            "task_specification": {"outcome": "pass"},
+        }
+    }
+    report_path = tmp_path / "analysis.json"
+    report_path.write_text(json.dumps(report))
+    public = LocalFileStorage(tmp_path / "public")
+    private = LocalFileStorage(tmp_path / "private")
+    uploads = []
+
+    async def forbidden_upload(root):
+        uploads.append(root)
+        raise AssertionError("must refuse before any CAS write")
+
+    monkeypatch.setattr(public, "put_dir_layered", forbidden_upload)
+    monkeypatch.setattr(private, "put_dir_layered", forbidden_upload)
+    original_copy = storage_module._copy_regular_tree
+
+    def changed_copy(source, destination, budget):
+        original_copy(source, destination, budget)
+        if source == artifact.source_trial_dir:
+            _mutate(tree, trajectory, mutation)
+
+    monkeypatch.setattr(storage_module, "_copy_regular_tree", changed_copy)
+    with pytest.raises(CliRunImportConflict, match="Batch model-call evidence changed"):
+        await store_cli_trial_artifacts(
+            public,
+            tmp_path / "cache",
+            projected_job_id=uuid4(),
+            trial_name=artifact.source_trial_dir.name,
+            source_job_dir=tree.grader_out,
+            source_trial_dir=artifact.source_trial_dir,
+            evidence_policy=policy,
+            evidence_role="analysis",
+            private_storage=private,
+            analysis_report={
+                "checks": {
+                    "reward_hacking": {"outcome": "pass"},
+                    "task_specification": {"outcome": "pass"},
+                }
+            },
+            expected_trial_digest=_artifact_digest(
+                artifact.source_trial_dir / "result.json",
+                artifact.source_trial_dir / "lock.json",
+            ),
+            expected_job_digest="sha256:"
+            + hashlib.sha256(
+                (tree.grader_out / "result.json").read_bytes()
+            ).hexdigest(),
+            source_analysis_report_path=report_path,
+            expected_analysis_report_digest="sha256:"
+            + hashlib.sha256(report_path.read_bytes()).hexdigest(),
+            before_upload=_batch_pre_upload_validation(artifact),
+        )
+    assert uploads == []

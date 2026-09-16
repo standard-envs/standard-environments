@@ -94,6 +94,7 @@ from ge_core.harbor.batch_evidence import (
     agent_phase_window,
     batch_job_dir,
     inspect_batch_runs,
+    read_batch_handle,
 )
 from ge_core.harbor.evidence import (
     EvidenceAuthority,
@@ -229,6 +230,7 @@ class _TrialEvidence:
     #: Whether the phase tree or an explicit admin CLI import vouches for them.
     agent_model_calls_trusted: bool = False
     agent_model_calls_digest: str | None = None
+    batch_phase_digests: tuple[str | None, str | None] | None = None
     #: Tail of the verifier's stdout; names a judge that could not grade (166).
     verifier_stdout: str | None = None
     #: The agent VM's own trial record when this is a regrade trial (166).
@@ -384,7 +386,14 @@ def _read_trial_results(
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
     grader_windows: dict[Path, dict[str, Any]] = {}
-    batch_tree = batch_job_dir(root) is not None
+    batch_root = batch_job_dir(root)
+    batch_tree = batch_root is not None
+    batch_handle = read_batch_handle(batch_root) if batch_root is not None else None
+    batch_phase_digests = (
+        (batch_handle.agent.output_digest, batch_handle.grader.output_digest)
+        if batch_handle is not None and batch_handle.grader is not None
+        else None
+    )
     if batch_tree:
         # A GCP Batch tree (121): its own conjunction, never the local one.
         # The regrade trial's window is the grading; report the agent run's.
@@ -469,6 +478,7 @@ def _read_trial_results(
                     agent_final_message=agent_final_message,
                     agent_model_calls=agent_model_calls,
                     agent_model_calls_digest=agent_model_calls_digest,
+                    batch_phase_digests=batch_phase_digests,
                     agent_model_calls_trusted=(evidence.authority == "batch_attested"),
                     verifier_stdout=verifier_stdout,
                     agent_record=agent_record,

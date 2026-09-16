@@ -349,7 +349,11 @@ bound to the exact ATIF SHA. Apply rechecks the source binding and verifies the
 copied snapshot bytes before any CAS upload; drift is refused without inventing
 usage or changing the original trajectory.
 This same-trial binding does not substitute a Batch grader trajectory for the
-separate source-agent phase tree used by the existing Batch import path.
+separate source-agent phase tree used by the existing Batch import path. For
+Batch-backed imports, preflight and the first upload boundary rerun the existing
+Batch conjunction and compare the retained phase digests, receipt, source-agent
+call count, and ATIF SHA. A rehashed replacement phase cannot replace the
+original inventory proof.
 
 Original source job, trial lock/result, and analysis report hashes remain in
 `CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata

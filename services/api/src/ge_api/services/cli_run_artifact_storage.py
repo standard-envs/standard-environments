@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -498,6 +499,7 @@ async def store_cli_trial_artifacts(
     expected_trial_digest: str | None = None,
     expected_job_digest: str | None = None,
     expected_trajectory_digest: str | None = None,
+    before_upload: Callable[[], None] | None = None,
     expected_projection: dict | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
@@ -645,6 +647,8 @@ async def store_cli_trial_artifacts(
                 raise ValueError("protected original staging is unavailable")
             if private_storage is None:
                 raise ValueError("protected original storage is unavailable")
+            if before_upload is not None:
+                before_upload()
             original = await private_storage.put_dir_layered(private_staging)
             original_manifest = await private_storage.get_prefix(
                 original.digest, _MAX_LAYER_MANIFEST_BYTES + 1
@@ -656,6 +660,8 @@ async def store_cli_trial_artifacts(
             ):
                 raise ValueError("private historical artifact manifest is invalid")
             decode_layer_manifest(original_manifest)
+        if evidence_policy == "full" and before_upload is not None:
+            before_upload()
         stored = await storage.put_dir_layered(staging)
         if evidence_policy != "full" and stored.digest != public_digest:
             raise ValueError("public historical artifact manifest changed")
