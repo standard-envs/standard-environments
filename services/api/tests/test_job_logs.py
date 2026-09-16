@@ -905,3 +905,22 @@ async def test_streaming_reads_drop_the_unterminated_last_line(tmp_path):
     )
     logs = await job_logs.read_job_logs(batch, [], None, None, scrub)
     assert logs[0].content == "vm boot\n"
+
+
+async def test_running_batch_job_lists_the_agent_phase_once_while_its_digest_is_pending(
+    tmp_path,
+):
+    """A running handle already names the agent phase with no digest yet; the
+    streaming row stands in for it, never beside a `missing` twin (Codex, 418)."""
+    from ge_api.services import job_logs
+
+    job = SimpleNamespace(
+        environment="gcpbatch",
+        status="running",
+        output_dir=str(tmp_path / "grader" / "jobs" / "job"),
+        job_id=uuid4(),
+        external_ref=None,
+    )
+    phases = [SimpleNamespace(phase="agent", output_digest=None)]
+    logs = await job_logs.read_job_logs(job, phases, None, None, scrub)
+    assert [(log.phase, log.status) for log in logs] == [("agent", "pending")]

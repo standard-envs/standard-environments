@@ -1341,11 +1341,13 @@ class AwsBatchRunner:
                     target, into=self.job_dir(typed.job_id) / f".live-{phase.value}"
                 )
                 shutil.rmtree(target)
-            await self._cas(record.region, phase.value).materialise_dir(
-                record.output_digest, target
-            )
-            if stash is not None:
-                stash.restore()
+            try:
+                await self._cas(record.region, phase.value).materialise_dir(
+                    record.output_digest, target
+                )
+            finally:
+                if stash is not None:
+                    stash.restore()  # a failed extraction retries; keep the pull
         typed.materialised = True
 
     async def live_relay(self, job_id: UUID) -> LiveRelayPull | None:

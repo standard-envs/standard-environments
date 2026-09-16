@@ -1001,7 +1001,18 @@ class JobService:
 
     async def _runner_status(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
         runner = self._runner_for(job)
+        if getattr(runner, "live_relay", None) is not None:
+            # A terminal status materialises the output tree the pull writes
+            # into; the pull is idempotent, so it yields and replays next poll.
+            await self._settle_live_pull(job.job_id)
         return await self._with_observer(job, runner, runner.status, handle)
+
+    async def _settle_live_pull(self, job_id: UUID) -> None:
+        task = self._preview_tasks.get(job_id)
+        if task is None or task.done():
+            return
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
     async def _runner_cancel(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
         runner = self._runner_for(job)

@@ -786,3 +786,28 @@ async def test_aws_live_relay_reads_the_agent_phase_store(tmp_path):
     assert asked == [("us-east-2", "agent")]
     runner._load = AsyncMock(return_value=None)
     assert await runner.live_relay(uuid4()) is None
+
+
+async def test_aws_failed_materialisation_restores_the_pulled_live_state(tmp_path):
+    from ge_core.live_relay import LOG_TAIL_NAME
+
+    runner, typed = runner_and_handle(tmp_path)
+    typed.terminal_status = RunStatus.FAILED
+    typed.agent.output_digest = "sha256:" + "a" * 64
+    out = runner.job_dir(typed.job_id) / "agent" / "jobs" / str(typed.job_id)
+    pulled = out / "task__trial" / ".ge-live"
+    pulled.mkdir(parents=True)
+    (pulled / "relay-cursor.json").write_text('{"sequence": 2}')
+    (out / LOG_TAIL_NAME).write_bytes(b"tail")
+
+    async def unreachable(digest, into):
+        raise OSError("bucket unreachable")
+
+    runner._cas = lambda region, prefix: SimpleNamespace(materialise_dir=unreachable)
+    with pytest.raises(OSError):
+        await runner._materialise(typed)
+
+    assert not typed.materialised
+    assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 2}'
+    assert (out / LOG_TAIL_NAME).read_bytes() == b"tail"
+    assert not (runner.job_dir(typed.job_id) / ".live-agent").exists()

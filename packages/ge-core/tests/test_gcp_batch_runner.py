@@ -5527,3 +5527,48 @@ async def test_live_relay_pulls_the_agent_phase_objects_into_the_output_dir(
     assert report.batches_applied == 1
     assert read_meta(handle.output_dir / "task__trial") is None  # meta not pushed
     assert (handle.output_dir / "task__trial" / ".ge-live").is_dir()
+
+
+async def test_a_failed_materialisation_restores_the_pulled_live_state(
+    tmp_path: Path,
+) -> None:
+    """A transient extraction failure must leave the pulled `.ge-live/` where the
+    next attempt (and the API) finds it, not stranded in the stash (Codex, 418)."""
+    from ge_core.live_relay import LOG_TAIL_NAME
+
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    assert handle.output_dir is not None
+    pulled = handle.output_dir / "task__trial" / ".ge-live"
+    pulled.mkdir(parents=True)
+    (pulled / "relay-cursor.json").write_text('{"sequence": 3}')
+    (handle.output_dir / LOG_TAIL_NAME).write_bytes(b"tail")
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+
+    real = h.runner._materialise_digest
+    calls = 0
+
+    async def flaky(digest: str, target: Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("bucket unreachable")
+        await real(digest, target)
+
+    h.runner._materialise_digest = flaky  # type: ignore[method-assign]
+    handle = await h.runner.status(handle)  # terminal; the extraction failed
+    assert "output not materialised" in (handle.error or "")
+    assert not _typed(handle).materialised
+    assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 3}'
+    assert (handle.output_dir / LOG_TAIL_NAME).read_bytes() == b"tail"
+    assert not (h.runner.job_dir(spec.job_id) / ".live-grader").exists()
+
+    typed = await h.runner._materialise(_typed(handle))  # the retry
+    assert typed.materialised
+    assert (handle.output_dir / "result.json").is_file()
+    assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 3}'

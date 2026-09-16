@@ -2392,9 +2392,13 @@ class GcpBatchRunner:
                         stash.restore()
                         raise RuntimeError(f"unexpected files under {target}")
                     shutil.rmtree(target)  # the placeholder the watcher needed
-                await self._materialise_digest(record.output_digest, target)
-                if stash is not None:
-                    stash.restore()
+                try:
+                    await self._materialise_digest(record.output_digest, target)
+                finally:
+                    # A failed extraction retries next poll; the pulled state
+                    # must be back where the pull and the API look for it.
+                    if stash is not None:
+                        stash.restore()
         return typed.model_copy(update={"materialised": True})
 
     async def live_relay(self, job_id: UUID) -> LiveRelayPull:

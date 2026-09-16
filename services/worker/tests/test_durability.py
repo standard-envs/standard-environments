@@ -5010,3 +5010,65 @@ async def test_terminal_reconcile_pulls_the_relay_once_more_before_sealing(
     assert runner.pull.calls == [Path(job.output_dir), Path(job.output_dir)]
     assert len(watcher.reconciliations) == 1
     assert watcher.reconciliations[0][3] is LiveStreamState.COMPLETE
+
+
+class _BlockingPull:
+    """A pull that only ends when cancelled, recording what happened to it."""
+
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+        self.started = asyncio.Event()
+
+    async def pull(self, output_dir: Path):
+        self.events.append("pull started")
+        if self.started.is_set():
+            return SimpleNamespace(trials=[], batches_applied=0, log_tail=None)
+        self.started.set()
+        try:
+            await asyncio.Event().wait()  # the first pull hangs until cancelled
+        except asyncio.CancelledError:
+            self.events.append("pull cancelled")
+            raise
+
+
+class SlowRelayRunner(FakeRunner):
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.events: list[str] = []
+        self.pull = _BlockingPull(self.events)
+
+    async def live_relay(self, job_id: UUID):
+        return self.pull
+
+    async def status(self, handle: RunHandle) -> RunHandle:
+        self.events.append(f"status {self.status_value.value}")
+        return await super().status(handle)
+
+
+async def test_a_poll_settles_the_in_flight_relay_pull_before_asking_the_runner(
+    session, users, worker_settings
+) -> None:
+    """The runner's terminal status materialises `job.output_dir`; a pull still
+    writing into it would race the extraction (Codex, 418). The poll cancels
+    the pull first; the next poll's pull replays idempotently."""
+    runner = SlowRelayRunner(result=job_result([trial_result()]))
+    service = make_service(
+        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
+    )
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    await service.poll(session, job)
+    await asyncio.wait_for(runner.pull.started.wait(), 5)
+    runner.status_value = RunStatus.SUCCEEDED
+
+    outcome = await asyncio.wait_for(service.poll(session, job), 10)
+    await _drain_live_previews(service)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert runner.events[:4] == [
+        "status running",
+        "pull started",
+        "pull cancelled",
+        "status succeeded",
+    ]

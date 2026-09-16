@@ -393,11 +393,14 @@ async def read_job_logs(
     except (ValueError, TypeError, AttributeError):
         logger.warning("Cannot decode job handle job=%s", job.job_id)
     result = []
-    if running and not digests.get("agent"):
+    streaming_agent = running and not digests.get("agent")
+    if streaming_agent:
         # The worker pulls the VM's harbor.log tail beside the trials (414).
         result.append(await asyncio.to_thread(relayed_log_tail, job, scrub_log))
     for phase, digest in sorted(digests.items()):
         if not digest:
+            if phase == "agent" and streaming_agent:
+                continue  # the streaming row stands in for the pending digest
             result.append(JobLogRead(phase=phase, status="missing"))
             continue
         key = None
