@@ -1132,7 +1132,7 @@ describe("self-hosted models beside a stale native catalog", () => {
     );
   });
 
-  it("disables a self-hosted route entry whose server has nothing selectable (Codex P2, PR 413 r7)", async () => {
+  it("hides a self-hosted route entry whose server has nothing selectable (Codex P2, PR 413 r7)", () => {
     const fresh = openRouterAgent("goose", [model("vendor/native")]);
     const agent: AgentRosterEntry = {
       ...fresh,
@@ -1150,11 +1150,7 @@ describe("self-hosted models beside a stale native catalog", () => {
       onTargetsChange,
     );
     const route = screen.getByRole("combobox", { name: "goose route" });
-    const entry = within(route).getByRole("option", {
-      name: "Self-hosted (the server could not be reached)",
-    });
-    expect(entry).toBeDisabled();
-    await userEvent.selectOptions(route, "self-hosted:unknown").catch(() => undefined);
+    expect(within(route).queryByRole("option", { name: /Self-hosted/ })).toBeNull();
     expect(onTargetsChange).not.toHaveBeenCalled();
   });
 
@@ -1472,7 +1468,7 @@ describe("native route credential choice", () => {
     ]);
   });
 
-  it("disables a platform route that another ordered target cannot use (Codex, PR 346)", () => {
+  it("hides a platform route that another ordered target cannot use (Codex, PR 346; Dave, 2026-09-16: only available sources are offered)", () => {
     const gatewayModel = "vendor/free";
     const first = {
       ...openRouterAgent("aider"),
@@ -1513,10 +1509,8 @@ describe("native route credential choice", () => {
     expect(
       within(
         screen.getByRole("combobox", { name: "aider route" }),
-      ).getByRole("option", {
-        name: "OpenRouter · platform key (cannot run goose)",
-      }),
-    ).toBeDisabled();
+      ).queryByRole("option", { name: /OpenRouter · platform key/ }),
+    ).toBeNull();
   });
 
   it("labels each option and the model price from that credential's kind, not the default's (Codex, PR 346)", async () => {
@@ -1869,7 +1863,7 @@ describe("native route credential choice", () => {
     expect(modelValues()).toEqual([alias]);
   });
 
-  it("moves every ordered target to the chosen server's alias, or disables it when a peer cannot run it (Codex P1, PR 413 r10)", async () => {
+  it("moves every ordered target to the chosen server's alias, or hides it when a peer cannot run it (Codex P1, PR 413 r10)", async () => {
     const user = userEvent.setup();
     const alias = "sh-0123abcd-qwen";
     const served = (name: string): AgentRosterEntry => ({
@@ -1919,10 +1913,10 @@ describe("native route credential choice", () => {
       />,
     );
     expect(
-      within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", {
-        name: "Self-hosted (cannot run claude-code)",
+      within(screen.queryByRole("combobox", { name: "goose route" })).queryByRole("option", {
+        name: /Self-hosted/,
       }),
-    ).toBeDisabled();
+    ).toBeNull();
   });
 
   it("replaces a self-hosted model when the run moves to a native credential (Codex, PR 346)", async () => {
@@ -2305,7 +2299,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     expect(screen.getByText(/Main Sub · byo_oauth credential/)).toBeVisible();
   });
 
-  it("disables a BYO route whose catalog has nothing selectable (CodeRabbit, PR 379)", () => {
+  it("hides a BYO route whose catalog has nothing selectable (CodeRabbit, PR 379; Dave, 2026-09-16)", () => {
     const dead: AgentRosterEntry = {
       ...codex,
       modelRoutes: [
@@ -2329,10 +2323,8 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
       />,
     );
     expect(
-      within(route()).getByRole("option", {
-        name: /CheaperInference · main key \(credential_unusable\)/,
-      }),
-    ).toBeDisabled();
+      within(route()).queryByRole("option", { name: /CheaperInference · main key/ }),
+    ).toBeNull();
   });
 
   it("lists a CheaperInference BYO route as an explicit pick that funds the gateway", async () => {
@@ -2673,7 +2665,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     };
   }
 
-  it("disables a provider entry when its only row, the current pick, is unavailable (Codex P2, PR 413 r10)", () => {
+  it("keeps only the run's current route listed, disabled with its reason, when it is unavailable (Codex P2, PR 413 r10; Dave, 2026-09-16)", () => {
     // The current CheaperInference pick is the provider's only row and it is
     // unavailable; re-selecting the provider must not reuse it.
     render(
@@ -2756,7 +2748,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     ]);
   });
 
-  it("disables a provider entry an ordered peer cannot run, judged by that provider's model (Codex P1, PR 413 r3)", () => {
+  it("hides a provider entry an ordered peer cannot run, judged by that provider's model (Codex P1, PR 413 r3)", () => {
     const gooseWithoutCheaper: AgentRosterEntry = {
       ...twoProviderAgent("goose"),
       gatewayModels: {
@@ -2777,17 +2769,13 @@ describe("Studio load form (studio-load layer 2)", () => {
       />,
     );
     const route = screen.getByRole("combobox", { name: "aider route" });
-    expect(
-      within(route).getByRole("option", {
-        name: "CheaperInference · platform key (cannot run goose)",
-      }),
-    ).toBeDisabled();
+    expect(within(route).queryByRole("option", { name: /CheaperInference/ })).toBeNull();
     expect(
       within(route).getByRole("option", { name: "OpenRouter · platform key" }),
     ).toBeEnabled();
   });
 
-  it("disables a provider entry with no selectable model (Codex P2, PR 413 r3)", () => {
+  it("hides a provider entry with no selectable model (Codex P2, PR 413 r3)", () => {
     render(
       <AgentSelector
         agents={[twoProviderAgent("goose", false)]}
@@ -2796,10 +2784,10 @@ describe("Studio load form (studio-load layer 2)", () => {
       />,
     );
     expect(
-      within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", {
-        name: "CheaperInference · platform key (no selectable model)",
+      within(screen.getByRole("combobox", { name: "goose route" })).queryByRole("option", {
+        name: /CheaperInference/,
       }),
-    ).toBeDisabled();
+    ).toBeNull();
   });
 
   it("tells two same-labelled servers apart in the route dropdown (Codex P2, PR 413 r4)", () => {

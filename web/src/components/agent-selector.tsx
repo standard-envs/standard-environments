@@ -878,6 +878,10 @@ export function AgentSelector({
                 : offersNativeRoute
                   ? DIRECT_SOURCE
                   : null;
+          // An unavailable source is not offered (Dave, 2026-09-16: "only present
+          // to user when available"); only the run's current route stays, disabled.
+          const offered = (value: string, refusal: string | undefined) =>
+            !refusal || value === routeValue;
           // The fallback selects follow the route dropdown too (Codex P2, PR 413 r8).
           const showNativeRows = pickerSource === null || pickerSource === DIRECT_SOURCE;
           const showPlatformRows = pickerSource === null || pickerSource.startsWith("provider:");
@@ -1060,6 +1064,7 @@ export function AgentSelector({
                       ) : null}
                       {byokRoutes.map((route) => {
                         const refusal = byokRouteRefusal(route);
+                        if (!offered(`byok:${route.credentialId}`, refusal)) return null;
                         // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
                         const twin = byokRoutes.some(
                           (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),
@@ -1078,6 +1083,7 @@ export function AgentSelector({
                       })}
                       {platformProviders.map((provider) => {
                         const refusal = platformRefusalFor(provider);
+                        if (!offered(`platform:${provider}`, refusal)) return null;
                         return (
                           <option
                             key={`platform:${provider}`}
@@ -1091,6 +1097,7 @@ export function AgentSelector({
                       })}
                       {selfHostedSources.map((sourceEntry) => {
                         const refusal = selfHostedRefusalFor(sourceEntry.key);
+                        if (!offered(`self-hosted:${sourceEntry.key}`, refusal)) return null;
                         return (
                           <option
                             key={`self-hosted:${sourceEntry.key}`}
