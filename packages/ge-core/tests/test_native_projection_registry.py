@@ -46,6 +46,7 @@ def test_unknown_harness_has_no_profile_and_no_projector() -> None:
     [
         ("codex", LiveTier.INCREMENTAL, LiveSource.SESSIONS_DIR),
         ("goose", LiveTier.INCREMENTAL, LiveSource.AGENT_TXT),
+        ("claude-code", LiveTier.INCREMENTAL, LiveSource.AGENT_TXT),
         ("pi", LiveTier.RAW, LiveSource.AGENT_TXT),
         ("antigravity-cli", LiveTier.RAW, LiveSource.AGENT_TXT),
     ],
@@ -67,3 +68,16 @@ def test_incremental_rows_build_projectors_and_raw_rows_do_not() -> None:
             assert projector.next_step_id == 3
         else:
             assert projector is None, name
+
+
+def test_codex_declares_both_its_rollout_and_its_agent_txt_projector() -> None:
+    from ge_core.codex_exec_projection import IncrementalCodexExecProjector
+    from ge_core.codex_projection import IncrementalCodexProjector
+    from ge_core.native_projection_registry import SAME_FILE_PROJECTED_AGENTS
+
+    codex = HARNESS_LIVE_PROFILES["codex"]
+    assert codex.projector is IncrementalCodexProjector
+    assert codex.text_projector is IncrementalCodexExecProjector
+    # `agent/codex.txt` is the fallback when no rollout tree is mounted.
+    assert isinstance(incremental_projector_for("codex"), IncrementalCodexExecProjector)
+    assert {"codex", "goose", "claude-code"} == SAME_FILE_PROJECTED_AGENTS

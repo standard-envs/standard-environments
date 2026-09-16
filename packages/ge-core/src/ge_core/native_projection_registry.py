@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from ge_core.claude_code_projection import IncrementalClaudeCodeProjector
+from ge_core.codex_exec_projection import IncrementalCodexExecProjector
 from ge_core.codex_projection import (
     CostEstimator,
     IncrementalCodexProjector,
@@ -70,6 +72,15 @@ class HarnessLiveProfile:
     source: LiveSource
     #: The projector for `source`; None for the raw floor.
     projector: IncrementalProjectorFactory | None = None
+    #: The projector for `agent/<name>.txt` when `source` is elsewhere (codex:
+    #: exec JSONL when no rollout tree is mounted). None means `projector`.
+    text_projector: IncrementalProjectorFactory | None = None
+
+    @property
+    def agent_txt_projector(self) -> IncrementalProjectorFactory | None:
+        if self.source is LiveSource.AGENT_TXT:
+            return self.projector
+        return self.text_projector
 
 
 def _raw(name: str) -> HarnessLiveProfile:
@@ -86,12 +97,19 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
             LiveTier.INCREMENTAL,
             LiveSource.SESSIONS_DIR,
             IncrementalCodexProjector,
+            text_projector=IncrementalCodexExecProjector,
         ),
         HarnessLiveProfile(
             "goose",
             LiveTier.INCREMENTAL,
             LiveSource.AGENT_TXT,
             IncrementalGooseProjector,
+        ),
+        HarnessLiveProfile(
+            "claude-code",
+            LiveTier.INCREMENTAL,
+            LiveSource.AGENT_TXT,
+            IncrementalClaudeCodeProjector,
         ),
         # Text-only floors, declared rather than defaulted: a harness missing
         # here fails `test_every_runnable_harness_has_a_live_profile`.
@@ -102,7 +120,6 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
                 "aider",
                 "antigravity-cli",
                 "antigravity-sdk",
-                "claude-code",
                 "cline-cli",
                 "computer-1",
                 "copilot-cli",
@@ -163,10 +180,11 @@ INCREMENTAL_PROJECTORS: dict[str, IncrementalProjectorFactory] = {
     for name, profile in HARNESS_LIVE_PROFILES.items()
     if profile.projector is not None
 }
+#: Harnesses whose `agent/<name>.txt` folds into structured steps (181).
 SAME_FILE_PROJECTED_AGENTS: frozenset[str] = frozenset(
     name
     for name, profile in HARNESS_LIVE_PROFILES.items()
-    if profile.tier is LiveTier.INCREMENTAL and profile.source is LiveSource.AGENT_TXT
+    if profile.agent_txt_projector is not None
 )
 
 
@@ -181,10 +199,12 @@ def incremental_projector_for(
     estimate_cost: CostEstimator | None = None,
     native_line_limit: int | None = None,
 ) -> IncrementalProjector | None:
+    """The projector for `agent/<name>.txt`, the file every lane's tail reads."""
     profile = live_profile_for(agent_name)
-    if profile is None or profile.projector is None:
+    factory = profile.agent_txt_projector if profile is not None else None
+    if factory is None:
         return None
-    return profile.projector(
+    return factory(
         next_step_id=next_step_id,
         estimate_cost=estimate_cost,
         native_line_limit=native_line_limit,
