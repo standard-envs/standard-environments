@@ -729,8 +729,10 @@ def _usage_total(usage: Mapping[str, Any]) -> int | None:
         for key, value in usage.items()
         if isinstance(value, int)
         and not isinstance(value, bool)
-        and any(w in key.lower() for w in ("input", "prompt", "output", "completion"))
-        and "cache" not in key.lower()
+        and any(
+            w in key.lower()
+            for w in ("input", "prompt", "output", "completion", "cache")
+        )
         and not key.lower().startswith("total")
     ]
     return sum(counted) if counted else None
@@ -745,8 +747,10 @@ def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
             continue
         lower = key.lower()
         if "cache" in lower:
-            metrics.setdefault("cached_tokens", 0)
-            metrics["cached_tokens"] += value
+            # Cached input is input: counted in the prompt and named apart,
+            # as the claude-code projector does.
+            metrics["cached_tokens"] = metrics.get("cached_tokens", 0) + value
+            metrics["prompt_tokens"] = metrics.get("prompt_tokens", 0) + value
         elif "input" in lower or "prompt" in lower:
             metrics["prompt_tokens"] = metrics.get("prompt_tokens", 0) + value
         elif "output" in lower or "completion" in lower:

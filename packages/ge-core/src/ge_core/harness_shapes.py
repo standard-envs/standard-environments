@@ -79,6 +79,9 @@ HARNESS_SHAPES: dict[str, EventShape] = {
         kind=("params.type", "params.payload.type"),
         rules={
             "TurnBegin": EventRule(role="user", text="params.payload.user_input"),
+            "StatusUpdate": EventRule(
+                role="ignore", usage="params.payload.token_usage"
+            ),
             "ContentPart.text": EventRule(text="params.payload.text", delta=True),
             "ContentPart.think": EventRule(thinking="params.payload.think", delta=True),
             "ToolCall.function": EventRule(
@@ -92,7 +95,6 @@ HARNESS_SHAPES: dict[str, EventShape] = {
                 result_error="params.payload.return_value.is_error",
             ),
             "StepBegin": EventRule(boundary=True),
-            "StatusUpdate": EventRule(role="ignore"),
             "TurnEnd": EventRule(boundary=True),
         },
     ),

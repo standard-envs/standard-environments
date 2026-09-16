@@ -433,3 +433,32 @@ def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
     ]
     projector.feed(lines, finalize=True)
     assert projector.total_usage == {"input": 12, "output": 6}
+
+
+def test_usage_totals_count_cache_tokens_reported_beside_the_input() -> None:
+    """cline's run_result reports inputTokens, outputTokens and cacheReadTokens
+    apart; the total and prompt count include the cache, as the claude-code
+    projector already does (Codex, 417 round 3)."""
+    usage = {"inputTokens": 18261, "outputTokens": 954, "cacheReadTokens": 14499}
+    assert universal_projection._usage_total(usage) == 33714
+    assert universal_projection._metrics(usage) == {
+        "prompt_tokens": 32760,
+        "completion_tokens": 954,
+        "cached_tokens": 14499,
+        "total_tokens": 33714,
+    }
+
+
+def test_kimi_status_updates_carry_the_usage() -> None:
+    """Every kimi-cli StatusUpdate holds the finished call's token_usage; the
+    shape read it as nothing, so totals stayed None (Codex, 417 round 3)."""
+    lines = _lines("kimi-cli-stream.jsonl")
+    expected = 0
+    for line in lines:
+        record = json.loads(line)
+        if record.get("params", {}).get("type") == "StatusUpdate":
+            expected += sum(record["params"]["payload"]["token_usage"].values())
+    assert expected > 0
+    projection = shaped(HARNESS_SHAPES["kimi-cli"])().feed(lines, finalize=True)
+    assert projection.total_tokens == expected
+    assert any("metrics" in s for s in projection.steps)
