@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-16T21:26:08.013765+00:00",
+    "extracted_at": "2026-09-16T21:40:00.755519+00:00",
     "root_path": ".",
     "node_count": 361,
     "edge_count": 887,
@@ -249,7 +249,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d900721fa652af043ca6354ff25e5f56f145e03b0094d514806d482641584330",
+        "sha256": "b78d0b3631a1a631689f614b9d019da17f802f83f749658f5e5654c60f228747",
         "word_count": 1285,
         "verified_count": 1
       }
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-14T23:53:15Z",
+      "timestamp": "2026-09-16T19:14:58Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fe90bad57775acdd23972f9ebd8770dedfa2915b5252d374e27445c8661365df",
+        "sha256": "0067e07e3406565387c65129c93f95e7131aae5890146345d06b387670b51f3b",
         "word_count": 6251,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-14T23:53:15Z",
+          "at": "2026-09-16T19:14:58Z",
           "tool": null,
           "metadata": {}
         }
@@ -729,7 +729,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5f870e13ed4ffc04ec49c04f3b0e1ed812e2e7f44c4653ee494f58f015200fc9",
+        "sha256": "169d33b007022df1fe4227bb7ce4e567f4522d8e28220fce62972c6fad9fc4d7",
         "word_count": 4016,
         "verified_count": 1
       }
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "770c876a85f18927169c884590e6f882053a300db3441c24b899e107c915c258",
+        "sha256": "eb429ec5ffaf884775a42fa7ff12c787a9b54e4ee558adfbbea4413aac532dff",
         "word_count": 697,
         "verified_count": 1
       }
