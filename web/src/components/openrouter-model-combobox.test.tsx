@@ -1648,6 +1648,66 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(within(toolbar).getByRole("button", { name: /^All/ })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("keeps the chosen source active when a search matches only another source (Codex P1, PR 413)", async () => {
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={grouped()}
+        endpoints={[endpoint]}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
+    await user.click(within(toolbar).getByRole("button", { name: /CheaperInference/ }));
+    const input = screen.getByRole("combobox", { name: "aider model" });
+    await user.type(input, "acme/one");
+    expect(within(toolbar).getByRole("button", { name: /CheaperInference/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByText(/No models match "acme\/one" in CheaperInference · Personal CI/)).toBeInTheDocument();
+    await user.clear(input);
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option", { name: /cheaperinference\/acme\/model/ })).toBeInTheDocument();
+  });
+
+  it("hides Show more while a source other than the live catalog is chosen (Codex P2, PR 413)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("acme/a"), model("acme/b")],
+      total: 3,
+      limit: 2,
+      offset: 0,
+      providerTotal: 3,
+    });
+    const user = userEvent.setup();
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] },
+          selfHostedModels: {
+            state: "gateway_proven",
+            choices: [ALIAS],
+            freshness: "fresh",
+            models: [model(ALIAS, { harborModelName: `openai/${ALIAS}` })],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument());
+    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
+    await user.click(within(toolbar).getByRole("button", { name: /^Self-hosted/ }));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    await user.click(within(toolbar).getByRole("button", { name: /^All/ }));
+    expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
+  });
+
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();
@@ -1723,9 +1783,15 @@ describe("source groups (principal, 2026-09-16)", () => {
         onSelect={vi.fn()}
       />,
     );
+    // Same label, different endpoints: the id tail keeps them apart (Codex P2, PR 413).
     const labels = screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"));
-    expect(labels.slice(0, 2)).toEqual(["Unsloth Studio · studio box", "Unsloth Studio · studio box"]);
-    expect(within(screen.getByRole("listbox", { name: /model results/ })).getAllByText("Unsloth Studio · studio box · 1")).toHaveLength(2);
+    expect(labels.slice(0, 2)).toEqual([
+      "Unsloth Studio · studio box · 0123abcd",
+      "Unsloth Studio · studio box · 89abcdef",
+    ]);
+    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
+    expect(within(toolbar).getByRole("button", { name: /studio box · 0123abcd · 1/ })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: /studio box · 89abcdef · 1/ })).toBeInTheDocument();
   });
 
   it("falls back to a plain Self-hosted group when the endpoint list is unknown", () => {
@@ -1895,9 +1961,10 @@ describe("source groups (principal, 2026-09-16)", () => {
     await user.type(screen.getByRole("combobox", { name: "goose model" }), "acme");
     const groups = screen.getAllByRole("group");
     expect(groups).toHaveLength(2);
+    // Same credential label, two ids: the id tail keeps the groups distinct (PR 413).
     expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
-      "CheaperInference · main key",
-      "CheaperInference · main key",
+      "CheaperInference · main key · 11111111",
+      "CheaperInference · main key · 22222222",
     ]);
     expect(
       screen.getAllByRole("option").map((option) => option.textContent?.includes("acme/a") || option.textContent?.includes("acme/c") ? "first" : "second"),

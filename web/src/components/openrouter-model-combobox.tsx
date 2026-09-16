@@ -511,10 +511,26 @@ export function OpenRouterModelCombobox({
     });
     return out;
   }
-  // Source chips come from every row; a chip for a source that vanished
-  // (roster refresh) falls back to "All" rather than an empty list.
   const allSections = sectionize(allRows);
-  const activeSource = allSections.some((section) => section.group.key === source) ? source : null;
+  // Chips come from the unfiltered catalog, so a chosen source survives a
+  // query that matches nothing in it (Codex P1, PR 413); only a source that
+  // left the roster falls back to "All".
+  const catalogGroups: RowGroup[] = [];
+  for (const group of [...rawSelfHostedOptions, ...merged]
+    .map((option) => rowGroup(option, agent, endpoints))
+    .sort(compareGroups)) {
+    if (!catalogGroups.some((known) => known.key === group.key)) catalogGroups.push(group);
+  }
+  const labelUses = new Map<string, number>();
+  for (const group of catalogGroups) labelUses.set(group.label, (labelUses.get(group.label) ?? 0) + 1);
+  // Two sources may share a label (editable endpoint and credential labels);
+  // the key's identity tail keeps their chips and headings distinct (Codex P2).
+  const displayLabel = (group: RowGroup): string =>
+    (labelUses.get(group.label) ?? 0) > 1
+      ? `${group.label} · ${group.key.split(":").at(-1)?.slice(0, 8) ?? ""}`
+      : group.label;
+  const activeSource = catalogGroups.some((group) => group.key === source) ? source : null;
+  const activeGroup = catalogGroups.find((group) => group.key === activeSource);
   const rows = activeSource
     ? allRows.filter((option) => rowGroup(option, agent, endpoints).key === activeSource)
     : allRows;
@@ -578,8 +594,12 @@ export function OpenRouterModelCombobox({
       ? `${shown} of ${matchTotal}`
       : `${shown}`;
   }
+  // "Show more" only extends the live catalog's own source (Codex P2, PR 413).
   const hasMore =
-    haveLiveResult && liveItemsCurrent && liveItems.length < liveResult!.total;
+    haveLiveResult &&
+    liveItemsCurrent &&
+    liveItems.length < liveResult!.total &&
+    (activeSource === null || activeSource === catalogGroupKey);
 
   return (
     <div className="grid min-w-0 gap-1">
@@ -657,7 +677,7 @@ export function OpenRouterModelCombobox({
           Free only
         </label>
       </div>
-      {allSections.length > 1 ? (
+      {catalogGroups.length > 1 ? (
         <div
           role="toolbar"
           aria-label={`${label} sources`}
@@ -672,7 +692,7 @@ export function OpenRouterModelCombobox({
           >
             All · {allRows.filter((option) => !pinnedOnly.has(option)).length}
           </SourceChip>
-          {allSections.map(({ group, rows: groupRows }) => (
+          {catalogGroups.map((group) => (
             <SourceChip
               key={group.key}
               pressed={activeSource === group.key}
@@ -681,7 +701,8 @@ export function OpenRouterModelCombobox({
                 setActive(0);
               }}
             >
-              {group.label} · {groupCount(group, groupRows)}
+              {displayLabel(group)} ·{" "}
+              {groupCount(group, allSections.find((section) => section.group.key === group.key)?.rows ?? [])}
             </SourceChip>
           ))}
         </div>
@@ -705,16 +726,17 @@ export function OpenRouterModelCombobox({
         ) : null}
         {rows.length === 0 && !liveUnavailable ? (
           <p className="px-1 py-1 font-mono text-[10.5px] text-faint">
-            No models match{query ? ` "${query}"` : ""}.
+            No models match{query ? ` "${query}"` : ""}
+            {activeGroup ? ` in ${displayLabel(activeGroup)}` : ""}.
           </p>
         ) : (
           sections.map(({ group, rows: sectionRows }) => (
-            <div key={group.key} role="group" aria-label={group.label} className="grid min-w-0 gap-0.5">
+            <div key={group.key} role="group" aria-label={displayLabel(group)} className="grid min-w-0 gap-0.5">
               <div
                 aria-hidden="true"
                 className="px-1.5 pt-1.5 pb-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-faint"
               >
-                {group.label} · {groupCount(group, sectionRows)}
+                {displayLabel(group)} · {groupCount(group, sectionRows)}
               </div>
               {sectionRows.map(({ option, index }) => {
                 const isSelfHosted = Boolean(option.selfHosted);
