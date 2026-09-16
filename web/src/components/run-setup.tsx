@@ -524,7 +524,7 @@ export function useRunSetupController(
         confirmedDelisted,
         credentialSnapshot,
       ) ??
-      studioLoadRefusal(roster, selectedTargets, endpoints) ??
+      studioLoadRefusal(roster, selectedTargets, endpoints, undefined, "settings") ??
       judgeCatalogRefusal ??
       judgeConfigurationRefusal(
         judgeSources,

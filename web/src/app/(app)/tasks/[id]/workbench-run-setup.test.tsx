@@ -601,11 +601,12 @@ describe("harness routing", () => {
     });
   });
 
-  it("maxTargets=1 blocks a second harness pick", () => {
+  it("maxTargets=1 replaces the harness instead of adding a second", async () => {
     const agents = [
       openRouterAgent("goose", "vendor/model"),
       openRouterAgent("deerflow", "vendor/model"),
     ];
+    const onTargetChange = vi.fn();
     renderEmptyRun({
       agents,
       target: {
@@ -614,9 +615,15 @@ describe("harness routing", () => {
         credentialId: agents[0].satisfyingCredentialId,
         credentialSource: agents[0].satisfyingCredentialSource,
       },
+      onTargetChange,
     });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    expect((harness as HTMLSelectElement).value).toBe("goose");
 
-    expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+    await userEvent.selectOptions(harness, "deerflow");
+
+    expect(onTargetChange).toHaveBeenCalledTimes(1);
+    expect(onTargetChange.mock.calls[0][0]).toMatchObject({ harness: "deerflow" });
   });
 
   it("Judge section submits its choice unchanged", async () => {

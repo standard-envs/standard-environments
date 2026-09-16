@@ -667,7 +667,9 @@ describe("studio load gating (ticket 421)", () => {
     });
 
     await waitFor(() =>
-      expect(result.current.targetRefusal).toMatch(/load the self-hosted model/i),
+      expect(result.current.targetRefusal).toBe(
+        "Load the self-hosted model in Settings → Endpoints before launching.",
+      ),
     );
   });
 });

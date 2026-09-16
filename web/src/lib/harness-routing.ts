@@ -42,6 +42,13 @@ export function agentOffersSelfHostedModel(
   );
 }
 
+/** Where a blocked caller sends the contributor to load: the runs launcher
+ *  has the inline form, the task workbench (ticket 421) points at Settings. */
+const STUDIO_LOAD_BLOCKED_MESSAGE: Record<"inline" | "settings", string> = {
+  inline: "Load the self-hosted model before launching (see its Load button above).",
+  settings: "Load the self-hosted model in Settings → Endpoints before launching.",
+};
+
 /** A Studio model with a chosen target must be loaded before it can run a
  *  trial; the inline load form is how the contributor unblocks this.
  *  `endpoints` undefined means the list has not resolved yet -- distinct
@@ -52,6 +59,7 @@ export function studioLoadRefusal(
   targets: readonly RunTargetSelection[],
   endpoints: readonly ModelEndpoint[] | undefined,
   activeLoads: ReadonlySet<string> = new Set(),
+  loadHint: "inline" | "settings" = "inline",
 ): string | null {
   const selfHostedTargets = targets.filter((target) => {
     const agent = roster.find((candidate) => candidate.name === target.harness);
@@ -72,9 +80,7 @@ export function studioLoadRefusal(
     const found = findStudioLoadModel(endpoints, target.providerModelId);
     return Boolean(found) && found?.model.loaded !== true;
   });
-  return blocked
-    ? "Load the self-hosted model before launching (see its Load button above)."
-    : null;
+  return blocked ? STUDIO_LOAD_BLOCKED_MESSAGE[loadHint] : null;
 }
 
 export function agentOffersModel(

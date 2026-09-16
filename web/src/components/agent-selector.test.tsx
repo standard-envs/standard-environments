@@ -3042,20 +3042,28 @@ describe("Studio load form (studio-load layer 2)", () => {
 });
 
 describe("AgentSelector maxTargets (ticket 421)", () => {
-  it("maxTargets=1 blocks a second harness pick", () => {
+  it("maxTargets=1 replaces the target instead of adding a second", async () => {
+    const onTargetsChange = vi.fn();
     renderSelector(
       [openRouterAgent("aider"), openRouterAgent("goose")],
       [initialTarget],
-      vi.fn(),
+      onTargetsChange,
       undefined,
       1,
     );
-
-    expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    expect((harness as HTMLSelectElement).value).toBe("aider");
     expect(screen.queryByText("Harness compatibility")).toBeNull();
+
+    await userEvent.selectOptions(harness, "goose");
+
+    expect(onTargetsChange).toHaveBeenCalledTimes(1);
+    const next = onTargetsChange.mock.calls[0][0] as RunTargetSelection[];
+    expect(next).toHaveLength(1);
+    expect(next[0].harness).toBe("goose");
   });
 
-  it("shows the harness picker again once a capped target is removed", async () => {
+  it("shows the empty harness picker once a capped target is removed", async () => {
     /** The selector is controlled; this wrapper keeps the targets it hands back. */
     function Stateful() {
       const [targets, setTargets] = useState<readonly RunTargetSelection[]>([
@@ -3071,13 +3079,17 @@ describe("AgentSelector maxTargets (ticket 421)", () => {
       );
     }
     render(<Stateful />);
-    expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+    expect(
+      (screen.getByRole("combobox", { name: "Harness" }) as HTMLSelectElement).value,
+    ).toBe("aider");
 
     await userEvent.click(
       screen.getByRole("button", { name: "Remove aider target" }),
     );
 
-    expect(screen.getByRole("combobox", { name: "Harness" })).toBeInTheDocument();
+    expect(
+      (screen.getByRole("combobox", { name: "Harness" }) as HTMLSelectElement).value,
+    ).toBe("");
   });
 
   it("leaves the picker unlimited when maxTargets is omitted", () => {

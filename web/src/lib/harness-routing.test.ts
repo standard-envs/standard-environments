@@ -149,6 +149,18 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
     ).toMatch(/load the self-hosted model/i);
   });
 
+  it("points at Settings instead of a Load button when the caller has no inline form (ticket 421)", () => {
+    expect(
+      studioLoadRefusal(
+        [agent()],
+        [target],
+        [studioEndpoint(false)],
+        undefined,
+        "settings",
+      ),
+    ).toBe("Load the self-hosted model in Settings → Endpoints before launching.");
+  });
+
   it("does not block once the Studio model is loaded", () => {
     expect(studioLoadRefusal([agent()], [target], [studioEndpoint(true)])).toBeNull();
   });

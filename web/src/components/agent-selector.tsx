@@ -646,8 +646,15 @@ export function AgentSelector({
             }
         : target;
     // A non-joinable agent replaces the selection; stranding it behind remove
-    // cost the principal a session (2026-08-26).
-    onTargetsChange(canJoinOrdered ? [...targets, joiningTarget] : [target]);
+    // cost the principal a session (2026-08-26). At the cap a pick replaces
+    // the last target instead of adding one (ticket 421).
+    onTargetsChange(
+      atCap
+        ? [...targets.slice(0, -1), target]
+        : canJoinOrdered
+          ? [...targets, joiningTarget]
+          : [target],
+    );
     setPendingHarness("");
   }
 
@@ -658,7 +665,7 @@ export function AgentSelector({
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      {atCap ? null : (
+      {(
         <div data-launch-step="harness" className="grid gap-1">
           <label
             htmlFor="add-harness"
@@ -670,7 +677,7 @@ export function AgentSelector({
             id="add-harness"
             aria-label="Harness"
             className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-            value={pendingHarness}
+            value={atCap ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
             onChange={(event) => {
               if (event.target.value) addHarness(event.target.value);
             }}
@@ -679,7 +686,7 @@ export function AgentSelector({
             <option value="">
               {isLoading
                 ? "loading harnesses…"
-                : targets.length > 0
+                : targets.length > 0 && !atCap
                   ? "add another harness…"
                   : "add harness…"}
             </option>
