@@ -1913,7 +1913,7 @@ describe("native route credential choice", () => {
       />,
     );
     expect(
-      within(screen.queryByRole("combobox", { name: "goose route" })).queryByRole("option", {
+      within(screen.getByRole("combobox", { name: "goose route" })).queryByRole("option", {
         name: /Self-hosted/,
       }),
     ).toBeNull();
