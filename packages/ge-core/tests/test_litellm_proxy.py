@@ -178,6 +178,31 @@ async def test_proxy_sanitizes_identity_token_failure() -> None:
     assert not await client.is_ready()
 
 
+async def test_identity_token_failure_keeps_the_real_cause() -> None:
+    """418 finding 2: the six-word message used to erase the real exception."""
+    from google.auth.exceptions import RefreshError
+
+    async def identity() -> str:
+        raise RefreshError("invalid_grant: reauth related error")
+
+    client = LiteLlmProxyClient(
+        base_url="https://gateway.test",
+        master_key="sk-master",
+        identity_token_provider=identity,
+    )
+
+    with pytest.raises(LiteLlmProxyError) as excinfo:
+        await client._request("GET", "/health/readiness")
+
+    message = str(excinfo.value)
+    assert "RefreshError" in message
+    assert "invalid_grant" in message
+    # The raw exception is not chained: a traceback must not print the
+    # unscrubbed provider message (Codex P1, PR 414).
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__
+
+
 async def test_proxy_does_not_relabel_programming_failures_as_unreachable() -> None:
     def respond(_request: httpx.Request) -> httpx.Response:
         raise ValueError("programming failure")

@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -256,6 +258,17 @@ class RecordingGatewayRoutes:
 
     async def usage(self, route):
         return getattr(self, "usage_value", None)
+
+
+def controllable_clock(monkeypatch) -> Callable[[float], None]:
+    """A monotonic clock the test advances by hand (418 gateway-release backoff)."""
+    state = {"now": time.monotonic()}
+    monkeypatch.setattr("ge_worker.service.time.monotonic", lambda: state["now"])
+
+    def advance(seconds: float) -> None:
+        state["now"] += seconds
+
+    return advance
 
 
 @pytest.fixture
@@ -1542,8 +1555,9 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
 
 
 async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
-    session, users, ingested_task, bundle_storage, tmp_path
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
+    advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=1)
     service = make_service(
         session,
@@ -1580,7 +1594,17 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     assert job.gateway_route.released_at is None
     assert job.gateway_route.release_attempts == 1
     assert job.gateway_route.release_error == "OSError: proxy unavailable"
+    assert job.job_id in service._gateway_release_backoff
 
+    await service.tick()
+    await session.refresh(job)
+    await session.refresh(job.gateway_route)
+
+    # Still inside the 2**1s backoff: the sweep skips it, no second attempt yet.
+    assert job.gateway_route.released_at is None
+    assert len(lifecycle.released) == 1
+
+    advance(2.0)
     await service.tick()
     await session.refresh(job)
     await session.refresh(job.gateway_route)
@@ -1590,6 +1614,7 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
         "retry-token-id",
         "retry-token-id",
     ]
+    assert job.job_id not in service._gateway_release_backoff
 
 
 async def test_unconfigured_worker_does_not_consume_gateway_release_attempts(
@@ -1633,6 +1658,7 @@ async def test_unconfigured_worker_does_not_consume_gateway_release_attempts(
 async def test_gateway_release_escalation_does_not_abandon_cleanup(
     session, users, ingested_task, bundle_storage, tmp_path, caplog, monkeypatch
 ) -> None:
+    advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=2)
     service = make_service(
         session,
@@ -1670,7 +1696,9 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
         await service.tick()
+        advance(2.0)  # clears the min(2**1, 300)s backoff from attempt 1
         await service.tick()
+        advance(4.0)  # clears the min(2**2, 300)s backoff from attempt 2
         await service.tick()
 
     await session.refresh(job)
@@ -1678,13 +1706,15 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
     assert job.gateway_route.release_attempts == 2
     assert job.gateway_route.released_at is not None
     assert len(lifecycle.released) == 3
-    assert "gateway release requires operator attention" in caplog.text
+    # 418 finding 1: escalation logs ERROR exactly once, not once per attempt.
+    assert caplog.text.count("gateway release requires operator attention") == 1
     assert str(job.job_id) in caplog.text
 
 
 async def test_permanently_failed_gateway_release_stays_escalated(
     session, users, bundle_storage, tmp_path, caplog, monkeypatch
 ) -> None:
+    advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=100)
     service = make_service(
         session,
@@ -1719,14 +1749,107 @@ async def test_permanently_failed_gateway_release_stays_escalated(
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
         await service.tick()
+        advance(2.0)  # clears the min(2**1, 300)s backoff from attempt 1
         await service.tick()
+        advance(4.0)  # clears the min(2**2, 300)s backoff from attempt 2
         await service.tick()
 
     await session.refresh(job)
     await session.refresh(job.gateway_route)
     assert job.gateway_route.release_attempts == 3
     assert job.gateway_route.released_at is None
-    assert caplog.text.count("gateway release requires operator attention") == 2
+    # 418 finding 1: ERROR fires once on the crossing tick, WARNING after that.
+    assert caplog.text.count("gateway release requires operator attention") == 1
+
+
+def _failed_job_with_route(
+    lifecycle, model: str = "openrouter/openai/gpt-4.1"
+) -> JobSubmission:
+    job_id = uuid4()
+    return JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=model,
+            max_budget_usd=1.0,
+            token_id=f"token-{job_id}",
+            secret_ref=lifecycle.secret_ref(job_id),
+        ),
+    )
+
+
+async def test_gateway_release_escalates_once_across_a_worker_restart(
+    session, users, bundle_storage, tmp_path, caplog, monkeypatch
+) -> None:
+    """The persisted attempt counter, not worker memory, carries the once-only
+    ERROR (CodeRabbit, PR 414)."""
+    advance = controllable_clock(monkeypatch)
+    lifecycle = RecordingGatewayRoutes(failed_releases=100)
+    settings = WorkerSettings(
+        lease_seconds=60, max_attempts=2, gateway_release_escalation_attempts=2
+    )
+
+    def fresh_worker():
+        return make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "gateway-restart-release-data",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+            worker_settings=settings,
+        )
+
+    job = _failed_job_with_route(lifecycle)
+    session.add(job)
+    await session.commit()
+
+    monkeypatch.setattr("ge_worker.service.logger.disabled", False)
+    with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
+        first = fresh_worker()
+        await first.tick()
+        advance(2.0)
+        await first.tick()  # attempt 2 crosses the threshold: the one ERROR
+        restarted = fresh_worker()  # empty in-memory maps, same rows
+        await restarted.tick()  # attempt 3 must stay a WARNING
+
+    await session.refresh(job)
+    await session.refresh(job.gateway_route)
+    assert job.gateway_route.release_attempts == 3
+    assert caplog.text.count("gateway release requires operator attention") == 1
+
+
+async def test_backed_off_routes_do_not_hold_a_sweep_slot(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Backoff is applied in the query, before the per-tick limit
+    (Codex/CodeRabbit, PR 414): a due route is never starved by a backed-off one."""
+    controllable_clock(monkeypatch)
+    lifecycle = RecordingGatewayRoutes(failed_releases=100)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-page-release-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        worker_settings=WorkerSettings(
+            lease_seconds=60, max_attempts=2, max_gateway_releases_per_tick=2
+        ),
+    )
+    jobs = [_failed_job_with_route(lifecycle) for _ in range(3)]
+    session.add_all(jobs)
+    await session.commit()
+
+    await service.tick()  # two routes attempted, both fail and back off
+    attempted_after_first = {route.key_alias for route in lifecycle.released}
+    assert len(attempted_after_first) == 2
+    await service.tick()  # no time passes: the backed-off pair leaves the query
+    attempted_after_second = {route.key_alias for route in lifecycle.released}
+    assert len(attempted_after_second) == 3
+    assert attempted_after_first < attempted_after_second
 
 
 async def test_gateway_release_sweep_is_bounded_per_tick(
