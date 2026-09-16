@@ -250,7 +250,7 @@ async def begin_load(
                     job.state = "failed"
                     job.error = "endpoint routing changed during load"
                     return
-                await refresh_endpoint(
+                _refreshed, probe = await refresh_endpoint(
                     fresh_session,
                     store,
                     settings,
@@ -261,7 +261,17 @@ async def begin_load(
                     expected_routing=routing,
                 )
                 await fresh_session.commit()
-                job.state = "loaded"
+                if probe.ok:
+                    job.state = "loaded"
+                else:
+                    # refresh_endpoint returns normally on a failed probe
+                    # (disconnects the endpoint, leaves the catalog as-is);
+                    # unconditional "loaded" here hid that (finding 8).
+                    job.state = "failed"
+                    reason = probe.reason.value if probe.reason else "unknown"
+                    job.error = _truncate_error(
+                        f"model loaded but the post-load probe failed: {reason}"
+                    )
             except EditSuperseded:
                 # Closes the race between the check above and this refresh,
                 # under refresh_endpoint's own lock; same outcome as above.

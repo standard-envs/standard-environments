@@ -511,3 +511,23 @@ async def test_the_runner_wide_cap_limits_the_reservation_below_endpoint_lanes(
     )
 
     assert admission.reservations[job.job_id] == 1
+
+
+async def test_a_malformed_running_config_fails_closed_to_the_full_ceiling(
+    session, users
+) -> None:
+    """Round-1 addendum (CodeRabbit, duplicates finding 2): a RUNNING row
+    whose config cannot be reconstructed into a trial count is fail-closed
+    to the full ceiling, not left to crash or under-charge as free lanes."""
+    alias = "sh-00000025-model"
+    await _endpoint(session, users, label="studio-k", alias=alias, parallel_slots=1)
+    running = _job(status=RunStatus.RUNNING, alias=alias)
+    running.harbor_job_config = {"n_attempts": "bogus", "agents": []}
+    pending = _job(status=RunStatus.PENDING, alias=alias)
+    session.add_all([running, pending])
+    await session.flush()
+
+    admission = await studio_admission_for_tick(session)
+
+    assert admission.blocked_job_ids == [pending.job_id]
+    assert admission.reservations == {}

@@ -550,6 +550,68 @@ async def test_a_partial_refresh_commit_failure_fails_the_job(
     assert progress.json()["state"] == "failed"
 
 
+async def test_a_failed_post_load_probe_fails_the_job_instead_of_loaded(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """Finding 8: `refresh_endpoint` returns normally with `probe.ok` False
+    (disconnects the endpoint, leaves the catalog untouched) -- that is not
+    "loaded"."""
+    from ge_core.adapters.self_hosted_probe import ProbeResult
+    from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    reason = CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+
+    async def _failed_probe(session, store, settings, proxy, endpoint, **kwargs):
+        return endpoint, ProbeResult(
+            server_kind=None, models=(), anthropic_dialect=False, reason=reason
+        )
+
+    monkeypatch.setattr(
+        "ge_api.services.studio_control.refresh_endpoint", _failed_probe
+    )
+
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+    assert job.state == "failed"
+    assert reason.value in job.error
+
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "failed"
+
+
 async def test_load_on_a_non_studio_endpoint_is_refused(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:

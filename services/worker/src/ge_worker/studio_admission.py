@@ -65,6 +65,18 @@ def _trial_count(config: dict) -> int:
     return max(1, attempts) * max(1, len(config.get("agents") or []))
 
 
+def _conservative_lanes(config: dict, parallel_slots: int | None) -> int:
+    """A missing stamp is charged the reconstructed trial count capped at
+    the ceiling; a config too malformed to reconstruct is fail-closed to
+    the full ceiling instead (round-1 addendum, CodeRabbit fallback formula)."""
+    ceiling = parallel_slots or 0
+    try:
+        trial_count = _trial_count(config)
+    except (TypeError, ValueError):
+        return ceiling or 1
+    return min(trial_count, ceiling) if ceiling else trial_count
+
+
 def _is_quota_waiting(external_ref: str | None) -> bool:
     """Mirrors `store.quota_waiting_count`: a RUNNING row with no Batch job
     launched yet, paced by the project quota -- it holds no execution slot."""
@@ -122,8 +134,7 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
         if stamped is not None:
             used[endpoint_id] += int(stamped)
         else:
-            ceiling = parallel_slots or _trial_count(config)
-            used[endpoint_id] += min(_trial_count(config), ceiling)
+            used[endpoint_id] += _conservative_lanes(config, parallel_slots)
     return dict(used)
 
 
