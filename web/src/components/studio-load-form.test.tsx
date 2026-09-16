@@ -395,14 +395,16 @@ describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
-    await vi.waitFor(() => expect(onLoad).toHaveBeenCalled());
+    // Fake timers need both: the awaited promise itself, then a timer tick
+    // to flush React's scheduled re-render.
+    await onLoad.mock.results[0]!.value;
     await vi.advanceTimersByTimeAsync(2000);
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
 
     // The state moves on (unload) while the poll response is still pending.
     fireEvent.click(screen.getByRole("button", { name: /^unload$/i }));
+    await onUnload.mock.results[0]!.value;
     await vi.advanceTimersByTimeAsync(0);
-    expect(onUnload).toHaveBeenCalled();
     expect(screen.queryByRole("status")).toBeNull();
 
     resolveStale!({ ...idleStatus("loading"), phase: "downloading", fraction: 0.2 });
@@ -410,5 +412,173 @@ describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
 
     expect(screen.queryByText(/downloading/i)).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
+  it("retries transient progress failures and ends loaded after a later success", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const onLoadProgress = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network blip"))
+      .mockRejectedValueOnce(new Error("network blip"))
+      .mockResolvedValueOnce(idleStatus("loaded"));
+    const onLoaded = vi.fn();
+
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+        onLoaded={onLoaded}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await onLoad.mock.results[0]!.value;
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(onLoadProgress).toHaveBeenCalledTimes(3);
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("gives up after four consecutive progress failures and re-checks via onLoaded", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const onLoadProgress = vi.fn().mockRejectedValue(new Error("network blip"));
+    const onLoaded = vi.fn();
+
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+        onLoaded={onLoaded}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await onLoad.mock.results[0]!.value;
+    for (let i = 0; i < 4; i += 1) {
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(onLoadProgress).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("network blip")).toBeInTheDocument();
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+
+    // No fifth retry once it has given up.
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("StudioLoadForm idle progress (PR 409 round 2 finding 2)", () => {
+  it("treats idle as terminal, stops polling, and renders a message", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("idle"));
+    const onLoaded = vi.fn();
+
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+        onLoaded={onLoaded}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await onLoad.mock.results[0]!.value;
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/no longer tracked/i)).toBeInTheDocument();
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("StudioLoadForm submit race (PR 409 round 2 finding 3)", () => {
+  it("disables Load and Unload while the initial load POST is pending", async () => {
+    let resolveLoad: ((status: StudioLoadStatus) => void) | null = null;
+    const pending = new Promise<StudioLoadStatus>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const onLoad = vi.fn().mockReturnValue(pending);
+
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true })}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+
+    expect(screen.getByRole("button", { name: /^reload$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^unload$/i })).toBeDisabled();
+
+    resolveLoad!(idleStatus("loaded"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^reload$/i })).not.toBeDisabled(),
+    );
+  });
+});
+
+describe("StudioLoadForm unavailable action (PR 409 round 2 finding 4)", () => {
+  it("treats onLoad resolving undefined as unavailable, without throwing or polling", async () => {
+    const onLoad = vi.fn().mockResolvedValue(undefined);
+    const onLoadProgress = vi.fn();
+
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    expect(await screen.findByText(/not available in this view/i)).toBeInTheDocument();
+    expect(onLoadProgress).not.toHaveBeenCalled();
+  });
+
+  it("treats a progress poll resolving undefined as unavailable and stops polling", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const onLoadProgress = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await onLoad.mock.results[0]!.value;
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(screen.getByText(/not available in this view/i)).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
   });
 });

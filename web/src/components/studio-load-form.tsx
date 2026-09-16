@@ -12,6 +12,10 @@ import { Button } from "@/components/ui/button";
 import type { EndpointModel, StudioLoadRequest, StudioLoadStatus } from "@/contracts";
 
 const POLL_INTERVAL_MS = 2_000;
+// Consecutive transient progress failures tolerated before giving up.
+const MAX_PROGRESS_FAILURES = 3;
+const ACTION_UNAVAILABLE = "Loading is not available in this view.";
+const IDLE_MESSAGE = "Load is no longer tracked; refresh the server to re-check.";
 
 const FIELD =
   "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
@@ -43,17 +47,19 @@ function blankToNull(value: string): string | null {
 export interface StudioLoadFormProps {
   readonly endpointId: string;
   readonly model: EndpointModel;
+  /** `undefined` is a host that omitted this write (module NOOP_SYNC). */
   readonly onLoad: (
     endpointId: string,
     gatewayAlias: string,
     request: StudioLoadRequest,
-  ) => Promise<StudioLoadStatus>;
+  ) => Promise<StudioLoadStatus | undefined>;
   readonly onUnload: (endpointId: string, gatewayAlias: string) => Promise<void>;
   readonly onLoadProgress: (
     endpointId: string,
     gatewayAlias: string,
-  ) => Promise<StudioLoadStatus>;
-  /** Called once the poll (or the load call itself) reports `loaded`. */
+  ) => Promise<StudioLoadStatus | undefined>;
+  /** Called once the poll (or the load call itself) reaches `loaded`, gives
+   *  up after retries, or reports `idle` -- every point a re-check helps. */
   readonly onLoaded?: () => void;
 }
 
@@ -84,7 +90,10 @@ export function StudioLoadForm({
   const [extraArgs, setExtraArgs] = useState("");
   const [status, setStatus] = useState<StudioLoadStatus | null>(null);
   const [unloading, setUnloading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Consecutive transient progress failures; reset on any real response.
+  const progressFailuresRef = useRef(0);
   // Bumped on every stop/restart; a response checks it against its own
   // capture to discard a stale reply from a superseded or unmounted poll.
   const pollTokenRef = useRef(0);
@@ -118,18 +127,34 @@ export function StudioLoadForm({
       onLoadProgress(endpointId, model.gatewayAlias)
         .then((next) => {
           if (pollTokenRef.current !== token) return;
+          if (!next) {
+            stopPolling();
+            setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
+            return;
+          }
+          progressFailuresRef.current = 0;
           setStatus(next);
           if (next.state === "loaded") {
             stopPolling();
             onLoaded?.();
           } else if (next.state === "failed") {
             stopPolling();
+          } else if (next.state === "idle") {
+            // The API no longer tracks this job; polling it forever would
+            // never resolve, so a re-check is the only way forward.
+            stopPolling();
+            onLoaded?.();
           } else {
             schedulePoll(token);
           }
         })
         .catch((error: unknown) => {
           if (pollTokenRef.current !== token) return;
+          progressFailuresRef.current += 1;
+          if (progressFailuresRef.current <= MAX_PROGRESS_FAILURES) {
+            schedulePoll(token);
+            return;
+          }
           stopPolling();
           setStatus(
             idleStatus(
@@ -137,12 +162,16 @@ export function StudioLoadForm({
               error instanceof Error ? error.message : "load progress failed",
             ),
           );
+          // The server-side load may have finished during these transient
+          // failures; a re-check reads the cached state honestly.
+          onLoaded?.();
         });
     }, POLL_INTERVAL_MS);
   }
 
   function startPolling() {
     stopPolling();
+    progressFailuresRef.current = 0;
     schedulePoll(pollTokenRef.current);
   }
 
@@ -156,8 +185,13 @@ export function StudioLoadForm({
       gpuMemoryMode: blankToNull(gpuMemoryMode),
       llamaExtraArgs: parseExtraArgs(extraArgs),
     };
+    setSubmitting(true);
     try {
       const initial = await onLoad(endpointId, model.gatewayAlias, request);
+      if (!initial) {
+        setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
+        return;
+      }
       setStatus(initial);
       if (initial.state === "loading") startPolling();
       else if (initial.state === "loaded") onLoaded?.();
@@ -165,6 +199,8 @@ export function StudioLoadForm({
       setStatus(
         idleStatus("failed", error instanceof Error ? error.message : "load failed"),
       );
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -277,7 +313,12 @@ export function StudioLoadForm({
         />
       </label>
       <div className="flex items-center gap-1.5">
-        <Button type="submit" variant="primary" size="sm" disabled={!canSubmit}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          disabled={!canSubmit || submitting}
+        >
           {loading ? "Loading…" : model.loaded ? "Reload" : "Load"}
         </Button>
         {model.loaded ? (
@@ -286,7 +327,7 @@ export function StudioLoadForm({
             variant="ghost"
             size="sm"
             onClick={() => void handleUnload()}
-            disabled={unloading}
+            disabled={unloading || submitting}
           >
             {unloading ? "Unloading…" : "Unload"}
           </Button>
@@ -301,6 +342,11 @@ export function StudioLoadForm({
       {status?.state === "failed" && status.error ? (
         <p role="alert" className="font-mono text-[10.5px] text-err">
           {status.error}
+        </p>
+      ) : null}
+      {status?.state === "idle" ? (
+        <p role="alert" className="font-mono text-[10.5px] text-warn">
+          {IDLE_MESSAGE}
         </p>
       ) : null}
     </form>

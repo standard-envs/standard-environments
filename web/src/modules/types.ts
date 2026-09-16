@@ -154,16 +154,18 @@ export interface ActionMap {
     gatewayAlias: string,
     declaredQuantization: string | null,
   ) => Promise<void>;
+  /** `undefined` is a host that omitted this write (NOOP_SYNC), per
+   *  `endpoints.create`; the form treats it as "unavailable here". */
   "endpoints.load": (
     endpointId: string,
     gatewayAlias: string,
     request: StudioLoadRequest,
-  ) => Promise<StudioLoadStatus>;
+  ) => Promise<StudioLoadStatus | undefined>;
   "endpoints.unload": (endpointId: string, gatewayAlias: string) => Promise<void>;
   "endpoints.loadProgress": (
     endpointId: string,
     gatewayAlias: string,
-  ) => Promise<StudioLoadStatus>;
+  ) => Promise<StudioLoadStatus | undefined>;
   "draft.runGate": () => Promise<void>;
   "task.runGate": () => Promise<void>;
   "ui.openDraft": (draftId: string) => void;

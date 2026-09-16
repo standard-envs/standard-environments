@@ -535,12 +535,12 @@ export function AgentSelector({
     endpointId: string,
     gatewayAlias: string,
     request: StudioLoadRequest,
-  ) => Promise<StudioLoadStatus>;
+  ) => Promise<StudioLoadStatus | undefined>;
   onUnloadStudioModel?: (endpointId: string, gatewayAlias: string) => Promise<void>;
   onLoadStudioProgress?: (
     endpointId: string,
     gatewayAlias: string,
-  ) => Promise<StudioLoadStatus>;
+  ) => Promise<StudioLoadStatus | undefined>;
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
