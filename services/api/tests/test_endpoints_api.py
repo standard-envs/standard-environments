@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from collections.abc import Mapping
@@ -2420,7 +2421,9 @@ async def _backdate_probe(session, endpoint_id: str, age: timedelta) -> None:
         .where(ModelEndpoint.endpoint_id == _UUID(endpoint_id))
         .values(last_probe_at=datetime.now(UTC) - age)
     )
-    await session.flush()
+    # Committed (a savepoint under the test transaction) so a rolled-back
+    # probe cannot undo the backdate itself.
+    await session.commit()
     session.expire_all()
 
 
@@ -2507,3 +2510,201 @@ async def test_a_relay_endpoint_is_never_reprobed_on_read(
 
     assert roster.status_code == 200
     assert len(api_app.state.endpoint_transport.calls) == before
+
+
+class SlowServer(FakeServer):
+    """A box that answers, eventually."""
+
+    def __init__(self, routes, delay: float) -> None:
+        super().__init__(routes)
+        self.delay = delay
+
+    async def request(self, method, url, **kwargs):  # type: ignore[override]
+        await asyncio.sleep(self.delay)
+        return await super().request(method, url, **kwargs)
+
+
+class BrokenServer(FakeServer):
+    async def request(self, method, url, **kwargs):  # type: ignore[override]
+        self.calls.append((method, "broken", "/v1/models"))
+        raise OSError("secret store offline")
+
+
+def _counting_proxy(refuse: bool = False):
+    """A gateway client whose transport counts registrations; `refuse` fails them."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+
+    registrations: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path in ("/model/update", "/model/new"):
+            registrations.append(request.url.path)
+            if refuse:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "message": "refused",
+                            "type": "auth_error",
+                            "code": "400",
+                        }
+                    },
+                )
+        return httpx.Response(200, json={})
+
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000",
+        master_key="sk-master",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    return proxy, registrations
+
+
+async def test_a_slow_public_endpoint_cannot_stall_the_run_surface(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P1, PR 419: a dead or slow box costs the read at most REPROBE_WAIT."""
+    import time
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    api_app.state.endpoint_transport = SlowServer(LLAMA_CPP_ROUTES, delay=30)
+
+    started = time.monotonic()
+    roster = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert roster.status_code == 200, roster.text
+    assert time.monotonic() - started < endpoints_service.REPROBE_WAIT + 3
+
+
+async def test_a_refused_gateway_registration_does_not_read_as_fresh(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P1, PR 419: the probe's flush is rolled back, so the backoff, not
+    the 30-minute window, decides when it is tried again."""
+    import dataclasses
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    session.expire_all()
+    before = (
+        await read_endpoint(
+            session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+        )
+    ).last_probe_at
+    # A new model must be registered, and the gateway refuses it.
+    extra = dict(LLAMA_CPP_MODELS)
+    extra["data"] = [
+        *LLAMA_CPP_MODELS["data"],
+        {**LLAMA_CPP_MODELS["data"][0], "id": "second-model"},
+    ]
+    api_app.state.endpoint_transport = FakeServer(
+        {**LLAMA_CPP_ROUTES, ("GET", "/v1/models"): (200, extra)}
+    )
+    refusing, _ = _counting_proxy(refuse=True)
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=refusing)
+    try:
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.state.services = services
+
+    assert roster.status_code == 200, roster.text
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.last_probe_at == before
+    assert UUID(endpoint_id) in endpoints_service._reprobe_attempts
+
+
+async def test_a_broken_endpoint_never_fails_the_run_surface(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P1, PR 419: an endpoint-local exception is logged, not surfaced."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    api_app.state.endpoint_transport = BrokenServer({})
+
+    roster = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert roster.status_code == 200, roster.text
+    assert len(api_app.state.endpoint_transport.calls) == 1
+
+
+async def test_an_in_flight_reprobe_is_awaited_not_repeated(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P2, PR 419: a second read in the same process waits for the
+    probe another read started instead of skipping or duplicating it."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    before = _probes(api_app)
+    gate = asyncio.Event()
+    endpoints_service._reprobe_inflight[UUID(endpoint_id)] = gate
+
+    read = asyncio.create_task(
+        client.get("/agents", headers=as_user(users["contributor"]))
+    )
+    await asyncio.sleep(0.3)
+    assert not read.done()
+    assert _probes(api_app) == before
+    gate.set()
+    roster = await read
+    endpoints_service._reprobe_inflight.pop(UUID(endpoint_id), None)
+
+    assert roster.status_code == 200, roster.text
+    assert _probes(api_app) == before
+
+
+async def test_an_on_read_reprobe_registers_only_what_changed(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+) -> None:
+    """Codex P1, PR 419: an unchanged catalog costs the gateway nothing; a new
+    model costs one registration."""
+    import dataclasses
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoints_service._reprobe_attempts.clear()
+    counting, registrations = _counting_proxy()
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=counting)
+    try:
+        endpoint_id = await _public_endpoint(client, users, api_app)
+        assert registrations, "the manual refresh registers the catalog"
+        registrations.clear()
+        await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+        assert roster.status_code == 200, roster.text
+        assert registrations == []
+
+        extra = dict(LLAMA_CPP_MODELS)
+        extra["data"] = [
+            *LLAMA_CPP_MODELS["data"],
+            {**LLAMA_CPP_MODELS["data"][0], "id": "second-model"},
+        ]
+        api_app.state.endpoint_transport = FakeServer(
+            {**LLAMA_CPP_ROUTES, ("GET", "/v1/models"): (200, extra)}
+        )
+        endpoints_service._reprobe_attempts.clear()
+        await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+        assert roster.status_code == 200, roster.text
+        assert len(registrations) == 1
+    finally:
+        api_app.state.services = services
