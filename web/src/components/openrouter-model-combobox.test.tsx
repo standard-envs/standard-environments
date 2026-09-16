@@ -1871,6 +1871,33 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(within(screen.getByRole("listbox", { name: /model results/ })).getByRole("status")).toBeInTheDocument();
   });
 
+  it("keeps the direct source active when the native catalog itself is empty (self-review, PR 413 r9)", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          satisfyingCredentialId: CREDENTIAL_ID,
+          satisfyingCredentialSource: "byo_api_key",
+          modelCatalog: {
+            state: "credential_derived",
+            choices: [],
+            freshness: "unavailable",
+            reason: "provider_unavailable",
+            models: [],
+          },
+          gatewayModels: { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("acme/one")] },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        source="direct"
+      />,
+    );
+    // No native rows to show, but the platform copy must not fill the gap.
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByText(/showing 0 in Direct OpenRouter/)).toBeInTheDocument();
+  });
+
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();
