@@ -146,7 +146,18 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const running = transcript.status === "running";
   const root = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  // A live step can come back under the same id with a longer result; the
+  // row count alone would miss it, so the follow logic also watches this.
+  const revision = useMemo(
+    () =>
+      steps.reduce(
+        (sum, s) => sum + s.detail.length + (s.result?.length ?? 0) + (s.payload?.length ?? 0),
+        0,
+      ),
+    [steps],
+  );
   const seen = useRef(steps.length);
+  const revised = useRef(revision);
   const [unseen, setUnseen] = useState(0);
 
   useEffect(() => {
@@ -163,12 +174,14 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
 
   useEffect(() => {
     const added = steps.length - seen.current;
+    const changed = revision !== revised.current;
     seen.current = steps.length;
-    if (!running || added <= 0) return;
+    revised.current = revision;
+    if (!running || (added <= 0 && !changed)) return;
     const scroller = scrollParent(root.current);
     if (follow.current && scroller) scroller.scrollTop = scroller.scrollHeight;
-    else setUnseen((count) => count + added);
-  }, [steps.length, running]);
+    else setUnseen((count) => count + Math.max(added, 1));
+  }, [steps.length, revision, running]);
 
   const jump = useCallback(() => {
     const scroller = scrollParent(root.current);
@@ -532,8 +545,8 @@ function ToolRow({
   const resultLines = step.result ? step.result.split("\n").length : 0;
   const status =
     step.result === undefined
-      ? step.payload
-        ? null
+      ? step.input === undefined && step.payload
+        ? null // a legacy row whose payload may already hold its result
         : "no result"
       : step.failed
         ? "failed"

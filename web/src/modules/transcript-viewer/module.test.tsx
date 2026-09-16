@@ -368,6 +368,45 @@ describe("turn-by-turn registers", () => {
     expect(screen.getByText("result · failed")).toHaveClass("text-err");
   });
 
+  it("says a converted call has no result even though its input fills the payload (Codex, PR 420)", () => {
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "c",
+          kind: "tool",
+          name: "list_files",
+          detail: "path=/",
+          input: '{"path":"/"}',
+          payload: '{"path":"/"}',
+        }),
+        step({ id: "d", kind: "tool", name: "legacy", detail: "x", payload: "input and result together" }),
+      ]),
+    );
+
+    expect(screen.getAllByText("no result")).toHaveLength(1);
+  });
+
+  it("counts a redelivered step whose result grew as an unseen update (Codex, PR 420)", () => {
+    // jsdom has no scrolling element, so the viewer cannot be following the
+    // tail; every update lands on the pill, which is the case under test.
+    const call = step({ id: "c", kind: "tool", name: "run", detail: "make", input: "make", result: "1" });
+    const view = (steps: TranscriptStep[]) => (
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(steps, { status: "running" }) }}
+        actions={{}}
+        capabilities={CAPS}
+      />
+    );
+    const { rerender } = render(view([call]));
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+
+    rerender(view([{ ...call, result: "1\n2\n3" }]));
+
+    expect(screen.getByText(/1 new step/)).toBeInTheDocument();
+  });
+
   it("marks thinking with the brain and opens it on its line", async () => {
     renderViewer(
       transcriptWith([

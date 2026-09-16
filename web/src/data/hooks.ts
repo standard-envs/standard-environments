@@ -22,7 +22,6 @@ import type { TrialSummary as TaskTrialSummary,
 } from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
 import {
-  isFailureContent,
   mergeSteps,
   parseObservation,
   redactArtifact,
@@ -1567,6 +1566,14 @@ function transcriptFromAtifView(
             output: step.metrics.completion_tokens ?? 0,
           }
         : undefined;
+    // One response, one token count: on its narration, else on its first row.
+    let carry = tokens;
+    const claim = () => {
+      const claimed = carry;
+      carry = undefined;
+      return claimed ? { tokens: claimed } : {};
+    };
+    const message = step.message?.trim();
     const reasoning = step.reasoning_content?.trim();
     if (reasoning) {
       converted.push({
@@ -1575,9 +1582,9 @@ function transcriptFromAtifView(
         name: "thinking",
         detail: visibleText(redactSecrets(boundedStepText(reasoning)), "Reasoning"),
         ...base,
+        ...(message ? {} : claim()),
       });
     }
-    const message = step.message?.trim();
     const final = status === "complete" && step.step_id === lastAgent;
     if (message) {
       converted.push({
@@ -1586,7 +1593,7 @@ function transcriptFromAtifView(
         name: final ? "Final answer" : "Agent",
         detail: visibleText(redactSecrets(boundedStepText(message)), "Assistant narration"),
         ...base,
-        ...(tokens ? { tokens } : {}),
+        ...claim(),
       });
     }
     const observations = parseObservation(step.observation);
@@ -1619,7 +1626,7 @@ function transcriptFromAtifView(
         failed: result !== undefined && resultFailed(result.content),
         payload: [input, resultText].filter(Boolean).join("\n\n"),
         ...base,
-        ...(tokens && !message ? { tokens } : {}),
+        ...claim(),
       });
     });
     observations.forEach((result, i) => {
@@ -1683,9 +1690,9 @@ function transcriptFromAtifView(
   };
 }
 
-/** The projectors mark an error result with this prefix (414). */
+/** Only the projectors' own mark; a word in ordinary output is not a verdict (414). */
 function resultFailed(content: string): boolean {
-  return content.startsWith("[error]") || isFailureContent(content);
+  return content.startsWith("[error]");
 }
 
 const COMMAND_KEYS = ["command", "cmd", "script", "code"] as const;

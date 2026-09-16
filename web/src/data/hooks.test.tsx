@@ -2147,6 +2147,77 @@ describe("useWorkspace with a live trial", () => {
     expect(runCommand?.input).toBe('ls -la\n\n{"cwd":"/app"}');
   });
 
+  it("attaches a response's tokens to one row when it was only tool calls (Codex, PR 420)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            metrics: { prompt_tokens: 900, completion_tokens: 60 },
+            tool_calls: [
+              { tool_call_id: "a", function_name: "read", arguments: { path: "/a" } },
+              { tool_call_id: "b", function_name: "read", arguments: { path: "/b" } },
+              { tool_call_id: "c", function_name: "read", arguments: { path: "/c" } },
+            ],
+            observation: {
+              results: [
+                { source_call_id: "a", content: "1" },
+                { source_call_id: "b", content: "2" },
+                { source_call_id: "c", content: "3" },
+              ],
+            },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.tokens)).toEqual([
+      { input: 900, output: 60 },
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("marks a result failed on the projector's [error] mark only, never on a word in ordinary output (Codex, PR 420)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            tool_calls: [
+              { tool_call_id: "a", function_name: "grep", arguments: { pattern: "denied" } },
+              { tool_call_id: "b", function_name: "bash", arguments: { command: "make" } },
+            ],
+            observation: {
+              results: [
+                {
+                  source_call_id: "a",
+                  content: 'src/auth.ts:12: throw new Error("permission denied");\n{"error": null}',
+                },
+                { source_call_id: "b", content: "[error] make: *** No rule to make target" },
+              ],
+            },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => [s.name, s.failed])).toEqual([
+      ["grep", false],
+      ["bash", true],
+    ]);
+  });
+
   it("projects a structureless agent trajectory to raw output steps", () => {
     const transcript = transcriptFromAtif(
       liveRef,
