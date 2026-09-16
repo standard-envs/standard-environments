@@ -1334,6 +1334,20 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
         },
         "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
     }
+    from ge_api.services.cli_run_artifacts import _artifact_digest
+
+    # Freeze real source documents before either import; replay changes only
+    # interpretation of the retained proof, never the snapshot's input bytes.
+    (first.source_trial_dir / "result.json").write_text(json.dumps(failed_payload))
+    (first.source_trial_dir / "lock.json").write_text(
+        json.dumps({"task": {"digest": first.executed_task_digest}})
+    )
+    first = replace(
+        first,
+        trial_digest=_artifact_digest(
+            first.source_trial_dir / "result.json", first.source_trial_dir / "lock.json"
+        ),
+    )
     initially_misclassified = replace(
         inventory,
         trials=(

@@ -7,7 +7,7 @@ import hashlib
 import json
 import math
 import tarfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -407,27 +407,50 @@ def _resolve_evidence_policy(
     raise CliRunImportConflict("unknown evidence policy")
 
 
-def _validate_batch_call_source(artifact) -> None:
+def _validate_batch_call_sources(
+    artifacts: Iterable[CliTrialArtifact | CliAnalysisArtifact],
+) -> None:
     from ge_api.services.results import _read_trial_results
 
-    candidate = artifact.trial_candidate
-    batch = _read_trial_results(
-        artifact.source_trial_dir.parent,
-        included_directories=frozenset({artifact.source_trial_dir.name}),
-    )
-    if len(batch.candidates) != 1:
-        raise CliRunImportConflict("retained Batch model-call evidence changed")
-    fresh = batch.candidates[0].evidence
-    cached = candidate.evidence
-    if (
-        fresh.authority != "batch_attested"
-        or fresh.receipt_digest != cached.receipt_digest
-        or fresh.batch_phase_digests != cached.batch_phase_digests
-        or fresh.agent_model_calls != cached.agent_model_calls
-        or fresh.agent_model_calls_digest != cached.agent_model_calls_digest
-        or fresh.agent_record != cached.agent_record
-    ):
-        raise CliRunImportConflict("retained Batch model-call evidence changed")
+    groups: dict[
+        tuple[Path, tuple[str | None, str | None] | None, str | None],
+        list[CliTrialArtifact | CliAnalysisArtifact],
+    ] = {}
+    for artifact in artifacts:
+        evidence = artifact.trial_candidate.evidence
+        key = (
+            artifact.source_trial_dir.parent,
+            evidence.batch_phase_digests,
+            evidence.receipt_digest,
+        )
+        groups.setdefault(key, []).append(artifact)
+    for (root, _, _), group in groups.items():
+        names = frozenset(artifact.source_trial_dir.name for artifact in group)
+        batch = _read_trial_results(root, included_directories=names)
+        fresh_by_name = {
+            candidate.result_path.parent.name: candidate.evidence
+            for candidate in batch.candidates
+            if candidate.result_path is not None
+        }
+        if len(fresh_by_name) != len(names):
+            raise CliRunImportConflict("retained Batch model-call evidence changed")
+        for artifact in group:
+            fresh = fresh_by_name[artifact.source_trial_dir.name]
+            cached = artifact.trial_candidate.evidence
+            if (
+                fresh.authority != "batch_attested"
+                or cached.authority != "batch_attested"
+                or fresh.receipt_digest != cached.receipt_digest
+                or fresh.batch_phase_digests != cached.batch_phase_digests
+                or fresh.agent_model_calls != cached.agent_model_calls
+                or fresh.agent_model_calls_digest != cached.agent_model_calls_digest
+                or fresh.agent_record != cached.agent_record
+            ):
+                raise CliRunImportConflict("retained Batch model-call evidence changed")
+
+
+def _validate_batch_call_source(artifact) -> None:
+    _validate_batch_call_sources((artifact,))
 
 
 def _typed_calls_rescue_usage(candidate) -> bool:
@@ -453,12 +476,13 @@ def _batch_pre_upload_validation(artifact) -> Callable[[], None] | None:
     return None
 
 
-def _validate_typed_call_source(artifact) -> str | None:
+def _validate_typed_call_source(artifact, *, validate_batch: bool = True) -> str | None:
     evidence = artifact.trial_candidate.evidence
     if not _typed_calls_rescue_usage(artifact.trial_candidate):
         return None
     if evidence.authority == "batch_attested":
-        _validate_batch_call_source(artifact)
+        if validate_batch:
+            _validate_batch_call_source(artifact)
         return None
     # Batch already uses its independently attested source-agent phase tree;
     # never substitute the grader trial's trajectory for that different source.
@@ -526,6 +550,12 @@ async def _plan(
         target.publication.dataset_id != publication_dataset_id for target in targets
     ):
         raise CliRunImportConflict("planned trials span canonical publications")
+    _validate_batch_call_sources(
+        source
+        for artifact in inventory.trials
+        for source in (artifact, artifact.analysis)
+        if _batch_pre_upload_validation(source) is not None
+    )
     planned: list[_PlannedTrial] = []
     already_present = 0
     for artifact, target in zip(inventory.trials, targets, strict=True):
@@ -534,8 +564,8 @@ async def _plan(
             raise CliRunImportConflict("source trial identity disagrees with payload")
         if artifact.analysis.target_trial_name != artifact.trial_name:
             raise CliRunImportConflict("analyzer target mismatch")
-        _validate_typed_call_source(artifact)
-        _validate_typed_call_source(artifact.analysis)
+        _validate_typed_call_source(artifact, validate_batch=False)
+        _validate_typed_call_source(artifact.analysis, validate_batch=False)
         analysis_payload = _candidate_payload(artifact.analysis)
         if (
             _payload_uuid(analysis_payload, "id")
@@ -1238,7 +1268,7 @@ async def apply_cli_run_import(
                     expected_trial_digest=item.artifact.trial_digest,
                     expected_job_digest=item.artifact.job_digest,
                     expected_trajectory_digest=_validate_typed_call_source(
-                        item.artifact
+                        item.artifact, validate_batch=False
                     ),
                     before_upload=_batch_pre_upload_validation(item.artifact),
                     agent_name=_safe_job_config(_candidate_payload(item.artifact))[
@@ -1274,7 +1304,7 @@ async def apply_cli_run_import(
                     expected_trial_digest=item.artifact.analysis.trial_digest,
                     expected_job_digest=item.artifact.analysis.job_digest,
                     expected_trajectory_digest=_validate_typed_call_source(
-                        item.artifact.analysis
+                        item.artifact.analysis, validate_batch=False
                     ),
                     before_upload=_batch_pre_upload_validation(item.artifact.analysis),
                     analysis_report=item.artifact.analysis.report,

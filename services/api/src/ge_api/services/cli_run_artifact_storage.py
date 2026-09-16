@@ -532,6 +532,16 @@ async def store_cli_trial_artifacts(
                 raise ValueError(
                     "retained typed model-call evidence changed during copy"
                 )
+        if (
+            evidence_policy == "full"
+            and (expected_trajectory_digest is not None or before_upload is not None)
+            and expected_trial_digest is not None
+            and _artifact_digest(
+                staging / trial_name / "result.json", staging / trial_name / "lock.json"
+            )
+            != expected_trial_digest
+        ):
+            raise ValueError("retained typed-call trial identity changed during copy")
         private_snapshot_digest = None
         scope = None
         if evidence_policy != "full":

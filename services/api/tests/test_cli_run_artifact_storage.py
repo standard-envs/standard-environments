@@ -1456,3 +1456,65 @@ async def test_typed_call_copy_drift_is_rejected_before_upload(tmp_path, monkeyp
             expected_trajectory_digest=digest,
         )
     assert writes == []
+
+
+@pytest.mark.parametrize("changed_file", ["result.json", "lock.json"])
+async def test_full_typed_rescue_pins_copied_trial_identity(
+    tmp_path, monkeypatch, changed_file
+):
+    from ge_api.services.cli_run_artifacts import _artifact_digest
+    from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
+
+    job, trial, name = _write_source(tmp_path)
+    (trial / "lock.json").write_text('{"task":{"digest":"original"}}')
+    (trial / "agent/trajectory.json").write_text(
+        '{"steps":[{"source":"agent","model_name":"model"}]}'
+    )
+    expected = _artifact_digest(trial / "result.json", trial / "lock.json")
+    _, trajectory_digest = collect_agent_model_call_evidence(trial)
+    original_copy = artifact_storage._copy_regular_tree
+
+    def drift(source, destination, budget):
+        original_copy(source, destination, budget)
+        if source == trial:
+            (destination / changed_file).write_text('{"copied_drift":true}')
+
+    monkeypatch.setattr(artifact_storage, "_copy_regular_tree", drift)
+    store = LocalFileStorage(tmp_path / "objects")
+    writes = []
+
+    async def forbidden(*args):
+        writes.append(True)
+        raise AssertionError("no CAS expected")
+
+    monkeypatch.setattr(store, "put_dir_layered", forbidden)
+    with pytest.raises(ValueError, match="typed-call trial identity changed"):
+        await store_cli_trial_artifacts(
+            store,
+            tmp_path / "cache",
+            projected_job_id=uuid4(),
+            trial_name=name,
+            source_job_dir=job,
+            source_trial_dir=trial,
+            expected_trial_digest=expected,
+            expected_trajectory_digest=trajectory_digest,
+        )
+    assert writes == []
+    assert _artifact_digest(trial / "result.json", trial / "lock.json") == expected
+
+
+async def test_unrelated_full_snapshot_retains_existing_digest_behavior(tmp_path):
+    job, trial, name = _write_source(tmp_path)
+    store = LocalFileStorage(tmp_path / "objects")
+    stored = await store_cli_trial_artifacts(
+        store,
+        tmp_path / "cache",
+        projected_job_id=uuid4(),
+        trial_name=name,
+        source_job_dir=job,
+        source_trial_dir=trial,
+        expected_trial_digest="sha256:" + "0" * 64,
+    )
+    assert (stored.output_dir / name / "result.json").read_bytes() == (
+        trial / "result.json"
+    ).read_bytes()

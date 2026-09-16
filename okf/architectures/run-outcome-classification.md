@@ -135,6 +135,10 @@ Rules that keep it honest:
   Positive retained Batch calls needed to rescue zero usage revalidate the phase conjunction and retained phase
   digests, receipt, count, and source-agent SHA at planning and after copying,
   before any public or private upload. Grader ATIF is never substituted.
+  Planning groups matching original phase roots and expected attestation hashes,
+  validating every candidate once. Each upload still revalidates freshly.
+  Typed-authorized full snapshots also pin the copied result/lock digest before
+  CAS; unrelated full-snapshot defaults are unchanged.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with

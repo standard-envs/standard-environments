@@ -3,6 +3,8 @@
 import hashlib
 import importlib.util
 import json
+import shutil
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -19,6 +21,7 @@ from ge_api.services.cli_run_import import (
     CliRunImportConflict,
     _admin_projection_candidate,
     _batch_pre_upload_validation,
+    _validate_batch_call_sources,
     _validate_typed_call_source,
 )
 from ge_api.services.results import _read_trial_results
@@ -225,3 +228,143 @@ def test_optional_batch_calls_bind_only_when_rescuing_usage(tmp_path, usage, bin
         assert _validate_typed_call_source(artifact) is None
         assert _batch_pre_upload_validation(artifact) is None
     assert source_result.read_bytes() == original_result
+
+
+@pytest.mark.parametrize("changed_file", ["result.json", "lock.json"])
+async def test_full_batch_copied_lock_drift_refuses_before_upload(
+    tmp_path, monkeypatch, changed_file
+):
+    tree, _, artifact = _batch_artifact(tmp_path / "source")
+    store = LocalFileStorage(tmp_path / "public")
+    writes = []
+
+    async def forbidden(*args):
+        writes.append(True)
+        raise AssertionError("no CAS expected")
+
+    monkeypatch.setattr(store, "put_dir_layered", forbidden)
+    original = storage_module._copy_regular_tree
+
+    def drift(source, destination, budget):
+        original(source, destination, budget)
+        if source == artifact.source_trial_dir:
+            (destination / changed_file).write_text('{"changed":true}')
+
+    monkeypatch.setattr(storage_module, "_copy_regular_tree", drift)
+    with pytest.raises(ValueError, match="typed-call trial identity changed"):
+        await store_cli_trial_artifacts(
+            store,
+            tmp_path / "cache",
+            projected_job_id=uuid4(),
+            trial_name=artifact.source_trial_dir.name,
+            source_job_dir=tree.grader_out,
+            source_trial_dir=artifact.source_trial_dir,
+            expected_trial_digest=_artifact_digest(
+                artifact.source_trial_dir / "result.json",
+                artifact.source_trial_dir / "lock.json",
+            ),
+            before_upload=_batch_pre_upload_validation(artifact),
+        )
+    assert writes == []
+
+
+def _shared_batch_artifacts(tmp_path):
+    tree, trajectory, first = _batch_artifact(tmp_path)
+    for _ in range(2):
+        aid, gid = uuid4(), uuid4()
+        source = tree.agent_out / ("trial-" + aid.hex[:8])
+        grader = tree.grader_out / ("trial-" + gid.hex[:8])
+        shutil.copytree(trajectory.parent.parent, source)
+        shutil.copytree(first.source_trial_dir, grader)
+        for directory, identity in [(source, aid), (grader, gid)]:
+            payload = json.loads((directory / "result.json").read_text())
+            payload["id"] = str(identity)
+            (directory / "result.json").write_text(json.dumps(payload))
+        lock = json.loads((grader / "lock.json").read_text())
+        lock["source_trial"]["trial_id"] = str(aid)
+        (grader / "lock.json").write_text(json.dumps(lock))
+    tree.write_handle()
+    candidates = _read_trial_results(tree.grader_out).candidates
+    assert len(candidates) == 3
+    assert all(c.evidence.authority == "batch_attested" for c in candidates)
+    return tree, [
+        SimpleNamespace(trial_candidate=c, source_trial_dir=c.result_path.parent)
+        for c in candidates
+    ]
+
+
+def test_shared_batch_group_hashes_each_phase_once(tmp_path, monkeypatch):
+    from ge_core.harbor import batch_evidence
+
+    _, artifacts = _shared_batch_artifacts(tmp_path)
+    original = batch_evidence.tree_digest
+    calls = []
+
+    def counted(root):
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(batch_evidence, "tree_digest", counted)
+    _validate_batch_call_sources(artifacts)
+    assert len(calls) == 2
+    _validate_typed_call_source(artifacts[0])  # Scalar remains fresh outside grouping.
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize(
+    "drift", ["selected_source", "cached_count", "cached_authority"]
+)
+def test_group_checks_every_selected_candidate(tmp_path, drift):
+    from ge_core.harbor.batch_evidence import agent_phase_trial_dir
+
+    _, artifacts = _shared_batch_artifacts(tmp_path)
+    selected = artifacts[1]
+    if drift == "selected_source":
+        (
+            agent_phase_trial_dir(selected.source_trial_dir) / "agent/trajectory.json"
+        ).unlink()
+    else:
+        evidence = selected.trial_candidate.evidence
+        selected.trial_candidate = replace(
+            selected.trial_candidate,
+            evidence=replace(
+                evidence,
+                **(
+                    {"agent_model_calls": 2}
+                    if drift == "cached_count"
+                    else {"authority": "invalid"}
+                ),
+            ),
+        )
+    with pytest.raises(CliRunImportConflict, match="Batch model-call evidence changed"):
+        _validate_batch_call_sources(artifacts)
+
+
+def test_group_does_not_cache_across_uploads(tmp_path):
+    from ge_core.harbor.batch_evidence import agent_phase_trial_dir
+
+    _, artifacts = _shared_batch_artifacts(tmp_path)
+    _validate_batch_call_sources(artifacts)
+    _batch_pre_upload_validation(artifacts[0])()
+    (
+        agent_phase_trial_dir(artifacts[1].source_trial_dir) / "agent/trajectory.json"
+    ).unlink()
+    with pytest.raises(CliRunImportConflict, match="Batch model-call evidence changed"):
+        _batch_pre_upload_validation(artifacts[1])()
+
+
+def test_distinct_batch_phase_roots_are_not_grouped(tmp_path, monkeypatch):
+    from ge_core.harbor import batch_evidence
+
+    _, _, left = _batch_artifact(tmp_path / "left")
+    _, _, right = _batch_artifact(tmp_path / "right")
+    calls = []
+    original = batch_evidence.tree_digest
+
+    def counted(root):
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(batch_evidence, "tree_digest", counted)
+    _validate_batch_call_sources((left, right))
+    assert len(calls) == 4

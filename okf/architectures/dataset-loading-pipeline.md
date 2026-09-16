@@ -354,7 +354,12 @@ Batch-backed imports whose positive retained typed calls rescue zero usage,
 preflight and the first upload boundary rerun the existing
 Batch conjunction and compare the retained phase digests, receipt, source-agent
 call count, and ATIF SHA. A rehashed replacement phase cannot replace the
-original inventory proof.
+original inventory proof. Planning groups only identical original phase roots and expected
+attestation digests, checks every selected candidate, and avoids a redundant
+pre-copy phase hash. Upload callbacks remain fresh for each capsule; no result
+is cached across uploads. Typed-authorized full capsules also verify copied
+result/lock bytes against the supplied original trial digest before CAS.
+Unrelated full-snapshot callers retain their existing behavior.
 
 Original source job, trial lock/result, and analysis report hashes remain in
 `CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata
