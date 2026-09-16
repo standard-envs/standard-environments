@@ -302,6 +302,45 @@ def read_steps(trial_dir: Path, *, after: int = 0) -> list[dict[str, Any]]:
     return steps
 
 
+def read_step_records(trial_dir: Path, *, after_offset: int) -> tuple[list[bytes], int]:
+    """Complete `steps.jsonl` lines past `after_offset`, and the new offset (414).
+
+    The relay pushes each durable record as one object; a file shorter than
+    the offset means it was rewritten, and the relay starts over from zero.
+    """
+    try:
+        payload = _read_control(
+            trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, shared_lock=True
+        )
+    except (FileNotFoundError, OSError, ValueError):
+        return [], after_offset
+    if after_offset > len(payload):
+        after_offset = 0
+    chunk = payload[after_offset:]
+    lines = chunk.split(b"\n")
+    tail = lines.pop()
+    records = [line + b"\n" for line in lines if line]
+    return records, after_offset + len(chunk) - len(tail)
+
+
+def write_relay_cursor(trial_dir: Path, sequence: int) -> None:
+    """The last relay batch sequence applied to this trial (414)."""
+    _atomic_write_control(
+        trial_dir, "relay-cursor.json", json.dumps({"sequence": sequence}).encode()
+    )
+
+
+def read_relay_cursor(trial_dir: Path) -> int:
+    try:
+        value = json.loads(
+            _read_control(trial_dir, "relay-cursor.json", _MAX_CURSOR_BYTES)
+        )
+    except (FileNotFoundError, OSError, ValueError):
+        return 0
+    sequence = value.get("sequence") if isinstance(value, dict) else None
+    return sequence if type(sequence) is int and sequence >= 0 else 0
+
+
 def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
     """Return the last complete valid batch; an incomplete crash tail is ignored."""
     latest = None
