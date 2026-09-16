@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-16T19:44:50.139546+00:00",
+    "extracted_at": "2026-09-16T20:29:22.239153+00:00",
     "root_path": ".",
     "node_count": 361,
     "edge_count": 887,
@@ -558,8 +558,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f6b5deca73f4373fb2ebf22c0bf2f45bbccec639be208c69f525da2130b0d896",
-        "word_count": 6197,
+        "sha256": "fe90bad57775acdd23972f9ebd8770dedfa2915b5252d374e27445c8661365df",
+        "word_count": 6251,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -11746,7 +11746,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 541,
+        "line_number": 545,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },

@@ -50,8 +50,8 @@ generated:
   at: "2026-09-16T19:14:58Z"
 verified:
   by: "controller"
-  at: "2026-09-15T19:40:00Z"
-  method: "ticket 419 part A: the trial SSE stream distinguishes an absent trajectory.json (agent without Harbor ATIF capability, e.g. pi) from a refused one; absent on a completed, non-failed attempt ends the stream complete with trajectory null, refused still ends failed (test_stream_completes_a_finished_trial_with_no_authoritative_trajectory red then green; the hardlink refusal test unchanged); nothing about dataset loading changed; then as before: Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation from merged main: trials router sets grading_judge_switchable; dataset loading paths unchanged; then as before: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
+  at: "2026-09-16T22:30:00Z"
+  method: "Trial stream re-read after quiet watch ticks (414): test_trial_stream 35 focused API tests passed, the worker live acceptance test passes on macOS again; dataset loading paths unchanged; then as before: ticket 419 part A: the trial SSE stream distinguishes an absent trajectory.json (agent without Harbor ATIF capability, e.g. pi) from a refused one; absent on a completed, non-failed attempt ends the stream complete with trajectory null, refused still ends failed (test_stream_completes_a_finished_trial_with_no_authoritative_trajectory red then green; the hardlink refusal test unchanged); nothing about dataset loading changed; then as before: Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation from merged main: trials router sets grading_judge_switchable; dataset loading paths unchanged; then as before: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -68,7 +68,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-15T17:50:00Z"
+timestamp: "2026-09-16T22:30:00Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -417,7 +417,11 @@ immutable and never evicted from beneath an active reader; a cancelled request
 shields and drains its filesystem worker before closing the resolved lease.
 During CLI projection, copied live metadata and its sealed authoritative
 trajectory are rebound to the projected job UUID before upload, allowing
-UUID-based stream playback after a cross-host restore. Before evaluating the
+UUID-based stream playback after a cross-host restore. The trial stream route
+that plays a live `.ge-live/` directory re-reads its meta after four quiet
+250 ms watch ticks as well as on a reported change (414): a file watcher that
+goes deaf, as macOS watchers do under the dev API's forced polling, cannot hold
+a sealed stream open past its `complete` event. Before evaluating the
 one permitted legacy repair that adds reconstructed aggregate reward details,
 the importer recovers and leases the old digest-backed snapshot, hashes its file
 inventory, and then compares the new snapshot's immutable uploaded manifest
