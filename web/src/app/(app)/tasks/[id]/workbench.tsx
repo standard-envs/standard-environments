@@ -61,6 +61,10 @@ export function Workbench({
   const {
     run,
     roster,
+    agentsLoading,
+    agentsError,
+    vaultCredentials,
+    endpoints,
     judgeChoices,
     judgeSources,
     judgeCatalogLoading,
@@ -84,9 +88,7 @@ export function Workbench({
     setJudgeEffort,
     judgeCredentialId,
     setJudgeCredentialId,
-    pickAgent,
-    pickModel,
-    pickOptions,
+    setTarget,
     start,
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
@@ -383,15 +385,18 @@ export function Workbench({
           ) : (
             <EmptyRun
               agents={roster}
+              agentsLoading={agentsLoading}
+              agentsError={agentsError}
               /* The RAW pick, not the validated one: a fresh agent pick has
                  no model yet (no defaults), which resolveRunTargets rejects
                  -- feeding it back here made the select snap to empty, so
                  "when i select an agent it does nothing" (principal,
                  2026-08-26). Validation still gates the Run button. */
               target={chosenTargets?.[0] ?? null}
-              onPickAgent={pickAgent}
-              onPickModel={pickModel}
-              onPickOptions={pickOptions}
+              onTargetChange={setTarget}
+              devUserId={identity.userId}
+              credentials={vaultCredentials}
+              endpoints={endpoints}
               sandboxProvider={sandboxProvider}
               onPickSandbox={setSandboxProvider}
               sandboxDiskGb={sandboxDiskGb}

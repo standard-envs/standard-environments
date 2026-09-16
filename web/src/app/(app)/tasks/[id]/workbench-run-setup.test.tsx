@@ -115,7 +115,7 @@ describe("workbench run actions", () => {
     expect(await screen.findByText(jobId)).toBeInTheDocument();
     expect(screen.getByText("GCP Batch")).toBeInTheDocument();
     expect(screen.getByText("pending")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "agent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Harness" })).not.toBeInTheDocument();
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     expect(cancelButton).toBeEnabled();
     fetchJob.mockResolvedValue({ ...pendingJob, status: "cancelled" });
@@ -180,11 +180,7 @@ describe("workbench run actions", () => {
     render(<Workbench taskId={taskId} />, { wrapper: Wrapper });
 
     await user.selectOptions(
-      await screen.findByRole("combobox", { name: "model" }),
-      model,
-    );
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "agent" }),
+      await screen.findByRole("combobox", { name: "Harness" }),
       "aider",
     );
 
@@ -210,8 +206,7 @@ describe("Codex judge effort", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
         lanes={LANES}
@@ -262,8 +257,7 @@ describe("execution lane", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="awsbatch"
         onPickSandbox={vi.fn()}
         lanes={LANES}
@@ -291,8 +285,7 @@ describe("execution lane", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
         lanes={[]}
@@ -323,8 +316,7 @@ describe("execution lane", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
         lanes={[]}
@@ -353,8 +345,7 @@ describe("execution lane", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
         lanes={LANES}
@@ -384,8 +375,7 @@ describe("execution lane", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={onPickSandbox}
         lanes={LANES}
@@ -418,464 +408,240 @@ describe("execution lane", () => {
 });
 
 describe("harness routing", () => {
-  it("carries a sole BYOK credential from model-first discovery into the harness pick", async () => {
-    const providerModelId = "cheaperinference/acme/model";
-    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
-    const routed: AgentRosterEntry = {
-      ...openRouterAgent("goose", "unused/model"),
-      credentialProvider: undefined,
-      satisfyingCredentialId: undefined,
-      satisfyingCredentialSource: undefined,
-      modelCatalog: { state: "gateway_proven", choices: [] },
-      modelRoutes: [
-        {
-          fundingRoute: "byo_api_key",
-          provider: "cheaperinference",
-          credentialId,
-          gateway: "litellm",
-          catalog: {
-            state: "gateway_proven",
-            freshness: "fresh",
-            choices: [providerModelId],
-          },
-        },
-      ],
-    };
-    const onPickAgent = vi.fn();
-    renderEmptyRun({ agents: [routed], onPickAgent });
-
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "model" }),
-      providerModelId,
-    );
-    expect(screen.getByRole("option", { name: /goose/ })).toBeEnabled();
-
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "agent" }),
-      routed.name,
-    );
-    expect(onPickAgent).toHaveBeenLastCalledWith(
-      routed.name,
-      providerModelId,
-      "litellm",
-      credentialId,
-    );
-  });
-
-  it("auto-selects the sole matching BYOK credential for a discovery model", async () => {
-    const providerModelId = "cheaperinference/acme/model";
-    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
-    const routed: AgentRosterEntry = {
-      ...openRouterAgent("goose", "unused/model"),
-      credentialProvider: undefined,
-      satisfyingCredentialId: undefined,
-      satisfyingCredentialSource: undefined,
-      modelCatalog: { state: "gateway_proven", choices: [] },
-      modelRoutes: [
-        {
-          fundingRoute: "byo_api_key",
-          provider: "cheaperinference",
-          credentialId,
-          credentialLabel: "Personal CI",
-          gateway: "litellm",
-          catalog: {
-            state: "gateway_proven",
-            freshness: "fresh",
-            choices: [providerModelId],
-          },
-        },
-      ],
-    };
-    const onPickModel = vi.fn();
-    renderEmptyRun({
-      agents: [routed],
-      target: { harness: routed.name },
-      onPickAgent: vi.fn(),
-      onPickModel,
-    });
-
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "model" }),
-      providerModelId,
-    );
-
-    expect(onPickModel).toHaveBeenCalledWith(
-      providerModelId,
-      "litellm",
-      credentialId,
-    );
-  });
-
-  it("leaves multiple matching BYOK credentials for an explicit funding pick", async () => {
-    const providerModelId = "cheaperinference/acme/model";
-    const route = (credentialId: string, credentialLabel: string) => ({
-      fundingRoute: "byo_api_key" as const,
-      provider: "cheaperinference" as const,
-      credentialId,
-      credentialLabel,
-      gateway: "litellm" as const,
-      catalog: {
-        state: "gateway_proven" as const,
-        freshness: "fresh" as const,
-        choices: [providerModelId],
-      },
-    });
-    const routed: AgentRosterEntry = {
-      ...openRouterAgent("goose", "unused/model"),
-      credentialProvider: undefined,
-      satisfyingCredentialId: undefined,
-      satisfyingCredentialSource: undefined,
-      modelCatalog: { state: "gateway_proven", choices: [] },
-      modelRoutes: [
-        route("d13b3791-bba3-4ba8-a328-ad21f0696510", "Team CI"),
-        route("9a9e3327-38ae-451e-a486-cebc7ce60ff5", "Personal CI"),
-      ],
-    };
-    const onPickModel = vi.fn();
-    const view = renderEmptyRun({
-      agents: [routed],
-      target: { harness: routed.name },
-      onPickAgent: vi.fn(),
-      onPickModel,
-    });
-
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "model" }),
-      providerModelId,
-    );
-    expect(onPickModel).toHaveBeenCalledWith(
-      providerModelId,
-      "litellm",
-      undefined,
-    );
-
-    view.rerender(
-      <EmptyRun
-        agents={[routed]}
-        target={{ harness: routed.name, providerModelId }}
-        onPickAgent={vi.fn()}
-        onPickModel={onPickModel}
-        sandboxProvider="docker"
-        onPickSandbox={vi.fn()}
-        lanes={LANES}
-        judgeCredentialId=""
-        onPickJudgeCredential={vi.fn()}
-        judgeBackend=""
-        onPickJudgeBackend={vi.fn()}
-        judgeModel=""
-        onPickJudgeModel={vi.fn()}
-        judgeEffort=""
-        onPickJudgeEffort={vi.fn()}
-        judgeChoices={[]}
-        judgeSources={[]}
-        onRun={vi.fn()}
-        disabled={false}
-      />,
-    );
-    const funding = screen.getByRole("combobox", { name: "funding route" });
-    expect(funding).toHaveValue("");
-    expect(
-      within(funding).getByRole("option", { name: "choose a credential…" }),
-    ).toBeDisabled();
-    expect(
-      within(funding).getByRole("option", {
-        name: "CheaperInference · Team CI",
-      }),
-    ).toBeVisible();
-    expect(
-      within(funding).getByRole("option", {
-        name: "CheaperInference · Personal CI",
-      }),
-    ).toBeVisible();
-  });
-
-  it("lists native choice models and binds the sole credential that offers one (Devin, PR 379 r7)", async () => {
-    const codex = ambiguousCodex();
-    const onPickModel = vi.fn();
-    renderEmptyRun({
-      agents: [codex],
-      target: { harness: "codex" },
-      onPickAgent: vi.fn(),
-      onPickModel,
-    });
-
-    const model = screen.getByRole("combobox", { name: "model" });
-    expect(within(model).getByRole("option", { name: "gpt-6-astra" })).toBeEnabled();
-    await userEvent.selectOptions(model, "gpt-6-astra");
-    expect(onPickModel).toHaveBeenCalledWith("gpt-6-astra", undefined, SUB_ID);
-  });
-
-  it("offers a credential pick for a required choice and places it on the target (Devin, PR 379 r7)", async () => {
-    const codex = ambiguousCodex();
-    const onPickAgent = vi.fn();
-    renderEmptyRun({
-      agents: [codex],
-      target: { harness: "codex" },
-      onPickAgent,
-    });
-
-    const credential = screen.getByRole("combobox", { name: "credential" });
-    expect(credential).toHaveValue("");
-    expect(
-      within(credential).getByRole("option", { name: "choose a credential…" }),
-    ).toBeDisabled();
-    await userEvent.selectOptions(credential, KEY_ID);
-    expect(onPickAgent).toHaveBeenCalledWith("codex", undefined, undefined, KEY_ID);
-    expect(
-      within(credential).getByRole("option", {
-        name: "Main Sub — OpenAI OAuth subscription",
-      }),
-    ).toBeVisible();
-  });
-
-  it("omits unavailable BYOK funding routes", () => {
-    const providerModelId = "cheaperinference/acme/model";
-    const routed: AgentRosterEntry = {
-      ...openRouterAgent("goose", "unused/model"),
-      modelRoutes: [
-        {
-          fundingRoute: "byo_api_key",
-          provider: "cheaperinference",
-          credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
-          gateway: "litellm",
-          catalog: {
-            state: "gateway_proven",
-            freshness: "unavailable",
-            choices: [providerModelId],
-          },
-        },
-      ],
-    };
-    renderEmptyRun({
-      agents: [routed],
-      target: { harness: routed.name, providerModelId },
-      onPickAgent: vi.fn(),
-    });
-
-    expect(
-      screen.queryByRole("combobox", { name: "funding route" }),
-    ).toBeNull();
-  });
-
-  it("offers an explicit native or gateway route for the same Claude model", async () => {
-    const model = "inclusionai/ling-3.0-flash-fin:free";
-    const credentialId = "d13b3791-bba3-4ba8-a328-ad21f0696510";
-    const claude: AgentRosterEntry = {
-      name: "claude-code",
-      state: "available",
-      credentialProvider: "anthropic",
-      credentialKinds: ["oauth_subscription", "api_key"],
-      satisfyingCredentialId: credentialId,
-      satisfyingCredentialSource: "byo_oauth",
-      routing: {
-        classification: "subscription-cli",
-        routingMechanism: "external_cli",
-        acceptedProviders: ["anthropic"],
-        credentialChannel: "model_connection",
-        gatewaySmokeProven: true,
-        gatewaySmokeModel: `openrouter/${model}`,
-        evidenceFreshness: "fresh",
-      },
-      modelCatalog: { state: "credential_derived", choices: [model] },
-    };
-    const onPickModel = vi.fn();
-    renderEmptyRun({
-      agents: [claude],
-      target: {
-        harness: claude.name,
-        providerModelId: model,
-        credentialId,
-        credentialSource: "byo_oauth",
-      },
-      onPickAgent: vi.fn(),
-      onPickModel,
-    });
-
-    const route = screen.getByRole("combobox", { name: "route" });
-    expect(
-      within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
-    ).toBeVisible();
-    expect(within(route).getByRole("option", { name: "OpenRouter · platform key" })).toBeVisible();
-
-    await userEvent.selectOptions(route, "litellm");
-    expect(onPickModel).toHaveBeenCalledWith(model, "litellm");
-  });
-
-  it("names the Codex OAuth route beside its platform-key route", async () => {
-    const model = "inclusionai/ling-3.0-flash-fin:free";
-    const credentialId = "0f1d3a6e-6d5c-4c0e-9a3f-2f7d4d3a9b11";
-    const codex: AgentRosterEntry = {
-      name: "codex",
-      state: "available",
-      credentialProvider: "openai",
-      credentialKinds: ["oauth_subscription", "api_key"],
-      satisfyingCredentialId: credentialId,
-      satisfyingCredentialSource: "byo_oauth",
-      routing: {
-        classification: "subscription-cli",
-        routingMechanism: "external_cli",
-        acceptedProviders: ["openai"],
-        credentialChannel: "model_connection",
-        gatewaySmokeProven: true,
-        gatewaySmokeModel: `openrouter/${model}`,
-        evidenceFreshness: "fresh",
-      },
-      modelCatalog: { state: "credential_derived", choices: ["gpt-5.6-sol"] },
-    };
-    const onPickModel = vi.fn();
-    renderEmptyRun({
-      agents: [codex],
-      target: {
-        harness: codex.name,
-        providerModelId: "gpt-5.6-sol",
-        credentialId,
-        credentialSource: "byo_oauth",
-      },
-      onPickAgent: vi.fn(),
-      onPickModel,
-    });
-
-    const route = screen.getByRole("combobox", { name: "route" });
-    expect(
-      within(route).getByRole("option", { name: "OpenAI OAuth subscription" }),
-    ).toBeVisible();
-    expect(within(route).getByRole("option", { name: "OpenRouter · platform key" })).toBeVisible();
-    expect(within(route).queryByRole("option", { name: "Anthropic credential" })).toBeNull();
-
-    await userEvent.selectOptions(route, "litellm");
-    expect(onPickModel).toHaveBeenCalledWith(model, "litellm");
-  });
-
-  it("lets a contributor pick an OpenRouter model before its harness", async () => {
-    const user = userEvent.setup();
-    const onPickAgent = vi.fn();
-    const ling = "inclusionai/ling-3.0-flash-fin:free";
+  it("Harness select shows short agent names with the diagnostic in title", () => {
+    const reason = "Unsupported provider: openrouter";
     const agents: readonly AgentRosterEntry[] = [
-      openRouterAgent("goose", ling),
-      openRouterAgent("deerflow", ling),
+      openRouterAgent("grok-build", "vendor/model"),
       {
         ...openRouterAgent("codex", "gpt-5.6-sol"),
         state: "unavailable",
         credentialProvider: "openai",
-        reason: "Codex CLI has no proven OpenRouter adapter seam.",
+        reason,
       },
     ];
+    renderEmptyRun({ agents });
 
-    renderEmptyRun({ agents, onPickAgent });
-
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "model" }),
-      ling,
-    );
-
-    expect(screen.getByRole("option", { name: /goose/ })).toBeEnabled();
-    expect(screen.getByRole("option", { name: /deerflow/ })).toBeEnabled();
-    expect(screen.getByRole("option", { name: /codex.*no proven OpenRouter/ })).toBeDisabled();
-
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "agent" }),
-      "deerflow",
-    );
-    expect(onPickAgent).toHaveBeenCalledWith("deerflow", ling);
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    expect(
+      within(harness).getByRole("option", { name: "grok-build" }),
+    ).toBeEnabled();
+    const codexOption = within(harness).getByRole("option", {
+      name: "codex — unavailable",
+    });
+    expect(codexOption).toBeDisabled();
+    expect(codexOption).toHaveAttribute("title", reason);
   });
 
-  it("shows every harness with its route and disables the exact server refusal", () => {
-    const reason = "Unsupported provider: openrouter";
-    const agents: readonly AgentRosterEntry[] = [
-      {
-        name: "grok-build",
-        state: "available",
-        credentialProvider: "openrouter",
-        credentialKinds: ["api_key"],
-        satisfyingCredentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
-        satisfyingCredentialSource: "byo_api_key",
-        routing: {
-          classification: "adapter-routing",
-          routingMechanism: "agent_env",
-          acceptedProviders: ["openai", "openrouter"],
-          modelNameSeparator: "/",
-          credentialChannel: "harbor_env",
-          sourceSha256: "grok-proof",
-          evidenceFreshness: "fresh",
-        },
-        modelCatalog: { state: "runtime_default", choices: [] },
+  it("Model list filters by the chosen source", () => {
+    const ALIAS = "sh-1a2b3c4d-qwen-model";
+    const agent: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["api_key"],
+      satisfyingCredentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      satisfyingCredentialSource: "byo_api_key",
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["anthropic"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
       },
-      {
-        name: "computer-1",
-        state: "available",
-        credentialProvider: "openrouter",
-        credentialKinds: ["api_key"],
-        satisfyingCredentialId: "8b5d42ab-2692-4787-8f92-1bc591dff778",
-        satisfyingCredentialSource: "byo_api_key",
-        routing: {
-          classification: "unproven",
-          routingMechanism: "direct_litellm",
-          acceptedProviders: ["openrouter"],
-          modelNameSeparator: "/",
-          credentialChannel: "model_connection",
-          sourceSha256: "computer-proof",
-          evidenceFreshness: "fresh",
-        },
-        modelCatalog: { state: "runtime_default", choices: [] },
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["native/one"],
+        freshness: "fresh",
+        models: [
+          {
+            providerModelId: "native/one",
+            harborModelName: "anthropic/native/one",
+            displayName: "native/one",
+            contextLength: null,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: false,
+            available: true,
+          },
+        ],
       },
-      {
-        name: "codex",
-        state: "unavailable",
-        credentialProvider: "openai",
-        credentialKinds: ["oauth_subscription", "api_key"],
-        reason,
-        routing: {
-          classification: "subscription-cli",
-          routingMechanism: "external_cli",
-          acceptedProviders: ["openai"],
-          modelNameSeparator: "/",
-          credentialChannel: "model_connection",
-          sourceSha256: "codex-proof",
-          evidenceFreshness: "fresh",
-        },
-        modelCatalog: { state: "runtime_default", choices: [] },
+      selfHostedModels: {
+        state: "gateway_proven",
+        choices: [ALIAS],
+        models: [
+          {
+            providerModelId: ALIAS,
+            harborModelName: `openai/${ALIAS}`,
+            displayName: "Self-hosted model",
+            contextLength: null,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
       },
-    ];
+    };
 
-    render(
+    const view = renderEmptyRun({
+      agents: [agent],
+      target: {
+        harness: "goose",
+        providerModelId: "native/one",
+        credentialId: agent.satisfyingCredentialId,
+        credentialSource: agent.satisfyingCredentialSource,
+      },
+    });
+
+    const nativeSelect = screen.getByRole("combobox", { name: "goose model" });
+    expect(
+      within(nativeSelect).getByRole("option", { name: /native\/one/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(nativeSelect).queryByRole("option", { name: /Self-hosted model/ }),
+    ).toBeNull();
+
+    view.rerender(
       <EmptyRun
-        agents={agents}
-        target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
-        sandboxProvider="docker"
-        onPickSandbox={vi.fn()}
-        lanes={LANES}
-        judgeCredentialId=""
-        onPickJudgeCredential={vi.fn()}
-        judgeBackend=""
-        onPickJudgeBackend={vi.fn()}
-        judgeModel=""
-        onPickJudgeModel={vi.fn()}
-        judgeEffort=""
-        onPickJudgeEffort={vi.fn()}
-        judgeChoices={[]}
-        judgeSources={[]}
-        onRun={vi.fn()}
-        disabled={false}
+        {...EMPTY_RUN_BASE_PROPS}
+        agents={[agent]}
+        target={{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }}
+        onTargetChange={vi.fn()}
       />,
     );
 
+    const selfHostedSelect = screen.getByRole("combobox", { name: "goose model" });
     expect(
-      screen.getByRole("option", {
-        name: "grok-build — source accepts openai, openrouter; smoke unproven · adapter routing · agent env",
-      }),
-    ).toBeEnabled();
+      within(selfHostedSelect).getByRole("option", { name: /Self-hosted model/ }),
+    ).toBeInTheDocument();
     expect(
-      screen.getByRole("option", {
-        name: "computer-1 — source accepts openrouter; smoke unproven · unproven · direct LiteLLM",
-      }),
-    ).toBeEnabled();
-    expect(
-      screen.getByRole("option", {
-        name: new RegExp(`codex.*subscription CLI.*external cli.*${reason}`),
-      }),
-    ).toBeDisabled();
+      within(selfHostedSelect).queryByRole("option", { name: /native\/one/ }),
+    ).toBeNull();
+  });
+
+  it("Self-hosted pick sets gateway litellm and no credentialId", async () => {
+    const ALIAS = "sh-1a2b3c4d-qwen-model";
+    const agent: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["api_key"],
+      satisfyingCredentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      satisfyingCredentialSource: "byo_api_key",
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["anthropic"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["native/one"],
+        freshness: "fresh",
+        models: [
+          {
+            providerModelId: "native/one",
+            harborModelName: "anthropic/native/one",
+            displayName: "native/one",
+            contextLength: null,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: false,
+            available: true,
+          },
+        ],
+      },
+      selfHostedModels: {
+        state: "gateway_proven",
+        choices: [ALIAS],
+        models: [
+          {
+            providerModelId: ALIAS,
+            harborModelName: `openai/${ALIAS}`,
+            displayName: "Self-hosted model",
+            contextLength: null,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    };
+    const onTargetChange = vi.fn();
+    renderEmptyRun({
+      agents: [agent],
+      target: {
+        harness: "goose",
+        providerModelId: "native/one",
+        credentialId: agent.satisfyingCredentialId,
+        credentialSource: agent.satisfyingCredentialSource,
+      },
+      onTargetChange,
+    });
+
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    await userEvent.selectOptions(route, "self-hosted:unknown");
+
+    expect(onTargetChange).toHaveBeenCalledWith({
+      harness: "goose",
+      providerModelId: ALIAS,
+      gateway: "litellm",
+    });
+  });
+
+  it("maxTargets=1 blocks a second harness pick", () => {
+    const agents = [
+      openRouterAgent("goose", "vendor/model"),
+      openRouterAgent("deerflow", "vendor/model"),
+    ];
+    renderEmptyRun({
+      agents,
+      target: {
+        harness: "goose",
+        providerModelId: "vendor/model",
+        credentialId: agents[0].satisfyingCredentialId,
+        credentialSource: agents[0].satisfyingCredentialSource,
+      },
+    });
+
+    expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+  });
+
+  it("Judge section submits its choice unchanged", async () => {
+    const onPickJudgeBackend = vi.fn();
+    renderEmptyRun({
+      agents: [],
+      judgeSources: [
+        {
+          id: "codex",
+          state: "live",
+          models: [],
+          label: "codex — Codex CLI",
+          credentialProvider: "openai",
+          judgeSelector: "cli_name",
+          credentialRequired: true,
+        },
+      ],
+      onPickJudgeBackend,
+    });
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "judge" }),
+      "codex",
+    );
+    expect(onPickJudgeBackend).toHaveBeenCalledWith("codex");
   });
 });
 
@@ -921,103 +687,62 @@ function openRouterAgent(name: string, providerModelId: string): AgentRosterEntr
   };
 }
 
-const SUB_ID = "44444444-4444-4444-8444-444444444444";
-const KEY_ID = "55555555-5555-4555-8555-555555555555";
-
-/** Codex with two usable OpenAI credentials and no default: the agent-level
- *  catalog is empty and each choice carries its own models (PR 379). */
-function ambiguousCodex(): AgentRosterEntry {
-  const model = (providerModelId: string) => ({
-    providerModelId,
-    harborModelName: `openai/${providerModelId}`,
-    displayName: providerModelId,
-    contextLength: null,
-    inputModalities: ["text"],
-    outputModalities: ["text"],
-    supportedParameters: [],
-    price: null,
-    efforts: [],
-    isFree: false,
-    available: true,
-  });
-  return {
-    name: "codex",
-    state: "available",
-    credentialProvider: "openai",
-    credentialKinds: ["oauth_subscription", "api_key"],
-    credentialChoiceRequired: true,
-    routing: {
-      classification: "subscription-cli",
-      routingMechanism: "external_cli",
-      acceptedProviders: ["openai"],
-      credentialChannel: "model_connection",
-      gatewaySmokeProven: false,
-      evidenceFreshness: "fresh",
-    },
-    modelCatalog: { state: "runtime_default", choices: [] },
-    credentialChoices: [
-      {
-        credentialId: SUB_ID,
-        kind: "oauth_subscription",
-        source: "byo_oauth",
-        label: "Main Sub",
-        preferred: false,
-        modelCatalog: {
-          state: "credential_derived",
-          choices: ["openai/gpt-6-astra"],
-          freshness: "fresh",
-          models: [model("gpt-6-astra")],
-        },
-      },
-      {
-        credentialId: KEY_ID,
-        kind: "api_key",
-        source: "byo_api_key",
-        label: "openai_api_key",
-        preferred: false,
-        modelCatalog: {
-          state: "credential_derived",
-          choices: ["openai/gpt-6-key"],
-          freshness: "fresh",
-          models: [model("gpt-6-key")],
-        },
-      },
-    ],
-  };
-}
+/** Static props every direct `EmptyRun` render shares; a test overrides only
+ *  what it is exercising. */
+const EMPTY_RUN_BASE_PROPS = {
+  sandboxProvider: "docker" as const,
+  onPickSandbox: vi.fn(),
+  lanes: LANES,
+  judgeCredentialId: "",
+  onPickJudgeCredential: vi.fn(),
+  judgeBackend: "",
+  onPickJudgeBackend: vi.fn(),
+  judgeModel: "",
+  onPickJudgeModel: vi.fn(),
+  judgeEffort: "",
+  onPickJudgeEffort: vi.fn(),
+  judgeChoices: [],
+  judgeSources: [],
+  onRun: vi.fn(),
+  disabled: false,
+};
 
 function renderEmptyRun({
   agents,
-  onPickAgent,
   target = null,
-  onPickModel = vi.fn(),
+  onTargetChange = vi.fn(),
+  devUserId,
+  credentials,
+  endpoints,
+  agentsLoading,
+  agentsError,
+  judgeSources = [],
+  onPickJudgeBackend = vi.fn(),
 }: {
   agents: readonly AgentRosterEntry[];
-  onPickAgent: Parameters<typeof EmptyRun>[0]["onPickAgent"];
   target?: Parameters<typeof EmptyRun>[0]["target"];
-  onPickModel?: Parameters<typeof EmptyRun>[0]["onPickModel"];
+  onTargetChange?: Parameters<typeof EmptyRun>[0]["onTargetChange"];
+  devUserId?: Parameters<typeof EmptyRun>[0]["devUserId"];
+  credentials?: Parameters<typeof EmptyRun>[0]["credentials"];
+  endpoints?: Parameters<typeof EmptyRun>[0]["endpoints"];
+  agentsLoading?: Parameters<typeof EmptyRun>[0]["agentsLoading"];
+  agentsError?: Parameters<typeof EmptyRun>[0]["agentsError"];
+  judgeSources?: Parameters<typeof EmptyRun>[0]["judgeSources"];
+  onPickJudgeBackend?: Parameters<typeof EmptyRun>[0]["onPickJudgeBackend"];
 }) {
   return render(
     <EmptyRun
+      {...EMPTY_RUN_BASE_PROPS}
       agents={agents}
+      agentsLoading={agentsLoading}
+      agentsError={agentsError}
       target={target}
-      onPickAgent={onPickAgent}
-      onPickModel={onPickModel}
-      sandboxProvider="docker"
-      onPickSandbox={vi.fn()}
-      lanes={LANES}
-      judgeCredentialId=""
-      onPickJudgeCredential={vi.fn()}
-      judgeBackend=""
-      onPickJudgeBackend={vi.fn()}
-      judgeModel=""
-      onPickJudgeModel={vi.fn()}
-      judgeEffort=""
-      onPickJudgeEffort={vi.fn()}
-      judgeChoices={[]}
-      judgeSources={[]}
-      onRun={vi.fn()}
-      disabled={false}
+      onTargetChange={onTargetChange}
+      devUserId={devUserId}
+      credentials={credentials}
+      endpoints={endpoints}
+      judgeSources={judgeSources}
+      onPickJudgeBackend={onPickJudgeBackend}
     />,
   );
 }
@@ -1029,8 +754,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="gcpbatch"
         onPickSandbox={vi.fn()}
         onPickSandboxDiskGb={onPick}
@@ -1077,8 +801,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
         onPickSandboxDiskGb={vi.fn()}
@@ -1120,8 +843,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
       <EmptyRun
         agents={[]}
         target={null}
-        onPickAgent={vi.fn()}
-        onPickModel={vi.fn()}
+        onTargetChange={vi.fn()}
         sandboxProvider="gcpbatch"
         onPickSandbox={vi.fn()}
         onPickSandboxDiskGb={vi.fn()}
