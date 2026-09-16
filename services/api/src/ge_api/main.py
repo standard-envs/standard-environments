@@ -58,6 +58,9 @@ from ge_api.routers import (
 from ge_api.routers import (
     settings as settings_router,
 )
+from ge_api.routers import (
+    studio_control as studio_control_router,
+)
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
     AuthoringActionRefused,
@@ -475,6 +478,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(catalog.router)
     app.include_router(settings_router.router)
     app.include_router(endpoints_router.router)
+    app.include_router(studio_control_router.router)
     app.include_router(relay_plugin_router.router)
     return app
 

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T23:54:54.893925+00:00",
+    "extracted_at": "2026-09-16T00:12:55.235888+00:00",
     "root_path": ".",
     "node_count": 356,
     "edge_count": 882,
@@ -729,7 +729,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1efffff91d81214ff56e908a6491629859596c6d5aa0a657907c9ea182d07e83",
+        "sha256": "37553162054e8703fd92ea75ba0718ec019f02c2074ff479a6f90e9169981703",
         "word_count": 3743,
         "verified_count": 1
       }
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f846d480b04808b1e8b07601ef4b08c38fa5a92fbdcc3daf45b15f555cef86a1",
+        "sha256": "08afcf29629337f122809624018aebfc3cf8bd2aaf3d27953da38ffc007605e5",
         "word_count": 3882,
         "verified_count": 1
       }
@@ -812,13 +812,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-15T23:54:54Z",
+      "timestamp": "2026-09-16T00:07:54Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d12b9cffb6f675dcd1e616fb4e0b6bf5fc4ed9440182c52a9e96895292f25bbd",
-        "word_count": 2775,
+        "sha256": "2caf5a0b5d1b51ce1dcfb3de9467f4b5d36a962c3926d2e4fa85531fd41cd16d",
+        "word_count": 2929,
         "verified_count": 1
       }
     },
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8d08ef6456cc758edeefda32c17d6b61c867452f96407bf55cbde662d94c937f",
+        "sha256": "1ccfb06cb504cd8788637f840425407b6f2d5fd9f1dbe269c59b07afea07ef08",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1117,13 +1117,13 @@
       ],
       "description": "Verified interface facts for the self-hosted servers the platform probes and routes to, including llama.cpp runtimes launched by Unsloth Studio: ports, authentication, model schemas, metadata, dialects, and loading behaviour.",
       "resource": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
-      "timestamp": "2026-09-15T19:53:08Z",
+      "timestamp": "2026-09-16T00:07:54Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9ce1b7061f18cc2269ba2bdc4981a280907e9b87bfba1ea536093c6618535906",
-        "word_count": 1375,
+        "sha256": "73d120f7ea14e6d6575a3fc3679fe8021b0ee56cc5a8c9d1c7a2ec47ddd6d5b7",
+        "word_count": 1513,
         "verified_count": 1
       }
     },
@@ -1704,7 +1704,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "25b10677cc8153bf6e8d6bea4ace2f9331f925dfdae91d77fac63ae89e2e0640",
+        "sha256": "ece712a26bd5f134ad61c4ff339173241ef5d614a7e6593760da3784c2e8b591",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -1757,7 +1757,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e6a7e519069d280c570e587c9627f49bb8395a37abbc74cbc2c8545e61656db6",
+        "sha256": "d43bf6101348daebe06938e2cc1f1330bb888dd42f94fb091857a35008b32d80",
         "word_count": 1837,
         "verified_count": 1
       }
@@ -13397,7 +13397,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 306,
+        "line_number": 323,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13411,7 +13411,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 306,
+        "line_number": 323,
         "raw_target": "security-threat-model.md"
       }
     },

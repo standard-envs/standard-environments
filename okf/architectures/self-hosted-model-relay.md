@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-15T23:54:54Z"
+timestamp: "2026-09-16T00:07:54Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T23:54:54Z"
-  method: "PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
+  at: "2026-09-16T00:07:54Z"
+  method: "studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -193,6 +193,23 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    nothing would ever retry. A released port is held out of the pool for
    `RELAY_LIVE` (3 minutes, the heartbeat window) so the next registration
    cannot be handed a port whose old tunnel is still established.
+6. **Load / unload (Unsloth Studio only, layer 1 of 3, 2026-09-15)** —
+   `POST …/models/{alias}/load` guards `server_kind == unsloth_studio`,
+   not revoked, and refuses a second load in flight (409); it fires
+   `POST /v1/load` in a background `asyncio.Task` tracked in a process-local
+   `app.state.studio_loads` dict keyed by endpoint id (no table — a restart
+   drops in-flight state, which is fine, since the caller re-polls Studio's
+   own `/v1/status`), because Studio's `/v1/load` blocks server-side until
+   the model is resident. On completion it opens a fresh session and calls
+   `refresh_endpoint`, the same probe-and-register path as a manual refresh,
+   so `loaded`, `parallel_slots`, `context_length`, and quantization update
+   from the server's own `/v1/status`. `GET …/load-progress` combines the
+   process-local job state with a live poll of Studio's own
+   `/v1/load-progress`. `POST …/unload` sends `POST /v1/unload` then
+   refreshes the same way. `EndpointModelRead.load_options` prefills the
+   launcher from the model's own probed columns (`training_context_length`,
+   `context_length`, `parallel_slots`, quantization, `speculative_decoding`,
+   `server_build`); it is null for every other server kind.
 
 ## Run path
 

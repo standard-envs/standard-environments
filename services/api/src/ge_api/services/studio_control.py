@@ -1,0 +1,404 @@
+"""Load/unload control for Unsloth Studio endpoints, one process-local job
+per endpoint (studio load/unload, layer 1 of 3)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets as _secrets
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Literal
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
+
+from ge_api.db.tables import EndpointModel, ModelEndpoint
+from ge_api.schemas import StudioLoadOptionsRead
+from ge_api.services.endpoints import (
+    EditSuperseded,
+    EndpointNotFound,
+    EndpointRefused,
+    Resolver,
+    _lock,
+    _probe_target,
+    edit_still_current,
+    refresh_endpoint,
+    routing_snapshot,
+)
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
+from ge_core.adapters.studio_control import (
+    STUDIO_LOAD_TIMEOUT_SECONDS,
+    StudioControlError,
+    StudioLoadOptions,
+    StudioLoadProgress,
+    load_model,
+    unload_model,
+)
+from ge_core.adapters.studio_control import (
+    load_progress as fetch_load_progress,
+)
+from ge_core.adapters.studio_control import (
+    status as fetch_status,
+)
+from ge_core.config import Settings
+from ge_core.models.self_hosted import ServerKind
+from ge_core.ports.model_gateway import CatalogUnavailableReason
+from ge_core.ports.secrets import SecretStore
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "StudioLoadJob",
+    "StudioProgressView",
+    "begin_load",
+    "evict_job",
+    "load_options_for",
+    "progress",
+    "unload",
+]
+
+_State = Literal["loading", "loaded", "failed", "idle"]
+#: Studio's error.message is attacker-sized; bound what a job retains.
+_MAX_ERROR_LENGTH = 2000
+_TRUNCATION_SUFFIX = "...[truncated]"
+#: Terminal jobs beyond this many are evicted, oldest first.
+_MAX_JOBS = 256
+
+
+@dataclass
+class StudioLoadJob:
+    """A load attempt this process started; state is polled, never awaited."""
+
+    load_request_id: str
+    gateway_alias: str
+    started_at: datetime
+    state: Literal["loading", "loaded", "failed"] = "loading"
+    error: str | None = None
+    task: asyncio.Task[None] | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class StudioProgressView:
+    #: The job's state when it matches this alias, else derived live.
+    state: _State
+    job: StudioLoadJob | None
+    progress: StudioLoadProgress | None
+
+
+def _model_row(endpoint: ModelEndpoint, gateway_alias: str) -> EndpointModel:
+    row = next(
+        (
+            model
+            for model in endpoint.models
+            if model.gateway_alias == gateway_alias and model.disappeared_at is None
+        ),
+        None,
+    )
+    if row is None:
+        raise EndpointNotFound(gateway_alias)
+    return row
+
+
+def _guard_studio(endpoint: ModelEndpoint) -> None:
+    if endpoint.revoked_at is not None:
+        raise EndpointRefused("a revoked endpoint cannot be controlled")
+    if endpoint.server_kind is not ServerKind.UNSLOTH_STUDIO:
+        raise EndpointRefused(
+            "only an Unsloth Studio endpoint supports load and unload"
+        )
+
+
+async def _target(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    endpoint: ModelEndpoint,
+):
+    target = await _probe_target(endpoint, store, settings, resolver or Resolver())
+    if isinstance(target, CatalogUnavailableReason):
+        raise EndpointRefused(f"the endpoint is unreachable ({target.value})")
+    return target
+
+
+def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
+    """`/v1/load` and `/v1/unload` can block for minutes; give them a long
+    timeout instead of the probe's 10s default for cheap status calls."""
+    return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
+
+
+def _truncate_error(message: str) -> str:
+    """Bound a Studio-supplied error to a fixed length before it is retained."""
+    if len(message) <= _MAX_ERROR_LENGTH:
+        return message
+    return message[: _MAX_ERROR_LENGTH - len(_TRUNCATION_SUFFIX)] + _TRUNCATION_SUFFIX
+
+
+def evict_job(jobs: dict[UUID, StudioLoadJob], endpoint_id: UUID) -> None:
+    """Drop a job on revoke and cancel a still-running load; the caller
+    does not await the cancellation, the event loop finishes it."""
+    job = jobs.pop(endpoint_id, None)
+    if job is not None and job.task is not None and not job.task.done():
+        job.task.cancel()
+
+
+def _enforce_registry_cap(jobs: dict[UUID, StudioLoadJob]) -> None:
+    """Evict the oldest terminal jobs once the registry exceeds its cap; a
+    job still loading is never evicted."""
+    overflow = len(jobs) - _MAX_JOBS
+    if overflow <= 0:
+        return
+    terminal = sorted(
+        (item for item in jobs.items() if item[1].state != "loading"),
+        key=lambda item: item[1].started_at,
+    )
+    for endpoint_id, _job in terminal[:overflow]:
+        jobs.pop(endpoint_id, None)
+
+
+def load_options_for(
+    endpoint: ModelEndpoint, model: EndpointModel
+) -> StudioLoadOptionsRead | None:
+    """The Studio launcher's prefill; null for every other server kind."""
+    if endpoint.server_kind is not ServerKind.UNSLOTH_STUDIO:
+        return None
+    return StudioLoadOptionsRead(
+        native_context_length=model.training_context_length,
+        context_length=model.context_length,
+        parallel_slots=model.parallel_slots,
+        gguf_variant=model.effective_quantization,
+        speculative_decoding=model.speculative_decoding,
+        server_build=model.server_build,
+    )
+
+
+async def begin_load(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+    proxy: LiteLlmProxyClient | None,
+    endpoint: ModelEndpoint,
+    gateway_alias: str,
+    options: StudioLoadOptions,
+    *,
+    jobs: dict[UUID, StudioLoadJob],
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> StudioLoadJob:
+    """Guard, then fire the load in a background task the process tracks."""
+    await _lock(session, endpoint)
+    _guard_studio(endpoint)
+    model = _model_row(endpoint, gateway_alias)
+    existing = jobs.get(endpoint.endpoint_id)
+    if existing is not None and existing.state == "loading":
+        raise EndpointRefused("a load is already in progress for this endpoint")
+    target = await _target(session, store, settings, resolver, endpoint)
+    routing = routing_snapshot(endpoint)
+    resolved_transport = _load_transport(transport)
+    load_request_id = f"req-{_secrets.token_hex(8)}"
+    job = StudioLoadJob(
+        load_request_id=load_request_id,
+        gateway_alias=gateway_alias,
+        started_at=datetime.now(UTC),
+    )
+    jobs[endpoint.endpoint_id] = job
+    _enforce_registry_cap(jobs)
+    endpoint_id = endpoint.endpoint_id
+    model_id = model.model_id
+
+    async def run() -> None:
+        try:
+            await load_model(
+                resolved_transport, target, options, model_id, load_request_id
+            )
+        except StudioControlError as exc:
+            job.state = "failed"
+            job.error = _truncate_error(exc.message)
+            return
+        except Exception as exc:
+            # A connect/read/TLS failure must not strand the job in
+            # "loading" forever -- the next load would 409 until restart.
+            job.state = "failed"
+            job.error = _truncate_error(str(exc))
+            logger.exception(
+                "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
+            )
+            return
+        job.state = "loaded"
+        async with sessionmaker() as fresh_session:
+            try:
+                fresh_endpoint = await fresh_session.scalar(
+                    sa.select(ModelEndpoint)
+                    .options(
+                        selectinload(ModelEndpoint.slot),
+                        selectinload(ModelEndpoint.models),
+                    )
+                    .where(ModelEndpoint.endpoint_id == endpoint_id)
+                )
+                if fresh_endpoint is None:
+                    return
+                if not await edit_still_current(fresh_session, fresh_endpoint, routing):
+                    # A newer edit owns the routing now; refreshing would
+                    # register this load under a URL/token it never used.
+                    job.state = "failed"
+                    job.error = "endpoint routing changed during load"
+                    return
+                await refresh_endpoint(
+                    fresh_session,
+                    store,
+                    settings,
+                    proxy,
+                    fresh_endpoint,
+                    transport=transport,
+                    resolver=resolver,
+                    expected_routing=routing,
+                )
+                await fresh_session.commit()
+            except EditSuperseded:
+                # Closes the race between the check above and this refresh,
+                # under refresh_endpoint's own lock; same outcome as above.
+                job.state = "failed"
+                job.error = "endpoint routing changed during load"
+            except EndpointRefused:
+                # refresh_endpoint flushes registered rows before raising on
+                # a partial gateway refusal; commit them the same way the
+                # manual refresh route's `_persist_partial` does.
+                await fresh_session.commit()
+            except Exception:
+                logger.exception(
+                    "post-load refresh failed for endpoint %s", endpoint_id
+                )
+
+    job.task = asyncio.create_task(run())
+    return job
+
+
+async def unload(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+    proxy: LiteLlmProxyClient | None,
+    endpoint: ModelEndpoint,
+    gateway_alias: str,
+    *,
+    jobs: dict[UUID, StudioLoadJob],
+) -> ModelEndpoint:
+    await _lock(session, endpoint)
+    _guard_studio(endpoint)
+    model = _model_row(endpoint, gateway_alias)
+    target = await _target(session, store, settings, resolver, endpoint)
+    await unload_model(_load_transport(transport), target, model.model_id)
+    # Studio accepted the unload; forget the job regardless of whether the
+    # post-unload refresh below succeeds.
+    jobs.pop(endpoint.endpoint_id, None)
+    refreshed, _ = await refresh_endpoint(
+        session,
+        store,
+        settings,
+        proxy,
+        endpoint,
+        transport=transport,
+        resolver=resolver,
+    )
+    return refreshed
+
+
+async def _best_effort_progress(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+    endpoint: ModelEndpoint,
+) -> StudioLoadProgress | None:
+    """A tracked job is reported from its own state; the live poll is a
+    bonus that must not turn an unreachable server into a 502."""
+    try:
+        target = await _target(session, store, settings, resolver, endpoint)
+        return await fetch_load_progress(transport or HttpxEndpointTransport(), target)
+    except Exception:
+        logger.debug(
+            "live load-progress unavailable for endpoint %s", endpoint.endpoint_id
+        )
+        return None
+
+
+async def _no_longer_resident(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+    endpoint: ModelEndpoint,
+    model_id: str,
+) -> bool:
+    """True only when Studio answers and names a different (or no) active
+    model; an unreachable server keeps the stored state."""
+    try:
+        target = await _target(session, store, settings, resolver, endpoint)
+        live_status = await fetch_status(transport or HttpxEndpointTransport(), target)
+    except Exception:
+        return False
+    return live_status.active_model != model_id
+
+
+async def progress(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+    endpoint: ModelEndpoint,
+    gateway_alias: str,
+    *,
+    jobs: dict[UUID, StudioLoadJob],
+) -> StudioProgressView:
+    """The process-local job when it matches this alias, else a state
+    derived from Studio's own live status and progress."""
+    _guard_studio(endpoint)
+    model = _model_row(endpoint, gateway_alias)
+    tracked = jobs.get(endpoint.endpoint_id)
+    job = (
+        tracked
+        if tracked is not None and tracked.gateway_alias == gateway_alias
+        else None
+    )
+    if job is not None:
+        live = await _best_effort_progress(
+            session, store, settings, resolver, transport, endpoint
+        )
+        if job.state == "loaded" and await _no_longer_resident(
+            session, store, settings, resolver, transport, endpoint, model.model_id
+        ):
+            # Studio restarted or the owner swapped models behind the API.
+            jobs.pop(endpoint.endpoint_id, None)
+            stale: _State = "loading" if live and live.phase is not None else "idle"
+            return StudioProgressView(state=stale, job=None, progress=live)
+        return StudioProgressView(state=job.state, job=job, progress=live)
+    if tracked is not None and tracked.state == "loading":
+        # Another alias is loading; the endpoint-wide live phase is its
+        # progress, not this alias's, so nothing here is reportable.
+        return StudioProgressView(state="idle", job=None, progress=None)
+    target = await _target(session, store, settings, resolver, endpoint)
+    default_transport = transport or HttpxEndpointTransport()
+    try:
+        live = await fetch_load_progress(default_transport, target)
+        live_status = await fetch_status(default_transport, target)
+    except StudioControlError:
+        raise
+    except Exception as exc:
+        raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
+    if live_status.active_model == model.model_id:
+        state: _State = "loaded"
+    elif live.phase is not None:
+        state = "loading"
+    else:
+        state = "idle"
+    return StudioProgressView(state=state, job=None, progress=live)

@@ -5105,6 +5105,16 @@
             ],
             "title": "Judge Certified At"
           },
+          "load_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudioLoadOptionsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "loaded": {
             "anyOf": [
               {
@@ -10307,6 +10317,249 @@
         ],
         "title": "SortOrder",
         "type": "string"
+      },
+      "StudioLoadOptionsRead": {
+        "description": "What the launcher prefills for this model; null off an Unsloth Studio.",
+        "properties": {
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "gguf_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gguf Variant"
+          },
+          "native_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Native Context Length"
+          },
+          "parallel_slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parallel Slots"
+          },
+          "server_build": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Build"
+          },
+          "speculative_decoding": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speculative Decoding"
+          }
+        },
+        "required": [
+          "native_context_length",
+          "context_length",
+          "parallel_slots",
+          "gguf_variant",
+          "speculative_decoding",
+          "server_build"
+        ],
+        "title": "StudioLoadOptionsRead",
+        "type": "object"
+      },
+      "StudioLoadRequest": {
+        "additionalProperties": false,
+        "description": "``POST .../models/{gateway_alias}/load`` body.",
+        "properties": {
+          "cache_type_kv": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Type Kv"
+          },
+          "context_length": {
+            "minimum": 1024.0,
+            "title": "Context Length",
+            "type": "integer"
+          },
+          "gguf_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gguf Variant"
+          },
+          "gpu_memory_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Memory Mode"
+          },
+          "lanes": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Lanes",
+            "type": "integer"
+          },
+          "llama_extra_args": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Llama Extra Args",
+            "type": "array"
+          },
+          "speculative_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speculative Type"
+          }
+        },
+        "required": [
+          "context_length",
+          "lanes"
+        ],
+        "title": "StudioLoadRequest",
+        "type": "object"
+      },
+      "StudioLoadStatus": {
+        "description": "Load/unload progress, combining the process-local job and the live poll.",
+        "properties": {
+          "bytes_loaded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Loaded"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Total"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fraction"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "loading",
+              "loaded",
+              "failed",
+              "idle"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "StudioLoadStatus",
+        "type": "object"
       },
       "SubmissionCreate": {
         "properties": {
@@ -18697,6 +18950,172 @@
           }
         },
         "summary": "Certify one model as an LLM judge through the gateway",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/models/{gateway_alias}/load": {
+      "post": {
+        "operationId": "loadEndpointModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_alias",
+            "required": true,
+            "schema": {
+              "title": "Gateway Alias",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudioLoadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioLoadStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Load a model on an Unsloth Studio endpoint",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/models/{gateway_alias}/load-progress": {
+      "get": {
+        "operationId": "endpointModelLoadProgress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_alias",
+            "required": true,
+            "schema": {
+              "title": "Gateway Alias",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioLoadStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Poll an Unsloth Studio load",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/models/{gateway_alias}/unload": {
+      "post": {
+        "operationId": "unloadEndpointModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_alias",
+            "required": true,
+            "schema": {
+              "title": "Gateway Alias",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unload a model from an Unsloth Studio endpoint",
         "tags": [
           "settings"
         ]
