@@ -305,4 +305,18 @@ describe("task-specific reward details (419)", () => {
       screen.getByText("task-specific reward details (download reward-details.json)"),
     ).toBeInTheDocument();
   });
+
+  it("counts task-specific details as measured evidence, not an awaited grade (Codex P2, PR 415 r4)", () => {
+    renderPanel(
+      {
+        trialId: "pi-raw-floor",
+        reward: { reward: 0.36 },
+        exceptionType: null,
+        rewardDetails: PI_REWARD_DETAILS as unknown as VerifierArtifacts["rewardDetails"],
+      },
+      NO_GATE,
+    );
+    expect(screen.queryByText(/awaiting a graded trial/)).toBeNull();
+    expect(screen.getByText(/reward-details\.json · task-specific report/)).toBeInTheDocument();
+  });
 });

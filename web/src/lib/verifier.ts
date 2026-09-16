@@ -86,7 +86,10 @@ function optionalString(value: unknown): boolean {
 function isCriterionShaped(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
   const criterion = value as Record<string, unknown>;
+  // `id` and `name` render as React children (Codex P2, PR 415 r4).
   return (
+    typeof criterion.id === "string" &&
+    typeof criterion.name === "string" &&
     typeof criterion.value === "number" &&
     typeof criterion.weight === "number" &&
     optionalString(criterion.description) &&

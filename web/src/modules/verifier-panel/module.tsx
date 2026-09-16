@@ -50,18 +50,22 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
 
   const gateRan = gate.outcome !== null && gate.outcome !== "not_run";
+  // A task's own reward-details.json is graded evidence too (Codex P2, PR 415 r4).
+  const graded = verdict.hasDetails || verdict.foreignDetails;
 
   return (
     <div>
       <Provenance
-        state={verdict.hasDetails && gateRan ? "measured" : verdict.hasDetails ? "partial" : "awaiting"}
+        state={graded && gateRan ? "measured" : graded ? "partial" : "awaiting"}
         measured={
           verdict.hasDetails
             ? `reward-details.json · ${verdict.criteriaCount} criteria${gateRan ? " · server validity-gate row" : ""}`
-            : undefined
+            : verdict.foreignDetails
+              ? `reward-details.json · task-specific report${gateRan ? " · server validity-gate row" : ""}`
+              : undefined
         }
         awaiting={
-          !verdict.hasDetails
+          !graded
             ? "a graded trial for this run"
             : gateRan
               ? undefined
