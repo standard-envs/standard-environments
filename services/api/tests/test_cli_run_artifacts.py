@@ -2370,3 +2370,49 @@ def test_admin_typed_call_binding_rejects_same_byte_symlink(tmp_path):
     assert artifact.trial_candidate.evidence.agent_model_calls == 1
     with pytest.raises(CliRunImportConflict, match="typed model-call evidence changed"):
         _validate_typed_call_source(artifact)
+
+
+@pytest.mark.parametrize("usage, accepted", [(0, False), (1, True), (None, True)])
+def test_zero_typed_calls_cannot_authorize_zero_usage(tmp_path, usage, accepted):
+    from ge_api.services.cli_run_import import _validate_typed_call_source
+
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    trial = jobs / ref / "task-a__trial"
+    path = trial / "result.json"
+    payload = json.loads(path.read_text())
+    payload["agent_result"] = (
+        {}
+        if usage is None
+        else {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": usage,
+        }
+    )
+    payload["agent_execution"] = {"finished_at": "2026-09-15T11:59:59Z"}
+    path.write_text(json.dumps(payload))
+    original_result = path.read_bytes()
+    agent = trial / "agent"
+    agent.mkdir(exist_ok=True)
+    trajectory = agent / "trajectory.json"
+    trajectory.write_text('{"steps":[]}')
+    inventory = _publication_inventory(catalog, jobs)
+    failures = [
+        issue
+        for issue in inventory.issues
+        if issue.code == "publication_evidence_incomplete"
+    ]
+    assert bool(failures) is not accepted
+    artifact = inventory.datasets[0].trials[0]
+    assert artifact.trial_candidate.evidence.agent_model_calls == 0
+    assert _validate_typed_call_source(artifact) is None
+    # Removing non-admitting evidence cannot change the decision. Positive or
+    # unknown usage is classified independently; zero usage still fails.
+    trajectory.unlink()
+    assert _validate_typed_call_source(artifact) is None
+    if accepted:
+        cli_run_artifacts._validate_completed_grade(artifact.trial_candidate)
+    else:
+        with pytest.raises(ValueError, match="failed attempt"):
+            cli_run_artifacts._validate_completed_grade(artifact.trial_candidate)
+    assert path.read_bytes() == original_result
