@@ -193,27 +193,49 @@ def write_authoritative(
     _atomic_write_control(trial_dir, "trajectory.json", payload)
 
 
-def read_authoritative(trial_dir: Path, *, stream_ref: str) -> dict[str, Any] | None:
+class TrajectoryAvailability(StrEnum):
+    """Whether `trajectory.json` was never written, or was written and
+    rejected — 419: the stream must tell those two apart."""
+
+    PRESENT = "present"
+    ABSENT = "absent"
+    REFUSED = "refused"
+
+
+def authoritative_trajectory_state(
+    trial_dir: Path, *, stream_ref: str
+) -> tuple[TrajectoryAvailability, dict[str, Any] | None]:
+    """Like `read_authoritative`, plus whether a `None` result means the file
+    was never written (ABSENT) or written and rejected (REFUSED)."""
     try:
         _, stream_trial = parse_stream_ref(stream_ref)
     except (TypeError, ValueError):
-        return None
+        return TrajectoryAvailability.REFUSED, None
     if stream_trial != trial_dir.name:
-        return None
+        return TrajectoryAvailability.REFUSED, None
     try:
-        value = json.loads(
-            _read_control(trial_dir, "trajectory.json", _MAX_TRAJECTORY_BYTES)
-        )
-    except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
-        return None
+        raw = _read_control(trial_dir, "trajectory.json", _MAX_TRAJECTORY_BYTES)
+    except FileNotFoundError:
+        return TrajectoryAvailability.ABSENT, None
+    except (OSError, ValueError):
+        return TrajectoryAvailability.REFUSED, None
+    try:
+        value = json.loads(raw)
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError alike
+        return TrajectoryAvailability.REFUSED, None
     if (
         not isinstance(value, dict)
         or set(value) != {"stream_ref", "trajectory"}
         or value.get("stream_ref") != stream_ref
         or not isinstance(value.get("trajectory"), dict)
     ):
-        return None
-    return value["trajectory"]
+        return TrajectoryAvailability.REFUSED, None
+    return TrajectoryAvailability.PRESENT, value["trajectory"]
+
+
+def read_authoritative(trial_dir: Path, *, stream_ref: str) -> dict[str, Any] | None:
+    _, trajectory = authoritative_trajectory_state(trial_dir, stream_ref=stream_ref)
+    return trajectory
 
 
 def read_meta(trial_dir: Path) -> LiveStreamMeta | None:

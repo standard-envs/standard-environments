@@ -72,8 +72,71 @@ export interface DerivedVerdict {
   readonly passedCount: number;
   /** False when only `reward.json` survived — scores with no explanation. */
   readonly hasDetails: boolean;
+  /** True when `reward-details.json` exists but no entry is dimension-shaped
+   *  (419) — a task-specific report, not the platform's `{dim: {score}}`. */
+  readonly foreignDetails: boolean;
   /** True when any dimension's reported score disagrees with its criteria. */
   readonly hasDisagreement: boolean;
+}
+
+function optionalString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+function isCriterionShaped(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const criterion = value as Record<string, unknown>;
+  // `id` and `name` render as React children (Codex P2, PR 415 r4).
+  return (
+    typeof criterion.id === "string" &&
+    typeof criterion.name === "string" &&
+    typeof criterion.value === "number" &&
+    typeof criterion.weight === "number" &&
+    optionalString(criterion.description) &&
+    optionalString(criterion.reasoning)
+  );
+}
+
+/** A dimension carries a numeric `score` and only the field shapes
+ *  `deriveDimension` reads (419; Codex P2, PR 415); anything else is a task's own report. */
+function isDimensionShaped(value: unknown): value is RewardDimension {
+  if (typeof value !== "object" || value === null) return false;
+  const dimension = value as Record<string, unknown>;
+  const criteria = dimension.criteria;
+  return (
+    typeof dimension.score === "number" &&
+    (criteria === undefined ||
+      criteria === null ||
+      (Array.isArray(criteria) && criteria.every(isCriterionShaped))) &&
+    optionalString(dimension.kind) &&
+    optionalString(dimension.note) &&
+    isJudgeShaped(dimension.judge)
+  );
+}
+
+/** RewardKit's list form (one detail per retry) is one dimension with pooled
+ *  criteria, as reward_details.py reads it; its score is the summary's (Codex P2, PR 415 r5). */
+function normalizedDimension(value: unknown, summaryScore: unknown): RewardDimension | null {
+  if (isDimensionShaped(value)) return value;
+  // A list item without `criteria` is a task's own record (pi's case_outcomes), not a retry.
+  const judged = (item: unknown): item is RewardDimension =>
+    isDimensionShaped(item) && Array.isArray(item.criteria);
+  if (!Array.isArray(value) || value.length === 0 || !value.every(judged)) return null;
+  const last = value[value.length - 1] as RewardDimension;
+  return {
+    ...value[0],
+    ...last,
+    score: typeof summaryScore === "number" ? summaryScore : last.score,
+    criteria: value.flatMap((item) => (item as RewardDimension).criteria ?? []),
+  };
+}
+
+/** `judge.agent` / `judge.model` reach EntityChip as strings (Codex P2, PR 415 r3). */
+function isJudgeShaped(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "object") return false;
+  const judge = value as Record<string, unknown>;
+  return optionalString(judge.agent) && optionalString(judge.model);
 }
 
 const EPSILON = 1e-4;
@@ -139,7 +202,10 @@ export function deriveVerdict(
   details: RewardDetails | null,
   scoreReason: string | null = null,
 ): DerivedVerdict {
-  const dimensions = Object.entries(details ?? {})
+  const entries = Object.entries(details ?? {});
+  const dimensions = entries
+    .map(([name, value]) => [name, normalizedDimension(value, reward?.[name])] as const)
+    .filter((entry): entry is readonly [string, RewardDimension] => entry[1] !== null)
     .map(([name, dimension]) => deriveDimension(name, dimension, scoreReason))
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -151,6 +217,7 @@ export function deriveVerdict(
     criteriaCount: criteria.length,
     passedCount: criteria.filter((c) => c.passed).length,
     hasDetails: dimensions.length > 0,
+    foreignDetails: entries.length > 0 && dimensions.length === 0,
     hasDisagreement: dimensions.some((d) => !d.agrees),
   };
 }

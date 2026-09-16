@@ -1693,6 +1693,7 @@ describe("useWorkspace authoring mode", () => {
 
 describe("useWorkspace with a live trial", () => {
   const liveRef = "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0";
+  const INGESTED_TRIAL = "9685c7af-2e5b-49d0-8eb9-e7fe3c5d7979";
 
   it("streams preview data, resumes its cursor, and replaces it with terminal ATIF", async () => {
     const fetchTranscript = vi.spyOn(api, "fetchTranscript");
@@ -2662,6 +2663,225 @@ describe("useWorkspace with a live trial", () => {
     expect(
       mounted.result.current.transcript?.steps.some((s) => s.kind === "error"),
     ).toBe(false);
+    mounted.unmount();
+  });
+
+  it("falls back to the recorded transcript when complete carries no trajectory (419)", async () => {
+    const fetchRecorded = vi
+      .spyOn(streamApi, "fetchRecordedTrajectory")
+      .mockResolvedValue({
+        kind: "trajectory",
+        trajectory: {
+          schema_version: "ATIF-v1.7",
+          agent: { name: "pi", model_name: "pi-0.85.1" },
+          steps: [
+            {
+              step_id: 1,
+              source: "agent",
+              timestamp: "2026-09-16T17:19:00Z",
+              message: "recorded transcript text",
+            },
+          ],
+          final_metrics: null,
+        },
+      });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "pi-0",
+            agent_name: "pi",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        // 419: a raw-floor agent (no ATIF projector) still ends `complete`.
+        await onEvent({
+          type: "complete",
+          data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null },
+        });
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.status).toBe("complete"),
+    );
+    // The recorded transcript lives under the ingested UUID, not the live ref.
+    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL);
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ detail: "recorded transcript text" }),
+          expect.objectContaining({
+            kind: "setup",
+            name: "No structured trajectory",
+          }),
+        ]),
+      ),
+    );
+    expect(
+      mounted.result.current.transcript?.steps.some((s) => s.kind === "error"),
+    ).toBe(false);
+    mounted.unmount();
+  });
+
+  it("publishes completion before the recorded transcript arrives (Codex P2, PR 415 r2)", async () => {
+    let resolveFetch!: (
+      value: Awaited<ReturnType<typeof streamApi.fetchRecordedTrajectory>>,
+    ) => void;
+    const fetchRecorded = vi
+      .spyOn(streamApi, "fetchRecordedTrajectory")
+      .mockReturnValue(
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+      );
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "pi-0",
+            agent_name: "pi",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        await onEvent({
+          type: "complete",
+          data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null },
+        });
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    // The job's terminal word stands on its own while the artifact request is in flight.
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.status).toBe("complete"),
+    );
+    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL);
+    const recorded = () =>
+      mounted.result.current.transcript?.steps.some(
+        (step) => step.detail === "recorded transcript text",
+      );
+    expect(recorded()).toBe(false);
+
+    resolveFetch({
+      kind: "trajectory",
+      trajectory: {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "pi", model_name: "pi-0.85.1" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            timestamp: "2026-09-16T17:19:00Z",
+            message: "recorded transcript text",
+          },
+        ],
+        final_metrics: null,
+      },
+    });
+    await waitFor(() => expect(recorded()).toBe(true));
+    expect(mounted.result.current.transcript?.status).toBe("complete");
+    mounted.unmount();
+  });
+
+  it("shows the retained trajectory tail when the recorded document is truncated (Codex P2, PR 415 r5)", async () => {
+    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
+      kind: "truncated",
+      text: "retained tail text",
+      sizeBytes: 70 * 1024 * 1024,
+    });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "goose-0",
+            agent_name: "goose",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        await onEvent({
+          type: "complete",
+          data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null },
+        });
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "agent/trajectory.json", detail: expect.stringContaining("retained tail text") }),
+          expect.objectContaining({ kind: "setup", name: "Trajectory truncated" }),
+        ]),
+      ),
+    );
+    expect(mounted.result.current.transcript?.status).toBe("complete");
+    mounted.unmount();
+  });
+
+  it("shows the live preview, not a failed /trials lookup, when complete has no trial id yet (Codex P2, PR 415)", async () => {
+    const fetchRecorded = vi
+      .spyOn(streamApi, "fetchRecordedTrajectory")
+      .mockRejectedValue(new Error("HTTP 422"));
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "pi-0",
+            agent_name: "pi",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        await onEvent({
+          type: "complete",
+          data: { state: "complete", trial_id: null, trajectory: null },
+        });
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.status).toBe("complete"),
+    );
+    expect(fetchRecorded).not.toHaveBeenCalled();
+    expect(mounted.result.current.transcript?.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "setup",
+          name: "No structured trajectory",
+          detail: expect.stringContaining("live preview"),
+        }),
+      ]),
+    );
     mounted.unmount();
   });
 });

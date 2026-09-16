@@ -1189,7 +1189,47 @@ export function useLiveTranscript(
         );
         return;
       }
-      if (event.type === "complete") return;
+      if (event.type === "complete") {
+        // 419: no ATIF projector for this agent — still `complete`, never
+        // "error"; fall back to the recorded transcript for a readable view.
+        const forId = event.data.trial_id ?? trialId;
+        const notice = (transcript: Transcript, shown: "recorded" | "preview") =>
+          withNotice(
+            transcript,
+            "no-structured-trajectory",
+            "No structured trajectory",
+            shown === "recorded"
+              ? "No structured trajectory for this agent; showing the recorded transcript."
+              : "No structured trajectory for this agent; showing the live preview.",
+          );
+        // Completion is the job's word: publish it now, upgrade to the recorded
+        // transcript when it arrives (Codex P2, PR 415 r2).
+        publish(notice(transcriptFromPreview(trialId, state, steps, "complete"), "preview"));
+        // The recorded transcript lives under the ingested UUID; a live
+        // reference has none yet (Codex P2, PR 415).
+        if (isLiveTrialReference(forId)) return;
+        void (async () => {
+          try {
+            const source = await fetchRecordedTrajectory(forId);
+            if (!active || source === null) return;
+            if (source.kind === "truncated") {
+              // Too large to seal live, still retained: the tail plus its
+              // download notice, as the ingested path renders it (Codex P2, PR 415 r5).
+              publish(
+                notice(
+                  truncatedTranscript(transcriptFromPreview(trialId, state, [], "complete"), source),
+                  "recorded",
+                ),
+              );
+              return;
+            }
+            publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
+          } catch {
+            // the completed preview already stands
+          }
+        })();
+        return;
+      }
       const eventState = event.type === "unsupported" ? event.data : state;
       const preview = transcriptFromPreview(
         trialId,

@@ -327,7 +327,9 @@ const liveStateSchema = z
 const completeSchema = z.object({
   state: z.literal("complete"),
   trial_id: z.string().uuid().nullable(),
-  trajectory: trajectorySchema,
+  // null: a raw-floor agent finished with no ATIF projector (419) — absent,
+  // not a refused/unsafe read, which still fails the stream.
+  trajectory: trajectorySchema.nullable(),
 });
 
 const failedSchema = z
@@ -335,7 +337,8 @@ const failedSchema = z
     state: z.literal("failed"),
     detail: nullableString,
     trial_id: z.string().uuid().nullable().optional(),
-    trajectory: trajectorySchema.optional(),
+    // null: absent trajectory on a failed attempt (419; Codex P1, PR 415).
+    trajectory: trajectorySchema.nullable().optional(),
   })
   .passthrough();
 
@@ -344,7 +347,7 @@ const cancelledSchema = z
     state: z.literal("cancelled"),
     detail: nullableString,
     trial_id: z.string().uuid().nullable().optional(),
-    trajectory: trajectorySchema.optional(),
+    trajectory: trajectorySchema.nullable().optional(),
   })
   .passthrough();
 

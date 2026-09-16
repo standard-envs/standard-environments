@@ -1124,6 +1124,51 @@ async def test_non_success_terminal_stream_keeps_authoritative_atif(
     assert '"message":"authoritative answer"' in response.text
 
 
+def _terminal_stream_without_trajectory(job: JobSubmission, trial: Path) -> str:
+    """A raw-floor agent (pi, aider, ...): completed, no `trajectory.json` (419)."""
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    append_step(
+        trial,
+        {
+            "step_id": 1,
+            "timestamp": "2026-09-16T17:19:00Z",
+            "source": "agent",
+            "message": "raw floor output",
+        },
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="pi",
+            model_name="pi-0.85.1",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=1,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+    return stream_ref
+
+
+async def test_stream_completes_a_finished_trial_with_no_authoritative_trajectory(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    """419 finding 1: an absent trajectory (no ATIF projector for this agent)
+    is not a refusal — the trial still ends `complete`, not `failed`."""
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream_without_trajectory(job, trial)
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert "event: failed" not in response.text
+    assert '"trajectory":null' in response.text
+
+
 async def test_stream_refuses_a_hardlinked_authoritative_copy(
     client, session, users, stream_task, tmp_path
 ) -> None:

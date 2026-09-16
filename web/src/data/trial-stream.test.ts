@@ -400,6 +400,23 @@ describe("streamTrial", () => {
   });
 });
 
+describe("terminal frames without a trajectory (Codex P1, PR 415)", () => {
+  it("accepts a failed frame whose trajectory is null", async () => {
+    // 419: an absent trajectory on a failed attempt reaches the failed frame as null.
+    const frame =
+      "event: failed\n" +
+      `data: ${JSON.stringify({ state: "failed", detail: "attempt failed", trial_id: null, trajectory: null })}\n\n`;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(streamedResponse([frame])));
+    const events: TrialStreamEvent[] = [];
+
+    await streamTrial("trial-ref", (event) => {
+      events.push(event);
+    });
+
+    expect(events.map((event) => event.type)).toEqual(["failed"]);
+  });
+});
+
 describe("retryTrialGrading", () => {
   const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 

@@ -278,3 +278,123 @@ describe("deriveVerdict — a verifier that never judged", () => {
     expect(by.empty?.notJudged).toBe(true);
   });
 });
+
+describe("deriveVerdict — task-specific reward-details.json (419)", () => {
+  // Verbatim `verifier/reward-details.json` from trial
+  // bcf357a9-90a5-472d-acae-66754aeb168f (task yatin-superintelligence/s08-seed42):
+  // pi's own report shape, none of it a `{score: number}` dimension.
+  const PI_REWARD_DETAILS = {
+    session_id: "MSC-1789579200-796098",
+    role_id: "S08",
+    employee_id: "MSC-ID-SPC-001",
+    episode_score: 0.36,
+    mcq_score: 0.98,
+    clinical_ops_score: 0.17,
+    clinical_ops_breakdown: {
+      treatment_accuracy: 0.1,
+      investigation_quality: 0.54,
+      triage_quality: 0.15,
+    },
+    director_rating: 0.0,
+    total_steps: 83,
+    summary:
+      "Session:      MSC-1789579200-796098\nRole:         Infectious Disease Physician (S08)\nEmployee:     MSC-ID-SPC-001\nTotal steps:  83\n",
+    case_outcomes: [
+      {
+        patient_id: "PT_0079",
+        process_label: "EXPEDITED",
+        difficulty: "medium",
+        score: 0.1,
+        steps_used: 20,
+        steps_budget: 29,
+        mandatory_complete: false,
+        tools_used: 13,
+      },
+    ],
+  } as unknown as RewardDetails;
+
+  it("does not throw and reports foreignDetails instead of dimensions", () => {
+    expect(() => deriveVerdict({ reward: 0.36 }, PI_REWARD_DETAILS)).not.toThrow();
+    const verdict = deriveVerdict({ reward: 0.36 }, PI_REWARD_DETAILS);
+    expect(verdict.dimensions).toHaveLength(0);
+    expect(verdict.hasDetails).toBe(false);
+    expect(verdict.foreignDetails).toBe(true);
+    expect(verdict.reward).toBe(0.36);
+  });
+
+  it("does not treat a scored entry with non-array criteria or a numeric note as a dimension (Codex P2, PR 415)", () => {
+    const details = {
+      rubric: { score: 0.5, criteria: { accuracy: 1 } },
+      remark: { score: 1, note: 7 },
+    } as unknown as RewardDetails;
+    expect(() => deriveVerdict({ reward: 0.5 }, details)).not.toThrow();
+    const verdict = deriveVerdict({ reward: 0.5 }, details);
+    expect(verdict.dimensions).toHaveLength(0);
+    expect(verdict.foreignDetails).toBe(true);
+  });
+
+  it("does not treat a scored entry whose judge fields are not strings as a dimension (Codex P2, PR 415 r3)", () => {
+    const details = { rubric: { score: 1, judge: { agent: {}, model: 3 } } } as unknown as RewardDetails;
+    const verdict = deriveVerdict({ reward: 1 }, details);
+    expect(verdict.dimensions).toHaveLength(0);
+    expect(verdict.foreignDetails).toBe(true);
+  });
+
+  it("does not treat a scored entry whose criterion name is not a string as a dimension (Codex P2, PR 415 r4)", () => {
+    const details = {
+      rubric: { score: 0.5, criteria: [{ value: 1, weight: 1, name: {}, id: 3 }] },
+    } as unknown as RewardDetails;
+    const verdict = deriveVerdict({ reward: 0.5 }, details);
+    expect(verdict.dimensions).toHaveLength(0);
+    expect(verdict.foreignDetails).toBe(true);
+  });
+
+  it("folds RewardKit's list-form dimension (retries) into one dimension with pooled criteria (Codex P2, PR 415 r5)", () => {
+    // Cut from services/worker/tests/data/harbor_criterion_judged_v1/recovery/
+    // task-recovery__Lp7bgke/verifier/reward-details.json (reward.json: quality 0.25).
+    const details = {
+      quality: [
+        {
+          score: 1.0,
+          criteria: [
+            { id: "quality-recovered", name: "recovered", value: 1.0, raw: "yes", weight: 2.0, reasoning: "recovered after two rate limits: recovered" },
+            { id: "quality-evidence", name: "evidence", value: 1.0, raw: "yes", weight: 1.0, reasoning: "recovered after two rate limits: evidence" },
+          ],
+          kind: "llm",
+          judge: { model: "openai/gpt-5-mini", reasoning_effort: "medium", timeout: 10, files: [], atif_trajectory: null, reference: null, mode: "batched" },
+          status: "scored",
+          attempts: 3,
+        },
+        {
+          score: 0.0,
+          criteria: [
+            { id: "quality-empty-agent", name: "empty_agent", value: 0.0, raw: false, weight: 4.0, reasoning: "No agent evidence was produced; judge was not called." },
+          ],
+          kind: "llm",
+          judge: { model: "openai/gpt-5-mini", mode: "individual" },
+          status: "scored",
+          attempts: 0,
+        },
+      ],
+      real_zero: { score: 0.0, criteria: [{ id: "real-zero", name: "real_zero", value: 0.0, raw: "no", weight: 1.0 }], kind: "llm", judge: { model: "openai/gpt-5-nano" } },
+    } as unknown as RewardDetails;
+    const verdict = deriveVerdict({ quality: 0.25, real_zero: 0.0 }, details);
+    expect(verdict.foreignDetails).toBe(false);
+    expect(verdict.hasDetails).toBe(true);
+    expect(verdict.dimensions.map((d) => d.name)).toEqual(["quality", "real_zero"]);
+    const quality = verdict.dimensions[0]!;
+    expect(quality.criteria.map((c) => c.id)).toEqual(["quality-recovered", "quality-evidence", "quality-empty-agent"]);
+    expect(quality.score).toBe(0.25);
+    expect(quality.judgeModel).toBe("openai/gpt-5-mini");
+  });
+
+  it("still treats the platform's own {dim: {score}} shape as dimensions", () => {
+    const verdict = deriveVerdict(
+      { reward: 1, tests: 1 },
+      { tests: { score: 1, kind: "programmatic", criteria: [] } },
+    );
+    expect(verdict.dimensions).toHaveLength(1);
+    expect(verdict.hasDetails).toBe(true);
+    expect(verdict.foreignDetails).toBe(false);
+  });
+});

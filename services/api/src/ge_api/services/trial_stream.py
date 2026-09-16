@@ -33,6 +33,8 @@ from ge_api.services.trial_artifacts import (
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
     LiveStreamMeta,
+    TrajectoryAvailability,
+    authoritative_trajectory_state,
     make_stream_ref,
     parse_stream_ref,
     read_authoritative,
@@ -68,6 +70,13 @@ class ResolvedTrialStream:
 
     def authoritative_trajectory(self) -> dict[str, Any] | None:
         return read_authoritative(self.trial_dir, stream_ref=self.meta.stream_ref)
+
+    def authoritative_trajectory_state(
+        self,
+    ) -> tuple[TrajectoryAvailability, dict[str, Any] | None]:
+        return authoritative_trajectory_state(
+            self.trial_dir, stream_ref=self.meta.stream_ref
+        )
 
 
 _LIVE_CONTROL_FILES = frozenset(
