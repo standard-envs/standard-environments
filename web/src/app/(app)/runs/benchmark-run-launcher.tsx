@@ -13,7 +13,8 @@ import {
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
-import { useAgentRoster, useCorpusTasks } from "@/data/hooks";
+import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
+import { studioLoadRefusal } from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
   submitRunGroup,
@@ -86,13 +87,28 @@ function BenchmarkRunLauncherIntent({
   );
   const agents = useAgentRoster(devUserId);
   const judge = useJudgeSetup(devUserId);
+  // Shares the query cache with `useJudgeSetup`'s own vault call; this one
+  // reads the endpoint list the studio load form and launch gate both need.
+  const vault = useVault(devUserId);
   const roster = agents.data ?? [];
+  const endpoints = vault.resources.endpoints ?? [];
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
   const [rounds, setRounds] = useState(1);
   const [parallelism, setParallelism] = useState("");
+  const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const onStudioLoadActive = (gatewayAlias: string, active: boolean) =>
+    setActiveStudioLoads((prev) => {
+      if (prev.has(gatewayAlias) === active) return prev;
+      const next = new Set(prev);
+      if (active) next.add(gatewayAlias);
+      else next.delete(gatewayAlias);
+      return next;
+    });
   // 194: default budget is 1 automatic retry, matching the server default.
   const [automaticRetries, setAutomaticRetries] = useState(1);
   const [runLane, setRunLane] = useState<RunLane | null>(null);
@@ -140,6 +156,9 @@ function BenchmarkRunLauncherIntent({
       confirmedDelisted,
       credentialSnapshot,
     ) ??
+    // Raw (possibly-undefined) resource, not the `[]` fallback below: the
+    // gate must distinguish "still loading" from "resolved, none registered".
+    studioLoadRefusal(roster, targets, vault.resources.endpoints, activeStudioLoads) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
       judge.judgeSources,
@@ -428,6 +447,12 @@ function BenchmarkRunLauncherIntent({
           isLoading={agents.isPending || agents.isError || isSubmitting}
           devUserId={devUserId}
           credentials={credentialSnapshot}
+          endpoints={endpoints}
+          onLoadStudioModel={vault.actions["endpoints.load"]}
+          onUnloadStudioModel={vault.actions["endpoints.unload"]}
+          onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
+          onStudioLoadSettled={vault.actions["endpoints.refresh"]}
+          onStudioLoadActive={onStudioLoadActive}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

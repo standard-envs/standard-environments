@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
+import { StudioLoadForm } from "@/components/studio-load-form";
 import type {
   AgentRosterEntry,
   EndpointAccess,
@@ -44,6 +45,9 @@ type Props = ModuleProps<
   | "endpoints.refresh"
   | "endpoints.certifyJudge"
   | "endpoints.declareQuantization"
+  | "endpoints.load"
+  | "endpoints.unload"
+  | "endpoints.loadProgress"
 >;
 
 const FIELD =
@@ -177,6 +181,9 @@ export default function SelfHostedServers({
               actions["endpoints.declareQuantization"](endpoint.id, alias, value),
             )
           }
+          onLoad={actions["endpoints.load"]}
+          onUnload={actions["endpoints.unload"]}
+          onLoadProgress={actions["endpoints.loadProgress"]}
         />
       ))}
 
@@ -229,6 +236,9 @@ function EndpointRow({
   onEdit,
   onCertify,
   onDeclare,
+  onLoad,
+  onUnload,
+  onLoadProgress,
 }: {
   endpoint: ModelEndpoint;
   allowRevoke: boolean;
@@ -238,6 +248,9 @@ function EndpointRow({
   onEdit: (patch: EndpointPatch) => void;
   onCertify: (alias: string) => void;
   onDeclare: (alias: string, value: string | null) => void;
+  onLoad: Props["actions"]["endpoints.load"];
+  onUnload: Props["actions"]["endpoints.unload"];
+  onLoadProgress: Props["actions"]["endpoints.loadProgress"];
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -350,6 +363,11 @@ function EndpointRow({
               declaring={busy.has(`declare:${model.gatewayAlias}`)}
               onCertify={() => onCertify(model.gatewayAlias)}
               onDeclare={(value) => onDeclare(model.gatewayAlias, value)}
+              endpointId={endpoint.id}
+              onLoad={onLoad}
+              onUnload={onUnload}
+              onLoadProgress={onLoadProgress}
+              onLoaded={onRefresh}
             />
           ))}
         </ul>
@@ -365,6 +383,11 @@ function ModelRow({
   declaring,
   onCertify,
   onDeclare,
+  endpointId,
+  onLoad,
+  onUnload,
+  onLoadProgress,
+  onLoaded,
 }: {
   model: EndpointModel;
   revoked: boolean;
@@ -372,6 +395,11 @@ function ModelRow({
   declaring: boolean;
   onCertify: () => void;
   onDeclare: (value: string | null) => void;
+  endpointId: string;
+  onLoad: Props["actions"]["endpoints.load"];
+  onUnload: Props["actions"]["endpoints.unload"];
+  onLoadProgress: Props["actions"]["endpoints.loadProgress"];
+  onLoaded: () => void;
 }) {
   const [declared, setDeclared] = useState("");
   const canDeclare = !revoked && needsQuantization(model);
@@ -442,6 +470,19 @@ function ModelRow({
           >
             {declaring ? "Clearing…" : "Clear declared quantization"}
           </Button>
+        ) : null}
+        {!revoked && model.loadOptions ? (
+          <div className="mt-1.5 rounded-[var(--radius)] border border-border-soft bg-bg p-1.5">
+            <StudioLoadForm
+              key={`${endpointId}:${model.gatewayAlias}`}
+              endpointId={endpointId}
+              model={model}
+              onLoad={onLoad}
+              onUnload={onUnload}
+              onLoadProgress={onLoadProgress}
+              onLoaded={onLoaded}
+            />
+          </div>
         ) : null}
       </div>
       {!revoked && !model.judgeCertified ? (

@@ -255,6 +255,8 @@ beforeEach(() => {
     judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
     judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
   ]);
+  // The vault's endpoint list, for the studio load/unload controls.
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
 });
 
 afterEach(() => vi.restoreAllMocks());

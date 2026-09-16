@@ -1,0 +1,382 @@
+"use client";
+
+/**
+ * Load/unload controls for one Unsloth Studio model (studio-load layer 2).
+ * Lanes and context length are a user specification: this form prefills from
+ * what the server currently reports and never invents a number.
+ */
+
+import { useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { EndpointModel, StudioLoadRequest, StudioLoadStatus } from "@/contracts";
+
+const POLL_INTERVAL_MS = 2_000;
+// Consecutive transient progress failures tolerated before giving up.
+const MAX_PROGRESS_FAILURES = 3;
+// Mirrors StudioLoadRequest (services/api schemas): 32 entries, 200 chars each.
+const MAX_EXTRA_ARGS = 32;
+const MAX_EXTRA_ARG_CHARS = 200;
+const ACTION_UNAVAILABLE = "Loading is not available in this view.";
+const IDLE_MESSAGE = "Load is no longer tracked; refresh the server to re-check.";
+
+const FIELD =
+  "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
+
+function idleStatus(state: StudioLoadStatus["state"], error: string | null = null): StudioLoadStatus {
+  return {
+    state,
+    phase: null,
+    fraction: null,
+    bytesLoaded: null,
+    bytesTotal: null,
+    error,
+    startedAt: null,
+  };
+}
+
+function parseExtraArgs(raw: string): readonly string[] {
+  return raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+function blankToNull(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export interface StudioLoadFormProps {
+  readonly endpointId: string;
+  readonly model: EndpointModel;
+  /** `undefined` is a host that omitted this write (module NOOP_SYNC). */
+  readonly onLoad: (
+    endpointId: string,
+    gatewayAlias: string,
+    request: StudioLoadRequest,
+  ) => Promise<StudioLoadStatus | undefined>;
+  readonly onUnload: (endpointId: string, gatewayAlias: string) => Promise<void>;
+  readonly onLoadProgress: (
+    endpointId: string,
+    gatewayAlias: string,
+  ) => Promise<StudioLoadStatus | undefined>;
+  /** Called once the poll (or the load call itself) reaches `loaded`, gives
+   *  up after retries, or reports `idle` -- every point a re-check helps. */
+  readonly onLoaded: () => void;
+  /** Mirrors whether a load is in flight, so a launch gate can refuse mid-reload. */
+  readonly onActiveChange?: (active: boolean) => void;
+}
+
+export function StudioLoadForm({
+  endpointId,
+  model,
+  onLoad,
+  onUnload,
+  onLoadProgress,
+  onLoaded,
+  onActiveChange,
+}: StudioLoadFormProps) {
+  const options = model.loadOptions;
+  const [contextLength, setContextLength] = useState(
+    options?.contextLength != null
+      ? String(options.contextLength)
+      : options?.nativeContextLength != null
+        ? String(options.nativeContextLength)
+        : "",
+  );
+  // Never a literal default: empty when the server reports nothing loaded.
+  const [lanes, setLanes] = useState(
+    options?.parallelSlots != null ? String(options.parallelSlots) : "",
+  );
+  const [ggufVariant, setGgufVariant] = useState(options?.ggufVariant ?? "");
+  const [cacheTypeKv, setCacheTypeKv] = useState("");
+  const [speculativeType, setSpeculativeType] = useState("");
+  const [gpuMemoryMode, setGpuMemoryMode] = useState("");
+  const [extraArgs, setExtraArgs] = useState("");
+  const [status, setStatus] = useState<StudioLoadStatus | null>(null);
+  const [unloading, setUnloading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Consecutive transient progress failures; reset on any real response.
+  const progressFailuresRef = useRef(0);
+  // Bumped on every stop/restart; a response checks it against its own
+  // capture to discard a stale reply from a superseded or unmounted poll.
+  const pollTokenRef = useRef(0);
+
+  function stopPolling() {
+    pollTokenRef.current += 1;
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }
+
+  useEffect(() => stopPolling, []);
+
+  const contextValue = Number(contextLength);
+  const lanesValue = Number(lanes);
+  const contextValid =
+    contextLength.trim() !== "" &&
+    Number.isInteger(contextValue) &&
+    contextValue >= 1024;
+  const lanesValid =
+    lanes.trim() !== "" &&
+    Number.isInteger(lanesValue) &&
+    lanesValue >= 1 &&
+    lanesValue <= 64;
+  const loading = status?.state === "loading";
+  const extraArgsList = parseExtraArgs(extraArgs);
+  const extraArgsValid =
+    extraArgsList.length <= MAX_EXTRA_ARGS &&
+    extraArgsList.every((item) => item.length <= MAX_EXTRA_ARG_CHARS);
+  const canSubmit = contextValid && lanesValid && extraArgsValid && !loading && !unloading;
+
+  const onActiveChangeRef = useRef(onActiveChange);
+  onActiveChangeRef.current = onActiveChange;
+  useEffect(() => {
+    onActiveChangeRef.current?.(loading);
+  }, [loading]);
+  useEffect(() => () => onActiveChangeRef.current?.(false), []);
+
+  function schedulePoll(token: number) {
+    pollTimerRef.current = setTimeout(() => {
+      onLoadProgress(endpointId, model.gatewayAlias)
+        .then((next) => {
+          if (pollTokenRef.current !== token) return;
+          if (!next) {
+            stopPolling();
+            setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
+            return;
+          }
+          progressFailuresRef.current = 0;
+          setStatus(next);
+          if (next.state === "loaded") {
+            stopPolling();
+            onLoaded();
+          } else if (next.state === "failed") {
+            stopPolling();
+          } else if (next.state === "idle") {
+            // The API no longer tracks this job; polling it forever would
+            // never resolve, so a re-check is the only way forward.
+            stopPolling();
+            onLoaded();
+          } else {
+            schedulePoll(token);
+          }
+        })
+        .catch((error: unknown) => {
+          if (pollTokenRef.current !== token) return;
+          progressFailuresRef.current += 1;
+          if (progressFailuresRef.current <= MAX_PROGRESS_FAILURES) {
+            schedulePoll(token);
+            return;
+          }
+          stopPolling();
+          setStatus(
+            idleStatus(
+              "failed",
+              error instanceof Error ? error.message : "load progress failed",
+            ),
+          );
+          // The server-side load may have finished during these transient
+          // failures; a re-check reads the cached state honestly.
+          onLoaded();
+        });
+    }, POLL_INTERVAL_MS);
+  }
+
+  function startPolling() {
+    stopPolling();
+    progressFailuresRef.current = 0;
+    schedulePoll(pollTokenRef.current);
+  }
+
+  async function handleLoad() {
+    const request: StudioLoadRequest = {
+      contextLength: contextValue,
+      lanes: lanesValue,
+      ggufVariant: blankToNull(ggufVariant),
+      cacheTypeKv: blankToNull(cacheTypeKv),
+      speculativeType: blankToNull(speculativeType),
+      gpuMemoryMode: blankToNull(gpuMemoryMode),
+      llamaExtraArgs: extraArgsList,
+    };
+    setSubmitting(true);
+    // An unload or unmount bumps the token; a load reply landing after that
+    // must not start polling for a model the user just let go of.
+    const token = pollTokenRef.current;
+    try {
+      const initial = await onLoad(endpointId, model.gatewayAlias, request);
+      if (pollTokenRef.current !== token) return;
+      if (!initial) {
+        setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
+        return;
+      }
+      setStatus(initial);
+      if (initial.state === "loading") startPolling();
+      else if (initial.state === "loaded") onLoaded();
+    } catch (error) {
+      if (pollTokenRef.current !== token) return;
+      setStatus(
+        idleStatus("failed", error instanceof Error ? error.message : "load failed"),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleUnload() {
+    stopPolling();
+    setUnloading(true);
+    try {
+      await onUnload(endpointId, model.gatewayAlias);
+      setStatus(null);
+    } catch (error) {
+      setStatus(
+        idleStatus("failed", error instanceof Error ? error.message : "unload failed"),
+      );
+    } finally {
+      setUnloading(false);
+    }
+  }
+
+  return (
+    <form
+      className="grid gap-1.5"
+      aria-label={`Load ${model.displayName}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleLoad();
+      }}
+    >
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          Context length
+          <input
+            aria-label="Context length"
+            className={FIELD}
+            type="number"
+            min={1024}
+            step={1}
+            value={contextLength}
+            onChange={(event) => setContextLength(event.target.value)}
+            disabled={loading}
+          />
+          {options?.nativeContextLength != null ? (
+            <span>native max {options.nativeContextLength.toLocaleString()}</span>
+          ) : null}
+        </label>
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          Lanes
+          <input
+            aria-label="Lanes"
+            className={FIELD}
+            type="number"
+            min={1}
+            max={64}
+            step={1}
+            value={lanes}
+            onChange={(event) => setLanes(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          GGUF variant
+          <input
+            aria-label="GGUF variant"
+            className={FIELD}
+            value={ggufVariant}
+            onChange={(event) => setGgufVariant(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          KV cache type
+          <input
+            aria-label="KV cache type"
+            className={FIELD}
+            value={cacheTypeKv}
+            onChange={(event) => setCacheTypeKv(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          Speculative decoding
+          <input
+            aria-label="Speculative decoding"
+            className={FIELD}
+            value={speculativeType}
+            onChange={(event) => setSpeculativeType(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+          GPU memory mode
+          <input
+            aria-label="GPU memory mode"
+            className={FIELD}
+            value={gpuMemoryMode}
+            onChange={(event) => setGpuMemoryMode(event.target.value)}
+            disabled={loading}
+          />
+        </label>
+      </div>
+      <label className="grid gap-0.5 font-mono text-[10px] text-faint">
+        Extra arguments (one per line)
+        <textarea
+          aria-label="Extra arguments"
+          className={`${FIELD} h-14 resize-none`}
+          value={extraArgs}
+          onChange={(event) => setExtraArgs(event.target.value)}
+          disabled={loading}
+        />
+        {!extraArgsValid ? (
+          <p role="alert" className="font-mono text-[10.5px] text-danger">
+            Extra args: at most {MAX_EXTRA_ARGS} entries of {MAX_EXTRA_ARG_CHARS} characters
+            or fewer.
+          </p>
+        ) : null}
+      </label>
+      <div className="flex items-center gap-1.5">
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          disabled={!canSubmit || submitting}
+        >
+          {loading ? "Loading…" : model.loaded ? "Reload" : "Load"}
+        </Button>
+        {model.loaded ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void handleUnload()}
+            disabled={unloading || submitting || loading}
+          >
+            {unloading ? "Unloading…" : "Unload"}
+          </Button>
+        ) : null}
+      </div>
+      {status?.state === "loading" ? (
+        <p role="status" className="font-mono text-[10.5px] text-faint">
+          {status.phase ?? "loading"}
+          {status.fraction != null ? ` · ${Math.round(status.fraction * 100)}%` : ""}
+        </p>
+      ) : null}
+      {status?.state === "failed" && status.error ? (
+        <p role="alert" className="font-mono text-[10.5px] text-err">
+          {status.error}
+        </p>
+      ) : null}
+      {status?.state === "idle" ? (
+        <p role="alert" className="font-mono text-[10.5px] text-warn">
+          {IDLE_MESSAGE}
+        </p>
+      ) : null}
+    </form>
+  );
+}

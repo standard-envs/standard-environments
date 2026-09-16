@@ -6,7 +6,10 @@ import type {
   AgentCatalogModel,
   AgentRosterEntry,
   Credential,
+  ModelEndpoint,
   RunTargetSelection,
+  StudioLoadRequest,
+  StudioLoadStatus,
   AgentModelRoute,
 } from "@/contracts";
 import {
@@ -25,11 +28,12 @@ import {
 } from "@/lib/harness-routing";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import { StudioLoadForm } from "@/components/studio-load-form";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
-import { probeReasonLabel } from "@/lib/self-hosted";
+import { findStudioLoadModel, probeReasonLabel } from "@/lib/self-hosted";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
   if (!selfHostedCatalogFresh(agent)) return undefined;
@@ -511,6 +515,12 @@ export function AgentSelector({
   isLoading = false,
   devUserId,
   credentials,
+  endpoints,
+  onLoadStudioModel,
+  onUnloadStudioModel,
+  onLoadStudioProgress,
+  onStudioLoadSettled,
+  onStudioLoadActive,
 }: {
   agents: readonly AgentRosterEntry[];
   targets: readonly RunTargetSelection[];
@@ -520,6 +530,23 @@ export function AgentSelector({
   devUserId?: string;
   /** The vault's credentials: a native route with several usable ones is a choice. */
   credentials?: readonly Credential[];
+  /** The vault's self-hosted servers; only present model rows carrying a
+   *  non-null `loadOptions` render the inline Studio load form. */
+  endpoints?: readonly ModelEndpoint[];
+  onLoadStudioModel?: (
+    endpointId: string,
+    gatewayAlias: string,
+    request: StudioLoadRequest,
+  ) => Promise<StudioLoadStatus | undefined>;
+  onUnloadStudioModel?: (endpointId: string, gatewayAlias: string) => Promise<void>;
+  onLoadStudioProgress?: (
+    endpointId: string,
+    gatewayAlias: string,
+  ) => Promise<StudioLoadStatus | undefined>;
+  /** Re-reads endpoint state after a load settles; wired to endpoints.refresh. */
+  onStudioLoadSettled?: (endpointId: string) => Promise<void> | void;
+  /** Mirrors a Studio form's in-flight load per alias, for the launch gate. */
+  onStudioLoadActive?: (gatewayAlias: string, active: boolean) => void;
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
@@ -968,6 +995,39 @@ export function AgentSelector({
                   </>
                 ) : null}
               </div>
+              {selfHostedTarget &&
+              endpoints &&
+              onLoadStudioModel &&
+              onUnloadStudioModel &&
+              onLoadStudioProgress &&
+              onStudioLoadSettled
+                ? (() => {
+                    const found = findStudioLoadModel(
+                      endpoints,
+                      target.providerModelId,
+                    );
+                    if (!found) return null;
+                    return (
+                      <div
+                        data-launch-step="studio-load"
+                        className="grid min-w-0 gap-1"
+                      >
+                        <StudioLoadForm
+                          key={`${found.endpointId}:${found.model.gatewayAlias}`}
+                          endpointId={found.endpointId}
+                          model={found.model}
+                          onLoad={onLoadStudioModel}
+                          onUnload={onUnloadStudioModel}
+                          onLoadProgress={onLoadStudioProgress}
+                          onLoaded={() => void onStudioLoadSettled(found.endpointId)}
+                          onActiveChange={(active) =>
+                            onStudioLoadActive?.(found.model.gatewayAlias, active)
+                          }
+                        />
+                      </div>
+                    );
+                  })()
+                : null}
               <div data-launch-step="credential" className="grid min-w-0 gap-1">
                 <span className="font-mono text-[10.5px] text-faint">
                   Credential / route

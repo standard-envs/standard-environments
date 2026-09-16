@@ -1,14 +1,20 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 import { selectAvailableTargets } from "@/components/run-setup";
 import type {
   AgentCatalogModel,
   AgentRosterEntry,
   Credential,
+  ModelEndpoint,
   RunTargetSelection,
+  StudioLoadOptions,
 } from "@/contracts";
 
 import { AgentSelector } from "./agent-selector";
@@ -2317,5 +2323,216 @@ describe("AgentSelector launch options (layer 3)", () => {
     );
     expect(effort()).toBeNull();
     expect(webSearch()).toBeNull();
+  });
+});
+
+describe("Studio load form (studio-load layer 2)", () => {
+  const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
+
+  function studioAgent(): AgentRosterEntry {
+    return {
+      ...openRouterAgent("goose", []),
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [ALIAS],
+        models: [
+          {
+            providerModelId: ALIAS,
+            harborModelName: `openai/${ALIAS}`,
+            displayName: "Qwen · studio box",
+            contextLength: 40_553,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    };
+  }
+
+  function studioEndpoint(loadOptions: StudioLoadOptions | null): ModelEndpoint {
+    return {
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "studio box",
+      access: "relay",
+      hasUpstreamKey: true,
+      anthropicDialect: true,
+      status: "connected",
+      createdAt: "2026-09-02T10:00:00Z",
+      models: [
+        {
+          modelId: "qwen/qwen3.8-27b",
+          displayName: "Qwen 3.8 27B",
+          gatewayAlias: ALIAS,
+          harborModelName: `openai/${ALIAS}`,
+          supportsTools: null,
+          supportsVision: null,
+          supportsReasoning: null,
+          contextLength: 40_553,
+          loaded: false,
+          modelFormat: "gguf",
+          quantization: "UD-IQ1_M",
+          declaredQuantization: null,
+          quantizationSource: "probed",
+          trainingContextLength: 262144,
+          parameterCount: null,
+          sizeBytes: null,
+          parallelSlots: null,
+          speculativeDecoding: null,
+          serverBuild: null,
+          judgeCertified: false,
+          seenAt: "2026-09-02T10:00:00Z",
+          loadOptions,
+        },
+      ],
+    };
+  }
+
+  it("renders the load form for a Studio model", () => {
+    render(
+      <AgentSelector
+        agents={[studioAgent()]}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[
+          studioEndpoint({
+            nativeContextLength: 262144,
+            contextLength: 40553,
+            parallelSlots: 4,
+            ggufVariant: "UD-IQ1_M",
+            speculativeDecoding: true,
+            serverBuild: "b10840-58670d128",
+          }),
+        ]}
+        onLoadStudioModel={vi.fn()}
+        onUnloadStudioModel={vi.fn()}
+        onLoadStudioProgress={vi.fn()}
+        onStudioLoadSettled={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(/context length/i)).toBeInTheDocument();
+  });
+
+  it("re-checks endpoint state through onStudioLoadSettled when polling gives up (PR 409 round 3)", async () => {
+    vi.useFakeTimers();
+    const settled = vi.fn(async () => {});
+    const onLoadStudioProgress = vi.fn(async () => {
+      throw new Error("network blip");
+    });
+    render(
+      <AgentSelector
+        agents={[studioAgent()]}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[
+          studioEndpoint({
+            nativeContextLength: 262144,
+            contextLength: 40553,
+            parallelSlots: 4,
+            ggufVariant: "UD-IQ1_M",
+            speculativeDecoding: true,
+            serverBuild: null,
+          }),
+        ]}
+        onLoadStudioModel={vi.fn(async () => ({
+          state: "loading" as const,
+          phase: null,
+          fraction: null,
+          bytesLoaded: null,
+          bytesTotal: null,
+          error: null,
+          startedAt: null,
+        }))}
+        onUnloadStudioModel={vi.fn()}
+        onLoadStudioProgress={onLoadStudioProgress}
+        onStudioLoadSettled={settled}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 4; i += 1) await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onLoadStudioProgress).toHaveBeenCalledTimes(4);
+    expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
+  });
+
+  it("reports reload activity through onStudioLoadActive (PR 409 round 4)", async () => {
+    vi.useFakeTimers();
+    const active = vi.fn();
+    render(
+      <AgentSelector
+        agents={[studioAgent()]}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[
+          studioEndpoint({
+            nativeContextLength: 262144,
+            contextLength: 40553,
+            parallelSlots: 4,
+            ggufVariant: "UD-IQ1_M",
+            speculativeDecoding: true,
+            serverBuild: null,
+          }),
+        ]}
+        onLoadStudioModel={vi.fn(async () => ({
+          state: "loading" as const,
+          phase: null,
+          fraction: null,
+          bytesLoaded: null,
+          bytesTotal: null,
+          error: null,
+          startedAt: null,
+        }))}
+        onUnloadStudioModel={vi.fn()}
+        onLoadStudioProgress={vi.fn(async () => ({
+          state: "loading" as const,
+          phase: null,
+          fraction: null,
+          bytesLoaded: null,
+          bytesTotal: null,
+          error: null,
+          startedAt: null,
+        }))}
+        onStudioLoadSettled={vi.fn()}
+        onStudioLoadActive={active}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(active).toHaveBeenCalledWith(ALIAS, true);
+  });
+
+  it("renders nothing for a plain (non-Studio) self-hosted model", () => {
+    render(
+      <AgentSelector
+        agents={[studioAgent()]}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[studioEndpoint(null)]}
+        onLoadStudioModel={vi.fn()}
+        onUnloadStudioModel={vi.fn()}
+        onLoadStudioProgress={vi.fn()}
+        onStudioLoadSettled={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText(/context length/i)).toBeNull();
+  });
+
+  it("renders nothing when the endpoints prop or actions are omitted", () => {
+    render(
+      <AgentSelector
+        agents={[studioAgent()]}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText(/context length/i)).toBeNull();
   });
 });

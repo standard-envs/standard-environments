@@ -4,10 +4,11 @@ import type {
   CredentialKind,
   CredentialProvider,
   CredentialSource,
+  ModelEndpoint,
   RunTargetSelection,
 } from "@/contracts";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
-import { isSelfHostedAlias } from "@/lib/self-hosted";
+import { findStudioLoadModel, isSelfHostedAlias } from "@/lib/self-hosted";
 
 // The server's list of self-hosted aliases is the admission decision; nothing
 // here re-derives it from `routing`.
@@ -33,6 +34,41 @@ export function agentOffersSelfHostedModel(
     selfHostedCatalogFresh(agent) &&
     agent.selfHostedModels?.choices.includes(providerModelId),
   );
+}
+
+/** A Studio model with a chosen target must be loaded before it can run a
+ *  trial; the inline load form is how the contributor unblocks this.
+ *  `endpoints` undefined means the list has not resolved yet -- distinct
+ *  from a resolved empty list -- and blocks any self-hosted target rather
+ *  than assuming it needs no load (PR 409 finding 3). */
+export function studioLoadRefusal(
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+  endpoints: readonly ModelEndpoint[] | undefined,
+  activeLoads: ReadonlySet<string> = new Set(),
+): string | null {
+  const selfHostedTargets = targets.filter((target) => {
+    const agent = roster.find((candidate) => candidate.name === target.harness);
+    return agentOffersSelfHostedModel(agent, target.providerModelId);
+  });
+  if (selfHostedTargets.length === 0) return null;
+  if (endpoints === undefined) {
+    return "Checking self-hosted model state…";
+  }
+  if (
+    selfHostedTargets.some(
+      (target) => target.providerModelId != null && activeLoads.has(target.providerModelId),
+    )
+  ) {
+    return "A self-hosted model is reloading; wait for it to finish before launching.";
+  }
+  const blocked = selfHostedTargets.some((target) => {
+    const found = findStudioLoadModel(endpoints, target.providerModelId);
+    return Boolean(found) && found?.model.loaded !== true;
+  });
+  return blocked
+    ? "Load the self-hosted model before launching (see its Load button above)."
+    : null;
 }
 
 export function agentOffersModel(
