@@ -1612,59 +1612,53 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.queryByText(/LiteLLM/)).toBeNull();
   });
 
-  it("offers one chip per source and filters the list to the chosen one (Dave, 2026-09-16)", async () => {
-    const user = userEvent.setup();
-    render(
+  function groupedPicker(source: string | null, onSelect = vi.fn()) {
+    const picker = (next: string | null) => (
       <OpenRouterModelCombobox
         id="target-0-model"
         label="aider model"
         agent={grouped()}
         endpoints={[endpoint]}
         value=""
-        onSelect={vi.fn()}
-      />,
+        onSelect={onSelect}
+        source={next}
+      />
     );
-    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
-    expect(within(toolbar).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "All · 4",
-      "Unsloth Studio · studio box · 1",
-      "CheaperInference · Personal CI · 1",
-      "OpenRouter · 2",
-    ]);
-    expect(within(toolbar).getByRole("button", { name: /^All/ })).toHaveAttribute("aria-pressed", "true");
+    const view = render(picker(source));
+    return { ...view, show: (next: string | null) => view.rerender(picker(next)) };
+  }
 
-    await user.click(within(toolbar).getByRole("button", { name: /Unsloth Studio/ }));
-    expect(within(toolbar).getByRole("button", { name: /Unsloth Studio/ })).toHaveAttribute("aria-pressed", "true");
+  it("filters the list to the source named by the route dropdown (Dave, 2026-09-16)", () => {
+    const view = groupedPicker(`self-hosted:endpoint:${endpoint.id}`);
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toBeInTheDocument();
     expect(screen.getAllByRole("group")).toHaveLength(1);
 
-    await user.click(within(toolbar).getByRole("button", { name: /CheaperInference/ }));
+    view.show(`byok:${CREDENTIAL_ID}`);
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(screen.getByRole("option", { name: /cheaperinference\/acme\/model/ })).toBeInTheDocument();
 
-    await user.click(within(toolbar).getByRole("button", { name: /CheaperInference/ }));
+    view.show("provider:openrouter");
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      expect.stringContaining("acme/one"),
+      expect.stringContaining("acme/two"),
+    ]);
+
+    view.show(null);
     expect(screen.getAllByRole("option")).toHaveLength(4);
-    expect(within(toolbar).getByRole("button", { name: /^All/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("toolbar")).toBeNull();
   });
 
-  it("keeps the chosen source active when a search matches only another source (Codex P1, PR 413)", async () => {
+  it("shows every source when the named one is not in the catalog", () => {
+    groupedPicker("provider:nowhere");
+    expect(screen.getAllByRole("option")).toHaveLength(4);
+  });
+
+  it("keeps the chosen source when a search matches only another source (Codex P1, PR 413)", async () => {
     const user = userEvent.setup();
-    render(
-      <OpenRouterModelCombobox
-        id="target-0-model"
-        label="aider model"
-        agent={grouped()}
-        endpoints={[endpoint]}
-        value=""
-        onSelect={vi.fn()}
-      />,
-    );
-    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
-    await user.click(within(toolbar).getByRole("button", { name: /CheaperInference/ }));
+    groupedPicker(`byok:${CREDENTIAL_ID}`);
     const input = screen.getByRole("combobox", { name: "aider model" });
     await user.type(input, "acme/one");
-    expect(within(toolbar).getByRole("button", { name: /CheaperInference/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryAllByRole("option")).toHaveLength(0);
     expect(screen.getByText(/No models match "acme\/one" in CheaperInference · Personal CI/)).toBeInTheDocument();
     await user.clear(input);
@@ -1680,8 +1674,7 @@ describe("source groups (principal, 2026-09-16)", () => {
       offset: 0,
       providerTotal: 3,
     });
-    const user = userEvent.setup();
-    render(
+    const picker = (source: string | null) => (
       <OpenRouterModelCombobox
         id="target-0-model"
         label="aider model"
@@ -1698,87 +1691,33 @@ describe("source groups (principal, 2026-09-16)", () => {
         onSelect={vi.fn()}
         searchModels={searchModels}
         debounceMs={0}
-      />,
+        source={source}
+      />
     );
+    const view = render(picker(null));
     await waitFor(() => expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument());
-    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
-    await user.click(within(toolbar).getByRole("button", { name: /^Self-hosted/ }));
+    view.rerender(picker("self-hosted:unknown"));
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
-    await user.click(within(toolbar).getByRole("button", { name: /^All/ }));
+    view.rerender(picker(null));
     expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
   });
 
-  it("reports the visible count for the chosen source and the catalog count for All (Codex P2, PR 413)", async () => {
-    const user = userEvent.setup();
-    render(
-      <OpenRouterModelCombobox
-        id="target-0-model"
-        label="aider model"
-        agent={grouped()}
-        endpoints={[endpoint]}
-        value=""
-        onSelect={vi.fn()}
-      />,
-    );
+  it("reports the visible count for the chosen source and the catalog count otherwise (Codex P2, PR 413)", () => {
+    const view = groupedPicker(null);
     expect(screen.getByText(/^showing 3 of 3$/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Unsloth Studio/ }));
+    view.show(`self-hosted:endpoint:${endpoint.id}`);
     expect(screen.getByText("showing 1 in Unsloth Studio · studio box")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^All/ }));
+    view.show(null);
     expect(screen.getByText(/^showing 3 of 3$/)).toBeInTheDocument();
-  });
-
-  it("moves between chips with the arrow keys and keeps one tab stop (Codex P2, PR 413)", async () => {
-    const user = userEvent.setup();
-    render(
-      <OpenRouterModelCombobox
-        id="target-0-model"
-        label="aider model"
-        agent={grouped()}
-        endpoints={[endpoint]}
-        value=""
-        onSelect={vi.fn()}
-      />,
-    );
-    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
-    const chips = within(toolbar).getAllByRole("button");
-    expect(chips.map((chip) => chip.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1"]);
-    chips[0]?.focus();
-    await user.keyboard("{ArrowRight}");
-    expect(document.activeElement).toBe(chips[1]);
-    await user.keyboard("{End}");
-    expect(document.activeElement).toBe(chips[3]);
-    await user.keyboard("{ArrowRight}");
-    expect(document.activeElement).toBe(chips[0]);
-    await user.keyboard("{ArrowRight}{Enter}");
-    expect(chips[1]).toHaveAttribute("aria-pressed", "true");
-    expect(chips[1]).toHaveAttribute("tabindex", "0");
-    expect(chips[0]).toHaveAttribute("tabindex", "-1");
   });
 
   it("keeps Enter inside the chosen source", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();
-    render(
-      <OpenRouterModelCombobox
-        id="target-0-model"
-        label="aider model"
-        agent={grouped()}
-        endpoints={[endpoint]}
-        value=""
-        onSelect={onSelect}
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: /^OpenRouter/ }));
+    groupedPicker("provider:openrouter", onSelect);
     await user.click(screen.getByRole("combobox", { name: "aider model" }));
     await user.keyboard("{Enter}");
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ providerModelId: "acme/one" }));
-  });
-
-  it("renders no source chips when every row comes from one source", () => {
-    render(
-      <OpenRouterModelCombobox id="target-0-model" label="aider model" agent={agent()} value="" onSelect={vi.fn()} />,
-    );
-    expect(screen.queryByRole("toolbar")).toBeNull();
   });
 
   it("keeps keyboard order aligned with the grouped rows: Enter picks the first self-hosted row", async () => {
@@ -1836,9 +1775,8 @@ describe("source groups (principal, 2026-09-16)", () => {
       "Unsloth Studio · studio box · 0123abcd",
       "Unsloth Studio · studio box · 89abcdef",
     ]);
-    const toolbar = screen.getByRole("toolbar", { name: "aider model sources" });
-    expect(within(toolbar).getByRole("button", { name: /studio box · 0123abcd · 1/ })).toBeInTheDocument();
-    expect(within(toolbar).getByRole("button", { name: /studio box · 89abcdef · 1/ })).toBeInTheDocument();
+    expect(within(screen.getByRole("listbox", { name: /model results/ })).getByText("Unsloth Studio · studio box · 0123abcd · 1")).toBeInTheDocument();
+    expect(within(screen.getByRole("listbox", { name: /model results/ })).getByText("Unsloth Studio · studio box · 89abcdef · 1")).toBeInTheDocument();
   });
 
   it("falls back to a plain Self-hosted group when the endpoint list is unknown", () => {

@@ -156,7 +156,7 @@ function renderSelector(
 }
 
 describe("AgentSelector", () => {
-  it("turns a CheaperInference BYOK model choice into a gateway target with its credential", async () => {
+  it("puts a CheaperInference key on the target when its route is chosen, then keeps it on a row click", async () => {
     const providerModelId = "cheaperinference/acme/model";
     const upstream = model(providerModelId);
     const onTargetsChange = vi.fn();
@@ -187,17 +187,41 @@ describe("AgentSelector", () => {
         },
       ],
     };
-    renderSelector(
+    const view = renderSelector(
       [routed],
       [{ harness: "goose", providerModelId, gateway: "litellm" }],
       onTargetsChange,
     );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(
+      within(route).getByRole("option", { name: "CheaperInference" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: /Acme.*Your API key/i }),
+    ).toBeNull();
 
+    await userEvent.selectOptions(route, `byok:${OTHER_CREDENTIAL_ID}`);
+    const byokTarget = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm" as const,
+      credentialId: OTHER_CREDENTIAL_ID,
+      credentialSource: "byo_api_key" as const,
+    };
+    expect(onTargetsChange).toHaveBeenLastCalledWith([byokTarget]);
+
+    view.rerender(
+      <AgentSelector
+        agents={[routed]}
+        targets={[byokTarget]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
     await userEvent.click(
       screen.getByRole("option", { name: /Acme.*Your API key/i }),
     );
 
-    expect(onTargetsChange).toHaveBeenCalledWith([
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
       {
         harness: "goose",
         providerModelId,
@@ -269,8 +293,9 @@ describe("AgentSelector", () => {
 
     const route = screen.getByRole("combobox", { name: "claude-code route" });
     const model = screen.getByRole("combobox", { name: "claude-code model" });
+    // The route dropdown sits above the model list (Dave, 2026-09-16).
     expect(
-      model.compareDocumentPosition(route) & Node.DOCUMENT_POSITION_FOLLOWING,
+      route.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(route.closest('[data-launch-step="credential"]')).not.toBeNull();
     expect(
@@ -280,7 +305,7 @@ describe("AgentSelector", () => {
       within(route).getByRole("option", { name: "OpenRouter · platform key" }),
     ).toBeVisible();
 
-    await user.selectOptions(route, "litellm");
+    await user.selectOptions(route, "platform:openrouter");
 
     expect(onTargetsChange).toHaveBeenCalledWith([
       {
@@ -393,8 +418,16 @@ describe("AgentSelector", () => {
   it("renders gateway choices beside native model objects", async () => {
     const native = "anthropic/claude-sonnet-4.6";
     const gateway = "openai/gpt-oss-120b:free";
+    const base = openRouterAgent("claude-code", [model(native)]);
+    // The API emits a row-less gateway catalog only for the retained smoke
+    // model (services/agents.py), so that is the shape used here.
     const agent: AgentRosterEntry = {
-      ...openRouterAgent("claude-code", [model(native)]),
+      ...base,
+      routing: {
+        ...base.routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${gateway}`,
+      },
       gatewayModels: {
         state: "gateway_proven",
         choices: [gateway],
@@ -414,10 +447,8 @@ describe("AgentSelector", () => {
       name: "claude-code model results",
     });
 
-    // A choices-only (legacy, row-less) gateway catalog carries no provider
-    // stamp, so the badge names the key without guessing the provider.
     const gatewayOption = within(results).getByRole("option", {
-      name: new RegExp(`${gateway}.*Platform key`),
+      name: new RegExp(`${gateway}.*OpenRouter · platform key`),
     });
     expect(gatewayOption).toBeVisible();
     await user.click(gatewayOption);
@@ -1078,13 +1109,7 @@ describe("self-hosted models beside a stale native catalog", () => {
 
     renderSelector(
       [agent],
-      [
-        {
-          ...initialTarget,
-          harness: "goose",
-          providerModelId: "vendor/native",
-        },
-      ],
+      [{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }],
     );
 
     expect(
@@ -1405,7 +1430,7 @@ describe("native route credential choice", () => {
 
     await user.selectOptions(
       screen.getByRole("combobox", { name: "aider route" }),
-      "litellm",
+      "platform:openrouter",
     );
     expect(onChange).toHaveBeenLastCalledWith([
       { harness: "aider", providerModelId: gatewayModel, gateway: "litellm" },
@@ -1750,7 +1775,7 @@ describe("native route credential choice", () => {
     const selfHostedRoute = screen.getByRole("combobox", {
       name: "goose route",
     });
-    expect(selfHostedRoute).toHaveValue("litellm");
+    expect(selfHostedRoute).toHaveValue("self-hosted:unknown");
     expect(
       within(selfHostedRoute).getByRole("option", {
         name: "Self-hosted",
@@ -2406,7 +2431,7 @@ describe("Studio load form (studio-load layer 2)", () => {
       />,
     );
     const route = screen.getByRole("combobox", { name: "goose route" });
-    expect(route).toHaveValue("litellm");
+    expect(route).toHaveValue(`self-hosted:endpoint:${studioEndpoint(null).id}`);
     expect(
       within(route).getByRole("option", { name: "Unsloth Studio · studio box" }),
     ).toBeVisible();
@@ -2414,6 +2439,67 @@ describe("Studio load form (studio-load layer 2)", () => {
     expect(
       screen.getByRole("group", { name: "Unsloth Studio · studio box" }),
     ).toBeInTheDocument();
+  });
+
+  it("lists every source in the route dropdown and filters the picker to the chosen one (Dave, 2026-09-16)", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const viaPlatform = "qwen/qwen3-coder";
+    const viaCheaper = "cheaperinference/gpt-4.1-nano";
+    const agent: AgentRosterEntry = {
+      ...studioAgent(),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [
+          model(viaPlatform),
+          {
+            ...model(viaCheaper),
+            provider: "cheaperinference",
+            harborModelName: `openai/${viaCheaper}`,
+          },
+        ],
+      },
+    };
+    render(
+      <AgentSelector
+        agents={[agent]}
+        targets={[{ harness: "goose", providerModelId: viaPlatform, gateway: "litellm" }]}
+        onTargetsChange={onTargetsChange}
+        endpoints={[{ ...studioEndpoint(null), serverKind: "unsloth_studio" }]}
+      />,
+    );
+
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(
+      within(route).getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "CheaperInference · platform key",
+      "OpenRouter · platform key",
+      "Unsloth Studio · studio box",
+    ]);
+    expect(route).toHaveValue("platform:openrouter");
+    const results = screen.getByRole("listbox", { name: "goose model results" });
+    expect(
+      route.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(results).getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([expect.stringContaining(viaPlatform)]);
+
+    await user.selectOptions(route, "platform:cheaperinference");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "goose", providerModelId: viaCheaper, gateway: "litellm" },
+    ]);
+    await user.selectOptions(route, `self-hosted:endpoint:${studioEndpoint(null).id}`);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "goose", providerModelId: ALIAS, gateway: "litellm" },
+    ]);
   });
 
   it("renders the load form for a Studio model", () => {

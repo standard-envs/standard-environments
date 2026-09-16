@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { AgentCatalogModel, AgentRosterEntry, ModelEndpoint } from "@/contracts";
 import {
@@ -138,6 +138,9 @@ export interface OpenRouterModelComboboxProps {
   /** Names each self-hosted row's server ("Unsloth Studio · <endpoint>");
    *  omitted, those rows group under a plain "Self-hosted". */
   readonly endpoints?: readonly ModelEndpoint[];
+  /** A group key from the route dropdown ("provider:openrouter",
+   *  "byok:<credential>", "self-hosted:endpoint:<id>"); null shows every source. */
+  readonly source?: string | null;
   /** Hands back the full option, not just its id -- a live-only pick
    *  carries its own routes into target construction (ticket 169 §2). */
   readonly onSelect: (option: OpenRouterModelOption) => void;
@@ -147,32 +150,6 @@ export interface OpenRouterModelComboboxProps {
   /** Overrides the search transport -- tests inject a controlled fake here. */
   readonly searchModels?: SearchOpenRouterModels;
   readonly debounceMs?: number;
-}
-
-function SourceChip({
-  pressed,
-  onClick,
-  children,
-}: {
-  pressed: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      // Roving focus: the pressed chip is the toolbar's single tab stop.
-      tabIndex={pressed ? 0 : -1}
-      onClick={onClick}
-      className={cn(
-        "rounded-sm border px-1.5 py-0.5 font-mono text-[10px]",
-        pressed ? "border-accent bg-accent-dim text-accent" : "border-border text-faint hover:text-muted",
-      )}
-    >
-      {children}
-    </button>
-  );
 }
 
 function SelectedModelName({ value, currentName }: {
@@ -200,6 +177,7 @@ export function OpenRouterModelCombobox({
   credentialId,
   disabled = false,
   endpoints,
+  source = null,
   onSelect,
   devUserId,
   searchModels,
@@ -220,8 +198,6 @@ export function OpenRouterModelCombobox({
   const [query, setQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
   const [active, setActive] = useState(0);
-  // The chosen source chip (a group key); null shows every source.
-  const [source, setSource] = useState<string | null>(null);
   // The current query's accumulated pages (ticket 169 §3): replaced on a
   // new query/filter, appended to by "Show more".
   const [liveItems, setLiveItems] = useState<readonly AgentCatalogModel[]>([]);
@@ -513,9 +489,8 @@ export function OpenRouterModelCombobox({
     });
     return out;
   }
-  const allSections = sectionize(allRows);
-  // Chips come from the unfiltered catalog so a chosen source survives a
-  // no-match query (Codex P1, PR 413); only a source gone from the roster resets.
+  // Sources come from the unfiltered catalog so the dropdown's choice survives
+  // a no-match query; only a source gone from the roster falls back to all.
   const catalogGroups: RowGroup[] = [];
   for (const group of [...rawSelfHostedOptions, ...merged]
     .map((option) => rowGroup(option, agent, endpoints))
@@ -678,47 +653,6 @@ export function OpenRouterModelCombobox({
           Free only
         </label>
       </div>
-      {catalogGroups.length > 1 ? (
-        <div
-          role="toolbar"
-          aria-label={`${label} sources`}
-          className="flex flex-wrap items-center gap-1"
-          onKeyDown={(event) => {
-            if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
-            const chips = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
-            const current = chips.indexOf(document.activeElement as HTMLButtonElement);
-            if (current < 0) return;
-            event.preventDefault();
-            const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-            const next =
-              event.key === "Home" ? 0 : event.key === "End" ? chips.length - 1 : (current + step + chips.length) % chips.length;
-            chips[next]?.focus();
-          }}
-        >
-          <SourceChip
-            pressed={activeSource === null}
-            onClick={() => {
-              setSource(null);
-              setActive(0);
-            }}
-          >
-            All · {allRows.filter((option) => !pinnedOnly.has(option)).length}
-          </SourceChip>
-          {catalogGroups.map((group) => (
-            <SourceChip
-              key={group.key}
-              pressed={activeSource === group.key}
-              onClick={() => {
-                setSource(activeSource === group.key ? null : group.key);
-                setActive(0);
-              }}
-            >
-              {displayLabel(group)} ·{" "}
-              {groupCount(group, allSections.find((section) => section.group.key === group.key)?.rows ?? [])}
-            </SourceChip>
-          ))}
-        </div>
-      ) : null}
       <p className="font-mono text-[10px] text-faint">
         {isSearching ? "searching… · " : ""}
         {liveError ? "live search unavailable — showing last known catalog · " : ""}
