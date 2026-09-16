@@ -2021,7 +2021,7 @@ export function useVault(
         gatewayAlias: string,
       ): Promise<StudioLoadStatus> => {
         const progress = await api.studioLoadProgress(endpointId, gatewayAlias);
-        if (progress.state === "loaded" || progress.state === "failed") {
+        if (progress.state !== "loading") {
           await invalidatePrivateMetadata();
         }
         return progress;

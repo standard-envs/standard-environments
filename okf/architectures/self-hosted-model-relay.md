@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-16T00:33:14Z"
+timestamp: "2026-09-16T14:20:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-16T00:33:14Z"
-  method: "studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
+  at: "2026-09-16T14:20:00Z"
+  method: "PR 409 r3: terminal progress poll (loaded/failed/idle) does the final loaded/loadOptions refresh, and give-up wires endpoints.refresh (web tests red then green); then as before: studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -319,8 +319,10 @@ The module action registry gained `endpoints.load` / `endpoints.unload` /
 `endpoints.loadProgress`, self-scoped (`null` capability) like the other
 endpoint writes; `useVault` implements them against `loadStudioModel` /
 `unloadStudioModel` / `studioLoadProgress`, invalidating the endpoint list on
-load and unload so a settings-card or launcher refresh reflects the new
-`loaded`/`loadOptions` state without a manual refresh call.
+load and unload; because `endpoints.load` returns while Studio is still
+loading, the terminal progress poll (`loaded`, `failed`, or `idle`) performs
+the final refresh of `loaded`/`loadOptions`, and the form calls the endpoint
+refresh when polling gives up after repeated transport failures.
 
 Two scope notes from the layer-2 build: the agent roster's self-hosted catalog
 (`AgentRosterEntry.selfHostedModels`, `AgentCatalogModel`) carries no

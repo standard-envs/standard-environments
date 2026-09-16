@@ -1,6 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 import type {
   AgentRosterEntry,
@@ -620,6 +624,37 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
       ALIAS,
       expect.objectContaining({ contextLength: 40553, lanes: 4 }),
     );
+  });
+
+  it("re-checks the endpoint through endpoints.refresh when progress polling gives up (PR 409 round 3)", async () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn(async () => {});
+    const { load, loadProgress } = renderModule(
+      [endpoint({ serverKind: "unsloth_studio", models: [studioModel({ loaded: false })] })],
+      {
+        "endpoints.refresh": refresh,
+        "endpoints.load": vi.fn(async () => ({
+          state: "loading" as const,
+          phase: null,
+          fraction: null,
+          bytesLoaded: null,
+          bytesTotal: null,
+          error: null,
+          startedAt: null,
+        })),
+        "endpoints.loadProgress": vi.fn(async () => {
+          throw new Error("network blip");
+        }),
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Models" }));
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 4; i += 1) await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(loadProgress).toHaveBeenCalledTimes(4);
+    expect(refresh).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
   });
 
   it("Unload only renders once the model is loaded", async () => {

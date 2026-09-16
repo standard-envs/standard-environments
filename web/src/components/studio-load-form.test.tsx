@@ -67,6 +67,7 @@ describe("StudioLoadForm prefill", () => {
         onLoad={vi.fn()}
         onUnload={vi.fn()}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     expect(screen.getByLabelText(/context length/i)).toHaveValue(40553);
@@ -90,6 +91,7 @@ describe("StudioLoadForm prefill", () => {
         onLoad={vi.fn()}
         onUnload={vi.fn()}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     expect(screen.getByLabelText(/context length/i)).toHaveValue(131072);
@@ -112,6 +114,7 @@ describe("StudioLoadForm prefill", () => {
         onLoad={vi.fn()}
         onUnload={vi.fn()}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     expect(screen.getByLabelText(/lanes/i)).toHaveValue(null);
@@ -136,6 +139,7 @@ describe("StudioLoadForm validation", () => {
         onLoad={vi.fn()}
         onUnload={vi.fn()}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: /load/i })).toBeDisabled();
@@ -149,6 +153,7 @@ describe("StudioLoadForm validation", () => {
         onLoad={vi.fn()}
         onUnload={vi.fn()}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.change(screen.getByLabelText(/context length/i), {
@@ -168,6 +173,7 @@ describe("StudioLoadForm submit", () => {
         onLoad={onLoad}
         onUnload={vi.fn()}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.change(screen.getByLabelText(/extra arguments/i), {
@@ -198,6 +204,7 @@ describe("StudioLoadForm submit", () => {
         onLoad={vi.fn()}
         onUnload={vi.fn()}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: /reload/i })).toBeInTheDocument();
@@ -214,6 +221,7 @@ describe("StudioLoadForm unload", () => {
         onLoad={vi.fn()}
         onUnload={onUnload}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     expect(screen.queryByRole("button", { name: /^unload$/i })).toBeNull();
@@ -225,6 +233,7 @@ describe("StudioLoadForm unload", () => {
         onLoad={vi.fn()}
         onUnload={onUnload}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^unload$/i }));
@@ -286,6 +295,7 @@ describe("StudioLoadForm polling", () => {
         onLoad={onLoad}
         onUnload={vi.fn()}
         onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /load/i }));
@@ -309,6 +319,7 @@ describe("StudioLoadForm unload failure (PR 409 finding 4)", () => {
         onLoad={vi.fn()}
         onUnload={onUnload}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^unload$/i }));
@@ -343,6 +354,7 @@ describe("StudioLoadForm remount on target change (PR 409 finding 1)", () => {
         onLoad={onLoad}
         onUnload={vi.fn()}
         onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
@@ -363,6 +375,7 @@ describe("StudioLoadForm remount on target change (PR 409 finding 1)", () => {
         onLoad={onLoad}
         onUnload={vi.fn()}
         onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()}
       />,
     );
 
@@ -392,6 +405,7 @@ describe("StudioLoadForm polling race safety (PR 409 finding 5)", () => {
         onLoad={onLoad}
         onUnload={onUnload}
         onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
@@ -525,6 +539,7 @@ describe("StudioLoadForm submit race (PR 409 round 2 finding 3)", () => {
         onLoad={onLoad}
         onUnload={vi.fn()}
         onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^reload$/i }));
@@ -552,6 +567,7 @@ describe("StudioLoadForm unavailable action (PR 409 round 2 finding 4)", () => {
         onLoad={onLoad}
         onUnload={vi.fn()}
         onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
@@ -571,6 +587,7 @@ describe("StudioLoadForm unavailable action (PR 409 round 2 finding 4)", () => {
         onLoad={onLoad}
         onUnload={vi.fn()}
         onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
@@ -580,5 +597,65 @@ describe("StudioLoadForm unavailable action (PR 409 round 2 finding 4)", () => {
     expect(screen.getByText(/not available in this view/i)).toBeInTheDocument();
     await vi.advanceTimersByTimeAsync(4000);
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("StudioLoadForm load/unload exclusion (PR 409 round 3)", () => {
+  it("disables Load while an unload is pending", async () => {
+    let releaseUnload: () => void = () => {};
+    const onUnload = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseUnload = resolve;
+        }),
+    );
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true })}
+        onLoad={vi.fn()}
+        onUnload={onUnload}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^unload$/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^reload$/i })).toBeDisabled(),
+    );
+    releaseUnload();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^reload$/i })).not.toBeDisabled(),
+    );
+  });
+
+  it("a load response arriving after unmount starts no poll", async () => {
+    vi.useFakeTimers();
+    let releaseLoad: (status: StudioLoadStatus) => void = () => {};
+    const onLoad = vi.fn(
+      () =>
+        new Promise<StudioLoadStatus>((resolve) => {
+          releaseLoad = resolve;
+        }),
+    );
+    const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const view = render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    // Unload is disabled while the POST is pending, so unmount (a target
+    // switch or navigation) is the reachable way for the reply to arrive late.
+    view.unmount();
+    releaseLoad(idleStatus("loading"));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onLoadProgress).not.toHaveBeenCalled();
   });
 });

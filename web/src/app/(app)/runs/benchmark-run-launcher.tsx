@@ -440,6 +440,7 @@ function BenchmarkRunLauncherIntent({
           onLoadStudioModel={vault.actions["endpoints.load"]}
           onUnloadStudioModel={vault.actions["endpoints.unload"]}
           onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
+          onStudioLoadSettled={vault.actions["endpoints.refresh"]}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

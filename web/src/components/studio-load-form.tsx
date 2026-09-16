@@ -60,7 +60,7 @@ export interface StudioLoadFormProps {
   ) => Promise<StudioLoadStatus | undefined>;
   /** Called once the poll (or the load call itself) reaches `loaded`, gives
    *  up after retries, or reports `idle` -- every point a re-check helps. */
-  readonly onLoaded?: () => void;
+  readonly onLoaded: () => void;
 }
 
 export function StudioLoadForm({
@@ -120,7 +120,7 @@ export function StudioLoadForm({
     lanesValue >= 1 &&
     lanesValue <= 64;
   const loading = status?.state === "loading";
-  const canSubmit = contextValid && lanesValid && !loading;
+  const canSubmit = contextValid && lanesValid && !loading && !unloading;
 
   function schedulePoll(token: number) {
     pollTimerRef.current = setTimeout(() => {
@@ -136,14 +136,14 @@ export function StudioLoadForm({
           setStatus(next);
           if (next.state === "loaded") {
             stopPolling();
-            onLoaded?.();
+            onLoaded();
           } else if (next.state === "failed") {
             stopPolling();
           } else if (next.state === "idle") {
             // The API no longer tracks this job; polling it forever would
             // never resolve, so a re-check is the only way forward.
             stopPolling();
-            onLoaded?.();
+            onLoaded();
           } else {
             schedulePoll(token);
           }
@@ -164,7 +164,7 @@ export function StudioLoadForm({
           );
           // The server-side load may have finished during these transient
           // failures; a re-check reads the cached state honestly.
-          onLoaded?.();
+          onLoaded();
         });
     }, POLL_INTERVAL_MS);
   }
@@ -186,16 +186,21 @@ export function StudioLoadForm({
       llamaExtraArgs: parseExtraArgs(extraArgs),
     };
     setSubmitting(true);
+    // An unload or unmount bumps the token; a load reply landing after that
+    // must not start polling for a model the user just let go of.
+    const token = pollTokenRef.current;
     try {
       const initial = await onLoad(endpointId, model.gatewayAlias, request);
+      if (pollTokenRef.current !== token) return;
       if (!initial) {
         setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
         return;
       }
       setStatus(initial);
       if (initial.state === "loading") startPolling();
-      else if (initial.state === "loaded") onLoaded?.();
+      else if (initial.state === "loaded") onLoaded();
     } catch (error) {
+      if (pollTokenRef.current !== token) return;
       setStatus(
         idleStatus("failed", error instanceof Error ? error.message : "load failed"),
       );

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-16T13:45:24.933695+00:00",
+    "extracted_at": "2026-09-16T14:01:37.882800+00:00",
     "root_path": ".",
     "node_count": 357,
     "edge_count": 883,
@@ -812,13 +812,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-16T00:33:14Z",
+      "timestamp": "2026-09-16T14:20:00Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "935e00e09638a51f47a1fbedd16548161f47a4d02d633a3ca5a531dcca61f61b",
-        "word_count": 3181,
+        "sha256": "e03df32b16af1d9f303917bb42183768d8de41572ba54acffb17d68070f6ffa3",
+        "word_count": 3202,
         "verified_count": 1
       }
     },
@@ -13416,7 +13416,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 354,
+        "line_number": 356,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13430,7 +13430,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 354,
+        "line_number": 356,
         "raw_target": "security-threat-model.md"
       }
     },

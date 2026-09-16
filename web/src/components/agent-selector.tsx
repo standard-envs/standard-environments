@@ -519,6 +519,7 @@ export function AgentSelector({
   onLoadStudioModel,
   onUnloadStudioModel,
   onLoadStudioProgress,
+  onStudioLoadSettled,
 }: {
   agents: readonly AgentRosterEntry[];
   targets: readonly RunTargetSelection[];
@@ -541,6 +542,8 @@ export function AgentSelector({
     endpointId: string,
     gatewayAlias: string,
   ) => Promise<StudioLoadStatus | undefined>;
+  /** Re-reads endpoint state after a load settles; wired to endpoints.refresh. */
+  onStudioLoadSettled?: (endpointId: string) => Promise<void> | void;
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
@@ -993,7 +996,8 @@ export function AgentSelector({
               endpoints &&
               onLoadStudioModel &&
               onUnloadStudioModel &&
-              onLoadStudioProgress
+              onLoadStudioProgress &&
+              onStudioLoadSettled
                 ? (() => {
                     const found = findStudioLoadModel(
                       endpoints,
@@ -1012,6 +1016,7 @@ export function AgentSelector({
                           onLoad={onLoadStudioModel}
                           onUnload={onUnloadStudioModel}
                           onLoadProgress={onLoadStudioProgress}
+                          onLoaded={() => void onStudioLoadSettled(found.endpointId)}
                         />
                       </div>
                     );

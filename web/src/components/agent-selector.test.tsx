@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 import { selectAvailableTargets } from "@/components/run-setup";
 import type {
@@ -2408,9 +2412,53 @@ describe("Studio load form (studio-load layer 2)", () => {
         onLoadStudioModel={vi.fn()}
         onUnloadStudioModel={vi.fn()}
         onLoadStudioProgress={vi.fn()}
+        onStudioLoadSettled={vi.fn()}
       />,
     );
     expect(screen.getByLabelText(/context length/i)).toBeInTheDocument();
+  });
+
+  it("re-checks endpoint state through onStudioLoadSettled when polling gives up (PR 409 round 3)", async () => {
+    vi.useFakeTimers();
+    const settled = vi.fn(async () => {});
+    const onLoadStudioProgress = vi.fn(async () => {
+      throw new Error("network blip");
+    });
+    render(
+      <AgentSelector
+        agents={[studioAgent()]}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[
+          studioEndpoint({
+            nativeContextLength: 262144,
+            contextLength: 40553,
+            parallelSlots: 4,
+            ggufVariant: "UD-IQ1_M",
+            speculativeDecoding: true,
+            serverBuild: null,
+          }),
+        ]}
+        onLoadStudioModel={vi.fn(async () => ({
+          state: "loading" as const,
+          phase: null,
+          fraction: null,
+          bytesLoaded: null,
+          bytesTotal: null,
+          error: null,
+          startedAt: null,
+        }))}
+        onUnloadStudioModel={vi.fn()}
+        onLoadStudioProgress={onLoadStudioProgress}
+        onStudioLoadSettled={settled}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 4; i += 1) await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onLoadStudioProgress).toHaveBeenCalledTimes(4);
+    expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
   });
 
   it("renders nothing for a plain (non-Studio) self-hosted model", () => {
@@ -2423,6 +2471,7 @@ describe("Studio load form (studio-load layer 2)", () => {
         onLoadStudioModel={vi.fn()}
         onUnloadStudioModel={vi.fn()}
         onLoadStudioProgress={vi.fn()}
+        onStudioLoadSettled={vi.fn()}
       />,
     );
     expect(screen.queryByLabelText(/context length/i)).toBeNull();
