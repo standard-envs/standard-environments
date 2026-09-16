@@ -107,10 +107,16 @@ function isDimensionShaped(value: unknown): value is RewardDimension {
       (Array.isArray(criteria) && criteria.every(isCriterionShaped))) &&
     optionalString(dimension.kind) &&
     optionalString(dimension.note) &&
-    (dimension.judge === undefined ||
-      dimension.judge === null ||
-      typeof dimension.judge === "object")
+    isJudgeShaped(dimension.judge)
   );
+}
+
+/** `judge.agent` / `judge.model` reach EntityChip as strings (Codex P2, PR 415 r3). */
+function isJudgeShaped(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "object") return false;
+  const judge = value as Record<string, unknown>;
+  return optionalString(judge.agent) && optionalString(judge.model);
 }
 
 const EPSILON = 1e-4;

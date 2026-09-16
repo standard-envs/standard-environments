@@ -333,6 +333,13 @@ describe("deriveVerdict — task-specific reward-details.json (419)", () => {
     expect(verdict.foreignDetails).toBe(true);
   });
 
+  it("does not treat a scored entry whose judge fields are not strings as a dimension (Codex P2, PR 415 r3)", () => {
+    const details = { rubric: { score: 1, judge: { agent: {}, model: 3 } } } as unknown as RewardDetails;
+    const verdict = deriveVerdict({ reward: 1 }, details);
+    expect(verdict.dimensions).toHaveLength(0);
+    expect(verdict.foreignDetails).toBe(true);
+  });
+
   it("still treats the platform's own {dim: {score}} shape as dimensions", () => {
     const verdict = deriveVerdict(
       { reward: 1, tests: 1 },
