@@ -40,6 +40,7 @@ from ge_api.services.endpoints import (
     routing_snapshot,
     update_endpoint,
 )
+from ge_api.services.studio_control import load_options_for
 from ge_core.relay.connector_config import run_commands
 from ge_core.relay.release import pinned_frp_release
 
@@ -47,7 +48,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
 
 
-def _model_read(model: EndpointModel) -> EndpointModelRead:
+def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelRead:
+    options = load_options_for(endpoint, model)
     return EndpointModelRead(
         model_id=model.model_id,
         display_name=model.display_name,
@@ -79,6 +81,7 @@ def _model_read(model: EndpointModel) -> EndpointModelRead:
         judge_certification_reason=model.judge_certification_reason,
         seen_at=model.seen_at,
         disappeared_at=model.disappeared_at,
+        load_options=options,
     )
 
 
@@ -99,7 +102,7 @@ def _read(endpoint: ModelEndpoint) -> EndpointRead:
         revoked_at=endpoint.revoked_at,
         probe_reason=endpoint.probe_reason,
         models=[
-            _model_read(model)
+            _model_read(model, endpoint)
             for model in sorted(endpoint.models, key=lambda item: item.model_id)
             if model.disappeared_at is None
         ],
@@ -383,7 +386,7 @@ async def declare_user_endpoint_model(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
     except EndpointRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    read = _model_read(row)
+    read = _model_read(row, endpoint)
     await _commit(session)
     return read
 
@@ -414,4 +417,4 @@ async def certify_user_endpoint_judge(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
     except EndpointRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    return _model_read(row)
+    return _model_read(row, endpoint)

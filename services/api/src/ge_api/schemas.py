@@ -1906,6 +1906,17 @@ class EndpointUpdate(BaseModel):
         return self
 
 
+class StudioLoadOptionsRead(BaseModel):
+    """What the launcher prefills for this model; null off an Unsloth Studio."""
+
+    native_context_length: int | None
+    context_length: int | None
+    parallel_slots: int | None
+    gguf_variant: str | None
+    speculative_decoding: bool | None
+    server_build: str | None
+
+
 class EndpointModelRead(BaseModel):
     model_id: str
     display_name: str
@@ -1934,6 +1945,8 @@ class EndpointModelRead(BaseModel):
     judge_certification_reason: str | None
     seen_at: datetime
     disappeared_at: datetime | None
+    #: Prefill for the Studio launcher; null for every other server kind.
+    load_options: StudioLoadOptionsRead | None = None
 
 
 class EndpointModelDeclare(BaseModel):
@@ -1989,6 +2002,46 @@ class ConnectorRead(BaseModel):
 class EndpointCreated(BaseModel):
     endpoint: EndpointRead
     connector: ConnectorRead | None
+
+
+# --------------------------------------------------------------------------
+# Studio load/unload (studio-load, layer 1 of 3)
+# --------------------------------------------------------------------------
+
+
+class StudioLoadRequest(BaseModel):
+    """``POST .../models/{gateway_alias}/load`` body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    context_length: int = Field(ge=1024)
+    lanes: int = Field(ge=1, le=64)
+    gguf_variant: str | None = None
+    cache_type_kv: str | None = None
+    speculative_type: str | None = None
+    gpu_memory_mode: str | None = None
+    llama_extra_args: list[str] = Field(default_factory=list, max_length=32)
+
+    @field_validator("llama_extra_args")
+    @classmethod
+    def _args_are_short(cls, value: list[str]) -> list[str]:
+        if any(len(item) > 200 for item in value):
+            raise ValueError(
+                "each llama_extra_args entry must be 200 characters or fewer"
+            )
+        return value
+
+
+class StudioLoadStatus(BaseModel):
+    """Load/unload progress, combining the process-local job and the live poll."""
+
+    state: Literal["loading", "loaded", "failed", "idle"]
+    phase: str | None = None
+    fraction: float | None = None
+    bytes_loaded: int | None = None
+    bytes_total: int | None = None
+    error: str | None = None
+    started_at: datetime | None = None
 
 
 # --------------------------------------------------------------------------

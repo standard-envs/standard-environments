@@ -1,0 +1,496 @@
+"""Load/unload API for Unsloth Studio endpoints (studio-load, layer 1 of 3)."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.testing import as_user
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.config import RelaySettings
+
+FIXTURES = (
+    Path(__file__).parent.parent.parent.parent
+    / "packages"
+    / "ge-core"
+    / "tests"
+    / "fixtures"
+    / "studio_control"
+)
+
+UNSLOTH_STUDIO_STATUS_IDLE = {
+    "active_model": None,
+    "model_identifier": None,
+    "loaded": [],
+    "is_gguf": False,
+    "gguf_variant": None,
+    "llama_cpp_installed_tag": "b10909",
+}
+UNSLOTH_STUDIO_MODELS = {
+    "data": [
+        {
+            "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "object": "model",
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "quant": "UD-IQ1_M",
+            "display_name": "Qwen3.8-Flash-Next-GGUF",
+        }
+    ]
+}
+LMSTUDIO_V1 = {
+    "models": [
+        {
+            "type": "llm",
+            "key": "qwen/qwen3.8-27b",
+            "display_name": "Qwen 3.8 27B",
+            "max_context_length": 40553,
+            "loaded_instances": [{"id": "x"}],
+            "capabilities": {"vision": False, "trained_for_tool_use": True},
+        }
+    ]
+}
+
+
+def _load_response(name: str) -> dict[str, Any]:
+    return json.loads((FIXTURES / name).read_text())
+
+
+class FakeServer:
+    """Same shape as ``test_endpoints_api.FakeServer``; local so this file
+    stands alone."""
+
+    def __init__(self, routes: Mapping[tuple[str, str], tuple[int, Any]]) -> None:
+        self.routes = dict(routes)
+        self.calls: list[tuple[str, str, str, Any]] = []
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> HttpResponse:
+        origin, _, path = url.split("://", 1)[1].partition("/")
+        self.calls.append((method, origin, f"/{path}", json_body))
+        status, body = self.routes.get((method, f"/{path}"), (404, {}))
+        return HttpResponse(status, json.dumps(body).encode())
+
+
+class BlockingLoadServer(FakeServer):
+    """Holds ``/v1/load`` open until the test releases it, so a concurrent
+    second load is deterministically refused rather than racing a fast fake."""
+
+    def __init__(self, routes: Mapping[tuple[str, str], tuple[int, Any]]) -> None:
+        super().__init__(routes)
+        self.release = asyncio.Event()
+
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> HttpResponse:
+        if method == "POST" and url.endswith("/v1/load"):
+            await self.release.wait()
+        return await super().request(
+            method,
+            url,
+            headers=headers,
+            resolved_ip=resolved_ip,
+            server_hostname=server_hostname,
+            json_body=json_body,
+        )
+
+
+class FakeResolver:
+    def __init__(self, mapping: Mapping[str, tuple[str, ...]]) -> None:
+        self.mapping = dict(mapping)
+
+    async def resolve(self, host: str) -> tuple[str, ...]:
+        return self.mapping.get(host, (host,))
+
+
+def _fake_ca(tmp_path: Path) -> Path:
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n")
+    return ca
+
+
+@pytest.fixture(autouse=True)
+async def relay_services(api_app, tmp_path, session: AsyncSession):
+    """A temp secret store, a mocked LiteLLM control plane, and a
+    sessionmaker bound to the test transaction for background loads."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/update":
+            return httpx.Response(200, json={})
+        if request.url.path == "/model/delete":
+            return httpx.Response(200, json={})
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json={"key": "sk-virtual", "token_id": "tok-1"})
+        return httpx.Response(200, json={})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000", master_key="sk-master", http=http
+    )
+    services = api_app.state.services
+    settings = services.settings.model_copy(
+        update={
+            "relay": RelaySettings(
+                public_host="relay.example.com",
+                port_range="23000-23001",
+                plugin_token="plugin-secret-studio",
+                tls_ca_file=_fake_ca(tmp_path),
+            )
+        }
+    )
+    api_app.state.services = dataclasses.replace(
+        services,
+        settings=settings,
+        secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        litellm_proxy=proxy,
+    )
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = None
+    api_app.state.studio_loads = {}
+    # Background loads open a "fresh" session; bind it to the same
+    # connection as the test transaction so its writes are visible here
+    # and roll back with everything else.
+    api_app.state.sessionmaker = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    yield
+    api_app.state.endpoint_transport = None
+    api_app.state.endpoint_resolver = None
+    api_app.state.studio_loads = {}
+
+
+async def _create_studio_endpoint(client, headers) -> str:
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Unsloth Studio",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "sk-unsloth-" + "0" * 32,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["endpoint"]["endpoint_id"]
+
+
+async def _refresh(client, headers, endpoint_id: str) -> dict[str, Any]:
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    return refreshed.json()
+
+
+async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+    assert model["load_options"] == {
+        "native_context_length": None,
+        "context_length": None,
+        "parallel_slots": None,
+        "gguf_variant": "UD-IQ1_M",
+        "speculative_decoding": None,
+        "server_build": None,
+    }
+
+    status_after_load = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    fake = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, status_after_load),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+            ("GET", "/v1/load-progress"): (
+                200,
+                {
+                    "phase": "ready",
+                    "bytes_loaded": 100,
+                    "bytes_total": 100,
+                    "fraction": 1.0,
+                },
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    assert load.json()["state"] in {"loading", "loaded"}
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    assert job.task is not None
+    await job.task
+    assert job.state == "loaded"
+
+    method, _origin, path, sent_body = next(
+        call for call in fake.calls if call[2] == "/v1/load"
+    )
+    assert method == "POST"
+    assert sent_body["max_seq_length"] == 65536
+    assert sent_body["n_parallel"] == 4
+    assert sent_body["model_path"] == "unsloth/Qwen3.8-Flash-Next-GGUF"
+
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "loaded"
+
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    (refreshed_model,) = listed.json()["models"]
+    assert refreshed_model["loaded"] is True
+
+
+async def test_load_on_a_non_studio_endpoint_is_refused(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/api/v1/models"): (200, LMSTUDIO_V1),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "LM Studio",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    assert model["load_options"] is None
+    alias = model["gateway_alias"]
+
+    refused = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 4096, "lanes": 1},
+        headers=headers,
+    )
+    assert refused.status_code == 409, refused.text
+    assert "Unsloth Studio" in refused.json()["detail"]
+
+
+async def test_a_second_load_while_one_is_in_flight_is_refused(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    blocking = BlockingLoadServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = blocking
+    first = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert first.status_code == 202, first.text
+
+    second = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert second.status_code == 409, second.text
+    assert "already in progress" in second.json()["detail"]
+
+    blocking.release.set()
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+
+
+async def test_unload_sends_model_path_and_refreshes(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    fake = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/unload"): (
+                200,
+                {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"},
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+    unloaded = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/unload", headers=headers
+    )
+    assert unloaded.status_code == 200, unloaded.text
+    (unloaded_model,) = unloaded.json()["models"]
+    assert unloaded_model["loaded"] is False
+
+    method, _origin, path, sent_body = next(
+        call for call in fake.calls if call[2] == "/v1/unload"
+    )
+    assert method == "POST"
+    assert sent_body == {
+        "model_path": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "force_cancel_active": False,
+    }
+
+
+async def test_lanes_missing_and_zero_context_length_are_rejected(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    missing_lanes = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536},
+        headers=headers,
+    )
+    assert missing_lanes.status_code == 422
+
+    zero_context = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 0, "lanes": 1},
+        headers=headers,
+    )
+    assert zero_context.status_code == 422
+
+
+async def test_load_options_present_on_studio_read_and_null_on_lmstudio(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    studio_id = await _create_studio_endpoint(client, headers)
+    studio_body = await _refresh(client, headers, studio_id)
+    (studio_model,) = studio_body["models"]
+    assert studio_model["load_options"] is not None
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/api/v1/models"): (200, LMSTUDIO_V1),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    lmstudio_created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "LM Studio",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+        },
+        headers=headers,
+    )
+    lmstudio_id = lmstudio_created.json()["endpoint"]["endpoint_id"]
+    lmstudio_body = await _refresh(client, headers, lmstudio_id)
+    (lmstudio_model,) = lmstudio_body["models"]
+    assert lmstudio_model["load_options"] is None

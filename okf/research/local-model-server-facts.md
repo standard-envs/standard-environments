@@ -13,7 +13,7 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-09-15T19:53:08Z"
+timestamp: "2026-09-16T00:07:54Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
@@ -21,8 +21,8 @@ sources:
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T19:53:08Z"
-  method: "Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
+  at: "2026-09-16T00:07:54Z"
+  method: "studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -89,8 +89,15 @@ kind `unsloth_studio`.
 | `GET /v1/status` | `active_model`, `model_identifier`, `loaded`, `is_gguf`, `gguf_variant`, `parallel_slots`, `context_length`, `native_context_length`, `supports_tools`, `supports_reasoning`, `speculative_type`, `llama_cpp_installed_tag` | Enriches the loaded row only; empty when nothing is loaded |
 | `GET /api/hub/cached-gguf` | `repo_id`, `format_variant`, `runtime`, `size_bytes` (with local cache paths) | Not read; the probe never retains paths |
 | `GET /props`, `/slots` | Not served by the Studio backend (401/404) | llama.cpp enrichment applies to the runtime port only |
+| `POST /v1/load` | `{model_path, max_seq_length, n_parallel, gguf_variant, cache_type_kv, speculative_type, gpu_memory_mode, llama_extra_args, force_cancel_active, load_request_id}` in; loaded `context_length`, `native_context_length`, `parallel_slots`, `status`, `model`, `display_name` out | Fires in a background task; the platform never awaits it inline |
+| `POST /v1/unload` | `{model_path, force_cancel_active}` in; `{status, model}` out, or `422` naming the missing field | Followed by the same `refresh_endpoint` probe as a manual refresh |
+| `GET /v1/load-progress` | `{phase, bytes_loaded, bytes_total, fraction}`; `phase: null` and zeroed bytes when idle | Polled by the launcher; combined with the process-local job state |
 
-A Studio tunnel with its token is therefore sufficient; the runtime-port tunnel
+Load blocks server-side until the model is resident: a 30 second client
+timeout fired on a large model, 240 seconds succeeded. `max_seq_length: 0`
+tells the backend to size its own window and is never sent by the platform.
+`n_parallel` splits the loaded context window across concurrent slots. A
+Studio tunnel with its token is therefore sufficient; the runtime-port tunnel
 remains an option when the Studio token must not leave the machine.
 
 ## LM Studio

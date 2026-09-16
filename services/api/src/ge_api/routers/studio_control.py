@@ -1,0 +1,166 @@
+"""Load/unload routes for Unsloth Studio endpoints (layer 1 of 3)."""
+
+from __future__ import annotations
+
+import logging
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request, status
+
+from ge_api.db.session import get_sessionmaker
+from ge_api.deps import CoreServices, CurrentUser, DbSession
+from ge_api.routers.endpoints import _owned, _read
+from ge_api.schemas import EndpointRead, StudioLoadRequest, StudioLoadStatus
+from ge_api.services.endpoints import EndpointNotFound, EndpointRefused
+from ge_api.services.studio_control import (
+    StudioLoadJob,
+    begin_load,
+)
+from ge_api.services.studio_control import (
+    progress as studio_progress,
+)
+from ge_api.services.studio_control import (
+    unload as studio_unload,
+)
+from ge_core.adapters.studio_control import StudioLoadOptions
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
+
+
+def _jobs(request: Request) -> dict[UUID, StudioLoadJob]:
+    jobs = getattr(request.app.state, "studio_loads", None)
+    if jobs is None:
+        jobs = {}
+        request.app.state.studio_loads = jobs
+    return jobs
+
+
+def _job_status(job: StudioLoadJob | None) -> StudioLoadStatus:
+    if job is None:
+        return StudioLoadStatus(state="idle")
+    return StudioLoadStatus(state=job.state, error=job.error, started_at=job.started_at)
+
+
+@router.post(
+    "/{endpoint_id}/models/{gateway_alias}/load",
+    response_model=StudioLoadStatus,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Load a model on an Unsloth Studio endpoint",
+)
+async def load_endpoint_model(
+    endpoint_id: UUID,
+    gateway_alias: str,
+    body: StudioLoadRequest,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    request: Request,
+) -> StudioLoadStatus:
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    options = StudioLoadOptions(
+        context_length=body.context_length,
+        lanes=body.lanes,
+        gguf_variant=body.gguf_variant,
+        cache_type_kv=body.cache_type_kv,
+        speculative_type=body.speculative_type,
+        gpu_memory_mode=body.gpu_memory_mode,
+        llama_extra_args=tuple(body.llama_extra_args),
+    )
+    try:
+        job = await begin_load(
+            session,
+            services.secrets,
+            services.settings,
+            getattr(request.app.state, "endpoint_resolver", None),
+            getattr(request.app.state, "endpoint_transport", None),
+            services.litellm_proxy,
+            endpoint,
+            gateway_alias,
+            options,
+            jobs=_jobs(request),
+            sessionmaker=(
+                getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+            ),
+        )
+    except EndpointNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
+    except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await session.commit()
+    return _job_status(job)
+
+
+@router.post(
+    "/{endpoint_id}/models/{gateway_alias}/unload",
+    response_model=EndpointRead,
+    summary="Unload a model from an Unsloth Studio endpoint",
+)
+async def unload_endpoint_model(
+    endpoint_id: UUID,
+    gateway_alias: str,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    request: Request,
+) -> EndpointRead:
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    try:
+        refreshed = await studio_unload(
+            session,
+            services.secrets,
+            services.settings,
+            getattr(request.app.state, "endpoint_resolver", None),
+            getattr(request.app.state, "endpoint_transport", None),
+            services.litellm_proxy,
+            endpoint,
+            gateway_alias,
+        )
+    except EndpointNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
+    except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    body = _read(refreshed)
+    await session.commit()
+    return body
+
+
+@router.get(
+    "/{endpoint_id}/models/{gateway_alias}/load-progress",
+    response_model=StudioLoadStatus,
+    summary="Poll an Unsloth Studio load",
+)
+async def endpoint_model_load_progress(
+    endpoint_id: UUID,
+    gateway_alias: str,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    request: Request,
+) -> StudioLoadStatus:
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    try:
+        view = await studio_progress(
+            session,
+            services.secrets,
+            services.settings,
+            getattr(request.app.state, "endpoint_resolver", None),
+            getattr(request.app.state, "endpoint_transport", None),
+            endpoint,
+            gateway_alias,
+            jobs=_jobs(request),
+        )
+    except EndpointNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
+    except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    status_body = _job_status(view.job)
+    if view.progress is not None:
+        status_body.phase = view.progress.phase
+        status_body.bytes_loaded = view.progress.bytes_loaded
+        status_body.bytes_total = view.progress.bytes_total
+        status_body.fraction = view.progress.fraction
+    return status_body
+
+
+__all__ = ["router"]
