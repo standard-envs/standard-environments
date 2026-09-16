@@ -192,3 +192,60 @@ async def test_pull_ignores_objects_that_are_not_valid_batches(tmp_path: Path) -
     report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
     assert report.batches_applied == 0
     assert read_meta(worker_out / "task__trial") is None
+
+
+async def test_pull_stops_at_an_unreadable_batch_and_retries_it_next_time(
+    tmp_path: Path, caplog
+) -> None:
+    """A bad batch followed by a good one must not advance the cursor past it."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    first = f"{prefix}task__trial/batches/00000001.jsonl"
+    good = await store.read(first)
+    await store.write(first, b"not json\n")
+
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    with caplog.at_level("WARNING", logger="ge_core.live_relay"):
+        report = await pull.pull(worker_out)
+    assert report.batches_applied == 0
+    assert read_steps(worker_out / "task__trial") == []
+    assert any("00000001.jsonl unreadable" in r.message for r in caplog.records)
+
+    # The object is readable on the next poll: both batches land, in order.
+    await store.write(first, good)
+    assert (await pull.pull(worker_out)).batches_applied == 2
+    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2]
+
+
+async def test_push_keeps_its_sequence_when_the_steps_file_is_rewritten(
+    tmp_path: Path,
+) -> None:
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
+    await push.sync(source_out)
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    assert (await pull.pull(worker_out)).batches_applied == 2
+
+    # The file is rewritten shorter, holding only a newer record.
+    _publish_step(trial, 3)
+    steps_file = trial / ".ge-live" / "steps.jsonl"
+    steps_file.write_bytes(steps_file.read_bytes().splitlines(keepends=True)[-1])
+    await push.sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    names = [n async for n in store.names(f"{prefix}task__trial/batches/")]
+    assert names[-1] == f"{prefix}task__trial/batches/00000003.jsonl"
+    assert (await pull.pull(worker_out)).batches_applied == 1
+    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2, 3]

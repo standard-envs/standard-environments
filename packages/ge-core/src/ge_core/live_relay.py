@@ -1,14 +1,10 @@
 """Relay `.ge-live/` between a VM and the worker through a lane's object store (414).
-
-The trial directory stays the one contract the API reads. A lane whose Harbor
-runs elsewhere declares a relay: the VM pushes each durable step batch as one
-object plus the current meta and a bounded `harbor.log` tail; the worker pulls
-them and replays them through the same file writers the docker lane uses.
-"""
+The VM pushes step batches, meta, and a log tail; the worker replays them locally."""
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +23,8 @@ from ge_core.live_trajectory import (
     write_meta,
     write_relay_cursor,
 )
+
+logger = logging.getLogger(__name__)
 
 LOG_TAIL_BYTES = 256 * 1024
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
@@ -74,9 +72,7 @@ class LiveRelayPush:
         state = self._trials.setdefault(name, _TrialPushState())
         written = 0
         records, offset = read_step_records(trial, after_offset=state.offset)
-        if offset < state.offset:
-            state.sequence = 0  # the file was rewritten: start the sequence over
-        for record in records:
+        for record in records:  # the sequence never restarts, even on a rewrite
             state.sequence += 1
             await self._store.write(
                 f"{self._prefix}{name}/batches/{state.sequence:08d}.jsonl", record
@@ -173,10 +169,15 @@ class LiveRelayPull:
             try:
                 raw = await self._store.read(name)
                 if len(raw) > _MAX_BATCH_OBJECT_BYTES:
-                    continue
+                    raise ValueError(
+                        f"batch object exceeds {_MAX_BATCH_OBJECT_BYTES} bytes"
+                    )
                 batch = LiveStepBatch.model_validate_json(raw)
-            except (NamedObjectMissing, ValueError):
-                continue
+            except (NamedObjectMissing, ValueError) as exc:
+                # Never advance past a batch that did not apply: it is retried
+                # on the next pull, and a later batch is never applied before it.
+                logger.warning("live relay batch %s unreadable: %s", name, exc)
+                break
             latest = read_latest_step_batch(trial_dir)
             already = latest is not None and batch.last_step_id <= latest.last_step_id
             if not already:
