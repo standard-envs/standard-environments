@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-16T23:15:40.010245+00:00",
+    "extracted_at": "2026-09-16T21:39:57.182837+00:00",
     "root_path": ".",
     "node_count": 361,
     "edge_count": 887,
@@ -620,8 +620,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "080ad7703d7d54e69aa2ed021f347d64c56a9ea6a99e2468c06ba7b1574d1196",
-        "word_count": 2713,
+        "sha256": "65da28f307f3085810a877ade231360c9e5dec7476dd29f02f3dcf63f7e514bb",
+        "word_count": 2590,
         "verified_count": 1
       }
     },
@@ -777,17 +777,17 @@
       ],
       "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
       "resource": null,
-      "timestamp": "2026-09-16T21:09:17Z",
+      "timestamp": "2026-09-13T14:23:27Z",
       "stale_after": "2026-09-19T00:00:00-04:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "029028eb6fbd1390abc70de2a9a2ef96fdeb4c6adf55dff9de78e1ed216c99af",
+        "sha256": "08611f01df12ad6ec02e0abbf2f1c7b1cb79a9ed0950fbb8bbe5c37f3e800ebc",
         "word_count": 5335,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-16T21:09:17Z",
+          "at": "2026-09-13T14:23:27Z",
           "tool": null,
           "metadata": {}
         }
@@ -817,8 +817,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "86020668476140c84b79fea8c290520a78707e2ab4b3da42ae1eb92467951dc4",
-        "word_count": 3690,
+        "sha256": "63e9e97218b440f6dc9eb7b6058f020caed7dd2d71aee9cb28f2867856bb7d8a",
+        "word_count": 3626,
         "verified_count": 1
       }
     },
@@ -1757,7 +1757,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "524b49657083bd162bb5b30e793192bc2b75bcfa27a6b780c06bda4a3304122d",
+        "sha256": "c5bfd145657540c0e715fccb3904d8002d81a2db08cb7da1991131734751fa34",
         "word_count": 1837,
         "verified_count": 1
       }
