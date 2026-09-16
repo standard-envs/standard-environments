@@ -891,3 +891,297 @@ async def test_revoking_an_endpoint_evicts_its_load_job(
     revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
     assert revoked.status_code == 200, revoked.text
     assert endpoint_uuid not in api_app.state.studio_loads
+
+
+async def test_revoking_an_endpoint_cancels_its_loading_task(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    blocking = BlockingLoadServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = blocking
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
+    job = api_app.state.studio_loads[endpoint_uuid]
+    assert not job.task.done()
+
+    revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert revoked.status_code == 200, revoked.text
+
+    _done, pending = await asyncio.wait([job.task], timeout=2)
+    assert not pending, "job.task did not finish (was it cancelled?)"
+    assert job.task.cancelled()
+    assert endpoint_uuid not in api_app.state.studio_loads
+
+
+async def test_unload_evicts_the_job_and_persists_partial_state_on_refusal(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    from datetime import UTC, datetime
+
+    from ge_api.services.studio_control import StudioLoadJob
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_TWO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    by_model_id = {m["model_id"]: m for m in body["models"]}
+    alias_a = by_model_id["unsloth/Qwen3.8-Flash-Next-GGUF"]["gateway_alias"]
+    alias_b = by_model_id["unsloth/Qwen3.5-4B-GGUF"]["gateway_alias"]
+
+    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
+    api_app.state.studio_loads[endpoint_uuid] = StudioLoadJob(
+        "req-x", alias_a, datetime.now(UTC), state="loaded"
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/update":
+            sent = json.loads(request.content or b"{}")
+            if sent.get("model_name") == alias_b:
+                return httpx.Response(500, json={"error": "boom"})
+            return httpx.Response(200, json={})
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json={"key": "sk-virtual", "token_id": "tok-1"})
+        return httpx.Response(200, json={})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000", master_key="sk-master", http=http
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, litellm_proxy=proxy
+    )
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_TWO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/unload"): (
+                200,
+                {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"},
+            ),
+        }
+    )
+    resp = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias_a}/unload", headers=headers
+    )
+    assert resp.status_code == 409, resp.text
+    assert endpoint_uuid not in api_app.state.studio_loads
+
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    aliases = {m["gateway_alias"] for m in listed.json()["models"]}
+    assert alias_a in aliases
+    assert alias_b not in aliases
+
+
+async def test_progress_reports_a_terminal_job_when_studio_is_unreachable(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    from datetime import UTC, datetime
+
+    from ge_api.services.studio_control import StudioLoadJob
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
+    api_app.state.studio_loads[endpoint_uuid] = StudioLoadJob(
+        "req-x", alias, datetime.now(UTC), state="failed", error="boom from studio"
+    )
+
+    class RaisingServer(FakeServer):
+        async def request(
+            self,
+            method: str,
+            url: str,
+            *,
+            headers: Mapping[str, str],
+            resolved_ip: str,
+            server_hostname: str,
+            json_body: Mapping[str, Any] | None = None,
+        ) -> HttpResponse:
+            if method == "GET" and url.endswith("/v1/load-progress"):
+                raise httpx.ConnectError("unreachable")
+            return await super().request(
+                method,
+                url,
+                headers=headers,
+                resolved_ip=resolved_ip,
+                server_hostname=server_hostname,
+                json_body=json_body,
+            )
+
+    api_app.state.endpoint_transport = RaisingServer({})
+
+    resp = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["state"] == "failed"
+    assert resp.json()["error"] == "boom from studio"
+
+
+async def test_progress_for_an_idle_alias_while_another_loads_is_idle_with_no_payload(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_TWO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    by_model_id = {m["model_id"]: m for m in body["models"]}
+    alias_a = by_model_id["unsloth/Qwen3.8-Flash-Next-GGUF"]["gateway_alias"]
+    alias_b = by_model_id["unsloth/Qwen3.5-4B-GGUF"]["gateway_alias"]
+
+    blocking = BlockingLoadServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_TWO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+            ("GET", "/v1/load-progress"): (
+                200,
+                {
+                    "phase": "mmap",
+                    "bytes_loaded": 10,
+                    "bytes_total": 100,
+                    "fraction": 0.1,
+                },
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = blocking
+    load_a = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias_a}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load_a.status_code == 202, load_a.text
+
+    progress_b = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias_b}/load-progress",
+        headers=headers,
+    )
+    assert progress_b.status_code == 200, progress_b.text
+    body_b = progress_b.json()
+    assert body_b["state"] == "idle"
+    assert body_b["fraction"] is None
+    assert body_b["bytes_loaded"] is None
+    assert body_b["bytes_total"] is None
+    assert body_b["phase"] is None
+
+    blocking.release.set()
+    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
+    job = api_app.state.studio_loads[endpoint_uuid]
+    await job.task
+
+
+async def test_a_routing_change_during_load_fails_the_job_and_skips_refresh(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    blocking = BlockingLoadServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = blocking
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    api_app.state.endpoint_resolver.mapping["models2.example.com"] = ("2.2.2.2",)
+    patch = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://models2.example.com"},
+        headers=headers,
+    )
+    assert patch.status_code == 200, patch.text
+
+    blocking.release.set()
+    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
+    job = api_app.state.studio_loads[endpoint_uuid]
+    await job.task
+    assert job.state == "failed"
+    assert job.error == "endpoint routing changed during load"

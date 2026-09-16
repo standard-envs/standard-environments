@@ -18,12 +18,15 @@ from sqlalchemy.orm import selectinload
 from ge_api.db.tables import EndpointModel, ModelEndpoint
 from ge_api.schemas import StudioLoadOptionsRead
 from ge_api.services.endpoints import (
+    EditSuperseded,
     EndpointNotFound,
     EndpointRefused,
     Resolver,
     _lock,
     _probe_target,
+    edit_still_current,
     refresh_endpoint,
+    routing_snapshot,
 )
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
@@ -136,8 +139,11 @@ def _truncate_error(message: str) -> str:
 
 
 def evict_job(jobs: dict[UUID, StudioLoadJob], endpoint_id: UUID) -> None:
-    """Drop a job on revoke; a revoked endpoint never loads again."""
-    jobs.pop(endpoint_id, None)
+    """Drop a job on revoke and cancel a still-running load; the caller
+    does not await the cancellation, the event loop finishes it."""
+    job = jobs.pop(endpoint_id, None)
+    if job is not None and job.task is not None and not job.task.done():
+        job.task.cancel()
 
 
 def _enforce_registry_cap(jobs: dict[UUID, StudioLoadJob]) -> None:
@@ -192,6 +198,7 @@ async def begin_load(
     if existing is not None and existing.state == "loading":
         raise EndpointRefused("a load is already in progress for this endpoint")
     target = await _target(session, store, settings, resolver, endpoint)
+    routing = routing_snapshot(endpoint)
     resolved_transport = _load_transport(transport)
     load_request_id = f"req-{_secrets.token_hex(8)}"
     job = StudioLoadJob(
@@ -233,17 +240,30 @@ async def begin_load(
                     )
                     .where(ModelEndpoint.endpoint_id == endpoint_id)
                 )
-                if fresh_endpoint is not None:
-                    await refresh_endpoint(
-                        fresh_session,
-                        store,
-                        settings,
-                        proxy,
-                        fresh_endpoint,
-                        transport=transport,
-                        resolver=resolver,
-                    )
-                    await fresh_session.commit()
+                if fresh_endpoint is None:
+                    return
+                if not await edit_still_current(fresh_session, fresh_endpoint, routing):
+                    # A newer edit owns the routing now; refreshing would
+                    # register this load under a URL/token it never used.
+                    job.state = "failed"
+                    job.error = "endpoint routing changed during load"
+                    return
+                await refresh_endpoint(
+                    fresh_session,
+                    store,
+                    settings,
+                    proxy,
+                    fresh_endpoint,
+                    transport=transport,
+                    resolver=resolver,
+                    expected_routing=routing,
+                )
+                await fresh_session.commit()
+            except EditSuperseded:
+                # Closes the race between the check above and this refresh,
+                # under refresh_endpoint's own lock; same outcome as above.
+                job.state = "failed"
+                job.error = "endpoint routing changed during load"
             except EndpointRefused:
                 # refresh_endpoint flushes registered rows before raising on
                 # a partial gateway refusal; commit them the same way the
@@ -275,6 +295,9 @@ async def unload(
     model = _model_row(endpoint, gateway_alias)
     target = await _target(session, store, settings, resolver, endpoint)
     await unload_model(_load_transport(transport), target, model.model_id)
+    # Studio accepted the unload; forget the job regardless of whether the
+    # post-unload refresh below succeeds.
+    jobs.pop(endpoint.endpoint_id, None)
     refreshed, _ = await refresh_endpoint(
         session,
         store,
@@ -284,8 +307,27 @@ async def unload(
         transport=transport,
         resolver=resolver,
     )
-    jobs.pop(endpoint.endpoint_id, None)
     return refreshed
+
+
+async def _best_effort_progress(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+    endpoint: ModelEndpoint,
+) -> StudioLoadProgress | None:
+    """A tracked job is reported from its own state; the live poll is a
+    bonus that must not turn an unreachable server into a 502."""
+    try:
+        target = await _target(session, store, settings, resolver, endpoint)
+        return await fetch_load_progress(transport or HttpxEndpointTransport(), target)
+    except Exception:
+        logger.debug(
+            "live load-progress unavailable for endpoint %s", endpoint.endpoint_id
+        )
+        return None
 
 
 async def progress(
@@ -303,20 +345,29 @@ async def progress(
     derived from Studio's own live status and progress."""
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
-    job = jobs.get(endpoint.endpoint_id)
-    if job is not None and job.gateway_alias != gateway_alias:
-        job = None
+    tracked = jobs.get(endpoint.endpoint_id)
+    job = (
+        tracked
+        if tracked is not None and tracked.gateway_alias == gateway_alias
+        else None
+    )
+    if job is not None:
+        live = await _best_effort_progress(
+            session, store, settings, resolver, transport, endpoint
+        )
+        return StudioProgressView(state=job.state, job=job, progress=live)
+    if tracked is not None and tracked.state == "loading":
+        # Another alias is loading; the endpoint-wide live phase is its
+        # progress, not this alias's, so nothing here is reportable.
+        return StudioProgressView(state="idle", job=None, progress=None)
     target = await _target(session, store, settings, resolver, endpoint)
     default_transport = transport or HttpxEndpointTransport()
     live = await fetch_load_progress(default_transport, target)
-    if job is not None:
-        state: _State = job.state
+    live_status = await fetch_status(default_transport, target)
+    if live_status.active_model == model.model_id:
+        state: _State = "loaded"
+    elif live.phase is not None:
+        state = "loading"
     else:
-        live_status = await fetch_status(default_transport, target)
-        if live_status.active_model == model.model_id:
-            state = "loaded"
-        elif live.phase is not None:
-            state = "loading"
-        else:
-            state = "idle"
-    return StudioProgressView(state=state, job=job, progress=live)
+        state = "idle"
+    return StudioProgressView(state=state, job=None, progress=live)

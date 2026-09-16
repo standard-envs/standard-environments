@@ -135,6 +135,10 @@ async def unload_endpoint_model(
     except EndpointNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
     except EndpointRefused as exc:
+        # unload() pops the job before this can raise; the endpoint accepted
+        # the unload, so its rows are persisted the way a manual refresh's
+        # partial gateway refusal is (routers/endpoints.py _persist_partial).
+        await session.commit()
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except StudioControlError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, exc.message) from exc
