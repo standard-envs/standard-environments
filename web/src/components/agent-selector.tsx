@@ -31,7 +31,7 @@ import {
   platformRouteLabel,
 } from "@/lib/harness-routing";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
-import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import { DIRECT_SOURCE, OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
@@ -275,7 +275,15 @@ function uniqueSelfHostedSources(
     const found = selfHostedSource(endpoints, model.providerModelId);
     if (!out.some((known) => known.key === found.key)) out.push(found);
   }
-  return out;
+  // Editable labels can collide; the endpoint id tail keeps two servers apart
+  // (Codex P2, PR 413 r4), as the picker headings already do.
+  const uses = new Map<string, number>();
+  for (const source of out) uses.set(source.label, (uses.get(source.label) ?? 0) + 1);
+  return out.map((source) =>
+    (uses.get(source.label) ?? 0) > 1
+      ? { ...source, label: `${source.label} · ${source.key.split(":").at(-1)?.slice(0, 8) ?? ""}` }
+      : source,
+  );
 }
 
 /** The caller's self-hosted models this harness may run, grouped. */
@@ -812,8 +820,8 @@ export function AgentSelector({
               ? routeValue
               : routeValue.startsWith("platform:")
                 ? `provider:${routeValue.slice("platform:".length)}`
-                : agent.credentialProvider
-                  ? `provider:${agent.credentialProvider}`
+                : offersNativeRoute
+                  ? DIRECT_SOURCE
                   : null;
           const sourceCount =
             platformProviders.length +

@@ -1649,6 +1649,37 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.queryByRole("toolbar")).toBeNull();
   });
 
+  it("keeps the caller's own credential and the platform key as separate OpenRouter sources (Codex P1, PR 413 r4)", () => {
+    const dual = agent({
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["acme/direct-only", "acme/shared"],
+        freshness: "fresh",
+        models: [model("acme/direct-only"), model("acme/shared")],
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [model("acme/shared"), model("acme/platform-only")],
+      },
+    });
+    const picker = (source: string | null) => (
+      <OpenRouterModelCombobox id="target-0-model" label="aider model" agent={dual} value="" onSelect={vi.fn()} source={source} />
+    );
+    const view = render(picker("direct"));
+    const names = () => screen.getAllByRole("option").map((option) => option.textContent);
+    expect(names()).toEqual([expect.stringContaining("acme/direct-only"), expect.stringContaining("acme/shared")]);
+    expect(screen.getByRole("group", { name: "Direct OpenRouter" })).toBeInTheDocument();
+
+    view.rerender(picker("provider:openrouter"));
+    expect(names()).toEqual([expect.stringContaining("acme/shared"), expect.stringContaining("acme/platform-only")]);
+    expect(screen.getByRole("group", { name: "OpenRouter" })).toBeInTheDocument();
+
+    view.rerender(picker(null));
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+  });
+
   it("shows every source when the named one is not in the catalog", () => {
     groupedPicker("provider:nowhere");
     expect(screen.getAllByRole("option")).toHaveLength(4);
@@ -1687,6 +1718,7 @@ describe("source groups (principal, 2026-09-16)", () => {
             models: [model(ALIAS, { harborModelName: `openai/${ALIAS}` })],
           },
         })}
+        endpoints={[endpoint]}
         value=""
         onSelect={vi.fn()}
         searchModels={searchModels}
@@ -1696,7 +1728,7 @@ describe("source groups (principal, 2026-09-16)", () => {
     );
     const view = render(picker(null));
     await waitFor(() => expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument());
-    view.rerender(picker("self-hosted:unknown"));
+    view.rerender(picker(`self-hosted:endpoint:${endpoint.id}`));
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     view.rerender(picker(null));
     expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();

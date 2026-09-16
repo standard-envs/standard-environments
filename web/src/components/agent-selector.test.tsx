@@ -415,7 +415,7 @@ describe("AgentSelector", () => {
     ]);
   });
 
-  it("renders gateway choices beside native model objects", async () => {
+  it("keeps platform-only rows off the native route and native-only rows off the platform route (Codex P1, PR 413 r4)", async () => {
     const native = "anthropic/claude-sonnet-4.6";
     const gateway = "openai/gpt-oss-120b:free";
     const base = openRouterAgent("claude-code", [model(native)]);
@@ -442,23 +442,31 @@ describe("AgentSelector", () => {
     };
     const onTargetsChange = vi.fn();
     const user = userEvent.setup();
-    renderSelector([agent], [target], onTargetsChange);
-    const results = screen.getByRole("listbox", {
-      name: "claude-code model results",
-    });
+    const view = renderSelector([agent], [target], onTargetsChange);
+    const results = () =>
+      screen.getByRole("listbox", { name: "claude-code model results" });
 
-    const gatewayOption = within(results).getByRole("option", {
+    // On the native credential the platform-only smoke row is not offered.
+    expect(within(results()).getByRole("option", { name: new RegExp(native) })).toBeVisible();
+    expect(within(results()).queryByRole("option", { name: new RegExp(gateway) })).toBeNull();
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "claude-code route" }),
+      "platform:openrouter",
+    );
+    const gatewayTarget = { harness: "claude-code", providerModelId: gateway, gateway: "litellm" as const };
+    expect(onTargetsChange).toHaveBeenLastCalledWith([gatewayTarget]);
+
+    view.rerender(
+      <AgentSelector agents={[agent]} targets={[gatewayTarget]} onTargetsChange={onTargetsChange} />,
+    );
+    // On the platform route the native-only row is gone and the smoke row shows its badge.
+    expect(within(results()).queryByRole("option", { name: new RegExp(native) })).toBeNull();
+    const gatewayOption = within(results()).getByRole("option", {
       name: new RegExp(`${gateway}.*OpenRouter · platform key`),
     });
-    expect(gatewayOption).toBeVisible();
     await user.click(gatewayOption);
-    expect(onTargetsChange).toHaveBeenLastCalledWith([
-      {
-        harness: "claude-code",
-        providerModelId: gateway,
-        gateway: "litellm",
-      },
-    ]);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([gatewayTarget]);
   });
 
   it("uses the live-search combobox for a gateway-only row with no BYO credential path (193)", () => {
@@ -2611,6 +2619,45 @@ describe("Studio load form (studio-load layer 2)", () => {
         name: "CheaperInference · platform key (no selectable model)",
       }),
     ).toBeDisabled();
+  });
+
+  it("tells two same-labelled servers apart in the route dropdown (Codex P2, PR 413 r4)", () => {
+    const OTHER = "sh-89abcdef-qwen-other";
+    const base = studioAgent();
+    const first = { ...studioEndpoint(null), serverKind: "unsloth_studio" as const };
+    const twin: ModelEndpoint = {
+      ...first,
+      id: "89abcdef-0000-4000-8000-000000000002",
+      models: [{ ...first.models[0]!, gatewayAlias: OTHER, harborModelName: `openai/${OTHER}` }],
+    };
+    render(
+      <AgentSelector
+        agents={[
+          {
+            ...base,
+            selfHostedModels: {
+              ...base.selfHostedModels!,
+              choices: [ALIAS, OTHER],
+              models: [
+                ...base.selfHostedModels!.models!,
+                { ...base.selfHostedModels!.models![0]!, providerModelId: OTHER, harborModelName: `openai/${OTHER}` },
+              ],
+            },
+          },
+        ]}
+        targets={[{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[first, twin]}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    expect(
+      within(route).getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "OpenRouter API key",
+      "Unsloth Studio · studio box · 1a2b3c4d",
+      "Unsloth Studio · studio box · 89abcdef",
+    ]);
   });
 
   it("renders the load form for a Studio model", () => {
