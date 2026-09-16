@@ -1,7 +1,9 @@
-"""Agent name -> structured live projector: a registry, not an if-chain (181)."""
+"""Agent harness -> live profile: one row per runnable harness (181, 414)."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Protocol
 
 from ge_core.codex_projection import (
@@ -45,18 +47,131 @@ class IncrementalProjectorFactory(Protocol):
     ) -> IncrementalProjector: ...
 
 
-#: Agent name -> incremental projector class. Add a fixture-backed row here,
-#: never a second `if agent_name == ...` branch (181, principal intuition 9).
-INCREMENTAL_PROJECTORS: dict[str, IncrementalProjectorFactory] = {
-    "codex": IncrementalCodexProjector,
-    "goose": IncrementalGooseProjector,
+class LiveTier(StrEnum):
+    """How much structure the live stream carries for a harness."""
+
+    INCREMENTAL = "incremental"
+    SNAPSHOT = "snapshot"
+    RAW = "raw"
+
+
+class LiveSource(StrEnum):
+    """Which native file the live tail reads for a harness."""
+
+    AGENT_TXT = "agent-txt"
+    SESSIONS_DIR = "sessions-dir"
+    NONE = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessLiveProfile:
+    name: str
+    tier: LiveTier
+    source: LiveSource
+    #: The projector for `source`; None for the raw floor.
+    projector: IncrementalProjectorFactory | None = None
+
+
+def _raw(name: str) -> HarnessLiveProfile:
+    return HarnessLiveProfile(name, LiveTier.RAW, LiveSource.AGENT_TXT)
+
+
+#: Harness name -> live profile. Add a fixture-backed row here, never a
+#: second `if agent_name == ...` branch (181, principal intuition 9).
+HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
+    profile.name: profile
+    for profile in (
+        HarnessLiveProfile(
+            "codex",
+            LiveTier.INCREMENTAL,
+            LiveSource.SESSIONS_DIR,
+            IncrementalCodexProjector,
+        ),
+        HarnessLiveProfile(
+            "goose",
+            LiveTier.INCREMENTAL,
+            LiveSource.AGENT_TXT,
+            IncrementalGooseProjector,
+        ),
+        # Text-only floors, declared rather than defaulted: a harness missing
+        # here fails `test_every_runnable_harness_has_a_live_profile`.
+        *(
+            _raw(name)
+            for name in (
+                "acp",
+                "aider",
+                "antigravity-cli",
+                "antigravity-sdk",
+                "claude-code",
+                "cline-cli",
+                "computer-1",
+                "copilot-cli",
+                "cortex-code",
+                "cursor-cli",
+                "deerflow",
+                "devin",
+                "dspy-rlm",
+                "eve",
+                "fx",
+                "gemini-cli",
+                "grok-build",
+                "hermes",
+                "junie",
+                "kimi-cli",
+                "kimi-code",
+                "langgraph",
+                "mcode",
+                "mimo",
+                "mini-swe-agent",
+                "nemo-agent",
+                "nop",
+                "openclaw",
+                "opencode",
+                "openhands",
+                "openhands-sdk",
+                "oracle",
+                "pi",
+                "qwen-coder",
+                "rovodev-cli",
+                "swe-agent",
+                "terminus",
+                "terminus-1",
+                "terminus-2",
+                "trae-agent",
+                "vibe",
+                # GE custom agents (ge_core.harbor.custom_agents).
+                "archipelago-loop",
+                "archipelago-loop-truncated-tools",
+                "archipelago-react-toolbelt",
+                "archipelago-singleshot",
+                "archipelago-responses",
+                "mcp-atlas-reference",
+                "mcp-atlas-lhaw-python",
+                "enterpriseops-react",
+                "enterpriseops-planner-react",
+                "enterpriseops-decomposing-planner",
+                "apex-swe-integration",
+                "enterprisebench-react",
+            )
+        ),
+    )
 }
 
-#: Agents whose raw floor file *is* the structured source (181): reading
-#: `agent/<name>.txt` line by line already yields the projector's input.
-#: Codex's structured source is a separate rollout JSONL tree, so it is
-#: absent here even though it has a registered projector above.
-SAME_FILE_PROJECTED_AGENTS: frozenset[str] = frozenset({"goose"})
+#: Derived views kept for callers written against the 181 registry.
+INCREMENTAL_PROJECTORS: dict[str, IncrementalProjectorFactory] = {
+    name: profile.projector
+    for name, profile in HARNESS_LIVE_PROFILES.items()
+    if profile.projector is not None
+}
+SAME_FILE_PROJECTED_AGENTS: frozenset[str] = frozenset(
+    name
+    for name, profile in HARNESS_LIVE_PROFILES.items()
+    if profile.tier is LiveTier.INCREMENTAL and profile.source is LiveSource.AGENT_TXT
+)
+
+
+def live_profile_for(agent_name: str) -> HarnessLiveProfile | None:
+    return HARNESS_LIVE_PROFILES.get(agent_name)
 
 
 def incremental_projector_for(
@@ -66,10 +181,10 @@ def incremental_projector_for(
     estimate_cost: CostEstimator | None = None,
     native_line_limit: int | None = None,
 ) -> IncrementalProjector | None:
-    factory = INCREMENTAL_PROJECTORS.get(agent_name)
-    if factory is None:
+    profile = live_profile_for(agent_name)
+    if profile is None or profile.projector is None:
         return None
-    return factory(
+    return profile.projector(
         next_step_id=next_step_id,
         estimate_cost=estimate_cost,
         native_line_limit=native_line_limit,
