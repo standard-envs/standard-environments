@@ -28,6 +28,7 @@ from ge_api.services.endpoints import (
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
 from ge_core.adapters.studio_control import (
+    STUDIO_LOAD_TIMEOUT_SECONDS,
     StudioControlError,
     StudioLoadOptions,
     StudioLoadProgress,
@@ -36,6 +37,9 @@ from ge_core.adapters.studio_control import (
 )
 from ge_core.adapters.studio_control import (
     load_progress as fetch_load_progress,
+)
+from ge_core.adapters.studio_control import (
+    status as fetch_status,
 )
 from ge_core.config import Settings
 from ge_core.models.self_hosted import ServerKind
@@ -53,6 +57,8 @@ __all__ = [
     "unload",
 ]
 
+_State = Literal["loading", "loaded", "failed", "idle"]
+
 
 @dataclass
 class StudioLoadJob:
@@ -68,6 +74,8 @@ class StudioLoadJob:
 
 @dataclass(frozen=True)
 class StudioProgressView:
+    #: The job's state when it matches this alias, else derived live.
+    state: _State
     job: StudioLoadJob | None
     progress: StudioLoadProgress | None
 
@@ -108,6 +116,12 @@ async def _target(
     return target
 
 
+def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
+    """`/v1/load` and `/v1/unload` can block for minutes; give them a long
+    timeout instead of the probe's 10s default for cheap status calls."""
+    return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
+
+
 def load_options_for(
     endpoint: ModelEndpoint, model: EndpointModel
 ) -> StudioLoadOptionsRead | None:
@@ -146,7 +160,7 @@ async def begin_load(
     if existing is not None and existing.state == "loading":
         raise EndpointRefused("a load is already in progress for this endpoint")
     target = await _target(session, store, settings, resolver, endpoint)
-    resolved_transport = transport or HttpxEndpointTransport()
+    resolved_transport = _load_transport(transport)
     load_request_id = f"req-{_secrets.token_hex(8)}"
     job = StudioLoadJob(
         load_request_id=load_request_id,
@@ -165,6 +179,15 @@ async def begin_load(
         except StudioControlError as exc:
             job.state = "failed"
             job.error = exc.message
+            return
+        except Exception as exc:
+            # A connect/read/TLS failure must not strand the job in
+            # "loading" forever -- the next load would 409 until restart.
+            job.state = "failed"
+            job.error = str(exc)
+            logger.exception(
+                "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
+            )
             return
         job.state = "loaded"
         async with sessionmaker() as fresh_session:
@@ -188,6 +211,11 @@ async def begin_load(
                         resolver=resolver,
                     )
                     await fresh_session.commit()
+            except EndpointRefused:
+                # refresh_endpoint flushes registered rows before raising on
+                # a partial gateway refusal; commit them the same way the
+                # manual refresh route's `_persist_partial` does.
+                await fresh_session.commit()
             except Exception:
                 logger.exception(
                     "post-load refresh failed for endpoint %s", endpoint_id
@@ -206,12 +234,14 @@ async def unload(
     proxy: LiteLlmProxyClient | None,
     endpoint: ModelEndpoint,
     gateway_alias: str,
+    *,
+    jobs: dict[UUID, StudioLoadJob],
 ) -> ModelEndpoint:
     await _lock(session, endpoint)
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
     target = await _target(session, store, settings, resolver, endpoint)
-    await unload_model(transport or HttpxEndpointTransport(), target, model.model_id)
+    await unload_model(_load_transport(transport), target, model.model_id)
     refreshed, _ = await refresh_endpoint(
         session,
         store,
@@ -221,6 +251,7 @@ async def unload(
         transport=transport,
         resolver=resolver,
     )
+    jobs.pop(endpoint.endpoint_id, None)
     return refreshed
 
 
@@ -235,10 +266,24 @@ async def progress(
     *,
     jobs: dict[UUID, StudioLoadJob],
 ) -> StudioProgressView:
-    """The process-local job plus a live poll of the server's own progress."""
+    """The process-local job when it matches this alias, else a state
+    derived from Studio's own live status and progress."""
     _guard_studio(endpoint)
-    _model_row(endpoint, gateway_alias)
+    model = _model_row(endpoint, gateway_alias)
     job = jobs.get(endpoint.endpoint_id)
+    if job is not None and job.gateway_alias != gateway_alias:
+        job = None
     target = await _target(session, store, settings, resolver, endpoint)
-    live = await fetch_load_progress(transport or HttpxEndpointTransport(), target)
-    return StudioProgressView(job=job, progress=live)
+    default_transport = transport or HttpxEndpointTransport()
+    live = await fetch_load_progress(default_transport, target)
+    if job is not None:
+        state: _State = job.state
+    else:
+        live_status = await fetch_status(default_transport, target)
+        if live_status.active_model == model.model_id:
+            state = "loaded"
+        elif live.phase is not None:
+            state = "loading"
+        else:
+            state = "idle"
+    return StudioProgressView(state=state, job=job, progress=live)

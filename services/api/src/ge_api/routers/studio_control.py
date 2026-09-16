@@ -14,6 +14,7 @@ from ge_api.schemas import EndpointRead, StudioLoadRequest, StudioLoadStatus
 from ge_api.services.endpoints import EndpointNotFound, EndpointRefused
 from ge_api.services.studio_control import (
     StudioLoadJob,
+    StudioProgressView,
     begin_load,
 )
 from ge_api.services.studio_control import (
@@ -22,7 +23,7 @@ from ge_api.services.studio_control import (
 from ge_api.services.studio_control import (
     unload as studio_unload,
 )
-from ge_core.adapters.studio_control import StudioLoadOptions
+from ge_core.adapters.studio_control import StudioControlError, StudioLoadOptions
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
@@ -40,6 +41,20 @@ def _job_status(job: StudioLoadJob | None) -> StudioLoadStatus:
     if job is None:
         return StudioLoadStatus(state="idle")
     return StudioLoadStatus(state=job.state, error=job.error, started_at=job.started_at)
+
+
+def _progress_status(view: StudioProgressView) -> StudioLoadStatus:
+    body = StudioLoadStatus(
+        state=view.state,
+        error=view.job.error if view.job is not None else None,
+        started_at=view.job.started_at if view.job is not None else None,
+    )
+    if view.progress is not None:
+        body.phase = view.progress.phase
+        body.bytes_loaded = view.progress.bytes_loaded
+        body.bytes_total = view.progress.bytes_total
+        body.fraction = view.progress.fraction
+    return body
 
 
 @router.post(
@@ -115,11 +130,14 @@ async def unload_endpoint_model(
             services.litellm_proxy,
             endpoint,
             gateway_alias,
+            jobs=_jobs(request),
         )
     except EndpointNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
     except EndpointRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except StudioControlError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, exc.message) from exc
     body = _read(refreshed)
     await session.commit()
     return body
@@ -154,13 +172,9 @@ async def endpoint_model_load_progress(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
     except EndpointRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    status_body = _job_status(view.job)
-    if view.progress is not None:
-        status_body.phase = view.progress.phase
-        status_body.bytes_loaded = view.progress.bytes_loaded
-        status_body.bytes_total = view.progress.bytes_total
-        status_body.fraction = view.progress.fraction
-    return status_body
+    except StudioControlError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, exc.message) from exc
+    return _progress_status(view)
 
 
 __all__ = ["router"]

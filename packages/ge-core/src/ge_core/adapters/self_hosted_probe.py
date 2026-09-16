@@ -63,6 +63,9 @@ class EndpointTransport(Protocol):
 class HttpxEndpointTransport:
     """Connect to the checked IP while keeping the reviewed Host and SNI."""
 
+    def __init__(self, timeout: float = _TIMEOUT) -> None:
+        self.timeout = timeout
+
     async def request(
         self,
         method: str,
@@ -78,7 +81,7 @@ class HttpxEndpointTransport:
         netloc = f"{address}:{parsed.port}" if parsed.port else address
         pinned = urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
         request_headers = dict(headers) | {"Host": parsed.netloc}
-        config = httpx.Timeout(_TIMEOUT, connect=2.0)
+        config = httpx.Timeout(self.timeout, connect=2.0)
         async with httpx.AsyncClient(follow_redirects=False, timeout=config) as client:
             request = client.build_request(
                 method, pinned, headers=request_headers, json=json_body

@@ -13,6 +13,7 @@ from typing import Any
 from ge_core.adapters.self_hosted_probe import EndpointTransport, ProbeTarget
 
 __all__ = [
+    "STUDIO_LOAD_TIMEOUT_SECONDS",
     "StudioControlError",
     "StudioLoadOptions",
     "StudioLoadProgress",
@@ -26,6 +27,10 @@ __all__ = [
 
 #: Matches the probe's own response-size ceiling (self_hosted_probe.py).
 _MAX_BODY = 2 * 1024 * 1024
+
+#: A recorded 64k-context load took minutes; the probe's 10s default is for
+#: cheap status calls, not a blocking load or teardown.
+STUDIO_LOAD_TIMEOUT_SECONDS = 600.0
 
 
 class StudioControlError(Exception):
