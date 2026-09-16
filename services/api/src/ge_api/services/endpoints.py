@@ -741,21 +741,14 @@ async def reprobe_stale_endpoints(
             .order_by(ModelEndpoint.endpoint_id)
         )
     ).all()
-    # Dated (stale) endpoints before undated ones (a failed or never-finished
-    # probe); each group takes turns past the endpoint this user tried last.
+    # One rotation over every candidate, starting after the endpoint this user
+    # tried last, so no single endpoint can take the budget on every read.
     cursor = _reprobe_cursor.get(user_id, (None, now))[0]
-
-    def turns(
-        group: list[tuple[UUID, datetime | None]],
-    ) -> list[tuple[UUID, datetime | None]]:
-        if cursor is None:
-            return group
-        after = [item for item in group if item[0] > cursor]
-        return after + group[: len(group) - len(after)]
-
-    dated = turns([(i, at) for i, at in listed if at is not None])
-    undated = turns([(i, at) for i, at in listed if at is None])
-    for endpoint_id, last_probe_at in [*dated, *undated]:
+    candidates = [(i, at) for i, at in listed]
+    if cursor is not None:
+        after = [item for item in candidates if item[0] > cursor]
+        candidates = after + candidates[: len(candidates) - len(after)]
+    for endpoint_id, last_probe_at in candidates:
         now = datetime.now(UTC)
         if last_probe_at is not None and now - last_probe_at <= CATALOG_FRESH:
             continue
