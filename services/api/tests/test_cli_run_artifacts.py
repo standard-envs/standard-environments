@@ -2291,3 +2291,174 @@ def test_completed_repair_rejects_missing_primary_reward(tmp_path, rewards):
     result = {**candidate.result, "verifier_result": {"rewards": rewards}}
     with pytest.raises(ValueError, match="primary reward"):
         _validate_completed_grade(replace(candidate, result=result))
+
+
+@pytest.mark.parametrize(
+    "steps, accepted",
+    [
+        ([{"source": "agent", "model_name": "google/gemini-flash"}], True),
+        ([], False),
+        ([{"source": "tool", "model_name": "google/gemini-flash"}], False),
+        ([{"source": "agent", "model_name": " "}], False),
+        ([{"source": "agent", "message": "called a model"}], False),
+    ],
+)
+def test_explicit_publication_inventory_uses_typed_subscription_calls(
+    tmp_path, steps, accepted
+):
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    trial = jobs / ref / "task-a__trial"
+    path = trial / "result.json"
+    result = json.loads(path.read_text())
+    result["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    result["agent_execution"] = {"finished_at": "2026-09-15T11:59:59Z"}
+    path.write_text(json.dumps(result))
+    agent = trial / "agent"
+    agent.mkdir(exist_ok=True)
+    (agent / "trajectory.json").write_text(json.dumps({"steps": steps}))
+    original = path.read_bytes()
+    inventory = _publication_inventory(catalog, jobs)
+    failures = [
+        issue
+        for issue in inventory.issues
+        if issue.code == "publication_evidence_incomplete"
+    ]
+    assert bool(failures) is not accepted
+    candidate = inventory.datasets[0].trials[0].trial_candidate
+    assert candidate.evidence.authority == "legacy_unverified"
+    assert candidate.evidence.agent_model_calls_trusted is False
+    assert path.read_bytes() == original
+
+
+def test_typed_subscription_calls_do_not_override_interrupted_trial(tmp_path):
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    trial = jobs / ref / "task-a__trial"
+    path = trial / "result.json"
+    result = json.loads(path.read_text())
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    path.write_text(json.dumps(result))
+    agent = trial / "agent"
+    agent.mkdir(exist_ok=True)
+    (agent / "trajectory.json").write_text(
+        json.dumps(
+            {"steps": [{"source": "agent", "model_name": "google/gemini-flash"}]}
+        )
+    )
+    assert any(
+        issue.code == "publication_evidence_incomplete"
+        for issue in _publication_inventory(catalog, jobs).issues
+    )
+
+
+def test_admin_typed_call_binding_rejects_same_byte_symlink(tmp_path):
+    from ge_api.services.cli_run_import import (
+        CliRunImportConflict,
+        _validate_typed_call_source,
+    )
+
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    result_path = jobs / ref / "task-a__trial/result.json"
+    payload = json.loads(result_path.read_text())
+    payload["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    payload["agent_execution"] = {"finished_at": "2026-09-15T11:59:59Z"}
+    result_path.write_text(json.dumps(payload))
+    agent = jobs / ref / "task-a__trial/agent"
+    agent.mkdir(exist_ok=True)
+    target = tmp_path / "trajectory.json"
+    target.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
+    (agent / "trajectory.json").symlink_to(target)
+    artifact = _publication_inventory(catalog, jobs).datasets[0].trials[0]
+    assert artifact.trial_candidate.evidence.agent_model_calls == 1
+    with pytest.raises(CliRunImportConflict, match="typed model-call evidence changed"):
+        _validate_typed_call_source(artifact)
+
+
+@pytest.mark.parametrize("usage, accepted", [(0, False), (1, True), (None, True)])
+def test_zero_typed_calls_cannot_authorize_zero_usage(tmp_path, usage, accepted):
+    from ge_api.services.cli_run_import import _validate_typed_call_source
+
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    trial = jobs / ref / "task-a__trial"
+    path = trial / "result.json"
+    payload = json.loads(path.read_text())
+    payload["agent_result"] = (
+        {}
+        if usage is None
+        else {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": usage,
+        }
+    )
+    payload["agent_execution"] = {"finished_at": "2026-09-15T11:59:59Z"}
+    path.write_text(json.dumps(payload))
+    original_result = path.read_bytes()
+    agent = trial / "agent"
+    agent.mkdir(exist_ok=True)
+    trajectory = agent / "trajectory.json"
+    trajectory.write_text('{"steps":[]}')
+    inventory = _publication_inventory(catalog, jobs)
+    failures = [
+        issue
+        for issue in inventory.issues
+        if issue.code == "publication_evidence_incomplete"
+    ]
+    assert bool(failures) is not accepted
+    artifact = inventory.datasets[0].trials[0]
+    assert artifact.trial_candidate.evidence.agent_model_calls == 0
+    assert _validate_typed_call_source(artifact) is None
+    # Removing non-admitting evidence cannot change the decision. Positive or
+    # unknown usage is classified independently; zero usage still fails.
+    trajectory.unlink()
+    assert _validate_typed_call_source(artifact) is None
+    if accepted:
+        cli_run_artifacts._validate_completed_grade(artifact.trial_candidate)
+    else:
+        with pytest.raises(ValueError, match="failed attempt"):
+            cli_run_artifacts._validate_completed_grade(artifact.trial_candidate)
+    assert path.read_bytes() == original_result
+
+
+@pytest.mark.parametrize("usage, binds", [(0, True), (1, False), (None, False)])
+def test_optional_typed_calls_bind_only_when_rescuing_usage(tmp_path, usage, binds):
+    from ge_api.services.cli_run_import import (
+        CliRunImportConflict,
+        _validate_typed_call_source,
+    )
+
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    trial = jobs / ref / "task-a__trial"
+    path = trial / "result.json"
+    payload = json.loads(path.read_text())
+    payload["agent_result"] = (
+        {}
+        if usage is None
+        else {"n_input_tokens": usage, "n_cache_tokens": 0, "n_output_tokens": usage}
+    )
+    payload["agent_execution"] = {"finished_at": "2026-09-15T11:59:59Z"}
+    path.write_text(json.dumps(payload))
+    original_result = path.read_bytes()
+    trajectory = trial / "agent/trajectory.json"
+    trajectory.parent.mkdir(exist_ok=True)
+    trajectory.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
+    inventory = _publication_inventory(catalog, jobs)
+    assert not inventory.issues
+    artifact = inventory.datasets[0].trials[0]
+    trajectory.unlink()
+    if binds:
+        with pytest.raises(
+            CliRunImportConflict, match="typed model-call evidence changed"
+        ):
+            _validate_typed_call_source(artifact)
+    else:
+        assert _validate_typed_call_source(artifact) is None
+        cli_run_artifacts._validate_completed_grade(artifact.trial_candidate)
+    assert path.read_bytes() == original_result

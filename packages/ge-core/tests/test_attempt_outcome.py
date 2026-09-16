@@ -439,3 +439,31 @@ def test_a_batch_grader_attestation_carries_the_verifier_detail_when_present() -
     assert bare.code == VERIFIER_NOT_SCORED
     assert bare.message == "batch grader did not score"
     assert classify_grader_attestation("something_else", verifier_stdout=None) is None
+
+
+def test_typed_call_count_pins_the_exact_bounded_atif_bytes(tmp_path, monkeypatch):
+    import hashlib
+
+    from ge_core.harbor import attempt_outcome
+
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    path = agent / "trajectory.json"
+    payload = b'{"steps":[{"source":"agent","model_name":"model"}]}'
+    path.write_bytes(payload)
+    assert attempt_outcome.collect_agent_model_call_evidence(tmp_path) == (
+        1,
+        "sha256:" + hashlib.sha256(payload).hexdigest(),
+    )
+    monkeypatch.setattr(attempt_outcome, "_MAX_TRAJECTORY_BYTES", len(payload) - 1)
+    assert attempt_outcome.collect_agent_model_call_evidence(tmp_path) == (None, None)
+
+
+def test_generic_typed_call_reader_keeps_existing_symlink_diagnostics(tmp_path):
+    from ge_core.harbor.attempt_outcome import collect_agent_model_calls
+
+    (tmp_path / "agent").mkdir()
+    target = tmp_path / "original.json"
+    target.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
+    (tmp_path / "agent/trajectory.json").symlink_to(target)
+    assert collect_agent_model_calls(tmp_path) == 1

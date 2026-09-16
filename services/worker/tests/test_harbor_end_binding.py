@@ -481,3 +481,124 @@ async def test_r10a_end_observation_rejects_post_end_artifact_mutation(
         "criteria": [],
         "rewards": {("quality", 0.25), ("real_zero", 0.0)},
     }
+
+
+@pytest.mark.parametrize(
+    "drift", ["before_plan", "during_copy", "positive_usage", "unknown_usage"]
+)
+async def test_admin_host_typed_call_binding_covers_actual_attested_reader(
+    tmp_path, monkeypatch, drift
+):
+    from types import SimpleNamespace
+
+    import ge_api.services.cli_run_artifact_storage as snapshots
+    from ge_api.services.cli_run_artifacts import _validate_completed_grade
+    from ge_api.services.cli_run_import import (
+        CliRunImportConflict,
+        _validate_typed_call_source,
+    )
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    capture = tmp_path / "capture"
+    shutil.copytree(FIXTURE, capture)
+    path = next(capture.glob("*/result.json"))
+    result = json.loads(path.read_text())
+    result["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_output_tokens": 0,
+        "n_cache_tokens": 0,
+    }
+    if drift == "positive_usage":
+        result["agent_result"]["n_input_tokens"] = 1
+    elif drift == "unknown_usage":
+        result["agent_result"] = {}
+    result["agent_execution"] = {"finished_at": result["finished_at"]}
+    result["verifier_result"]["rewards"]["reward"] = 1.0
+    path.write_text(json.dumps(result))
+    agent = path.parent / "agent"
+    agent.mkdir(exist_ok=True)
+    (agent / "trajectory.json").write_text(
+        '{"steps":[{"source":"agent","model_name":"model"}]}'
+    )
+    output = tmp_path / "reference/output"
+    output.mkdir(parents=True)
+    identity = output.stat()
+    job = json.loads((capture / "result.json").read_text())
+    platform = uuid4()
+    staged = stage_reference_run(
+        capture=capture,
+        destination=output.parent,
+        binding=ReferenceRunBinding(
+            platform_job_id=platform,
+            harbor_job_id=UUID(job["id"]),
+            output_device=identity.st_dev,
+            output_inode=identity.st_ino,
+            launch_nonce=uuid4(),
+        ),
+        hmac_key=bytes(range(32)),
+    )
+    monkeypatch.setattr(
+        harbor_evidence._RealOps, "provider_session_state", lambda *args: "absent"
+    )
+    candidate = _read_trial_results(
+        staged.output_dir,
+        expected_platform_job_id=platform,
+        expected_harbor_job_id=UUID(job["id"]),
+    ).candidates[0]
+    assert candidate.evidence.authority == "host_attested"
+    assert candidate.evidence.agent_model_calls == 1
+    _validate_completed_grade(candidate)
+    trial = candidate.result_path.parent
+    artifact = SimpleNamespace(trial_candidate=candidate, source_trial_dir=trial)
+    if drift in {"positive_usage", "unknown_usage"}:
+        original_result = candidate.result_path.read_bytes()
+        (trial / "agent/trajectory.json").unlink()
+        assert _validate_typed_call_source(artifact) is None
+        _validate_completed_grade(candidate)
+        assert candidate.result_path.read_bytes() == original_result
+        return
+    expected_digest = _validate_typed_call_source(artifact)
+    assert expected_digest == candidate.evidence.agent_model_calls_digest
+    writes = []
+    storage = LocalFileStorage(tmp_path / "objects")
+
+    async def unexpected_write(*args, **kwargs):
+        writes.append(args)
+        raise AssertionError("no source drift may reach storage")
+
+    monkeypatch.setattr(storage, "put_dir_layered", unexpected_write)
+    if drift == "before_plan":
+        (trial / "agent/trajectory.json").write_text('{"steps":[]}')
+        with pytest.raises(
+            CliRunImportConflict, match="typed model-call evidence changed"
+        ):
+            _validate_typed_call_source(artifact)
+        # END attests verifier artifacts; it does not silently add ATIF trust.
+        fresh = _read_trial_results(
+            staged.output_dir,
+            expected_platform_job_id=platform,
+            expected_harbor_job_id=UUID(job["id"]),
+        ).candidates[0]
+        assert fresh.evidence.authority == "host_attested"
+        assert fresh.evidence.agent_model_calls == 0
+    else:
+        original_copy = snapshots._copy_regular_tree
+
+        def changing_copy(source, target, budget):
+            original_copy(source, target, budget)
+            (target / "agent/trajectory.json").write_text('{"steps":[]}')
+
+        monkeypatch.setattr(snapshots, "_copy_regular_tree", changing_copy)
+        with pytest.raises(
+            ValueError, match="typed model-call evidence changed during copy"
+        ):
+            await snapshots.store_cli_trial_artifacts(
+                storage,
+                tmp_path / "cache",
+                projected_job_id=uuid4(),
+                trial_name=trial.name,
+                source_job_dir=staged.output_dir,
+                source_trial_dir=trial,
+                expected_trajectory_digest=expected_digest,
+            )
+    assert writes == []

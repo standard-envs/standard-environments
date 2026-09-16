@@ -85,7 +85,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_score_reason,
     classify_verifier_phase,
     collect_agent_final_message,
-    collect_agent_model_calls,
+    collect_agent_model_call_evidence,
     collect_verifier_stdout,
 )
 from ge_core.harbor.batch_evidence import (
@@ -94,6 +94,7 @@ from ge_core.harbor.batch_evidence import (
     agent_phase_window,
     batch_job_dir,
     inspect_batch_runs,
+    read_batch_handle,
 )
 from ge_core.harbor.evidence import (
     EvidenceAuthority,
@@ -228,6 +229,8 @@ class _TrialEvidence:
     agent_model_calls: int | None = None
     #: Whether the phase tree or an explicit admin CLI import vouches for them.
     agent_model_calls_trusted: bool = False
+    agent_model_calls_digest: str | None = None
+    batch_phase_digests: tuple[str | None, str | None] | None = None
     #: Tail of the verifier's stdout; names a judge that could not grade (166).
     verifier_stdout: str | None = None
     #: The agent VM's own trial record when this is a regrade trial (166).
@@ -383,7 +386,14 @@ def _read_trial_results(
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
     grader_windows: dict[Path, dict[str, Any]] = {}
-    batch_tree = batch_job_dir(root) is not None
+    batch_root = batch_job_dir(root)
+    batch_tree = batch_root is not None
+    batch_handle = read_batch_handle(batch_root) if batch_root is not None else None
+    batch_phase_digests = (
+        (batch_handle.agent.output_digest, batch_handle.grader.output_digest)
+        if batch_handle is not None and batch_handle.grader is not None
+        else None
+    )
     if batch_tree:
         # A GCP Batch tree (121): its own conjunction, never the local one.
         # The regrade trial's window is the grading; report the agent run's.
@@ -425,6 +435,7 @@ def _read_trial_results(
         resolved_model_name = None
         agent_final_message = None
         agent_model_calls = None
+        agent_model_calls_digest = None
         verifier_stdout = None
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         if evidence.sidecars_allowed:
@@ -446,7 +457,9 @@ def _read_trial_results(
                 else result_path.parent
             )
             if model_call_trial is not None:
-                agent_model_calls = collect_agent_model_calls(model_call_trial)
+                agent_model_calls, agent_model_calls_digest = (
+                    collect_agent_model_call_evidence(model_call_trial)
+                )
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         elif evidence.reason == "batch_grader_incomplete":
             # Diagnosis only: names why the judge did not score; never a score.
@@ -464,6 +477,8 @@ def _read_trial_results(
                     resolved_model_name=resolved_model_name,
                     agent_final_message=agent_final_message,
                     agent_model_calls=agent_model_calls,
+                    agent_model_calls_digest=agent_model_calls_digest,
+                    batch_phase_digests=batch_phase_digests,
                     agent_model_calls_trusted=(evidence.authority == "batch_attested"),
                     verifier_stdout=verifier_stdout,
                     agent_record=agent_record,

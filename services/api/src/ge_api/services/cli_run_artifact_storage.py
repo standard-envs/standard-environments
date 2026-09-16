@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -497,6 +498,8 @@ async def store_cli_trial_artifacts(
     expected_analysis_report_digest: str | None = None,
     expected_trial_digest: str | None = None,
     expected_job_digest: str | None = None,
+    expected_trajectory_digest: str | None = None,
+    before_upload: Callable[[], None] | None = None,
     expected_projection: dict | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
@@ -521,6 +524,24 @@ async def store_cli_trial_artifacts(
     private_staging = None
     try:
         _copy_regular_tree(source_trial_dir, staging / trial_name, budget)
+        if expected_trajectory_digest is not None:
+            from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
+
+            _, copied_digest = collect_agent_model_call_evidence(staging / trial_name)
+            if copied_digest != expected_trajectory_digest:
+                raise ValueError(
+                    "retained typed model-call evidence changed during copy"
+                )
+        if (
+            evidence_policy == "full"
+            and (expected_trajectory_digest is not None or before_upload is not None)
+            and expected_trial_digest is not None
+            and _artifact_digest(
+                staging / trial_name / "result.json", staging / trial_name / "lock.json"
+            )
+            != expected_trial_digest
+        ):
+            raise ValueError("retained typed-call trial identity changed during copy")
         private_snapshot_digest = None
         scope = None
         if evidence_policy != "full":
@@ -636,6 +657,8 @@ async def store_cli_trial_artifacts(
                 raise ValueError("protected original staging is unavailable")
             if private_storage is None:
                 raise ValueError("protected original storage is unavailable")
+            if before_upload is not None:
+                before_upload()
             original = await private_storage.put_dir_layered(private_staging)
             original_manifest = await private_storage.get_prefix(
                 original.digest, _MAX_LAYER_MANIFEST_BYTES + 1
@@ -647,6 +670,8 @@ async def store_cli_trial_artifacts(
             ):
                 raise ValueError("private historical artifact manifest is invalid")
             decode_layer_manifest(original_manifest)
+        if evidence_policy == "full" and before_upload is not None:
+            before_upload()
         stored = await storage.put_dir_layered(staging)
         if evidence_policy != "full" and stored.digest != public_digest:
             raise ValueError("public historical artifact manifest changed")

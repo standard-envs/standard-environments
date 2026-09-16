@@ -117,7 +117,28 @@ Rules that keep it honest:
   reads the attested source agent trial's trajectory, never the grader trial's
   model activity. Ordinary filesystem ingestion may retain a trajectory count
   for diagnostics but cannot use it for classification: the Batch phase-tree
-  digest or an explicit admin CLI import must authorize that evidence.
+  digest or an explicit admin CLI import must authorize that evidence. The explicit
+  existing-publication inventory uses that same admin import rule during its
+  completed-grade preflight, before uploads; typed calls can refute zero usage,
+  while absent/tool-only steps and interrupted trials still fail their gates.
+  Paired analyzer imports use the same authorization. Numeric public projections
+  withhold analysis diagnostics while retaining typed call counts internally for
+  this classification.
+  Only positive counts needed to rescue zero usage bind source evidence.
+  Positive or incomplete usage remains independent of optional ATIF.
+  Admin-authorized legacy and host-attested same-trial counts pin the exact
+  bounded ATIF SHA; apply refuses
+  changed/deleted/symlinked source evidence and verifies the staged snapshot
+  before uploads. A cached count alone cannot authorize a changed snapshot.
+  The existing Batch source-agent phase path remains separate; the grader trial
+  trajectory is never used as a substitute for its agent execution.
+  Positive retained Batch calls needed to rescue zero usage revalidate the phase conjunction and retained phase
+  digests, receipt, count, and source-agent SHA at planning and after copying,
+  before any public or private upload. Grader ATIF is never substituted.
+  Planning groups matching original phase roots and expected attestation hashes,
+  validating every candidate once. Each upload still revalidates freshly.
+  Typed-authorized full snapshots also pin the copied result/lock digest before
+  CAS; unrelated full-snapshot defaults are unchanged.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with

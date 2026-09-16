@@ -57,6 +57,18 @@ from ge_core.ports.runner import RunStatus
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
 
 
+def _typed_calls_evidence(trial: Path) -> _TrialEvidence:
+    from ge_core.harbor.attempt_outcome import collect_agent_model_call_evidence
+
+    agent = trial / "agent"
+    agent.mkdir(exist_ok=True)
+    (agent / "trajectory.json").write_text(
+        json.dumps({"steps": [{"source": "agent", "model_name": "openai/gpt-oss"}] * 3})
+    )
+    count, digest = collect_agent_model_call_evidence(trial)
+    return _TrialEvidence(agent_model_calls=count, agent_model_calls_digest=digest)
+
+
 async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1312,6 +1324,7 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
     await _publication(session)
     inventory = _inventory(tmp_path)
     first = inventory.trials[0]
+    typed_evidence = _typed_calls_evidence(first.source_trial_dir)
     failed_payload = {
         **first.trial_candidate.result,
         "agent_result": {
@@ -1321,6 +1334,20 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
         },
         "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
     }
+    from ge_api.services.cli_run_artifacts import _artifact_digest
+
+    # Freeze real source documents before either import; replay changes only
+    # interpretation of the retained proof, never the snapshot's input bytes.
+    (first.source_trial_dir / "result.json").write_text(json.dumps(failed_payload))
+    (first.source_trial_dir / "lock.json").write_text(
+        json.dumps({"task": {"digest": first.executed_task_digest}})
+    )
+    first = replace(
+        first,
+        trial_digest=_artifact_digest(
+            first.source_trial_dir / "result.json", first.source_trial_dir / "lock.json"
+        ),
+    )
     initially_misclassified = replace(
         inventory,
         trials=(
@@ -1348,9 +1375,7 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
         initially_misclassified.trials[0],
         trial_candidate=replace(
             initially_misclassified.trials[0].trial_candidate,
-            evidence=_TrialEvidence(
-                agent_final_message="real answer", agent_model_calls=3
-            ),
+            evidence=typed_evidence,
         ),
     )
     replay = await _apply(
@@ -1673,3 +1698,166 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
             )
         finally:
             resolved.close()
+
+
+@pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
+async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
+    session, users, tmp_path, policy
+):
+    from ge_api.services.cli_run_artifacts import _artifact_digest
+    from ge_core.layer_manifest import digest_bytes
+
+    publication, _ = await _publication(session)
+    inventory = _inventory(tmp_path)
+    frozen = []
+    for trial in inventory.trials:
+        analysis = trial.analysis
+        payload = {
+            **analysis.trial_candidate.result,
+            "agent_result": {
+                "n_input_tokens": 0,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+            "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
+        }
+        analysis = replace(
+            analysis,
+            trial_candidate=replace(
+                analysis.trial_candidate,
+                result=payload,
+                evidence=_typed_calls_evidence(analysis.source_trial_dir),
+            ),
+        )
+        for artifact in (trial, analysis):
+            root = artifact.source_trial_dir
+            (root / "result.json").write_text(
+                json.dumps(artifact.trial_candidate.result)
+            )
+            (root / "lock.json").write_text(
+                json.dumps(
+                    {
+                        "task": {
+                            "digest": artifact.trial_candidate.result[
+                                "_lock_task_digest"
+                            ]
+                        }
+                    }
+                )
+            )
+            (artifact.source_job_dir / "result.json").write_text(
+                json.dumps(artifact.job_payload)
+            )
+        report_path = analysis.source_trial_dir / "analysis.json"
+        report_path.write_text(json.dumps(analysis.report))
+        analysis = replace(
+            analysis,
+            source_report_path=report_path,
+            report_digest=digest_bytes(report_path.read_bytes()),
+            job_digest=digest_bytes(
+                (analysis.source_job_dir / "result.json").read_bytes()
+            ),
+            trial_digest=_artifact_digest(
+                analysis.source_trial_dir / "result.json",
+                analysis.source_trial_dir / "lock.json",
+            ),
+        )
+        frozen.append(
+            replace(
+                trial,
+                analysis=analysis,
+                job_digest=digest_bytes(
+                    (trial.source_job_dir / "result.json").read_bytes()
+                ),
+                trial_digest=_artifact_digest(
+                    trial.source_trial_dir / "result.json",
+                    trial.source_trial_dir / "lock.json",
+                ),
+            )
+        )
+    inventory = replace(
+        inventory, trials=tuple(frozen), publication_dataset_id=publication
+    )
+    await apply_cli_run_import(
+        session,
+        inventory,
+        ADMIN,
+        evidence_policy=policy,
+        storage=LocalFileStorage(tmp_path / "objects"),
+        artifact_cache_root=tmp_path / "cache",
+    )
+    for artifact in inventory.trials:
+        analysis_trial = await session.get(
+            Trial, artifact.analysis.source_analysis_trial_id
+        )
+        reward = await session.scalar(
+            sa.select(TrialReward).where(
+                TrialReward.trial_id == artifact.analysis.source_analysis_trial_id,
+                TrialReward.dimension == "reward",
+            )
+        )
+        assert analysis_trial is not None
+        assert "_ge_attempt_outcome" not in analysis_trial.harbor_payload
+        assert analysis_trial.harbor_payload["agent_result"]["n_input_tokens"] == 0
+        assert (
+            analysis_trial.harbor_payload["_ge_evidence_authority"]
+            == "legacy_unverified"
+        )
+        assert reward is not None and reward.status == "scored" and reward.value == 1.0
+
+
+@pytest.mark.parametrize("mutation", ["remove", "change", "symlink"])
+async def test_typed_call_drift_refuses_before_any_storage_write(
+    session, users, tmp_path, mutation
+):
+    from ge_api.services.cli_run_import import _validate_typed_call_source
+
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    # The ATIF is mandatory only when it rescues a completed zero-usage phase.
+    payload = dict(first.trial_candidate.result)
+    payload["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    payload["agent_execution"] = {"finished_at": payload["finished_at"]}
+    first = replace(
+        first,
+        trial_candidate=replace(
+            first.trial_candidate,
+            result=payload,
+            evidence=_typed_calls_evidence(first.source_trial_dir),
+        ),
+    )
+    assert (
+        _validate_typed_call_source(first)
+        == first.trial_candidate.evidence.agent_model_calls_digest
+    )
+    path = first.source_trial_dir / "agent/trajectory.json"
+    if mutation == "change":
+        path.write_text('{"steps": []}')
+    else:
+        path.unlink()
+        if mutation == "symlink":
+            target = tmp_path / "alternate-trajectory.json"
+            target.write_text('{"steps": []}')
+            path.symlink_to(target)
+    storage = LocalFileStorage(tmp_path / "objects")
+    writes = []
+
+    async def unexpected_write(*args, **kwargs):
+        writes.append(args)
+        raise AssertionError("storage must not be written")
+
+    storage.put_dir_layered = unexpected_write
+    with pytest.raises(CliRunImportConflict, match="typed model-call evidence changed"):
+        await apply_cli_run_import(
+            session,
+            replace(inventory, trials=(first, *inventory.trials[1:])),
+            ADMIN,
+            storage=storage,
+            artifact_cache_root=tmp_path / "cache",
+        )
+    assert writes == []

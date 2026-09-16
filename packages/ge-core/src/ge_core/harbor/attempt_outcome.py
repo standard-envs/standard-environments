@@ -6,6 +6,7 @@ usage counters are all exactly zero. That is a failed attempt, never a score."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections.abc import Mapping
@@ -285,18 +286,29 @@ def collect_agent_final_message(trial_dir: Path) -> str | None:
     return trajectory_final_message(document)
 
 
-def collect_agent_model_calls(trial_dir: Path) -> int | None:
-    """Read typed model-call evidence from a bounded ATIF trajectory."""
+def collect_agent_model_call_evidence(trial_dir: Path) -> tuple[int | None, str | None]:
+    """Count typed calls and pin the exact bounded ATIF bytes used for them."""
     path = trial_dir / "agent" / "trajectory.json"
     try:
         if not path.is_file() or path.stat().st_size > _MAX_TRAJECTORY_BYTES:
-            return None
-        document = json.loads(path.read_text(encoding="utf-8"))
+            return None, None
+        with path.open("rb") as stream:
+            payload = stream.read(_MAX_TRAJECTORY_BYTES + 1)
+        if len(payload) > _MAX_TRAJECTORY_BYTES:
+            return None, None
+        document = json.loads(payload.decode("utf-8"))
     except (OSError, json.JSONDecodeError, RecursionError, UnicodeDecodeError):
-        return None
+        return None, None
     if not isinstance(document, Mapping):
-        return None
-    return trajectory_model_calls(document)
+        return None, None
+    return trajectory_model_calls(document), "sha256:" + hashlib.sha256(
+        payload
+    ).hexdigest()
+
+
+def collect_agent_model_calls(trial_dir: Path) -> int | None:
+    """Read typed model-call evidence from a bounded ATIF trajectory."""
+    return collect_agent_model_call_evidence(trial_dir)[0]
 
 
 def classify_score_reason(reward_details: Mapping[str, Any] | None) -> str | None:
