@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T17:19:19.049978+00:00",
+    "extracted_at": "2026-09-17T17:24:20.691258+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -273,12 +273,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-11T20:37:00Z",
+      "timestamp": "2026-09-17T15:15:03Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "508088318e534e57fea46a20b564bfe0a4b836c847dd0dfbf26df87a5f354fc8",
+        "sha256": "38d4a9173f9856d385243a85d57d548a41ea5bf041cf3f4dc26bd9b236ac88ef",
         "word_count": 884,
         "verified_count": 1
       }
@@ -394,7 +394,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c87bb3308acc279b4b8781d855870f8b644969cbf7d829ad476212610f5787f8",
+        "sha256": "1c90ebdef3baa53ee7edef2ab03e81c0ea50488183c8c7b8846ddbc9ab125e08",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -420,7 +420,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e935ac2afca5e598cd0eb4247b6ca8c9c65e7eee121fda1b02ac54fb2171b06a",
+        "sha256": "196db877ae08d9346eb29c6707ad73a1a8ebd714289192fccc38bd9395d45c2d",
         "word_count": 762,
         "verified_count": 1
       }
@@ -446,7 +446,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d1b6dbd3bd554b668037ab8ee7fe3dab20f3e628f4110c17e0f48d2971e370ac",
+        "sha256": "1a7157a4a640614dda01e8bf23dba7c05cb0c4f5867fa58145f0720211f21618",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -620,7 +620,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a220f4623bdcd8c1761f35f56ce803423e7db88c49f37939b533ccba42baa3f4",
+        "sha256": "ab0547badd3424abb634b318fbe24d95e959091b78f445cda7ed338e41c9ea08",
         "word_count": 2713,
         "verified_count": 1
       }
@@ -673,7 +673,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "87cd659288b89f01e23ecd60a6de03611cce2f56a9a6dbe1b288f35ac1168a9e",
+        "sha256": "2680582194cb725afb7fc21b9e635da8686a4e0825bb1c1fbd27504040b0b603",
         "word_count": 448,
         "verified_count": 1
       }
