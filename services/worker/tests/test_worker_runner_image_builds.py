@@ -572,14 +572,20 @@ async def test_reconcile_never_queues_a_beast_build_when_ci_managed(
             runner_image_beast_build_enabled=False,
         )
     )
-    async with factory() as session:
-        touched = await poller_module.reconcile_runner_images(session, services)
-        rows = list(
-            await session.scalars(
-                sa.select(RunnerImageBuild).where(
-                    RunnerImageBuild.contract_digest == DIGEST
+    try:
+        async with factory() as session:
+            touched = await poller_module.reconcile_runner_images(session, services)
+            rows = list(
+                await session.scalars(
+                    sa.select(RunnerImageBuild).where(
+                        RunnerImageBuild.contract_digest == DIGEST
+                    )
                 )
             )
-        )
-    assert touched == 0
-    assert rows == []
+        assert touched == 0
+        assert rows == []
+    finally:
+        # A future regression that starts queuing a build here must not
+        # contaminate later tests sharing this digest.
+        for row in rows:
+            await _delete(engine, row.id)
