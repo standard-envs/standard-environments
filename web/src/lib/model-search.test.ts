@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry } from "@/contracts";
 import {
   directModelOptions,
   byokModelOptions,
+  byokModelOptionsWithListings,
   catalogModelToOption,
   liveModelFromOption,
   mergeModelOptions,
@@ -192,6 +193,98 @@ describe("byokModelOptions", () => {
         routes: ["byo_api_key"],
         credentialId,
         credentialProvider: "cheaperinference",
+      }),
+    ]);
+  });
+});
+
+describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
+  const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+  // Production shape (`_live_catalog` puts `harbor_model_name` in `choices`;
+  // the listing carries the bare provider id beside it).
+  const routed = {
+    ...openRouterAgent(),
+    modelRoutes: [
+      {
+        fundingRoute: "byo_api_key" as const,
+        provider: "cheaperinference",
+        credentialId,
+        gateway: "litellm" as const,
+        catalog: {
+          state: "gateway_proven" as const,
+          choices: ["cheaperinference/claude-fable-5.1"],
+          freshness: "fresh" as const,
+        },
+      },
+    ],
+  };
+  const listed: AgentCatalogModel = {
+    providerModelId: "claude-fable-5.1",
+    harborModelName: "cheaperinference/claude-fable-5.1",
+    displayName: "Claude Fable 5.1",
+    contextLength: 1000000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [],
+    price: {
+      inputUsdPerToken: "0.000007",
+      outputUsdPerToken: "0.000035",
+      requestUsd: null,
+      imageUsd: null,
+      webSearchUsd: null,
+      internalReasoningUsd: null,
+      inputCacheReadUsdPerToken: null,
+      inputCacheWriteUsdPerToken: null,
+      currency: "USD",
+      tokenUnit: "token",
+      requestUnit: "request",
+      imageUnit: "image",
+      observedAt: "2026-09-16T23:00:43.253Z",
+    },
+    efforts: [],
+    isFree: false,
+    available: true,
+  };
+
+  it("matches the listing by harbor model name and keeps the submitted id", () => {
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([[credentialId, { items: [listed], total: 1, freshness: "fresh" as const }]]),
+    );
+    expect(options).toEqual([
+      expect.objectContaining({
+        providerModelId: "cheaperinference/claude-fable-5.1",
+        displayName: "Claude Fable 5.1",
+        price: expect.objectContaining({ inputUsdPerToken: "0.000007" }),
+        credentialId,
+        sourceFreshness: "fresh",
+      }),
+    ]);
+  });
+
+  it("drops a credential's rows when its listing says unavailable", () => {
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([
+        [
+          credentialId,
+          {
+            items: [],
+            total: 0,
+            freshness: "unavailable" as const,
+            reason: "credential_unusable" as const,
+          },
+        ],
+      ]),
+    );
+    expect(options).toEqual([]);
+  });
+
+  it("keeps the id-only row while the listing has not loaded", () => {
+    expect(byokModelOptionsWithListings(routed, new Map())).toEqual([
+      expect.objectContaining({
+        providerModelId: "cheaperinference/claude-fable-5.1",
+        displayName: "cheaperinference/claude-fable-5.1",
       }),
     ]);
   });

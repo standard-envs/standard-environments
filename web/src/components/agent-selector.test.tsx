@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -306,6 +306,63 @@ describe("AgentSelector", () => {
     );
 
     expect(screen.queryByRole("status", { name: "" })).toBeNull();
+  });
+
+  it("fetches a BYOK credential's listing once for every target that can route through it (ticket 424, Codex r1)", async () => {
+    const providerModelId = "cheaperinference/acme-model";
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId: OTHER_CREDENTIAL_ID,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+        },
+      ],
+    };
+    const byokTarget: RunTargetSelection = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm",
+      credentialId: OTHER_CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    // Production shape: the listing's bare provider id beside the Harbor
+    // name the roster's `choices` carry (ticket 424).
+    const loadCredentialModels = vi.fn().mockResolvedValue({
+      items: [
+        {
+          ...model("acme-model"),
+          harborModelName: providerModelId,
+          provider: "cheaperinference",
+          displayName: "Acme Model",
+        },
+      ],
+      total: 1,
+      freshness: "fresh",
+    });
+
+    render(
+      <AgentSelector
+        agents={[routed]}
+        targets={[byokTarget, byokTarget]}
+        onTargetsChange={vi.fn()}
+        loadCredentialModels={loadCredentialModels}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("option", { name: /Acme Model.*Personal CI/ })).toHaveLength(2),
+    );
+    expect(loadCredentialModels).toHaveBeenCalledTimes(1);
+    expect(loadCredentialModels).toHaveBeenCalledWith(OTHER_CREDENTIAL_ID, expect.anything());
   });
 
   it("offers another harness after the first target is selected", async () => {

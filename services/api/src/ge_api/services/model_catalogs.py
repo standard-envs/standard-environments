@@ -20,6 +20,7 @@ from ge_api.services.credentials import (
     preferred_credential,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
+from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     credential_source_for,
@@ -254,14 +255,17 @@ def provider_for_credential(
     service: ModelCatalogService, credential: UserCredential
 ) -> ModelProvider | None:
     """The live-HTTP-catalog row this credential can enumerate (424), or
-    `None` when its provider has no such adapter."""
-    for provider in service.providers.values():
-        if (
-            provider.credential_provider is credential.provider
-            and credential.kind in provider.catalog_credential_kinds
-        ):
-            return provider
-    return None
+    `None` when its provider has no such adapter. A direct HTTP adapter row
+    wins over a CLI row sharing the credential provider (`openai` over `codex`)."""
+    matching = [
+        provider
+        for provider in service.providers.values()
+        if provider.credential_provider is credential.provider
+        and credential.kind in provider.catalog_credential_kinds
+    ]
+    direct = [provider for provider in matching if provider.id in HTTP_CATALOG_ADAPTERS]
+    chosen = direct or matching
+    return chosen[0] if chosen else None
 
 
 async def credential_models_catalog(
@@ -269,10 +273,11 @@ async def credential_models_catalog(
     service: ModelCatalogService,
     credential: UserCredential,
     *,
-    freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    freshness: FreshnessRequirement = FreshnessRequirement.ADMISSION_FRESH,
 ) -> ModelCatalog:
     """One credential's own priced account catalog (424): fetched once per
-    credential, independent of the roster's per-agent `choices` embedding."""
+    credential, independent of the roster's per-agent `choices` embedding.
+    Admission-fresh so a listing never shows prices launch would re-price."""
     provider = provider_for_credential(service, credential)
     # An unusable credential is refused before its key goes anywhere.
     reason = (

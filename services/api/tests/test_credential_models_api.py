@@ -476,3 +476,62 @@ async def test_credential_models_does_not_call_the_provider_for_a_revoked_creden
     assert body["items"] == []
     assert body["reason"] == "credential_unusable"
     assert calls == []
+
+
+async def test_credential_models_refetches_when_cached_prices_are_older_than_a_day(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """Codex r1 P1 (PR 423): CheaperInference prices are valid for 24 hours;
+    a picker must not show a week-old cached listing as fresh. Red before:
+    the display requirement served the cache and the transport saw one call."""
+    from datetime import UTC, datetime, timedelta
+
+    stale_prices = {
+        **_RECORDED_CATALOG,
+        "pricing_checked_at": (datetime.now(UTC) - timedelta(hours=25)).isoformat(),
+    }
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, json=stale_prices)
+
+    credential_id = await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app
+    )
+    service = _service_with_real_cheaperinference(respond)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        for _ in range(2):
+            response = await client.get(
+                f"/settings/credentials/{credential_id}/models",
+                headers=as_user(users["contributor"]),
+            )
+            assert response.status_code == 200, response.text
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert len(calls) == 2
+
+
+def test_an_openai_api_key_resolves_to_the_direct_openai_row_not_codex() -> None:
+    """Codex r1 P2 (PR 423): both rows share `CredentialProvider.OPENAI` and
+    accept API keys; the endpoint promises the direct HTTP catalog. Red
+    before: first-match iteration returned `codex`."""
+    from types import SimpleNamespace
+
+    from ge_api.services.model_catalogs import provider_for_credential
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    service = ModelCatalogService({}, MODEL_PROVIDERS)
+    credential = SimpleNamespace(
+        provider=CredentialProvider.OPENAI, kind=CredentialKind.API_KEY
+    )
+
+    provider = provider_for_credential(service, credential)  # type: ignore[arg-type]
+
+    assert provider is not None
+    assert provider.id == "openai"

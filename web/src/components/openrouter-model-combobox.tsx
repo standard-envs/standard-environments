@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { AgentCatalogModel, AgentRosterEntry, ModelEndpoint } from "@/contracts";
 import {
-  fetchCredentialModels,
   fetchOpenRouterModelSearch,
   type CredentialModelListing,
   type OpenRouterModelSearchResult,
@@ -49,6 +48,8 @@ export type LoadCredentialModels = (
   credentialId: string,
   signal?: AbortSignal,
 ) => Promise<CredentialModelListing>;
+
+const EMPTY_LISTINGS: ReadonlyMap<string, CredentialModelListing> = new Map();
 
 /** Routes read as provider and key ("OpenRouter · platform key"), never as
  *  the LiteLLM orchestration behind them (principal, 2026-09-16). */
@@ -161,9 +162,9 @@ export interface OpenRouterModelComboboxProps {
   readonly devUserId?: string;
   /** Overrides the search transport -- tests inject a controlled fake here. */
   readonly searchModels?: SearchOpenRouterModels;
-  /** Overrides the per-credential listing transport (ticket 424) -- tests
-   *  inject a controlled fake here, like `searchModels`. */
-  readonly loadCredentialModels?: LoadCredentialModels;
+  /** Per-credential priced listings the selector fetched once per credential
+   *  (ticket 424, Codex r1): shared across every target's combobox. */
+  readonly credentialListings?: ReadonlyMap<string, CredentialModelListing>;
   readonly debounceMs?: number;
 }
 
@@ -196,7 +197,7 @@ export function OpenRouterModelCombobox({
   onSelect,
   devUserId,
   searchModels,
-  loadCredentialModels,
+  credentialListings,
   debounceMs = 250,
 }: OpenRouterModelComboboxProps) {
   const listboxId = `${id}-listbox`;
@@ -208,47 +209,7 @@ export function OpenRouterModelCombobox({
         : undefined),
     [searchModels, devUserId],
   );
-  const credentialFetcher = useMemo<LoadCredentialModels | undefined>(
-    () =>
-      loadCredentialModels ??
-      (devUserId ? (credentialId, signal) => fetchCredentialModels(credentialId, signal) : undefined),
-    [loadCredentialModels, devUserId],
-  );
-  // Every distinct BYOK credential this agent offers (ticket 424) -- each is
-  // fetched once, independent of how many equal-id rows it shares platform.
-  const byokCredentialIds = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          (agent.modelRoutes ?? [])
-            .filter((route) => route.fundingRoute === "byo_api_key" && route.credentialId)
-            .map((route) => route.credentialId as string),
-        ),
-      ),
-    [agent.modelRoutes],
-  );
-  const [byokListings, setByokListings] = useState<
-    ReadonlyMap<string, readonly AgentCatalogModel[]>
-  >(new Map());
-  useEffect(() => {
-    if (!credentialFetcher || byokCredentialIds.length === 0) return undefined;
-    const controller = new AbortController();
-    Promise.all(
-      byokCredentialIds.map((credentialId) =>
-        credentialFetcher(credentialId, controller.signal)
-          .then((listing) => [credentialId, listing.items] as const)
-          .catch(() => [credentialId, undefined] as const),
-      ),
-    ).then((entries) => {
-      if (controller.signal.aborted) return;
-      const loaded = entries.filter(
-        (entry): entry is readonly [string, readonly AgentCatalogModel[]] =>
-          entry[1] !== undefined,
-      );
-      if (loaded.length > 0) setByokListings(new Map(loaded));
-    });
-    return () => controller.abort();
-  }, [credentialFetcher, byokCredentialIds]);
+  const byokListings = credentialListings ?? EMPTY_LISTINGS;
 
   // A fully local, always-browsable filter: never mirrors `value`, so it
   // never starts pre-filtered to just the selected row (ticket 169 §5).
@@ -667,13 +628,16 @@ export function OpenRouterModelCombobox({
   // A live result speaks for itself once it exists: its own freshness and
   // reason, not the roster snapshot from before the search (ticket 169 §4).
   const haveLiveResult = Boolean(fetcher && liveResult && !liveError);
+  const activeByokListing = activeByokRoute?.credentialId
+    ? byokListings.get(activeByokRoute.credentialId)
+    : undefined;
   const effectiveFreshness = activeByokRoute
-    ? activeByokRoute.catalog.freshness
+    ? (activeByokListing?.freshness ?? activeByokRoute.catalog.freshness)
     : haveLiveResult
       ? liveResult!.freshness
       : agent.modelCatalog.freshness;
   const effectiveReason = activeByokRoute
-    ? activeByokRoute.catalog.reason
+    ? (activeByokListing?.reason ?? activeByokRoute.catalog.reason)
     : haveLiveResult
       ? liveResult!.reason
       : agent.modelCatalog.reason;

@@ -1,4 +1,5 @@
 import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
 import {
   PLATFORM_KEY_PROVIDER,
   catalogModelProvider,
@@ -198,26 +199,38 @@ export function byokModelOptions(
 }
 
 /** Overlays a live per-credential listing onto the roster's id-only BYOK
- *  choices (ticket 424): a credential with no loaded listing yet, or a model
- *  the listing does not name, keeps its id-only fallback. */
+ *  choices (ticket 424). A listing names models by `harborModelName`, the
+ *  same prefixed id the roster's `choices` carry and the run submits, so the
+ *  option keeps its id and gains the listing's metadata; an unavailable
+ *  listing is the credential's own verdict and drops its rows. */
 export function byokModelOptionsWithListings(
   agent: AgentRosterEntry,
-  listings: ReadonlyMap<string, readonly AgentCatalogModel[]>,
+  listings: ReadonlyMap<string, CredentialModelListing>,
 ): readonly OpenRouterModelOption[] {
-  return byokModelOptions(agent).map((option) => {
-    if (!option.credentialId) return option;
-    const priced = listings
-      .get(option.credentialId)
-      ?.find((model) => model.providerModelId === option.providerModelId);
-    if (!priced) return option;
-    return {
-      ...catalogModelToOption(priced, "byo_api_key", option.sourceFreshness),
-      credentialId: option.credentialId,
-      ...(option.credentialProvider
-        ? { credentialProvider: option.credentialProvider }
-        : {}),
-      ...(option.credentialLabel ? { credentialLabel: option.credentialLabel } : {}),
-    };
+  return byokModelOptions(agent).flatMap((option) => {
+    if (!option.credentialId) return [option];
+    const listing = listings.get(option.credentialId);
+    if (!listing) return [option];
+    if (listing.freshness === "unavailable") return [];
+    const priced = listing.items.find(
+      (model) => model.harborModelName === option.providerModelId,
+    );
+    if (!priced) return [option];
+    return [
+      {
+        ...catalogModelToOption(
+          priced,
+          "byo_api_key",
+          listing.freshness ?? option.sourceFreshness,
+        ),
+        providerModelId: option.providerModelId,
+        credentialId: option.credentialId,
+        ...(option.credentialProvider
+          ? { credentialProvider: option.credentialProvider }
+          : {}),
+        ...(option.credentialLabel ? { credentialLabel: option.credentialLabel } : {}),
+      },
+    ];
   });
 }
 

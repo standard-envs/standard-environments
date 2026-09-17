@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type {
   AgentCatalogModel,
@@ -31,7 +31,12 @@ import {
   platformRouteLabel,
 } from "@/lib/harness-routing";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
-import { DIRECT_SOURCE, OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import {
+  DIRECT_SOURCE,
+  OpenRouterModelCombobox,
+  type LoadCredentialModels,
+} from "@/components/openrouter-model-combobox";
+import { fetchCredentialModels, type CredentialModelListing } from "@/data/client";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
@@ -573,6 +578,7 @@ export function AgentSelector({
   credentials,
   endpoints,
   maxTargets,
+  loadCredentialModels,
   onLoadStudioModel,
   onUnloadStudioModel,
   onLoadStudioProgress,
@@ -592,6 +598,9 @@ export function AgentSelector({
   /** The vault's self-hosted servers; only present model rows carrying a
    *  non-null `loadOptions` render the inline Studio load form. */
   endpoints?: readonly ModelEndpoint[];
+  /** Overrides the per-credential listing transport (ticket 424); tests
+   *  inject a controlled fake here. */
+  loadCredentialModels?: LoadCredentialModels;
   onLoadStudioModel?: (
     endpointId: string,
     gatewayAlias: string,
@@ -614,6 +623,56 @@ export function AgentSelector({
   const atCap = maxTargets !== undefined && targets.length >= maxTargets;
   // At the cap a pick replaces the last target, so that target is not a peer.
   const peers = atCap ? targets.slice(0, -1) : targets;
+  // Every BYOK credential the selected targets can route through, fetched
+  // once here and shared by each target's combobox (ticket 424, Codex r1).
+  const credentialFetcher = useMemo<LoadCredentialModels | undefined>(
+    () =>
+      loadCredentialModels ??
+      (devUserId ? (credentialId, signal) => fetchCredentialModels(credentialId, signal) : undefined),
+    [loadCredentialModels, devUserId],
+  );
+  const targetCredentialIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const target of targets) {
+      const agent = agents.find((candidate) => candidate.name === target.harness);
+      for (const route of agent?.modelRoutes ?? []) {
+        if (route.fundingRoute === "byo_api_key" && route.credentialId) {
+          ids.add(route.credentialId);
+        }
+      }
+    }
+    return Array.from(ids).sort().join(",");
+  }, [agents, targets]);
+  const [credentialListings, setCredentialListings] = useState<
+    ReadonlyMap<string, CredentialModelListing>
+  >(new Map());
+  // Keyed by the joined ids, so a re-rendered `targets` array never aborts
+  // and restarts a fetch that is still in flight.
+  useEffect(() => {
+    if (!credentialFetcher || targetCredentialIds === "") return undefined;
+    const missing = targetCredentialIds
+      .split(",")
+      .filter((id) => !credentialListings.has(id));
+    if (missing.length === 0) return undefined;
+    const controller = new AbortController();
+    Promise.all(
+      missing.map((credentialId) =>
+        credentialFetcher(credentialId, controller.signal)
+          .then((listing) => [credentialId, listing] as const)
+          .catch(() => undefined),
+      ),
+    ).then((entries) => {
+      if (controller.signal.aborted) return;
+      const loaded = entries.filter((entry) => entry !== undefined);
+      if (loaded.length === 0) return;
+      setCredentialListings((current) => {
+        const next = new Map(current);
+        for (const [credentialId, listing] of loaded) next.set(credentialId, listing);
+        return next;
+      });
+    });
+    return () => controller.abort();
+  }, [credentialFetcher, targetCredentialIds, credentialListings]);
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
@@ -1195,6 +1254,7 @@ export function AgentSelector({
                       endpoints={endpoints}
                       source={pickerSource}
                       devUserId={devUserId}
+                      credentialListings={credentialListings}
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
                         // so catalog-bound controls still render (Devin, PR 388).
