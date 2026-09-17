@@ -853,9 +853,29 @@ class RunGroupProgressRead(BaseModel):
     cancelled_count: int = Field(ge=0)
 
 
+class JudgeSelectorsRead(BaseModel):
+    """The reviewed judge selectors a job carried (`REWARDKIT_JUDGE`,
+    `REWARDKIT_MODEL`, and the effort selector agy alone requires), read back
+    from the job's own `JobEnv` rows -- the launch snapshot, never re-derived."""
+
+    backend: str
+    model: str | None = None
+    effort: str | None = None
+
+
 class RunGroupTargetRead(BaseModel):
     harness: str
     model_name: str | None
+    #: Harbor's `agents[].kwargs` value for this target's effort kwarg, read
+    #: from a representative child job's persisted `harbor_job_config` (430).
+    reasoning_effort: str | None = None
+    #: `model_name`'s provider segment (`anthropic/sonnet` -> `anthropic`);
+    #: `None` for a credentialless harness with no model (430).
+    model_provider: str | None = None
+    #: The group's `agent_credential_id` launch snapshot, shared by every
+    #: target in the group today -- one credential funds the whole run (430).
+    credential_source: CredentialSource | None = None
+    judge: JudgeSelectorsRead | None = None
 
 
 class RunGroupAttemptsRead(BaseModel):
@@ -1563,6 +1583,9 @@ class TrialRead(ORMModel):
     #: `anthropic/sonnet` alias; `None` when the trajectory did not carry one.
     resolved_model_name: str | None = None
     credential_source: CredentialSource
+    #: The trial's own job env selectors (430); `None` when the job carried no
+    #: `REWARDKIT_JUDGE` -- an ungraded or programmatically-verified trial.
+    judge: JudgeSelectorsRead | None = None
     verifier_environment_mode: str | None
     exception_type: str | None
     started_at: datetime | None

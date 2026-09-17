@@ -4861,7 +4861,16 @@ async def test_run_group_reports_exact_child_and_job_progress(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["targets"] == [{"harness": "nop", "model_name": None}]
+    assert response.json()["targets"] == [
+        {
+            "harness": "nop",
+            "model_name": None,
+            "reasoning_effort": None,
+            "model_provider": None,
+            "credential_source": None,
+            "judge": None,
+        }
+    ]
     assert response.json()["environment"] == "docker"
     assert [child["status"] for child in response.json()["children"]] == [
         "pending",
@@ -5864,6 +5873,128 @@ async def test_reasoning_effort_separates_run_group_fingerprints(
     assert child is not None
     assert child.harbor_job_config["agents"][0]["kwargs"] == {
         "reasoning_effort": "xhigh"
+    }
+
+
+async def test_run_group_target_read_projects_effort_provider_and_credential_source(
+    client, session, users, fake_catalogs
+) -> None:
+    """430: `RunGroupTargetRead` derives `reasoning_effort` and `model_provider`
+    from a representative child job's persisted `harbor_job_config`, and
+    `credential_source` from that job's own `JobSubmission.credential_source`
+    -- the field the worker writes from `spec.credential_source` at launch
+    (`ge_worker.service`, `job.credential_source = spec.credential_source`),
+    never re-derived from the credential registry. Before the worker has
+    launched the job the column is still null, which the read model must
+    report honestly rather than guessing a tier."""
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    dataset_id, tasks = await _benchmark(session, count=1)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "target metadata",
+            "secret": "sk-proj-" + "T5wMp7n" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+
+    created = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": "target-metadata",
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "model_effort": "xhigh",
+                "sandbox": {"provider": "docker"},
+            },
+        },
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    unlaunched_target = created.json()["targets"][0]
+    assert unlaunched_target["reasoning_effort"] == "xhigh"
+    assert unlaunched_target["model_provider"] == "openai"
+    assert unlaunched_target["credential_source"] is None
+
+    child_job_id = UUID(created.json()["children"][0]["job_id"])
+    child = await session.get(JobSubmission, child_job_id)
+    assert child is not None
+    child.credential_source = CredentialSource.BYO_API_KEY
+    await session.commit()
+
+    launched = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert launched.json()["targets"] == [
+        {
+            "harness": "codex",
+            "model_name": "openai/gpt-5.4-mini",
+            "reasoning_effort": "xhigh",
+            "model_provider": "openai",
+            "credential_source": "byo_api_key",
+            "judge": None,
+        }
+    ]
+
+
+async def test_run_group_target_read_projects_judge_selectors(
+    client, session, users, fake_catalogs
+) -> None:
+    """430: the group's judge triple (`REWARDKIT_JUDGE`/`REWARDKIT_MODEL`/
+    `AGY_MODEL_EFFORT`) is read back from the same representative child job's
+    `JobEnv` rows `grading_source_judge` reads one trial at a time."""
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high"])])
+    dataset_id, tasks = await _benchmark(session, count=1)
+    agent_credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "judge target agent",
+            "secret": "sk-proj-" + "J2xLp9q" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert agent_credential.status_code == 201, agent_credential.text
+    judge_credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "judge target judge",
+            "secret": "sk-proj-" + "J3yMq0r" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert judge_credential.status_code == 201, judge_credential.text
+
+    created = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": "target-judge",
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "sandbox": {"provider": "docker"},
+                "env": {"REWARDKIT_JUDGE": "codex"},
+                "judge_credential_id": judge_credential.json()["credential_id"],
+            },
+        },
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+
+    assert created.json()["targets"][0]["judge"] == {
+        "backend": "codex",
+        "model": None,
+        "effort": None,
     }
 
 

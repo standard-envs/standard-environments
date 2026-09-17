@@ -71,6 +71,7 @@ from ge_api.services.jobs import (
     grading_replacement_is_active,
     grading_replacement_order,
     grading_source_judge,
+    judge_selectors_for_jobs,
     regrade_root_trial,
     retry_grading_job,
 )
@@ -534,6 +535,7 @@ async def list_trials(
             )
         )
     )
+    judge_by_job_id = await judge_selectors_for_jobs(session, source_job_ids)
     items: list[TrialRead] = []
     for row in rows:
         read = trial_read(row, principal)
@@ -543,6 +545,7 @@ async def list_trials(
             and row.job_id in retained_job_ids
         )
         read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
+        read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         items.append(read)
     return Page(items=items, total=total or 0, limit=limit, offset=offset)
 
@@ -590,6 +593,11 @@ async def get_trial(
     # disagree. One policy (`pick_reward`), two call sites.
     detail.reward_dimension, detail.reward = pick_reward(
         (reward.dimension, reward.value) for reward in detail.rewards
+    )
+    detail.judge = (
+        (await judge_selectors_for_jobs(session, [trial.job_id])).get(trial.job_id)
+        if trial.job_id is not None
+        else None
     )
     source_job = (
         await session.get(JobSubmission, trial.job_id)
