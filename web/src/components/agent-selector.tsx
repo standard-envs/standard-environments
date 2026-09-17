@@ -922,6 +922,15 @@ export function AgentSelector({
             selfHostedSources.length +
             byokRoutes.length +
             (offersNativeRoute ? 1 : 0);
+          // A BYOK route's freshness note is its own (ticket 424 finding 2):
+          // the platform note never speaks for a route it does not fund.
+          const activeByokRoute = pickerSource?.startsWith("byok:")
+            ? byokRoutes.find((route) => `byok:${route.credentialId}` === pickerSource)
+            : undefined;
+          const platformNoteActive =
+            pickerSource === null ||
+            pickerSource === DIRECT_SOURCE ||
+            Boolean(pickerSource?.startsWith("provider:"));
           const unavailableReason = selfHostedTarget
             ? undefined
             : selectedModel && !selectedModel.available
@@ -929,13 +938,22 @@ export function AgentSelector({
                   selectedModel.availabilityReason,
                   agent.credentialProvider,
                 ) ?? selectedModel.availabilityReason)
-              : agent.modelCatalog.freshness &&
-                  agent.modelCatalog.freshness !== "fresh"
-                ? (catalogUnavailableReasonLabel(
-                    agent.modelCatalog.reason,
-                    agent.credentialProvider,
-                  ) ?? agent.modelCatalog.reason)
-                : undefined;
+              : activeByokRoute
+                ? activeByokRoute.catalog.freshness &&
+                  activeByokRoute.catalog.freshness !== "fresh"
+                  ? (catalogUnavailableReasonLabel(
+                      activeByokRoute.catalog.reason,
+                      activeByokRoute.provider,
+                    ) ?? activeByokRoute.catalog.reason)
+                  : undefined
+                : platformNoteActive &&
+                    agent.modelCatalog.freshness &&
+                    agent.modelCatalog.freshness !== "fresh"
+                  ? (catalogUnavailableReasonLabel(
+                      agent.modelCatalog.reason,
+                      agent.credentialProvider,
+                    ) ?? agent.modelCatalog.reason)
+                  : undefined;
           // 193: a gateway-only row searches the same platform OpenRouter
           // catalog a BYO credential does; no credential path is required.
           const searchesOpenRouter =

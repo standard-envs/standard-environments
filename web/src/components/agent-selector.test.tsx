@@ -242,6 +242,72 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  it("scopes the expired-catalog note to the active route when the same model id is priced under both (ticket 424)", async () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const upstream = model(providerModelId);
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      // The platform route's 24-hour price snapshot is expired (ticket 420);
+      // the model itself stays selectable, only the catalog note is stale.
+      modelCatalog: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "stale",
+        reason: "cache_expired",
+        models: [upstream],
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "stale",
+        reason: "cache_expired",
+        models: [upstream],
+      },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId: OTHER_CREDENTIAL_ID,
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [upstream],
+          },
+        },
+      ],
+    };
+    const platformTarget: RunTargetSelection = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm",
+    };
+    const view = renderSelector([routed], [platformTarget]);
+
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(
+      "The cached catalog expired before it could refresh.",
+    );
+
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    await userEvent.selectOptions(route, `byok:${OTHER_CREDENTIAL_ID}`);
+    const byokTarget: RunTargetSelection = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm",
+      credentialId: OTHER_CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    view.rerender(
+      <AgentSelector agents={[routed]} targets={[byokTarget]} onTargetsChange={vi.fn()} />,
+    );
+
+    expect(screen.queryByRole("status", { name: "" })).toBeNull();
+  });
+
   it("offers another harness after the first target is selected", async () => {
     const agents = [openRouterAgent("aider")];
     const onTargetsChange = vi.fn();
