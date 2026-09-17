@@ -155,7 +155,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
             tone="err"
             title={verifierData.attemptFailure.message ?? verifierData.attemptFailure.code}
           >
-            {verifierData.attemptFailure.phase} failed · {verifierData.attemptFailure.code}
+            {verifierData.attemptFailure.phase ?? "attempt"} failed · {verifierData.attemptFailure.code}
           </Chip>
         ) : null}
         <div className="flex-1" />

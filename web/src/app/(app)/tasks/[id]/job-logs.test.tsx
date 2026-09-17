@@ -32,7 +32,7 @@ it("explains oversized preview refusal", async () => {
 
 it.each([
   ["withheld", "Subscription-run logs are withheld until capture-time credential redaction is available."],
-  ["pending", "Local execution logs will be available after this run finishes."],
+  ["pending", "Waiting for the first log lines; this refreshes every 5 seconds."],
 ] as const)("explains %s previews", async (status, message) => {
   vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{
     phase: "execution", path: "harbor.log", status, content: null, truncated: false,
@@ -52,4 +52,15 @@ it("does not show stale availability text alongside a failed refresh", async () 
   fireEvent.click(screen.getByRole("button", { name: "Refresh logs" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load execution logs");
   expect(screen.queryByText(/Subscription-run logs are withheld/)).not.toBeInTheDocument();
+});
+
+
+it("marks a log that is still being written as streaming", async () => {
+  vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{
+    phase: "agent", path: "harbor.log", status: "available", content: "vm boot\n",
+    truncated: false, streaming: true,
+  }]);
+  render(<QueryClientProvider client={new QueryClient()}><JobLogs jobId="job" terminal={false} /></QueryClientProvider>);
+  expect(await screen.findByText("vm boot")).toBeInTheDocument();
+  expect(screen.getByText("streaming")).toBeInTheDocument();
 });

@@ -8,6 +8,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ge_core.codex_projection import (
@@ -522,6 +523,7 @@ class RawTextNativeTailer:
                 if len(line) > MAX_LINE_BYTES:
                     raise TailLimitError("native line length limit exceeded") from exc
                 raise
+            _stamp_arrival(steps[before:])
             produced = len(steps) > before
             if state.projector.has_pending:
                 if produced:
@@ -540,7 +542,9 @@ class RawTextNativeTailer:
         if at_eof and flush_idle is not None:
             # Nothing more is coming this poll: prose waiting for a paragraph
             # break is shown now, and the file is committed through it.
-            steps.extend(flush_idle())
+            idle = flush_idle()
+            _stamp_arrival(idle)
+            steps.extend(idle)
             if not state.projector.has_pending:
                 state.committed_offset = line_start
                 state.committed_event_count = state.event_count
@@ -603,6 +607,7 @@ class RawTextNativeTailer:
             steps.append(step)
             state.next_step_id += 1
             state.committed_event_count += 1
+        _stamp_arrival(steps)
         state.committed_offset = state.offset - len(state.partial)
         state.committed_checkpoint = _read_checkpoint(
             descriptor, state.committed_offset
@@ -1015,6 +1020,14 @@ def _restore_tail_state(
     if not _checkpoint_matches(descriptor, state):
         raise TailLimitError("durable native cursor fence changed")
     return state
+
+
+def _stamp_arrival(steps: list[dict]) -> None:
+    """A step whose log carried no time gets the moment the tail saw it (414)."""
+    now = datetime.now(UTC).isoformat()
+    for step in steps:
+        if step.get("timestamp") is None:
+            step["timestamp"] = now
 
 
 def _restore_raw_state(

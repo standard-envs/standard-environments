@@ -21,7 +21,12 @@ import type { TrialSummary as TaskTrialSummary,
   TranscriptStep,
 } from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
-import { parseObservation, redactArtifact, redactSecrets } from "@/lib/atif";
+import {
+  mergeSteps,
+  parseObservation,
+  redactArtifact,
+  redactSecrets,
+} from "@/lib/atif";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
@@ -713,6 +718,7 @@ export function useWorkspace(
   intents: NavigationIntents,
   devUserId?: string,
   mode: "preview" | "authoring" = "preview",
+  context?: TranscriptContext,
 ): Workspace {
   const queryClient = useQueryClient();
   const liveReference = Boolean(trialId && isLiveTrialReference(trialId));
@@ -967,7 +973,10 @@ export function useWorkspace(
           : undefined,
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
         trials: trials.data,
-        transcript: liveTranscript.transcript ?? transcript.data,
+        transcript: withTranscriptContext(
+          liveTranscript.transcript ?? transcript.data,
+          context,
+        ),
         grade: grade.data,
       };
     },
@@ -980,6 +989,7 @@ export function useWorkspace(
       transcript.data,
       liveTranscript.transcript,
       grade.data,
+      context,
     ],
   );
 
@@ -1121,7 +1131,7 @@ export function useLiveTranscript(
     let active = true;
     let terminal = false;
     let cursor: number | undefined;
-    const steps: AtifStep[] = [];
+    let steps: readonly AtifStep[] = [];
     let state: LiveTrialState | undefined;
     let latest: Transcript | undefined;
     let retry = 0;
@@ -1149,7 +1159,7 @@ export function useLiveTranscript(
       if (event.type === "step") {
         retry = 0;
         cursor = event.id;
-        steps.push(event.data);
+        steps = mergeSteps(steps, [event.data]);
         schedulePreview();
         return;
       }
@@ -1181,10 +1191,13 @@ export function useLiveTranscript(
         event.data.trajectory
       ) {
         publish(
-          transcriptFromAtif(
-            event.data.trial_id ?? trialId,
-            event.data.trajectory,
-            event.type === "complete" ? "complete" : "error",
+          withAttemptFailure(
+            transcriptFromAtif(
+              event.data.trial_id ?? trialId,
+              withLiveTimestamps(event.data.trajectory, steps),
+              event.type === "complete" ? "complete" : "error",
+            ),
+            event,
           ),
         );
         return;
@@ -1245,7 +1258,7 @@ export function useLiveTranscript(
       );
       publish(
         withNotice(
-          preview,
+          withAttemptFailure(preview, event),
           event.type,
           event.type === "unsupported" ? "Live preview ended" : "Trial stream ended",
           "detail" in event.data && event.data.detail
@@ -1369,307 +1382,65 @@ function withNotice(
   };
 }
 
-interface LiveTrajectoryProjection {
-  readonly trajectory: AtifTrajectory;
-  readonly structured: boolean;
-}
-
-type LiveFrameProjector = (steps: readonly AtifStep[]) => readonly AtifStep[];
-
-const LIVE_FRAME_PROJECTORS: Readonly<Record<string, LiveFrameProjector>> = {
-  codex: projectCodexExecFrames,
-  "grok-build": projectGrokBuildFrames,
-};
-
-function previewTrajectory(
-  state: LiveTrialState | undefined,
-  steps: readonly AtifStep[],
-): LiveTrajectoryProjection {
-  const projector = state ? LIVE_FRAME_PROJECTORS[state.agent_name] : undefined;
-  const projected = projector ? projector(steps) : steps;
-  return {
-    structured: projected !== steps,
-    trajectory: {
-      schema_version: "ATIF-v1.7-preview",
-      agent: {
-        name: state?.agent_name ?? "unknown",
-        model_name: state?.model_name ?? null,
-      },
-      steps: projected,
-    },
-  };
-}
-
+/** Live steps are already folded by the worker (414); the tier says how. */
 function transcriptFromPreview(
   trialId: string,
   state: LiveTrialState | undefined,
   steps: readonly AtifStep[],
   status: "running" | "complete" | "error",
 ): Transcript {
-  const preview = previewTrajectory(state, steps);
+  const tier = state?.live_tier ?? null;
   return transcriptFromAtifView(
     trialId,
-    preview.trajectory,
+    {
+      schema_version: "ATIF-v1.7-preview",
+      agent: {
+        name: state?.agent_name ?? "unknown",
+        model_name: state?.model_name ?? null,
+      },
+      steps,
+    },
     status,
     state?.estimated_cost_usd,
-    preview.structured,
+    tier !== null && tier !== "raw",
     true,
+    { liveTier: tier, phase: livePhase(steps, status) },
   );
 }
 
-type CompleteJsonlFrame =
-  | { readonly kind: "record"; readonly record: Record<string, unknown> }
-  | { readonly kind: "non-json"; readonly line: string };
-
-function completeJsonlFrames(
-  steps: readonly AtifStep[],
-): readonly CompleteJsonlFrame[] {
-  const text = steps
-    .filter((step) => step.source === "agent" && typeof step.message === "string")
-    .map((step) => step.message)
-    .join("");
-  const lines = text.split("\n");
-  lines.pop();
-  const frames: CompleteJsonlFrame[] = [];
-  for (const line of lines) {
-    if (!line) continue;
-    try {
-      const event: unknown = JSON.parse(line);
-      if (!event || typeof event !== "object" || Array.isArray(event)) {
-        frames.push({ kind: "non-json", line });
-      } else {
-        frames.push({ kind: "record", record: event as Record<string, unknown> });
-      }
-    } catch {
-      frames.push({ kind: "non-json", line });
-    }
+/** The phase the newest phase-bearing step names; `agent` until the tail says otherwise. */
+function livePhase(steps: readonly AtifStep[], status: string): string | null {
+  if (status !== "running") return null;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const phase = steps[i]?.extra?.phase;
+    if (typeof phase === "string") return phase;
   }
-  return frames;
+  return "agent";
 }
 
-function projectCodexExecFrames(steps: readonly AtifStep[]): readonly AtifStep[] {
-  const frames = completeJsonlFrames(steps);
-  if (frames.some((frame) => frame.kind === "non-json")) return steps;
-  const events = frames.flatMap((frame) =>
-    frame.kind === "record" ? [frame.record] : [],
-  );
-  if (!events.some((event) => typeof event.type === "string")) return steps;
-
-  const projected: AtifStep[] = [];
-  const pushMessage = (message: string) => {
-    if (!message) return;
-    projected.push({
-      step_id: projected.length + 1,
-      source: "agent",
-      message,
-    });
+/** The tail's arrival stamps outlive the terminal re-fold, whose steps carry
+ * no timestamps for most CLI logs (414): each unstamped step keeps its live one. */
+function withLiveTimestamps(
+  trajectory: AtifTrajectory,
+  live: readonly AtifStep[],
+): AtifTrajectory {
+  const stamped = new Map<number, string>();
+  for (const step of live) if (step.timestamp) stamped.set(step.step_id, step.timestamp);
+  if (stamped.size === 0) return trajectory;
+  return {
+    ...trajectory,
+    steps: trajectory.steps.map((step) =>
+      step.timestamp || !stamped.has(step.step_id)
+        ? step
+        : { ...step, timestamp: stamped.get(step.step_id) },
+    ),
   };
-  const pushTool = (
-    id: string,
-    name: string,
-    argumentsValue: Record<string, unknown>,
-    result: string,
-    message = "",
-  ) => {
-    projected.push({
-      step_id: projected.length + 1,
-      source: "agent",
-      message,
-      tool_calls: [
-        {
-          tool_call_id: id,
-          function_name: name,
-          arguments: argumentsValue,
-        },
-      ],
-      observation: {
-        results: [{ source_call_id: id, content: result }],
-      },
-    });
-  };
-
-  for (const event of events) {
-    if (event.type === "error" && typeof event.message === "string") {
-      pushMessage(`Error: ${event.message}`);
-      continue;
-    }
-    if (event.type !== "item.completed") continue;
-    const item = event.item;
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const record = item as Record<string, unknown>;
-    const id = typeof record.id === "string" ? record.id : `item-${projected.length + 1}`;
-    if (
-      (record.type === "agent_message" || record.type === "reasoning") &&
-      typeof record.text === "string"
-    ) {
-      pushMessage(record.text);
-      continue;
-    }
-    if (record.type === "command_execution" && typeof record.command === "string") {
-      pushTool(
-        id,
-        "command_execution",
-        { command: record.command },
-        typeof record.aggregated_output === "string"
-          ? record.aggregated_output
-          : "[no output recorded]",
-      );
-      continue;
-    }
-    if (
-      record.type === "mcp_tool_call" &&
-      typeof record.server === "string" &&
-      typeof record.tool === "string"
-    ) {
-      const argumentsValue =
-        record.arguments &&
-        typeof record.arguments === "object" &&
-        !Array.isArray(record.arguments)
-          ? (record.arguments as Record<string, unknown>)
-          : {};
-      pushTool(
-        id,
-        `${record.server}.${record.tool}`,
-        argumentsValue,
-        codexMcpResultText(record),
-      );
-    }
-  }
-  return projected.length > 0 ? projected : steps;
 }
 
-function codexMcpResultText(item: Record<string, unknown>): string {
-  if (item.error && typeof item.error === "object") {
-    const message = (item.error as Record<string, unknown>).message;
-    if (typeof message === "string") return message;
-  }
-  const result = item.result;
-  if (!result || typeof result !== "object" || Array.isArray(result)) {
-    return result === undefined ? "[no result recorded]" : String(result);
-  }
-  const content = (result as Record<string, unknown>).content;
-  if (!Array.isArray(content)) return JSON.stringify(result);
-  return content
-    .map((block) => {
-      if (!block || typeof block !== "object" || Array.isArray(block)) {
-        return String(block);
-      }
-      const text = (block as Record<string, unknown>).text;
-      return typeof text === "string" ? text : JSON.stringify(block);
-    })
-    .join("\n");
-}
-
-function projectGrokBuildFrames(steps: readonly AtifStep[]): readonly AtifStep[] {
-  const frames = completeJsonlFrames(steps);
-  const projected: AtifStep[] = [];
-  const toolSteps = new Map<string, number>();
-  let message = "";
-
-  const flushMessage = () => {
-    if (!message) return;
-    projected.push({
-      step_id: projected.length + 1,
-      source: "agent",
-      message,
-    });
-    message = "";
-  };
-
-  for (const frame of frames) {
-    if (frame.kind === "non-json") {
-      flushMessage();
-      const warning = capturedGrokWarning(frame.line);
-      if (warning === null) return steps;
-      projected.push({
-        step_id: projected.length + 1,
-        source: "agent",
-        message: `Status: ${warning}`,
-      });
-      continue;
-    }
-    const event = frame.record;
-    if (
-      event &&
-      typeof event === "object" &&
-      (event as Record<string, unknown>).type === "text" &&
-      typeof (event as Record<string, unknown>).data === "string"
-    ) {
-      message += (event as { data: string }).data;
-      continue;
-    }
-    flushMessage();
-    if (!event || typeof event !== "object") continue;
-    const record = event as Record<string, unknown>;
-    if (
-      record.type === "tool_call" &&
-      typeof record.toolCallId === "string" &&
-      typeof record.toolName === "string"
-    ) {
-      const rawInput = record.rawInput;
-      const argumentsValue =
-        rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
-          ? (rawInput as Record<string, unknown>)
-          : typeof rawInput === "string"
-            ? { raw_arguments: rawInput }
-            : {};
-      toolSteps.set(record.toolCallId, projected.length);
-      projected.push({
-        step_id: projected.length + 1,
-        source: "agent",
-        message: typeof record.title === "string" ? record.title : "",
-        tool_calls: [
-          {
-            tool_call_id: record.toolCallId,
-            function_name: record.toolName,
-            arguments: argumentsValue,
-          },
-        ],
-        observation: { results: [] },
-      });
-      continue;
-    }
-    if (
-      record.type === "tool_call_update" &&
-      typeof record.toolCallId === "string"
-    ) {
-      const index = toolSteps.get(record.toolCallId);
-      const existing = index === undefined ? undefined : projected[index];
-      if (index !== undefined && existing) {
-        const content =
-          typeof record.rawOutput === "string"
-            ? record.rawOutput
-            : record.rawOutput === undefined
-              ? JSON.stringify(record.content ?? null)
-              : JSON.stringify(record.rawOutput);
-        projected[index] = {
-          ...existing,
-          observation: {
-            results: [
-              { source_call_id: record.toolCallId, content },
-            ],
-          },
-        };
-        continue;
-      }
-    }
-    projected.push({
-      step_id: projected.length + 1,
-      source: "agent",
-      message: `Status: Unrecognized grok event: ${JSON.stringify(record)}`,
-    });
-  }
-  flushMessage();
-  return projected.length > 0 ? projected : steps;
-}
-
-function capturedGrokWarning(line: string): string | null {
-  const ansiColor = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
-  const plain = line.replace(ansiColor, "");
-  const captured = plain.match(
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z (WARN .+)$/,
-  );
-  return captured?.[1] ?? null;
+/** 166: the terminal `failed` frame names the attempt's failure; keep it on the transcript. */
+function withAttemptFailure(transcript: Transcript, event: TrialStreamEvent): Transcript {
+  if (event.type !== "failed" || !event.data.attempt_failure) return transcript;
+  return { ...transcript, attemptFailure: event.data.attempt_failure };
 }
 
 function retryDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
@@ -1685,11 +1456,19 @@ function retryDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Convert authoritative ATIF data without discarding retained evidence. */
+export interface TranscriptContext {
+  readonly lane?: string | null;
+  readonly phase?: string | null;
+  readonly liveTier?: "incremental" | "snapshot" | "raw" | null;
+  readonly terminalError?: string | null;
+}
+
 export function transcriptFromAtif(
   trialId: string,
   trajectory: AtifTrajectory,
   status: "running" | "complete" | "error",
   estimatedCost?: number | null,
+  context?: TranscriptContext,
 ): Transcript {
   return transcriptFromAtifView(
     trialId,
@@ -1698,12 +1477,50 @@ export function transcriptFromAtif(
     estimatedCost,
     false,
     false,
+    context,
   );
+}
+
+/** Facts the page knows and the stream does not: the lane and the job's error. */
+export function withTranscriptContext(
+  transcript: Transcript | undefined,
+  context: TranscriptContext | undefined,
+): Transcript | undefined {
+  if (!transcript || !context) return transcript;
+  return {
+    ...transcript,
+    lane: context.lane ?? transcript.lane ?? null,
+    terminalError: context.terminalError ?? transcript.terminalError ?? null,
+  };
 }
 
 /** Cap on one step's text before redaction and render. A goose run recorded a
  * single 21.7-million-character step (2026-09-03) and froze the tab. */
 export const MAX_STEP_CHARS = 200_000;
+
+/** Tool calls of one ATIF step that expand into rows; the rest are counted. */
+export const MAX_CALL_ROWS = 512;
+/** Rows of one trajectory that mount at all: the newest, behind one count of
+ * the earlier ones (Codex, PR 420 r6). */
+export const MAX_TRANSCRIPT_ROWS = 2048;
+
+function boundedRows(rows: TranscriptStep[]): TranscriptStep[] {
+  if (rows.length <= MAX_TRANSCRIPT_ROWS) return rows;
+  const kept = rows.slice(rows.length - MAX_TRANSCRIPT_ROWS);
+  const dropped = rows.length - kept.length;
+  const first = kept[0];
+  return [
+    {
+      id: "rows-omitted",
+      kind: "think",
+      name: "Agent",
+      detail: `… ${dropped.toLocaleString()} earlier rows are not shown; download the trace for the rest.`,
+      durationMs: 0,
+      ...(first?.stepId !== undefined ? { stepId: first.stepId } : {}),
+    },
+    ...kept,
+  ];
+}
 
 export function boundedStepText(text: string): string {
   if (text.length <= MAX_STEP_CHARS) return text;
@@ -1718,6 +1535,7 @@ function transcriptFromAtifView(
   estimatedCost: number | null | undefined,
   liveProjectionStructured: boolean,
   boundLivePreview: boolean,
+  context?: TranscriptContext,
 ): Transcript {
   const visibleText = (value: string, label: string, sourceCallId?: string) =>
     boundLivePreview
@@ -1728,16 +1546,21 @@ function transcriptFromAtifView(
   const model = trajectory.agent.model_name ?? "unknown";
   const modelProvider = model.includes("/") ? model.split("/", 1)[0] : null;
   const atifCost = trajectory.final_metrics?.total_cost_usd ?? null;
+  // Sorted by `step_id`, never trusted in arrival order: a late batch cannot
+  // land above an earlier one (414).
+  const ordered = [...trajectory.steps].sort((a, b) => a.step_id - b.step_id);
   let first = Number.POSITIVE_INFINITY;
   let last = Number.NEGATIVE_INFINITY;
   let lastAgent: number | undefined;
   let lastMessage: string | undefined;
-  for (const step of trajectory.steps) {
+  const at: number[] = [];
+  for (const step of ordered) {
     if (step.source === "agent") lastAgent = step.step_id;
     // The final answer is the last agent message, tool calls or not — the
     // toolless-last-step rule below misses it whenever a run ends on a tool.
     if (step.source === "agent" && step.message?.trim()) lastMessage = step.message;
     const timestamp = step.timestamp ? Date.parse(step.timestamp) : Number.NaN;
+    at.push(timestamp);
     if (Number.isFinite(timestamp)) {
       first = Math.min(first, timestamp);
       last = Math.max(last, timestamp);
@@ -1749,90 +1572,201 @@ function transcriptFromAtifView(
    * Is this a raw floor stream or a structured projection?
    *
    * Answered from the trajectory's own shape rather than from the agent's
-   * name. `agent_name !== "codex" → unsupported` is precisely the dead-end
-   * ticket 137 retires, and it would come straight back as
-   * `agent_name !== "codex" → terminal pane`. A raw stream is one that never
-   * produced a tool call or an observation, because that is what "nobody
-   * parsed this log" *means* — Harbor's `agent/<agent>.txt` is text and only
-   * text. A structured agent keeps its step rows (principal ruling, round 2
-   * item 8) from its first tool call onward.
+   * name (ticket 137): a raw stream is one that never produced a tool call
+   * or an observation, and whose worker did not say it parsed the log.
    */
   const raw =
     !liveProjectionStructured &&
-    !trajectory.steps.some(
-      (step) => step.tool_calls?.length || parseObservation(step.observation).length,
+    !ordered.some(
+      (step) =>
+        step.tool_calls?.length ||
+        step.reasoning_content?.trim() ||
+        parseObservation(step.observation).length,
     );
-  const converted: TranscriptStep[] = trajectory.steps.map((step) => {
+  const converted: TranscriptStep[] = [];
+  ordered.forEach((step, index) => {
+    const started = at[index] ?? Number.NaN;
+    const next = at[index + 1] ?? Number.NaN;
+    const durationMs =
+      Number.isFinite(started) && Number.isFinite(next) ? Math.max(next - started, 0) : 0;
+    const id = String(step.step_id);
+    const base = {
+      stepId: step.step_id,
+      ...(step.timestamp ? { timestamp: step.timestamp } : {}),
+    };
+    if (step.source === "system" && step.extra?.channel === "stdout") {
+      // The verifier's own output streams inline (the tail marks it so);
+      // only its phase announcement is context.
+      const text = step.message ? redactSecrets(boundedStepText(step.message)) : "";
+      const preview = visibleText(text, "Verifier output");
+      converted.push({
+        id,
+        kind: "output",
+        name: "verifier",
+        detail: preview,
+        durationMs,
+        ...base,
+        ...(preview ? { payload: preview } : {}),
+      });
+      return;
+    }
     if (step.source === "system" || step.source === "user") {
-      return {
-        id: String(step.step_id),
+      converted.push({
+        id,
         kind: "setup",
         name: step.source === "system" ? "System context" : "User request",
         detail: "Context collapsed",
-        durationMs: 0,
+        durationMs,
+        ...base,
         ...(step.message
           ? { payload: visibleText(redactSecrets(boundedStepText(step.message)), "Context") }
           : {}),
-      };
+      });
+      return;
     }
-    const observations = parseObservation(step.observation);
-    const final = status === "complete" && step.step_id === lastAgent;
-    const tool = Boolean(step.tool_calls?.length || observations.length);
     if (raw) {
-      // The whole chunk, both times: `detail` is what the terminal pane
-      // prints, `payload` is what a step-row renderer expands. Redaction is
-      // applied here as it is everywhere else on this path.
+      // The whole chunk, both times: `detail` is the inline text, `payload`
+      // is what a step-row renderer expands. Redaction is applied here as it
+      // is everywhere else on this path.
       const text = step.message ? redactSecrets(boundedStepText(step.message)) : "";
       const preview = visibleText(text, "Raw output");
-      return {
-        id: String(step.step_id),
+      converted.push({
+        id,
         kind: "output",
         name: trajectory.agent.name,
         detail: preview,
-        durationMs: 0,
+        durationMs,
+        ...base,
         ...(preview ? { payload: preview } : {}),
-      };
+      });
+      return;
     }
-    const payload = visibleText(
-      [
-      step.tool_calls?.length
-        ? visibleText(
-            JSON.stringify(redactArtifact(step.tool_calls)),
-            "Tool input",
-          )
-        : "",
-      observations
-        .map((result) =>
-          visibleText(
-            redactSecrets(boundedStepText(result.content)),
-            "Tool result",
-            result.source_call_id,
-          ),
-        )
-        .join("\n"),
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-      "Tool payload",
-    );
-    return {
-      id: String(step.step_id),
-      kind: tool ? "tool" : final ? "final" : "think",
-      name: visibleText(
-        step.tool_calls?.[0]?.function_name ??
-          (observations.length > 0 ? "Tool result" : final ? "Final answer" : "Agent"),
-        "Tool name",
-      ),
-      detail:
-        (step.message
-          ? visibleText(redactSecrets(boundedStepText(step.message)), "Assistant narration")
-          : null) ??
-        (observations.length > 0
-          ? `${observations.length} tool result${observations.length === 1 ? "" : "s"}`
-          : ""),
-      durationMs: 0,
-      ...(payload ? { payload } : {}),
+    const tokens =
+      step.metrics && (step.metrics.prompt_tokens != null || step.metrics.completion_tokens != null)
+        ? {
+            input: step.metrics.prompt_tokens ?? 0,
+            output: step.metrics.completion_tokens ?? 0,
+          }
+        : undefined;
+    // One response, one token count and one duration: on its narration, else
+    // on its first row; its other rows show neither.
+    let claimed = false;
+    const claim = () => {
+      const first = !claimed;
+      claimed = true;
+      return { durationMs: first ? durationMs : 0, ...(first && tokens ? { tokens } : {}) };
     };
+    // Trimmed only to test for presence: the agent's whitespace is its own.
+    const messageText = step.message ?? "";
+    const message = messageText.trim() ? messageText : undefined;
+    const reasoningText = step.reasoning_content ?? "";
+    const reasoning = reasoningText.trim() ? reasoningText : undefined;
+    if (reasoning) {
+      converted.push({
+        id: `${id}:reasoning`,
+        kind: "reasoning",
+        name: "thinking",
+        detail: visibleText(redactSecrets(boundedStepText(reasoning)), "Reasoning"),
+        ...base,
+        ...(message ? { durationMs: 0 } : claim()),
+      });
+    }
+    const final = status === "complete" && step.step_id === lastAgent;
+    if (message) {
+      converted.push({
+        id: `${id}:message`,
+        kind: final ? "final" : "think",
+        name: final ? "Final answer" : "Agent",
+        detail: visibleText(redactSecrets(boundedStepText(message)), "Assistant narration"),
+        ...base,
+        ...claim(),
+      });
+    }
+    const observations = parseObservation(step.observation);
+    const used = new Set<number>();
+    const calls = step.tool_calls ?? [];
+    // Results indexed once per step: matching stays linear in a call-heavy
+    // step, and calls plus unmatched results share MAX_CALL_ROWS rows.
+    const keyed = new Map<string, number[]>();
+    const unkeyed: number[] = [];
+    observations.forEach((result, i) => {
+      if (result.source_call_id) {
+        const queue = keyed.get(result.source_call_id) ?? [];
+        queue.push(i);
+        keyed.set(result.source_call_id, queue);
+      } else unkeyed.push(i);
+    });
+    const omitted = new Set(calls.slice(MAX_CALL_ROWS).map((call) => call.tool_call_id));
+    calls.slice(0, MAX_CALL_ROWS).forEach((call, callIndex) => {
+      let pick = keyed.get(call.tool_call_id)?.shift() ?? -1;
+      // A lone call may claim an unkeyed result; one keyed to another call is
+      // evidence of its own and stays a separate row.
+      if (pick < 0 && calls.length === 1) pick = unkeyed.shift() ?? -1;
+      if (pick >= 0) used.add(pick);
+      const result = pick >= 0 ? observations[pick] : undefined;
+      const argumentsRedacted = redactArtifact(call.arguments ?? {});
+      const input = visibleText(prettyArguments(argumentsRedacted), "Tool input");
+      const resultText =
+        result !== undefined
+          ? visibleText(
+              redactSecrets(boundedStepText(result.content)),
+              "Tool result",
+              result.source_call_id || undefined,
+            )
+          : undefined;
+      converted.push({
+        id: `${id}:call:${callIndex}`,
+        kind: "tool",
+        name: visibleText(call.function_name, "Tool name"),
+        detail: summarizeArguments(argumentsRedacted),
+        input,
+        ...(resultText !== undefined ? { result: resultText } : {}),
+        failed: result !== undefined && resultFailed(result.content),
+        payload: [input, resultText].filter(Boolean).join("\n\n"),
+        ...base,
+        ...claim(),
+      });
+    });
+    let rowsLeft = MAX_CALL_ROWS - Math.min(calls.length, MAX_CALL_ROWS);
+    let resultsOmitted = 0;
+    observations.forEach((result, i) => {
+      if (used.has(i) || omitted.has(result.source_call_id)) return;
+      if (rowsLeft <= 0) {
+        resultsOmitted += 1;
+        return;
+      }
+      rowsLeft -= 1;
+      const text = visibleText(
+        redactSecrets(boundedStepText(result.content)),
+        "Tool result",
+        result.source_call_id || undefined,
+      );
+      converted.push({
+        id: `${id}:result:${i}`,
+        kind: "tool",
+        name: "Tool result",
+        detail: result.source_call_id || "",
+        result: text,
+        failed: resultFailed(result.content),
+        payload: text,
+        ...base,
+        ...claim(), // an observation-only step's first row carries its metrics
+      });
+    });
+    if (omitted.size > 0 || resultsOmitted > 0) {
+      const parts = [
+        omitted.size > 0 ? `${omitted.size.toLocaleString()} more tool calls` : "",
+        resultsOmitted > 0 ? `${resultsOmitted.toLocaleString()} more tool results` : "",
+      ].filter(Boolean);
+      converted.push({
+        id: `${id}:calls-omitted`,
+        kind: "think",
+        name: "Agent",
+        detail: `… ${parts.join(" and ")} in this step are not shown; download the trace for the rest.`,
+        durationMs: 0,
+        ...base,
+      });
+    }
   });
   return {
     trialId,
@@ -1857,10 +1791,14 @@ function transcriptFromAtifView(
       cache: trajectory.final_metrics?.total_cached_tokens ?? null,
       output: trajectory.final_metrics?.total_completion_tokens ?? null,
     },
-    steps: converted,
+    steps: boundedRows(converted),
+    ...(context?.lane !== undefined ? { lane: context.lane } : {}),
+    ...(context?.phase !== undefined ? { phase: context.phase } : {}),
+    ...(context?.liveTier !== undefined ? { liveTier: raw ? "raw" : context.liveTier } : {}),
+    ...(context?.terminalError !== undefined ? { terminalError: context.terminalError } : {}),
     // Only for a finished, structured run: a running trial's last message is
     // its latest word, not its final one, and the raw floor has no answer to
-    // promote — the terminal pane already is the whole output.
+    // promote — the inline output already is the whole output.
     ...(status === "complete" && !raw && lastMessage
       ? {
           finalAnswer: visibleText(
@@ -1870,6 +1808,105 @@ function transcriptFromAtifView(
         }
       : {}),
   };
+}
+
+/** Only the projectors' own marks, which lead a result (universal `[error]`,
+ * goose `[tool error]`) or close it (claude-code's trailing note); a word in
+ * ordinary output is not a verdict. */
+const FAILURE_MARKS = ["[error]", "[tool error]"];
+function resultFailed(content: string): boolean {
+  if (FAILURE_MARKS.some((mark) => content.startsWith(mark))) return true;
+  // The last line is read in place: a result is inspected at its two ends,
+  // never split into a line array (a 64 MiB body is legal on the admin stream).
+  let end = content.length;
+  while (end > 0 && WHITESPACE.test(content[end - 1] ?? "")) end -= 1;
+  const lastLineStart = content.lastIndexOf("\n", end - 1) + 1;
+  return FAILURE_MARKS.some((mark) => content.startsWith(mark, lastLineStart));
+}
+const WHITESPACE = /\s/;
+
+const COMMAND_KEYS = ["command", "cmd", "script", "code"] as const;
+const LEAD_KEYS = [
+  ...COMMAND_KEYS,
+  "query",
+  "pattern",
+  "path",
+  "file_path",
+  "filepath",
+  "TargetFile",
+  "AbsolutePath",
+] as const;
+
+/** The call's input as a person reads it: a command as itself, the rest as JSON. */
+export function prettyArguments(args: unknown): string {
+  const value = parsedArguments(args);
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    const command = keys.find(
+      (k) => (COMMAND_KEYS as readonly string[]).includes(k) && typeof record[k] === "string",
+    );
+    if (command !== undefined) {
+      const rest = Object.fromEntries(keys.filter((k) => k !== command).map((k) => [k, record[k]]));
+      return (
+        String(record[command]) +
+        (Object.keys(rest).length ? `\n${JSON.stringify(rest)}` : "")
+      );
+    }
+    return JSON.stringify(record, null, 2);
+  }
+  return typeof value === "string" ? value : JSON.stringify(value ?? {});
+}
+
+/** One line of what the call was given: the command, or key=value pairs. */
+export function summarizeArguments(args: unknown): string {
+  let value = parsedArguments(args);
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    let record = value as Record<string, unknown>;
+    // The MCP wrapper (antigravity): the real arguments sit one level down.
+    if (record.Arguments && typeof record.Arguments === "object" && !Array.isArray(record.Arguments)) {
+      record = record.Arguments as Record<string, unknown>;
+    }
+    const keys = [...Object.keys(record)].sort(
+      (a, b) => leadRank(a) - leadRank(b),
+    );
+    const lead = keys.find((k) => (COMMAND_KEYS as readonly string[]).includes(k));
+    const parts: string[] = [];
+    if (lead !== undefined) parts.push(firstLine(record[lead]));
+    for (const key of keys) {
+      if (key === lead || parts.length >= 4) continue;
+      const item = record[key];
+      if (item === null || item === undefined || item === "") continue;
+      parts.push(`${key}=${clip(firstLine(item), 60)}`);
+    }
+    return clip(parts.join("  "), 160);
+  }
+  value = value ?? "";
+  return clip(firstLine(value), 160);
+}
+
+/** Command-like keys lead the summary, then paths and queries, then the rest. */
+function leadRank(key: string): number {
+  const index = (LEAD_KEYS as readonly string[]).indexOf(key);
+  return index < 0 ? LEAD_KEYS.length : index;
+}
+
+function parsedArguments(args: unknown): unknown {
+  if (typeof args !== "string") return args;
+  try {
+    return JSON.parse(args) as unknown;
+  } catch {
+    return args;
+  }
+}
+
+function firstLine(value: unknown): string {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return (text ?? "").split("\n").find((line) => line.trim()) ?? "";
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 function boundedLivePreview(

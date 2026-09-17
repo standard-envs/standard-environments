@@ -5,6 +5,7 @@ import json
 import os
 from collections import Counter
 from pathlib import Path
+from unittest.mock import ANY
 from uuid import UUID
 
 import pytest
@@ -130,7 +131,7 @@ def test_watch_job_discovers_trials_in_stable_order_and_publishes_states(
     assert read_meta(raw) == watched[0]
     assert read_meta(codex) == watched[1]
     assert read_steps(raw) == [
-        {"step_id": 1, "timestamp": None, "source": "agent", "message": "raw preview"}
+        {"step_id": 1, "timestamp": ANY, "source": "agent", "message": "raw preview"}
     ]
     assert read_steps(codex) == [
         {"step_id": 1, "timestamp": "t1", "source": "user", "message": "live"}

@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T03:37:53.504375+00:00",
+    "extracted_at": "2026-09-17T11:32:39.290410+00:00",
     "root_path": ".",
-    "node_count": 365,
-    "edge_count": 894,
-    "density": 0.006729,
+    "node_count": 366,
+    "edge_count": 895,
+    "density": 0.0067,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-16T23:40:00Z",
+      "timestamp": "2026-09-17T00:30:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d23b9fa4c597b2d4199b916e100003225fd200d42e30c522e2893e2f9894bcfd",
+        "sha256": "7a1c7d473054d50671fdc3e1c95598f4f890f681185350eb361460976013c153",
         "word_count": 3945,
         "verified_count": 1
       }
@@ -896,13 +896,13 @@
       ],
       "description": "Frontend architecture for task authoring, bundle inspection, catalog administration, and live trajectory streaming.",
       "resource": "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx",
-      "timestamp": "2026-09-10T18:00:13Z",
+      "timestamp": "2026-09-17T00:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8a3632a208e3ec2c755d35bc825f2d84d42ce91b683ee8ea4667243d3504051e",
-        "word_count": 544,
+        "sha256": "24dd25cc057456d18caf4191ab4110de72443899720be598e4f786d7659352de",
+        "word_count": 821,
         "verified_count": 1
       }
     },
@@ -4829,6 +4829,25 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/tickets/functional/137-streaming-everywhere.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "label": "Live Trajectory",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/live_trajectory.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -14201,6 +14220,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": ".notes/acceptance/p1-118-ticket113/README.md"
+      }
+    },
+    {
+      "source": "okf/architectures/ui-lab-consoles.md",
+      "target": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live_trajectory.py"
       }
     },
     {

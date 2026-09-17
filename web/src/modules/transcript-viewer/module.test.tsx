@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -143,7 +143,7 @@ describe("derived run state", () => {
 describe("step filtering", () => {
   const steps: readonly TranscriptStep[] = [
     step({ id: "a", kind: "setup", name: "container up" }),
-    step({ id: "b", kind: "think", name: "plan the reconciliation" }),
+    step({ id: "b", kind: "reasoning", name: "plan the reconciliation" }),
     step({ id: "c", kind: "tool", name: "sheets.read" }),
     step({ id: "d", kind: "final", name: "final answer" }),
   ];
@@ -174,7 +174,7 @@ describe("step filtering", () => {
     expect(screen.getByText("row 1")).toBeInTheDocument();
   });
 
-  it("drops only thinking steps when showThinking is off", () => {
+  it("drops only reasoning steps when showThinking is off", () => {
     renderViewer(transcriptWith(steps), { showThinking: false });
     expect(screen.queryByText("plan the reconciliation")).not.toBeInTheDocument();
     expect(screen.getByText("container up")).toBeInTheDocument();
@@ -183,7 +183,7 @@ describe("step filtering", () => {
   });
 
   it("falls back to the empty state when the filter removes everything", () => {
-    renderViewer(transcriptWith([step({ id: "b", kind: "think" })]), {
+    renderViewer(transcriptWith([step({ id: "b", kind: "reasoning" })]), {
       showThinking: false,
     });
     expect(screen.getByText("No steps recorded for this trial.")).toBeInTheDocument();
@@ -231,23 +231,23 @@ describe("raw agent output", () => {
     step({ id: "2", kind: "output", name: "antigravity-cli", detail: "second chunk\n", payload: "second chunk\n" }),
   ]);
 
-  it("joins chunks into one terminal pane instead of N step rows", () => {
+  it("renders raw chunks inline, in sequence, never as a pane apart", () => {
     const { container } = renderViewer(raw);
-    const pane = screen.getByLabelText("raw agent output");
+    const panes = screen.getAllByLabelText("raw agent output");
 
-    expect(pane.textContent).toBe("first chunk\nsecond chunk\n");
-    expect(pane).toHaveClass("whitespace-pre-wrap");
-    expect(container.querySelector("#tv-output")).toBe(pane);
+    expect(panes.map((pane) => pane.textContent)).toEqual(["first chunk\n", "second chunk\n"]);
+    expect(panes[0]).toHaveClass("whitespace-pre-wrap");
+    expect(container.querySelector("#tv-1-output")).toBe(panes[0]);
   });
 
   it("survives showThinking: false, which the trial-review layout sets", () => {
     renderViewer(raw, { showThinking: false });
-    expect(screen.getByLabelText("raw agent output").textContent).toContain(
+    expect(screen.getAllByLabelText("raw agent output")[1]?.textContent).toContain(
       "second chunk",
     );
   });
 
-  it("keeps step rows for a structured agent and shows no pane", () => {
+  it("keeps step rows for a structured agent and shows no raw chunk", () => {
     renderViewer(
       transcriptWith([step({ id: "t", kind: "tool", name: "sheets.read" })]),
     );
@@ -255,7 +255,7 @@ describe("raw agent output", () => {
     expect(screen.queryByLabelText("raw agent output")).not.toBeInTheDocument();
   });
 
-  it("renders notices beside the pane as rows, never as errors", () => {
+  it("renders notices beside the output as rows, never as errors", () => {
     renderViewer(
       transcriptWith([
         step({ id: "1", kind: "output", detail: "output\n", payload: "output\n" }),
@@ -338,25 +338,247 @@ describe("turn-by-turn registers", () => {
     expect(screen.getByText("48213.66").tagName).toBe("CODE");
   });
 
-  it("collapses a run of more than three tool calls behind its count", async () => {
-    renderViewer(transcriptWith(toolRun(5)));
-
-    const summary = screen.getByRole("button", { name: /5 tool calls/ });
-    expect(summary).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("cmd 4")).not.toBeInTheDocument();
-
-    await userEvent.click(summary);
-    expect(screen.getByText("cmd 4")).toBeInTheDocument();
-  });
-
-  it("leaves a short run expanded with no collapse chrome at all", () => {
-    renderViewer(transcriptWith(toolRun(3)));
+  it("gives every tool call its own line, never a count to click through", () => {
+    renderViewer(transcriptWith(toolRun(20)));
 
     expect(screen.queryByRole("button", { name: /tool calls/ })).not.toBeInTheDocument();
-    expect(screen.getByText("cmd 2")).toBeInTheDocument();
+    expect(screen.getByText("cmd 19")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("tool call")).toHaveLength(20);
   });
 
-  it("shows turn chrome only once a second turn exists", () => {
+  it("opens a tool call's input and result on its own line, failed results in error tone", async () => {
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "c",
+          kind: "tool",
+          name: "list_files",
+          detail: "path=/",
+          input: '{\n  "path": "/"\n}',
+          result: "[error] Internal error: pattern missing",
+          failed: true,
+        }),
+      ]),
+    );
+
+    expect(screen.getByText("failed")).toBeInTheDocument();
+    expect(screen.queryByText(/pattern missing/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /list_files/ }));
+    expect(screen.getByText(/pattern missing/)).toBeInTheDocument();
+    expect(screen.getByText("result · failed")).toHaveClass("text-err");
+  });
+
+  it("says a converted call has no result even though its input fills the payload (Codex, PR 420)", () => {
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "c",
+          kind: "tool",
+          name: "list_files",
+          detail: "path=/",
+          input: '{"path":"/"}',
+          payload: '{"path":"/"}',
+        }),
+        step({ id: "d", kind: "tool", name: "legacy", detail: "x", payload: "input and result together" }),
+      ]),
+    );
+
+    expect(screen.getAllByText("no result")).toHaveLength(1);
+  });
+
+  it("counts a redelivered step whose result grew as an unseen update (Codex, PR 420)", () => {
+    // jsdom has no scrolling element, so the viewer cannot be following the
+    // tail; every update lands on the pill, which is the case under test.
+    const call = step({ id: "c", kind: "tool", name: "run", detail: "make", input: "make", result: "1" });
+    const view = (steps: TranscriptStep[]) => (
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(steps, { status: "running" }) }}
+        actions={{}}
+        capabilities={CAPS}
+      />
+    );
+    const { rerender } = render(view([call]));
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+
+    rerender(view([{ ...call, result: "1\n2\n3" }]));
+
+    expect(screen.getByText(/1 new step/)).toBeInTheDocument();
+  });
+
+  it("follows the overflow ancestor that only starts scrolling once rows arrive (Codex, PR 420)", () => {
+    const panel = document.createElement("div");
+    panel.style.overflowY = "auto";
+    document.body.appendChild(panel);
+    const size = (scrollHeight: number) => {
+      Object.defineProperty(panel, "scrollHeight", { configurable: true, value: scrollHeight });
+      Object.defineProperty(panel, "clientHeight", { configurable: true, value: 400 });
+    };
+    size(400); // nothing to scroll yet at mount
+    const rows = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" }),
+      );
+    const view = (n: number) => (
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(rows(n), { status: "running" }) }}
+        actions={{}}
+        capabilities={CAPS}
+      />
+    );
+    const { rerender, unmount } = render(view(2), { container: panel });
+
+    size(1000); // the panel now overflows; the reader scrolls up
+    panel.scrollTop = 0;
+    fireEvent.scroll(panel);
+    rerender(view(3));
+
+    expect(screen.getByText(/1 new step/)).toBeInTheDocument();
+    unmount();
+    panel.remove();
+  });
+
+  it("opens a running transcript at its tail, not its oldest rows (Codex, PR 420 r2)", () => {
+    const panel = document.createElement("div");
+    panel.style.overflowY = "auto";
+    document.body.appendChild(panel);
+    Object.defineProperty(panel, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(panel, "clientHeight", { configurable: true, value: 400 });
+    let top = 0;
+    Object.defineProperty(panel, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = value;
+      },
+    });
+    const rows = Array.from({ length: 30 }, (_, i) =>
+      step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" }),
+    );
+    const { unmount } = render(
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(rows, { status: "running" }) }}
+        actions={{}}
+        capabilities={CAPS}
+      />,
+      { container: panel },
+    );
+
+    expect(top).toBe(1000);
+    unmount();
+    panel.remove();
+  });
+
+  it("keeps two turns apart when the only agent row between them is hidden thinking (Codex, PR 420 r2)", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "setup", name: "User request" }),
+        step({ id: "2", kind: "reasoning", name: "thinking", detail: "hmm" }),
+        step({ id: "3", kind: "setup", name: "User request" }),
+        step({ id: "4", kind: "final", name: "Final answer", detail: "done" }),
+      ]),
+      { showThinking: false },
+    );
+
+    expect(screen.getByText("turn 1")).toBeInTheDocument();
+    expect(screen.getByText("turn 2")).toBeInTheDocument();
+    expect(screen.queryByText("hmm")).not.toBeInTheDocument();
+  });
+
+  it("lets adjacent raw chunks read as one text, cut mid-word or not (Codex, PR 420 r3)", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "output", name: "pi", detail: "hel", payload: "hel" }),
+        step({ id: "2", kind: "output", name: "pi", detail: "lo\n", payload: "lo\n" }),
+      ]),
+    );
+
+    const panes = screen.getAllByLabelText("raw agent output");
+    expect(panes).toHaveLength(2);
+    expect(panes[0]?.parentElement).toBe(panes[1]?.parentElement);
+    expect(panes[0]?.parentElement?.textContent).toBe("hello\n");
+    expect(panes[0]).toHaveClass("inline");
+  });
+
+  it("shows timings on raw output like every other row (Codex, PR 420 r3)", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "output", name: "pi", detail: "x\n", payload: "x\n", durationMs: 2400 }),
+      ]),
+    );
+
+    expect(screen.getByText("2.4s")).toBeInTheDocument();
+  });
+
+  it("keeps following when the terminal trajectory lands with more rows (Codex, PR 420 r3)", () => {
+    const rows = (n: number, status: Transcript["status"]) =>
+      transcriptWith(
+        Array.from({ length: n }, (_, i) =>
+          step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" }),
+        ),
+        { status },
+      );
+    const view = (t: Transcript) => (
+      <TranscriptViewer instanceId="tv" config={config()} data={{ transcript: t }} actions={{}} capabilities={CAPS} />
+    );
+    const { rerender } = render(view(rows(1, "running")));
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+
+    rerender(view(rows(3, "complete")));
+
+    expect(screen.getByText(/2 new steps/)).toBeInTheDocument();
+  });
+
+  it("notices a redelivered step whose content changed but not its length (Codex, PR 420 r3)", () => {
+    const call = (result: string) =>
+      transcriptWith(
+        [step({ id: "c", kind: "tool", name: "run", detail: "make", input: "make", result })],
+        { status: "running" },
+      );
+    const view = (t: Transcript) => (
+      <TranscriptViewer instanceId="tv" config={config()} data={{ transcript: t }} actions={{}} capabilities={CAPS} />
+    );
+    const { rerender } = render(view(call("ok!")));
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+
+    rerender(view(call("err")));
+
+    expect(screen.getByText(/1 new step/)).toBeInTheDocument();
+  });
+
+  it("marks thinking with the brain and opens it on its line", async () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "r", kind: "reasoning", name: "thinking", detail: "look **first**" }),
+      ]),
+    );
+
+    expect(screen.getByLabelText("thinking")).toBeInTheDocument();
+    expect(screen.queryByText("first")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /thinking/ }));
+    expect(screen.getByText("first").tagName).toBe("STRONG");
+  });
+
+  it("marks the user's request and the agent's words with their own icons", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "u", kind: "setup", name: "User request" }),
+        step({ id: "s", kind: "setup", name: "System context" }),
+        step({ id: "a", kind: "think", name: "Agent", detail: "on it" }),
+      ]),
+    );
+
+    expect(screen.getByLabelText("user")).toBeInTheDocument();
+    expect(screen.getByLabelText("system context")).toBeInTheDocument();
+    expect(screen.getByLabelText("agent message")).toBeInTheDocument();
+  });
+
+  it("shows turn chrome only once a second turn exists, or while running", () => {
     const single = renderViewer(
       transcriptWith([
         step({ id: "1", kind: "setup", name: "User request" }),
@@ -365,6 +587,18 @@ describe("turn-by-turn registers", () => {
     );
     expect(screen.queryByText("turn 1")).not.toBeInTheDocument();
     single.unmount();
+
+    const live = renderViewer(
+      transcriptWith(
+        [
+          step({ id: "1", kind: "setup", name: "User request" }),
+          step({ id: "2", kind: "tool", name: "bash" }),
+        ],
+        { status: "running" },
+      ),
+    );
+    expect(screen.getByText("turn 1")).toBeInTheDocument();
+    live.unmount();
 
     renderViewer(
       transcriptWith([
@@ -388,6 +622,29 @@ describe("turn-by-turn registers", () => {
     expect(screen.queryByText("raw thought")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "+ detail" }));
     expect(screen.getByText("raw thought")).toBeInTheDocument();
+  });
+
+  it("names the lane, phase and parser tier in the strip and shows the failure strip", () => {
+    renderViewer(
+      transcriptWith([step({ id: "t", kind: "tool", name: "bash" })], {
+        lane: "gcpbatch",
+        phase: "agent",
+        liveTier: "incremental",
+        attemptFailure: {
+          phase: "agent",
+          code: "agent_never_reached_model",
+          message: "gateway returned 502",
+          retryable: true,
+        },
+      }),
+    );
+
+    expect(screen.getByText("gcpbatch")).toBeInTheDocument();
+    expect(screen.getByText("agent phase")).toBeInTheDocument();
+    expect(screen.getByText("parsed")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /agent attempt failed.*agent_never_reached_model: gateway returned 502.*retryable/,
+    );
   });
 });
 

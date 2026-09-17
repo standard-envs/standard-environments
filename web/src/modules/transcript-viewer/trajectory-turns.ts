@@ -1,11 +1,11 @@
 /**
- * Turn grouping for a trial timeline (ticket 140.B).
+ * Turn grouping for a trial timeline (ticket 140.B, reshaped in 414).
  *
  * ATIF carries no turn markers, so a turn is derived: the span from one
  * non-agent step (`system`/`user`, projected as `setup`) to the next. Inside a
- * turn, an agent step and whatever it called is one beat, and consecutive tool
- * beats collapse into a single block so a run of forty `bash` calls occupies
- * one line rather than forty.
+ * turn every row stands on its own line: a tool call, a thought, a paragraph
+ * of narration, a chunk of raw output. Nothing collapses behind a count
+ * (principal, 2026-09-16: "each tool call should be its own line").
  *
  * Pure and dependency-free on purpose: this is the thing both the recorded and
  * the live path can share, and a function that takes steps and returns a plan
@@ -14,81 +14,87 @@
 
 import type { TranscriptStep } from "@/contracts";
 
-/** A run longer than this collapses behind its count instead of listing. */
-export const TOOL_RUN_COLLAPSE_THRESHOLD = 3;
-
-export type TurnBlock =
-  | { readonly kind: "prose"; readonly step: TranscriptStep }
-  | { readonly kind: "tools"; readonly steps: readonly TranscriptStep[] };
-
 export interface TranscriptTurn {
   readonly id: string;
   /** 1-based, for the turn strip. */
   readonly index: number;
   /** The `setup` steps that opened this turn. Empty for an implicit first. */
   readonly prelude: readonly TranscriptStep[];
-  readonly blocks: readonly TurnBlock[];
+  /** Every other row of the turn, in timeline order. */
+  readonly rows: readonly TranscriptStep[];
+  /** How many of the rows are tool calls. */
+  readonly toolCalls: number;
 }
 
 export interface TrajectoryOutline {
   readonly turns: readonly TranscriptTurn[];
-  /** Raw-floor chunks, untouched: they belong to the terminal pane. */
-  readonly output: readonly TranscriptStep[];
   /** False for a single-turn trajectory, which renders with no turn chrome. */
   readonly multiTurn: boolean;
 }
 
-/** Group a projected timeline into turns, beats, and the raw-floor remainder. */
+/** A run of raw output rows renders as one continuous text; every other row alone. */
+export type RowGroup =
+  | { readonly kind: "row"; readonly step: TranscriptStep }
+  | { readonly kind: "output"; readonly steps: readonly TranscriptStep[] };
+
+/** Adjacent raw chunks belong together: a poll boundary is not a line break.
+ * One group grows in place, so a long run costs its length, not its square. */
+export function groupRows(rows: readonly TranscriptStep[]): RowGroup[] {
+  const groups: RowGroup[] = [];
+  let run: TranscriptStep[] | null = null;
+  for (const step of rows) {
+    if (step.kind === "output") {
+      if (run === null) {
+        run = [step];
+        groups.push({ kind: "output", steps: run });
+      } else {
+        run.push(step);
+      }
+    } else {
+      run = null;
+      groups.push({ kind: "row", step });
+    }
+  }
+  return groups;
+}
+
+/** Group a projected timeline into turns; rows keep their order inside each. */
 export function outlineTrajectory(
   steps: readonly TranscriptStep[],
 ): TrajectoryOutline {
-  const output = steps.filter((step) => step.kind === "output");
   const turns: TranscriptTurn[] = [];
   let prelude: TranscriptStep[] = [];
-  let blocks: TurnBlock[] = [];
+  let rows: TranscriptStep[] = [];
   let open = false;
 
   const close = () => {
     if (!open) return;
-    const first = prelude[0] ?? firstStep(blocks);
+    const first = prelude[0] ?? rows[0];
     turns.push({
       id: `turn:${first?.id ?? turns.length}`,
       index: turns.length + 1,
       prelude,
-      blocks,
+      rows,
+      toolCalls: rows.filter((row) => row.kind === "tool").length,
     });
     prelude = [];
-    blocks = [];
+    rows = [];
     open = false;
   };
 
   for (const step of steps) {
-    if (step.kind === "output") continue;
     if (step.kind === "setup") {
       // A second setup step in a row belongs to the same prelude; one that
       // follows agent work opens the next turn.
-      if (blocks.length > 0) close();
+      if (rows.length > 0) close();
       prelude.push(step);
       open = true;
       continue;
     }
     open = true;
-    const previous = blocks[blocks.length - 1];
-    if (step.kind === "tool" && previous?.kind === "tools") {
-      blocks[blocks.length - 1] = { kind: "tools", steps: [...previous.steps, step] };
-    } else if (step.kind === "tool") {
-      blocks.push({ kind: "tools", steps: [step] });
-    } else {
-      blocks.push({ kind: "prose", step });
-    }
+    rows.push(step);
   }
   close();
 
-  return { turns, output, multiTurn: turns.length > 1 };
-}
-
-function firstStep(blocks: readonly TurnBlock[]): TranscriptStep | undefined {
-  const block = blocks[0];
-  if (block === undefined) return undefined;
-  return block.kind === "prose" ? block.step : block.steps[0];
+  return { turns, multiTurn: turns.length > 1 };
 }

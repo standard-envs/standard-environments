@@ -60,6 +60,8 @@ export interface AtifStep {
   /** ISO-8601, UTC. Absent on some steps of a trajectory still being written. */
   readonly timestamp?: string | null;
   readonly message?: string | null;
+  /** The model's thinking, when the harness exposes it (414). */
+  readonly reasoning_content?: string | null;
   readonly model_name?: string | null;
   readonly llm_call_count?: number | null;
   readonly tool_calls?: readonly AtifToolCall[] | null;
@@ -250,7 +252,7 @@ export interface VerifierArtifacts {
   readonly scoreReason?: "no_answer" | null;
   /** 166: the platform failed the attempt before scoring (phase, code, detail). */
   readonly attemptFailure?: {
-    readonly phase: "agent" | "verifier";
+    readonly phase: "agent" | "verifier" | null;
     readonly code: string;
     readonly message: string | null;
     readonly retryable: boolean;

@@ -1,36 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { StepKind, TranscriptStep } from "@/contracts";
-import { Glyph } from "@/components/ui/chip";
+import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
-import {
-  TOOL_RUN_COLLAPSE_THRESHOLD,
-  outlineTrajectory,
-  type TranscriptTurn,
-} from "./trajectory-turns";
+import { groupRows, outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
-
-/** A zero wall time means the source carried no timestamps, not an instant run. */
-function formatWall(ms: number): string {
-  return ms > 0 ? formatDuration(ms) : "—";
-}
 
 import type { ModuleProps } from "../types";
 import type { TranscriptViewerConfig } from "./manifest";
 
 type Props = ModuleProps<TranscriptViewerConfig, "transcript", never>;
 
-const GLYPH: Record<StepKind, { char: string; tone: "accent" | "faint" | "ok" | "err" }> = {
-  setup: { char: "◇", tone: "faint" },
-  tool: { char: "⚙", tone: "accent" },
-  think: { char: "◇", tone: "faint" },
-  final: { char: "✓", tone: "ok" },
-  error: { char: "✗", tone: "err" },
-  // Never rendered as a row: `output` steps are the terminal pane below.
-  output: { char: "›", tone: "faint" },
-};
+/** A zero wall time means the source carried no timestamps, not an instant run. */
+function formatWall(ms: number): string {
+  return ms > 0 ? formatDuration(ms) : "—";
+}
 
 const COST_SOURCE_LABEL = {
   harbor_context: "Harbor context",
@@ -38,18 +23,123 @@ const COST_SOURCE_LABEL = {
   model_gateway_snapshot: "Model gateway snapshot",
 } as const;
 
+const TIER_LABEL = {
+  incremental: "parsed",
+  snapshot: "parsed · snapshot",
+  raw: "raw floor",
+} as const;
+
 function formatTokens(value: number | null, label: string) {
   return value === null ? null : `${value.toLocaleString()} ${label}`;
 }
 
+/* ── the marks (principal, 2026-09-16): a wrench for a tool call, a brain for
+   thinking, a person for the user, a document for system context, a speech
+   mark for the agent's own words ─────────────────────────────────────── */
+
+function WrenchIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-label="tool call" role="img">
+      <path
+        fill="currentColor"
+        d="M11.2 1.2a4 4 0 0 0-4.5 5.3L1.6 11.6a1.4 1.4 0 0 0 0 2l.8.8a1.4 1.4 0 0 0 2 0l5.1-5.1a4 4 0 0 0 5.3-4.5l-2.4 2.4-2.3-.6-.6-2.3 2.4-2.4a4 4 0 0 0-.7-.7z"
+      />
+    </svg>
+  );
+}
+
+function BrainIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-label="thinking" role="img">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+        d="M6.2 2.2a2 2 0 0 0-2.4 1.4A2.1 2.1 0 0 0 2.4 6a2.2 2.2 0 0 0 .3 3.3 2.1 2.1 0 0 0 1.3 2.6 2 2 0 0 0 3.5.6 2 2 0 0 0 3.5-.6 2.1 2.1 0 0 0 1.3-2.6A2.2 2.2 0 0 0 13.6 6a2.1 2.1 0 0 0-1.4-2.4 2 2 0 0 0-2.4-1.4A2 2 0 0 0 8 3a2 2 0 0 0-1.8-.8zM8 3v10M5.5 6.5c.7.3 1.3.2 2.5-.5M10.5 9.5c-.7-.3-1.3-.2-2.5.5"
+      />
+    </svg>
+  );
+}
+
+function PersonIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-label="user" role="img">
+      <circle cx="8" cy="5" r="3" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        d="M2.5 14.5c.6-3 2.7-4.5 5.5-4.5s4.9 1.5 5.5 4.5"
+      />
+    </svg>
+  );
+}
+
+function DocumentIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-label="system context" role="img">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+        d="M4 1.5h5l3 3v10H4z"
+      />
+      <path fill="none" stroke="currentColor" strokeWidth="1.3" d="M9 1.5v3h3M6 8h4M6 10.5h4" />
+    </svg>
+  );
+}
+
+function SpeechIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-label="agent message" role="img">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+        d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3.5 3v-3A1.5 1.5 0 0 1 2 9.5z"
+      />
+    </svg>
+  );
+}
+
+/** A content key for the visible rows: a redelivered step that changed without
+ * changing length (an empty result becoming `ok`) still counts as an update. */
+function fingerprint(steps: readonly TranscriptStep[]): number {
+  let hash = 5381;
+  for (const step of steps) {
+    const text = `${step.id}\u0000${step.detail}\u0000${step.result ?? ""}\u0000${step.payload ?? ""}\u0000${step.failed ? 1 : 0}`;
+    for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
 /**
- * One trial, turn by turn (ticket 140.B).
+ * The nearest ancestor that can scroll, or the document; the module owns none.
+ * Picked by overflow style alone: a panel that fits at mount overflows later.
+ */
+function scrollParent(node: HTMLElement | null): HTMLElement | null {
+  let current = node?.parentElement ?? null;
+  while (current) {
+    const { overflowY } = getComputedStyle(current);
+    if (overflowY === "auto" || overflowY === "scroll") return current;
+    current = current.parentElement;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? null;
+}
+
+/**
+ * One trial, turn by turn (ticket 140.B, reshaped in 414 from an approved
+ * prototype).
  *
- * Three registers and no fourth: agent prose is markdown at full width, tool
- * calls are one dense mono line each (a run of more than three collapses
- * behind its count), and setup/context stays the collapsed one-liner it was.
- * No bubbles and no cards — separation is hairlines and the mono/sans
- * distinction, which is what keeps a forty-step run readable in one screen.
+ * Every row is one thing that happened: a tool call with its input and result
+ * one click away, a thought, a paragraph of narration, a chunk of raw output.
+ * Nothing collapses behind a count. Turn headers stick while you scroll and
+ * the active turn carries the live dot; the view follows the tail while the
+ * trial runs until you scroll up, and a pill brings you back.
  */
 export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const transcript = data.transcript;
@@ -57,22 +147,85 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     () =>
       config.showThinking
         ? transcript.steps
-        : // `output` is exempt from the thinking filter on purpose. For an
-          // agent on the raw streaming floor it is the *only* thing the
-          // transcript contains, and hiding it left the trial page showing
-          // nothing for every agent but codex (ticket 137).
-          transcript.steps.filter((s) => s.kind !== "think"),
+        : transcript.steps.filter((s) => s.kind !== "reasoning"),
     [transcript.steps, config.showThinking],
   );
-  const outline = useMemo(() => outlineTrajectory(steps), [steps]);
+  // Turns come from the whole timeline: hiding reasoning must not fuse two
+  // turns whose only agent row between them was a thought.
+  const outline = useMemo(() => outlineTrajectory(transcript.steps), [transcript.steps]);
+  const turns = useMemo(
+    () =>
+      config.showThinking
+        ? outline.turns
+        : outline.turns.map((turn) => ({
+            ...turn,
+            rows: turn.rows.filter((row) => row.kind !== "reasoning"),
+          })),
+    [outline.turns, config.showThinking],
+  );
   const needsFinalAnswerFallback =
     transcript.finalAnswer !== undefined &&
     !steps.some((step) => step.kind === "final");
 
   const running = transcript.status === "running";
+  const root = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  // A live step can come back under the same id with a longer result; the
+  // row count alone would miss it, so the follow logic also watches this.
+  const revision = useMemo(() => fingerprint(steps), [steps]);
+  const seen = useRef(steps.length);
+  const revised = useRef(revision);
+  const mounted = useRef(false);
+  const wasRunning = useRef(running);
+  const [unseen, setUnseen] = useState(0);
+
+  useEffect(() => {
+    const scroller = scrollParent(root.current);
+    if (!scroller) return;
+    const onScroll = () => {
+      const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+      follow.current = near;
+      if (near) setUnseen(0);
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const added = steps.length - seen.current;
+    const changed = revision !== revised.current;
+    seen.current = steps.length;
+    revised.current = revision;
+    if (!mounted.current) {
+      // Opened mid-run: start at the tail, not at the oldest rows.
+      mounted.current = true;
+      const scroller = running ? scrollParent(root.current) : null;
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      return;
+    }
+    // The terminal trajectory lands in the render that ends `running`; the
+    // reader who was following still wants to see what it added.
+    const live = running || wasRunning.current;
+    wasRunning.current = running;
+    if (!live || (added <= 0 && !changed)) return;
+    const scroller = scrollParent(root.current);
+    if (follow.current && scroller) scroller.scrollTop = scroller.scrollHeight;
+    else setUnseen((count) => count + Math.max(added, 1));
+  }, [steps.length, revision, running]);
+
+  const jump = useCallback(() => {
+    const scroller = scrollParent(root.current);
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    follow.current = true;
+    setUnseen(0);
+  }, []);
+
+  const tier = transcript.liveTier ? TIER_LABEL[transcript.liveTier] : null;
+  const failure = transcript.attemptFailure ?? null;
+  const terminalError = transcript.terminalError ?? null;
 
   return (
-    <div>
+    <div ref={root} className="relative">
       <div className="flex flex-wrap items-center gap-2.5 border-b border-border-soft px-3 py-2.5 font-mono text-[11.5px] text-muted">
         <span
           className={cn(
@@ -81,6 +234,33 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           )}
         />
         <span>{transcript.status}</span>
+        {transcript.lane ? (
+          <>
+            <Sep />
+            <span>{transcript.lane}</span>
+          </>
+        ) : null}
+        {transcript.phase ? (
+          <>
+            <Sep />
+            <span>{transcript.phase} phase</span>
+          </>
+        ) : null}
+        {tier ? (
+          <>
+            <Sep />
+            <span
+              className={cn(
+                "rounded-full border px-1.5 py-px text-[10.5px] uppercase tracking-wide",
+                transcript.liveTier === "raw"
+                  ? "border-warn/50 bg-warn-dim text-warn"
+                  : "border-accent/40 bg-accent-dim text-accent",
+              )}
+            >
+              {tier}
+            </span>
+          </>
+        ) : null}
         <Sep />
         <span>{transcript.model}</span>
         <Sep />
@@ -118,29 +298,39 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         ) : null}
       </div>
 
-      {outline.turns.map((turn) => (
+      {failure || terminalError ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-baseline gap-2.5 border-b border-err/40 bg-err-dim px-3 py-2 font-mono text-[11.5px]"
+        >
+          <span className="text-[10.5px] uppercase tracking-wide text-err">
+            {failure ? `${failure.phase ? `${failure.phase} ` : ""}attempt failed` : "run error"}
+          </span>
+          <span>
+            {failure ? `${failure.code}${failure.message ? `: ${failure.message}` : ""}` : terminalError}
+          </span>
+          {failure?.retryable ? <span className="text-faint">retryable</span> : null}
+        </div>
+      ) : null}
+
+      {turns.map((turn, index) => (
         <Turn
           key={turn.id}
           instanceId={instanceId}
           turn={turn}
-          chrome={outline.multiTurn}
+          chrome={outline.multiTurn || running}
+          live={running && index === turns.length - 1}
           config={config}
         />
       ))}
 
-      {outline.output.length > 0 ? (
-        <OutputPane instanceId={instanceId} steps={outline.output} running={running} />
-      ) : null}
-
       {needsFinalAnswerFallback ? (
         <div className="border-b border-border-soft px-3 py-2">
           <div className="flex items-baseline gap-2.5">
-            <Glyph tone="ok" size="lg" className="font-normal">
-              ✓
-            </Glyph>
+            <span className="w-[13px] shrink-0 text-center font-mono text-ok">✓</span>
             <span className="font-mono text-[12px]">Final answer</span>
           </div>
-          <div className="mt-1 pl-[19px] text-muted">
+          <div className="mt-1 pl-[23px] text-muted">
             <Markdown>{transcript.finalAnswer!}</Markdown>
           </div>
         </div>
@@ -151,6 +341,16 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           No steps recorded for this trial.
         </p>
       ) : null}
+
+      {unseen > 0 ? (
+        <button
+          type="button"
+          onClick={jump}
+          className="sticky bottom-3 mx-auto my-2 block rounded-full bg-accent px-3 py-1.5 font-mono text-[11.5px] text-accent-fg shadow-md"
+        >
+          ↓ {unseen} new step{unseen === 1 ? "" : "s"}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -159,54 +359,119 @@ function Sep() {
   return <span className="text-faint">·</span>;
 }
 
-/** A turn: its prelude, then its beats. Chrome only when there are several. */
+/** A turn: a sticky header, its prelude, then every row on its own line. */
 function Turn({
   instanceId,
   turn,
   chrome,
+  live,
   config,
 }: {
   instanceId: string;
   turn: TranscriptTurn;
   chrome: boolean;
+  live: boolean;
   config: TranscriptViewerConfig;
 }) {
   return (
     <section>
       {chrome ? (
-        <div className="flex items-baseline gap-2 border-b border-border-soft bg-panel px-3 py-1 font-mono text-[10.5px] uppercase tracking-wide text-faint">
-          turn {turn.index}
+        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border-soft bg-panel px-3 py-1 font-mono text-[10.5px] uppercase tracking-wide text-faint">
+          <span
+            className={cn("h-1.5 w-1.5 rounded-full", live ? "pulse-dot bg-accent" : "bg-border")}
+          />
+          <span>turn {turn.index}</span>
+          <span className="ml-auto normal-case tracking-normal tabular-nums">
+            {turn.rows.length} step{turn.rows.length === 1 ? "" : "s"} · {turn.toolCalls} tool call
+            {turn.toolCalls === 1 ? "" : "s"}
+          </span>
         </div>
       ) : null}
       {turn.prelude.map((step) => (
-        <Step key={step.id} instanceId={instanceId} step={step} config={config} />
+        <SetupRow key={step.id} instanceId={instanceId} step={step} config={config} />
       ))}
-      {turn.blocks.map((block) =>
-        block.kind === "prose" ? (
-          <Prose
-            key={block.step.id}
+      {groupRows(turn.rows).map((group) =>
+        group.kind === "output" ? (
+          <OutputBlock
+            key={group.steps[0]!.id}
             instanceId={instanceId}
-            step={block.step}
+            steps={group.steps}
             config={config}
           />
         ) : (
-          <ToolRun
-            key={block.steps[0]?.id}
-            instanceId={instanceId}
-            steps={block.steps}
-            config={config}
-          />
+          <Row key={group.step.id} instanceId={instanceId} step={group.step} config={config} />
         ),
       )}
     </section>
   );
 }
 
-/**
- * Agent prose. Markdown at full width, with the step's own label above it —
- * the label is what makes "which of these paragraphs is the final answer"
- * answerable without a bubble or a colour.
- */
+function Row({
+  instanceId,
+  step,
+  config,
+}: {
+  instanceId: string;
+  step: TranscriptStep;
+  config: TranscriptViewerConfig;
+}) {
+  switch (step.kind) {
+    case "setup":
+      return <SetupRow instanceId={instanceId} step={step} config={config} />;
+    case "tool":
+      return <ToolRow instanceId={instanceId} step={step} config={config} />;
+    case "reasoning":
+      return <ReasoningRow instanceId={instanceId} step={step} config={config} />;
+    case "output":
+      return <OutputBlock instanceId={instanceId} steps={[step]} config={config} />;
+    default:
+      return <Prose instanceId={instanceId} step={step} config={config} />;
+  }
+}
+
+/** Context that opened the turn: who asked, collapsed to a line. */
+function SetupRow({
+  instanceId,
+  step,
+  config,
+}: {
+  instanceId: string;
+  step: TranscriptStep;
+  config: TranscriptViewerConfig;
+}) {
+  const [open, setOpen] = useState(config.expandPayloads);
+  const user = /user/i.test(step.name);
+  const dense = config.density === "dense";
+  return (
+    <div className={cn("border-b border-border-soft px-3", dense ? "py-1.5" : "py-2")}>
+      <div className="flex items-baseline gap-2.5">
+        <span className={cn("w-[13px] shrink-0", user ? "text-model" : "text-faint")}>
+          {user ? <PersonIcon /> : <DocumentIcon />}
+        </span>
+        <span className="min-w-0 flex-1 font-mono text-[12px] text-muted">{step.name}</span>
+        <Meta step={step} config={config} />
+      </div>
+      {step.detail ? (
+        <div className="mt-0.5 pl-[23px] font-mono text-[11.5px] text-faint">{step.detail}</div>
+      ) : null}
+      {step.payload ? (
+        <div className="mt-1 pl-[23px]">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
+          >
+            {open ? "− context" : "+ context"}
+          </button>
+          {open ? <Payload instanceId={instanceId} step={step} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Agent narration or the final answer: markdown at full width. */
 function Prose({
   instanceId,
   step,
@@ -217,25 +482,31 @@ function Prose({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
-  const glyph = GLYPH[step.kind];
   const dense = config.density === "dense";
+  const final = step.kind === "final";
+  const error = step.kind === "error";
 
   return (
     <div className={cn("border-b border-border-soft px-3", dense ? "py-1.5" : "py-2")}>
       <div className="flex items-baseline gap-2.5">
-        <Glyph tone={glyph.tone} size="lg" className="font-normal">
-          {glyph.char}
-        </Glyph>
+        <span
+          className={cn(
+            "w-[13px] shrink-0 text-center font-mono",
+            final ? "text-ok" : error ? "text-err" : "text-muted",
+          )}
+        >
+          {final ? "✓" : error ? "✗" : <SpeechIcon />}
+        </span>
         <span className="min-w-0 flex-1 font-mono text-[12px]">{step.name}</span>
         <Meta step={step} config={config} />
       </div>
       {step.detail ? (
-        <div className="mt-1 pl-[19px] text-muted">
+        <div className="mt-1 max-w-[74ch] pl-[23px] text-muted">
           <Markdown>{step.detail}</Markdown>
         </div>
       ) : null}
       {step.payload ? (
-        <div className="mt-1 pl-[19px]">
+        <div className="mt-1 pl-[23px]">
           <button
             type="button"
             aria-expanded={open}
@@ -251,120 +522,8 @@ function Prose({
   );
 }
 
-/**
- * A run of tool calls. Four or more collapse behind their count: the docx
- * complaint was that command noise buries the narrative, and a run of forty
- * `bash` calls is one line until someone asks for it.
- */
-function ToolRun({
-  instanceId,
-  steps,
-  config,
-}: {
-  instanceId: string;
-  steps: readonly TranscriptStep[];
-  config: TranscriptViewerConfig;
-}) {
-  const collapsible = steps.length > TOOL_RUN_COLLAPSE_THRESHOLD;
-  const [open, setOpen] = useState(!collapsible);
-  const names = useMemo(
-    () => [...new Set(steps.map((step) => step.name))].join(" · "),
-    [steps],
-  );
-
-  return (
-    <div>
-      {collapsible ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
-          className="flex w-full items-baseline gap-2.5 border-b border-border-soft px-3 py-1.5 text-left hover:bg-elev"
-        >
-          <Glyph tone="accent" size="lg" className="font-normal">
-            ⚙
-          </Glyph>
-          <span className="shrink-0 font-mono text-[12px]">
-            {steps.length} tool calls
-          </span>
-          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint">
-            {names}
-          </span>
-          <span className="shrink-0 font-mono text-[10.5px] text-faint">
-            {open ? "−" : "+"}
-          </span>
-        </button>
-      ) : null}
-      {open ? (
-        <div className={cn(collapsible && "ml-3 border-l border-border")}>
-          {steps.map((step) => (
-            <Step key={step.id} instanceId={instanceId} step={step} config={config} />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * Raw agent output, as a terminal.
- *
- * Principal ruling, 2026-08-27: "Raw agent output renders as a terminal-style
- * monospace pane; structured agents keep step rows." So the chunks are joined
- * back into the one continuous stream they were cut out of rather than being
- * presented as N truncated rows — the cut points are an artifact of how often
- * the worker polled the file, and they carry no meaning at all.
- *
- * It follows the tail while the trial runs, and stops following the moment the
- * reader scrolls up: a pane that yanks you back to the bottom while you are
- * reading is worse than one that does not move.
- */
-function OutputPane({
-  instanceId,
-  steps,
-  running,
-}: {
-  instanceId: string;
-  steps: readonly TranscriptStep[];
-  running: boolean;
-}) {
-  const pane = useRef<HTMLPreElement>(null);
-  const follow = useRef(true);
-  const text = useMemo(
-    () => steps.map((step) => step.payload ?? step.detail).join(""),
-    [steps],
-  );
-
-  useEffect(() => {
-    const node = pane.current;
-    if (node && follow.current) node.scrollTop = node.scrollHeight;
-  }, [text]);
-
-  return (
-    <div className="border-b border-border-soft">
-      <div className="flex items-center gap-2 px-3 pt-2.5 font-mono text-[10.5px] uppercase tracking-wide text-faint">
-        <span>agent output</span>
-        {running ? <span className="pulse-dot h-1 w-1 rounded-full bg-accent" /> : null}
-      </div>
-      <pre
-        ref={pane}
-        id={`${instanceId}-output`}
-        aria-label="raw agent output"
-        onScroll={(event) => {
-          const node = event.currentTarget;
-          follow.current =
-            node.scrollHeight - node.scrollTop - node.clientHeight < 24;
-        }}
-        className="mx-3 my-2.5 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.55] text-muted"
-      >
-        {text}
-      </pre>
-    </div>
-  );
-}
-
-/** One dense line: glyph, name, a one-line detail, expandable to the payload. */
-function Step({
+/** One thought, one line; the text is one click away. */
+function ReasoningRow({
   instanceId,
   step,
   config,
@@ -374,38 +533,91 @@ function Step({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
-  const glyph = GLYPH[step.kind];
-  const hasPayload = Boolean(step.payload);
+  const dense = config.density === "dense";
+  return (
+    <div className={cn("border-b border-border-soft px-3", dense ? "py-1" : "py-1.5")}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`${instanceId}-${step.id}-payload`}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-baseline gap-2.5 text-left"
+      >
+        <span className="w-[13px] shrink-0 text-model">
+          <BrainIcon />
+        </span>
+        <span className="flex min-w-0 flex-1 gap-2 font-mono text-[11.5px] text-faint">
+          <span>{step.name}</span>
+          <span>· {step.detail.length.toLocaleString()} chars</span>
+        </span>
+        <Meta step={step} config={config} />
+      </button>
+      {open ? (
+        <div
+          id={`${instanceId}-${step.id}-payload`}
+          className="mt-1 max-w-[74ch] border-l-2 border-border pl-2.5 text-[12.5px] text-muted"
+        >
+          <Markdown>{step.detail}</Markdown>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * One tool call, one line: the wrench, the tool's name, what it was given,
+ * and how its result went. The full input and result are one click away.
+ */
+function ToolRow({
+  instanceId,
+  step,
+  config,
+}: {
+  instanceId: string;
+  step: TranscriptStep;
+  config: TranscriptViewerConfig;
+}) {
+  const [open, setOpen] = useState(config.expandPayloads);
+  const expandable = Boolean(step.input || step.result || step.payload);
   const dense = config.density === "dense";
   const payloadId = `${instanceId}-${step.id}-payload`;
+  const resultLines = step.result ? step.result.split("\n").length : 0;
+  const status =
+    step.result === undefined
+      ? step.input === undefined && step.payload
+        ? null // a legacy row whose payload may already hold its result
+        : "no result"
+      : step.failed
+        ? "failed"
+        : resultLines > 1
+          ? `${resultLines} lines`
+          : "ok";
   const content = (
     <>
-      <Glyph tone={glyph.tone} size="lg" className="mt-px font-normal">
-        {glyph.char}
-      </Glyph>
-      <div className="min-w-0 flex-1">
-        <div className="font-mono text-[12px]">{step.name}</div>
-        <div
-          className={cn(
-            "mt-0.5 font-mono text-[11.5px] text-faint",
-            !open && "truncate",
-          )}
-        >
-          {step.detail}
-        </div>
-      </div>
+      <span className={cn("mt-px w-[13px] shrink-0", step.failed ? "text-err" : "text-accent")}>
+        <WrenchIcon />
+      </span>
+      <span className="flex min-w-0 flex-1 items-baseline gap-2 font-mono text-[11.5px]">
+        <span className="shrink-0 text-[12px]">{step.name}</span>
+        <span className={cn("min-w-0 flex-1 text-muted", !open && "truncate")}>{step.detail}</span>
+        {status ? (
+          <span className={cn("shrink-0 text-[10.5px] tabular-nums", step.failed ? "text-err" : "text-faint")}>
+            {status}
+          </span>
+        ) : null}
+      </span>
       <Meta step={step} config={config} />
     </>
   );
   const rowClass = cn(
     "flex w-full gap-2.5 px-3 text-left text-[12.5px]",
-    dense ? "py-1.5" : "py-2",
-    hasPayload && "cursor-pointer hover:bg-elev",
+    dense ? "py-1" : "py-1.5",
+    expandable && "cursor-pointer hover:bg-elev",
   );
 
   return (
     <div className="border-b border-border-soft">
-      {hasPayload ? (
+      {expandable ? (
         <button
           type="button"
           aria-expanded={open}
@@ -418,12 +630,72 @@ function Step({
       ) : (
         <div className={rowClass}>{content}</div>
       )}
-
-      {open && step.payload ? (
-        <div className="pl-3">
-          <Payload instanceId={instanceId} step={step} />
+      {open && expandable ? (
+        <div id={payloadId} className="pl-[38px] pr-3 pb-2">
+          {step.input ? (
+            <pre className="mb-1.5 max-h-[12.5em] overflow-auto whitespace-pre-wrap break-words rounded-[6px] border border-border-soft bg-panel px-2.5 py-1.5 font-mono text-[11.5px] leading-[1.5] text-muted">
+              {step.input}
+            </pre>
+          ) : null}
+          {step.result !== undefined ? (
+            <pre
+              className={cn(
+                "whitespace-pre-wrap break-words border-l-2 px-2.5 py-1.5 font-mono text-[11.5px] leading-[1.5]",
+                step.failed ? "border-err bg-err-dim text-text" : "border-border text-muted",
+              )}
+            >
+              <span className={cn("block font-mono text-[10.5px] uppercase tracking-wide", step.failed ? "text-err" : "text-faint")}>
+                {step.failed ? "result · failed" : "result"}
+              </span>
+              {step.result}
+            </pre>
+          ) : null}
+          {!step.input && step.result === undefined && step.payload ? (
+            <pre className="whitespace-pre-wrap break-words rounded-[6px] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted">
+              {step.payload}
+            </pre>
+          ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Raw agent output, inline and in sequence (414). The chunks are what the
+ * heuristic lift folded from a log nobody wrote a row for; they read as the
+ * agent's own words, in the order they were written, never as a pane apart.
+ */
+function OutputBlock({
+  instanceId,
+  steps,
+  config,
+}: {
+  instanceId: string;
+  steps: readonly TranscriptStep[];
+  config: TranscriptViewerConfig;
+}) {
+  const last = steps[steps.length - 1]!;
+  const durationMs = steps.reduce((sum, step) => sum + step.durationMs, 0);
+  return (
+    <div className="border-b border-border-soft px-3 py-1.5">
+      <div className="flex gap-2.5">
+        <span className="w-[13px] shrink-0 text-center font-mono text-faint">›</span>
+        <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.55] text-muted">
+          {steps.map((step) => (
+            // Inline, so a chunk cut mid-word by a poll continues on the same line.
+            <pre
+              key={step.id}
+              id={`${instanceId}-${step.id}-output`}
+              aria-label="raw agent output"
+              className="inline whitespace-pre-wrap break-words font-mono"
+            >
+              {step.payload ?? step.detail}
+            </pre>
+          ))}
+        </div>
+        <Meta step={{ ...last, durationMs }} config={config} />
+      </div>
     </div>
   );
 }
@@ -455,9 +727,11 @@ function Payload({ instanceId, step }: { instanceId: string; step: TranscriptSte
   return (
     <pre
       id={`${instanceId}-${step.id}-payload`}
-      className="mx-3 mb-2.5 overflow-x-auto rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted"
+      className="mt-1 overflow-x-auto rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted"
     >
       {step.payload}
     </pre>
   );
 }
+
+export type { Transcript };

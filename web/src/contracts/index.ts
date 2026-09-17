@@ -838,7 +838,15 @@ export interface CriteriaSet {
  * the only thing a floor-streamed agent ever says is how "live preview
  * unsupported" felt true for every agent but codex.
  */
-export type StepKind = "setup" | "tool" | "think" | "final" | "error" | "output";
+/** `think` is the agent's own narration; `reasoning` is its thinking (414). */
+export type StepKind =
+  | "setup"
+  | "tool"
+  | "think"
+  | "reasoning"
+  | "final"
+  | "error"
+  | "output";
 
 export interface TranscriptStep {
   readonly id: string;
@@ -848,6 +856,15 @@ export interface TranscriptStep {
   readonly durationMs: number;
   readonly tokens?: { readonly input: number; readonly output: number };
   readonly payload?: string;
+  /** The ATIF step this row came from; several rows can share one (414). */
+  readonly stepId?: number;
+  /** Tool rows: the call's input, pretty-printed, and its result text. */
+  readonly input?: string;
+  readonly result?: string;
+  /** Tool rows: the result reads as a failure. */
+  readonly failed?: boolean;
+  /** When the step was written or, failing that, when the tail first saw it. */
+  readonly timestamp?: string;
 }
 
 export type TrialStatus = "queued" | "running" | "complete" | "error";
@@ -880,6 +897,14 @@ export interface Transcript {
     readonly output: number | null;
   };
   readonly steps: readonly TranscriptStep[];
+  /** The execution lane the job ran on (docker, gcpbatch, awsbatch), when known. */
+  readonly lane?: string | null;
+  /** The Batch phase the live stream comes from, when known. */
+  readonly phase?: string | null;
+  /** How the live steps were produced: parsed rows or the raw floor (414). */
+  readonly liveTier?: "incremental" | "snapshot" | "raw" | null;
+  /** The job's terminal error, when the platform recorded one. */
+  readonly terminalError?: string | null;
   /**
    * The agent's last word, promoted out of the timeline (ticket 140.A).
    *
@@ -923,7 +948,7 @@ export interface GradeReport {
 
 /** Structured failure of an attempt: phase, stable code, bounded detail (166). */
 export interface AttemptFailure {
-  readonly phase: "agent" | "verifier";
+  readonly phase: "agent" | "verifier" | null;
   readonly code: string;
   readonly message: string | null;
   readonly retryable: boolean;

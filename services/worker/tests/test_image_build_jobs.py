@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 from uuid import uuid4
 
 import httpx
@@ -315,7 +316,7 @@ async def test_running_image_build_publishes_scrubbed_incremental_progress(
     assert read_steps(trial_dir) == [
         {
             "step_id": 1,
-            "timestamp": None,
+            "timestamp": ANY,  # the raw floor's arrival stamp (PR 420 r5)
             "source": "agent",
             "message": "building layer with [redacted:openai-api-key]\n",
         }

@@ -8,6 +8,7 @@ import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import ANY
 from uuid import uuid4
 
 import pytest
@@ -508,13 +509,13 @@ def test_agent_without_a_projector_waits_for_its_transcript_then_streams_it(
     assert read_steps(trial) == [
         {
             "step_id": 1,
-            "timestamp": None,
+            "timestamp": ANY,
             "source": "agent",
             "message": "thinking about [redacted:openai-api-key]",
         },
         {
             "step_id": 2,
-            "timestamp": None,
+            "timestamp": ANY,
             "source": "agent",
             "message": " and then acting",
         },
@@ -748,19 +749,19 @@ def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(
     assert read_steps(trial) == [
         {
             "step_id": 1,
-            "timestamp": None,
+            "timestamp": ANY,
             "source": "agent",
             "message": "agent started",
         },
         {
             "step_id": 2,
-            "timestamp": None,
+            "timestamp": ANY,
             "source": "agent",
             "message": " and finished",
         },
         {
             "step_id": 3,
-            "timestamp": None,
+            "timestamp": ANY,
             "source": "system",
             "message": "Verifier started.",
             "extra": {
@@ -771,7 +772,7 @@ def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(
         },
         {
             "step_id": 4,
-            "timestamp": None,
+            "timestamp": ANY,
             "source": "system",
             "message": "grading [redacted:openai-api-key]\n",
             "extra": {
@@ -1254,9 +1255,9 @@ def test_codex_without_a_structured_session_streams_exec_steps_from_its_transcri
 
     assert meta.state is LiveStreamState.RUNNING
     assert meta.live_tier == "incremental"
-    assert read_steps(trial) == [
-        {"step_id": 1, "timestamp": None, "source": "agent", "message": "hello"}
-    ]
+    published_steps = read_steps(trial)
+    assert isinstance(published_steps[0].pop("timestamp"), str)  # arrival time (414)
+    assert published_steps == [{"step_id": 1, "source": "agent", "message": "hello"}]
     batch = read_latest_step_batch(trial)
     assert batch is not None
     assert batch.cursor.source == "agent/codex.txt"

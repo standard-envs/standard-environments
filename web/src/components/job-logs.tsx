@@ -4,6 +4,21 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchJobLogs } from "@/data/client";
 import { useIdentity } from "@/lib/identity";
 
+const UNAVAILABLE_COPY = {
+  withheld:
+    "Subscription-run logs are withheld until capture-time credential redaction is available.",
+  pending: "Waiting for the first log lines; this refreshes every 5 seconds.",
+  too_large: "This log exceeds the 32 MiB preview limit.",
+  missing: "No retained log for this phase yet.",
+  unavailable: "This phase’s retained log could not be read.",
+} as const;
+
+/**
+ * Execution logs for one job. While the job runs, a `streaming` log is read
+ * as it grows (the docker lane's `harbor.log`, or the tail the worker pulled
+ * from a Batch VM) and refreshed on the poll; a terminal job shows the
+ * retained log once and stops polling (414 layer 4).
+ */
 export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean }) {
   const { identity } = useIdentity();
   const logs = useQuery({
@@ -19,7 +34,15 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
       {!logs.isError && logs.data?.length === 0 ? <p>No retained logs are available yet.</p> : null}
       {!logs.isError && logs.data?.map((log) => (
         <div key={log.phase} className="mt-3">
-          <h3 className="text-xs text-muted">{log.phase} / {log.path}</h3>
+          <h3 className="flex items-center gap-2 text-xs text-muted">
+            <span>{log.phase} / {log.path}</span>
+            {log.streaming ? (
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wide text-accent">
+                <span className="pulse-dot h-1.5 w-1.5 rounded-full bg-accent" />
+                streaming
+              </span>
+            ) : null}
+          </h3>
           {log.status === "available" ? (
             <>
               {log.truncated ? <p>Showing the last 256 KiB of this log.</p> : null}
@@ -27,7 +50,9 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
                 {log.content || "Log is empty."}
               </pre>
             </>
-          ) : <p>{log.status === "withheld" ? "Subscription-run logs are withheld until capture-time credential redaction is available." : log.status === "pending" ? "Local execution logs will be available after this run finishes." : log.status === "too_large" ? "This log exceeds the 32 MiB preview limit." : log.status === "missing" ? "No retained log for this phase yet." : "This phase’s retained log could not be read."}</p>}
+          ) : (
+            <p>{UNAVAILABLE_COPY[log.status]}</p>
+          )}
         </div>
       ))}
       <button type="button" className="mt-3 text-xs underline"
@@ -35,4 +60,3 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
     </section>
   );
 }
-

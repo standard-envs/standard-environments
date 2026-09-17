@@ -228,6 +228,7 @@ const stepSchema: z.ZodType<AtifStep> = z
     source: z.enum(["system", "user", "agent"]),
     timestamp: nullableString,
     message: nullableString,
+    reasoning_content: nullableString,
     model_name: nullableString,
     llm_call_count: z.number().int().nonnegative().nullable().optional(),
     tool_calls: z.array(toolCallSchema).nullable().optional(),
@@ -321,6 +322,7 @@ const liveStateSchema = z
     total_tokens: z.number().int().nonnegative().nullable().optional(),
     trial_id: z.string().uuid().nullable().optional(),
     detail: nullableString,
+    live_tier: z.enum(["incremental", "snapshot", "raw"]).nullable().optional(),
   })
   .passthrough();
 
@@ -332,10 +334,21 @@ const completeSchema = z.object({
   trajectory: trajectorySchema.nullable(),
 });
 
+// The API streams `{code: "failed"}` alone for a failed attempt with no
+// structured failure recorded (Codex, PR 420 r5): the rest defaults.
+const attemptFailureSchema = z.object({
+  phase: z.enum(["agent", "verifier"]).nullable().default(null),
+  code: z.string(),
+  message: z.string().nullable().default(null),
+  retryable: z.boolean().default(false),
+});
+
 const failedSchema = z
   .object({
     state: z.literal("failed"),
     detail: nullableString,
+    // 166: why the attempt failed, for the transcript's failure strip.
+    attempt_failure: attemptFailureSchema.nullable().optional(),
     trial_id: z.string().uuid().nullable().optional(),
     // null: absent trajectory on a failed attempt (419; Codex P1, PR 415).
     trajectory: trajectorySchema.nullable().optional(),
@@ -969,13 +982,6 @@ const trialExceptionSchema = z
   })
   .passthrough();
 
-const attemptFailureSchema = z.object({
-  phase: z.enum(["agent", "verifier"]),
-  code: z.string(),
-  message: z.string().nullable(),
-  retryable: z.boolean(),
-});
-
 const trialRetryStateSchema = z.object({
   grading_retryable: z.boolean().default(false),
   grading_retry_reason: z.string().nullable().default(null),
@@ -1001,7 +1007,7 @@ export const JUDGE_FAILURE_CODES: ReadonlySet<string> = new Set([
 ]);
 
 export interface TrialAttemptFailure {
-  readonly phase: "agent" | "verifier";
+  readonly phase: "agent" | "verifier" | null;
   readonly code: string;
   readonly message: string | null;
   /** False when the same inputs fail again (a refused judge model or

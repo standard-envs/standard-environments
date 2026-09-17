@@ -122,6 +122,13 @@ export function Workbench({
     [router, taskId],
   );
 
+  const transcriptContext = useMemo(
+    () => ({
+      lane: run.job?.environment ?? null,
+      terminalError: run.job?.lastError ?? null,
+    }),
+    [run.job?.environment, run.job?.lastError],
+  );
   const { resources, actions, isLoading, error } = useWorkspace(
     taskId,
     activeTrial,
@@ -133,6 +140,7 @@ export function Workbench({
        Running a task needs the read-only workspace; editing lives at
        /tasks/drafts/{id}, which keeps its authoring mode. */
     "preview",
+    transcriptContext,
   );
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
