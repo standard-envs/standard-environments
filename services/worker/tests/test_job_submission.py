@@ -759,6 +759,74 @@ async def test_a_held_job_launches_the_image_frozen_at_submit_not_a_remap(
     }
 
 
+async def test_one_slow_registry_probe_per_tick_and_a_cached_verdict(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Codex security (PR 432): a slow publisher-controlled registry must not
+    hold the serial loop once per job; one probe per tick, reused by digest."""
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    other_task = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "bundle-2", name="acme/second"),
+        )
+    ).task
+    first = await _submit_pending_sandbox_preflight_job(
+        session, service, ingested_task, data_dir
+    )
+    second = await _submit_pending_sandbox_preflight_job(
+        session, service, other_task, data_dir, digest="sha256:" + "e" * 64
+    )
+    probes: list[set[str]] = []
+
+    async def live(refs: set[str]) -> set[str]:
+        probes.append(refs)
+        return set()
+
+    monkeypatch.setattr(
+        "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: live
+    )
+
+    await service.tick()
+
+    assert len(probes) == 1, "one registry probe per tick"
+    await session.refresh(first)
+    await session.refresh(second)
+    resolved = [
+        job for job in (first, second) if job.sandbox_preflight_pending_at is None
+    ]
+    assert len(resolved) == 1
+    held = next(job for job in (first, second) if job not in resolved)
+    assert held.last_error is None, "waiting is a stage, never an error"
+
+    await service.tick()
+
+    assert len(probes) == 2
+    await session.refresh(held)
+    assert held.sandbox_preflight_pending_at is None
+    # The same reference in a later tick is answered from the cache.
+    third_task = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "bundle-3", name="acme/third"),
+        )
+    ).task
+    third = await _submit_pending_sandbox_preflight_job(
+        session, service, third_task, data_dir
+    )
+    await service.tick()
+    await session.refresh(third)
+    assert len(probes) == 2
+    assert third.sandbox_preflight_pending_at is None
+
+
 async def test_a_deferred_preflight_claimed_long_after_submit_still_launches(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:

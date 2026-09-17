@@ -72,7 +72,10 @@ from ge_api.services.credentials import (
     resolve_gateway_api_key,
     resolve_job_credentials,
 )
-from ge_api.services.dataset_images import image_liveness_from_settings
+from ge_api.services.dataset_images import (
+    ImageLiveness,
+    image_liveness_from_settings,
+)
 from ge_api.services.gate import (
     GATE_KIND,
     prepare_gate_run,
@@ -461,6 +464,12 @@ class PollOutcome:
     error: str | None = None
 
 
+#: 432: a registry liveness verdict is reused for this long, and at most this
+#: many probes run per tick, bounding a slow registry's hold on the loop.
+_IMAGE_LIVENESS_CACHE_SECONDS = 60.0
+_IMAGE_PROBES_PER_TICK = 1
+
+
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
 
@@ -514,6 +523,10 @@ class JobService:
         #: 415 finding 1: last live Studio status refresh per endpoint
         #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
         self._studio_lane_refresh_at: dict[UUID, float] = {}
+        #: 432: one registry liveness verdict per reference, and one probe per
+        #: tick, so a slow registry cannot hold the serial launch loop.
+        self._image_liveness_cache: dict[str, tuple[float, bool]] = {}
+        self._image_probes_this_tick = 0
 
     # -- submit ----------------------------------------------------------
 
@@ -1766,16 +1779,69 @@ class JobService:
         )
         return job
 
+    def _cached_liveness(
+        self, references: set[str]
+    ) -> tuple[dict[str, bool], set[str]]:
+        """Verdicts still inside their TTL, and the references needing a probe."""
+        now = time.monotonic()
+        cached = {
+            reference: dead
+            for reference, (expires, dead) in self._image_liveness_cache.items()
+            if reference in references and expires > now
+        }
+        return cached, references - set(cached)
+
+    def _liveness_with_cache(
+        self, liveness: ImageLiveness | None, cached: dict[str, bool]
+    ) -> ImageLiveness | None:
+        """One probe for the references no cached verdict covers (432)."""
+        if liveness is None:
+            return None
+
+        async def probe(references: set[str]) -> set[str]:
+            unknown = references - set(cached)
+            verdicts = dict(cached)
+            if unknown:
+                dead = await liveness(unknown)
+                expires = time.monotonic() + _IMAGE_LIVENESS_CACHE_SECONDS
+                for reference in unknown:
+                    verdicts[reference] = reference in dead
+                    self._image_liveness_cache[reference] = (
+                        expires,
+                        verdicts[reference],
+                    )
+            return {
+                reference for reference in references if verdicts.get(reference, False)
+            }
+
+        return probe
+
     async def _resolve_sandbox_preflight(
         self, session: AsyncSession, job: JobSubmission
     ) -> bool:
         """427: probe the images frozen at submit (never re-resolve a mapping);
-        the probe fails open within 30 s. True when a dead image failed the job."""
+        the probe fails open within 30 s. True when this claim is spent: a dead
+        image failed the job, or the tick's one probe is already spent (432)."""
         started = time.monotonic()
         frozen = {row.reference: row.registry_reference for row in job.sandbox_images}
+        liveness = image_liveness_from_settings(
+            get_api_settings(), self._services.settings
+        )
+        cached, unknown = self._cached_liveness(set(frozen.values()))
+        if unknown and liveness is not None:
+            if self._image_probes_this_tick >= _IMAGE_PROBES_PER_TICK:
+                # Requeue unprobed: the next tick carries it, and waiting on
+                # the registry is a stage, never an error (432).
+                logger.info(
+                    "run-group preflight stage=liveness_deferred context=%s", job.job_id
+                )
+                await store.defer_unstarted_launch(
+                    session, job, error=None, retry_in_seconds=0
+                )
+                return True
+            self._image_probes_this_tick += 1
         _live, stale = await demote_stale_images(
-            frozen,
-            image_liveness_from_settings(get_api_settings(), self._services.settings),
+            frozen, self._liveness_with_cache(liveness, cached)
         )
         logger.info(
             "run-group preflight stage=liveness_probe context=%s elapsed_ms=%d",
@@ -3760,6 +3826,7 @@ class JobService:
         deterministically instead of sleeping and hoping.
         """
         touched = 0
+        self._image_probes_this_tick = 0
         async with self._sessionmaker() as session:
             # A prior worker may have committed terminal status before revoke.
             # Commit that cleanup before touching unrelated queue work.
