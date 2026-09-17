@@ -25,7 +25,7 @@ _SCRIPT_STDOUT = (
     "GE_GCPBATCH__RUNNER_IMAGE=us-east1-docker.pkg.dev/proj/ge/batch-runner:main\n"
     "pushed us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "b" * 64 + "\n"
 )
-_MATCHING_DIGEST = "deadbeef"
+_MATCHING_DIGEST = "deadbeefdeadbeef"
 
 
 def _settings(runner_image: str | None) -> Settings:
@@ -97,24 +97,78 @@ async def test_beast_ssh_build_refuses_with_no_runner_image_setting() -> None:
     assert outcome.argv == []
 
 
-async def test_beast_ssh_build_does_not_gate_on_the_checkout_source(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """426: the contract is the schema plus the Harbor pin; the checkout's
-    source bytes never refuse a build. Red before: the old guard refused."""
+#: What the snapshot answers the contract probe with (its own process).
+_PROBE_STDOUT = _MATCHING_DIGEST + "\n"
+
+
+def _snapshot_run(*, probe_digest: str = _MATCHING_DIGEST):
+    """A `_run_subprocess` double: the probe reports `probe_digest`, the build
+    prints the script's stdout; every argv is recorded."""
     seen: list[list[str]] = []
 
     async def fake_run(argv, env, cwd):  # noqa: ANN001 -- test double
         seen.append(argv)
+        if argv[:4] == ["uv", "run", "python", "-c"]:
+            return 0, probe_digest + "\n", ""
         return 0, _SCRIPT_STDOUT, ""
+
+    return seen, fake_run
+
+
+async def test_beast_ssh_build_does_not_gate_on_the_checkout_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """426: the contract is the schema plus the Harbor pin; source bytes never
+    refuse a build. Red before: the old in-process guard refused."""
+    seen, fake_run = _snapshot_run()
+    monkeypatch.setattr(runner_image_build, "_run_subprocess", fake_run)
+    settings = _settings("us-east1-docker.pkg.dev/proj/ge/batch-runner:main")
+
+    outcome = await _beast_ssh_build(_MATCHING_DIGEST, settings)
+
+    assert outcome.error is None
+    assert [argv[:4] for argv in seen] == [
+        ["uv", "run", "python", "-c"],
+        ["uv", "run", "python", runner_image_build._BUILD_SCRIPT],
+    ]
+
+
+async def test_beast_ssh_build_refuses_a_snapshot_whose_own_contract_differs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex r1 on PR 424: a checkout whose schema or Harbor pin moved past the
+    requesting worker must not overwrite the mutable tag; the probe runs in the
+    snapshot's own process, never this one. Red before: the build pushed."""
+    seen, fake_run = _snapshot_run(probe_digest="feedfacefeedface")
+    monkeypatch.setattr(runner_image_build, "_run_subprocess", fake_run)
+    settings = _settings("us-east1-docker.pkg.dev/proj/ge/batch-runner:main")
+
+    outcome = await _beast_ssh_build(_MATCHING_DIGEST, settings)
+
+    assert outcome.error == (
+        f"checkout contract feedfacefeedface != requested {_MATCHING_DIGEST}"
+    )
+    assert outcome.argv == []
+    assert [argv[:4] for argv in seen] == [["uv", "run", "python", "-c"]]
+
+
+async def test_beast_ssh_build_refuses_an_unreadable_snapshot_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[list[str]] = []
+
+    async def fake_run(argv, env, cwd):  # noqa: ANN001 -- test double
+        seen.append(argv)
+        return 1, "", "ModuleNotFoundError: ge_core"
 
     monkeypatch.setattr(runner_image_build, "_run_subprocess", fake_run)
     settings = _settings("us-east1-docker.pkg.dev/proj/ge/batch-runner:main")
 
-    outcome = await _beast_ssh_build("requested-digest", settings)
+    outcome = await _beast_ssh_build(_MATCHING_DIGEST, settings)
 
-    assert outcome.error is None
-    assert seen and seen[0][:3] == ["uv", "run", "python"]
+    assert outcome.error is not None
+    assert outcome.error.startswith("cannot read the snapshot's contract")
+    assert len(seen) == 1
 
 
 async def test_beast_ssh_build_invokes_the_exact_command_and_records_the_digest(
@@ -126,6 +180,8 @@ async def test_beast_ssh_build_invokes_the_exact_command_and_records_the_digest(
     async def fake_run(
         argv: list[str], env: dict[str, str], cwd: str
     ) -> tuple[int, str, str]:
+        if argv[:4] == ["uv", "run", "python", "-c"]:
+            return 0, _PROBE_STDOUT, ""
         seen["argv"] = argv
         seen["env"] = env
         seen["cwd"] = cwd
@@ -167,6 +223,8 @@ async def test_beast_ssh_build_invokes_a_custom_repository_name(
     seen: dict[str, object] = {}
 
     async def fake_run(argv, env, cwd):  # noqa: ANN001 -- test double
+        if argv[:4] == ["uv", "run", "python", "-c"]:
+            return 0, _PROBE_STDOUT, ""
         seen["argv"] = argv
         return 0, "pushed registry/project/custom-runner@sha256:" + "c" * 64 + "\n", ""
 
@@ -196,6 +254,8 @@ async def test_beast_ssh_build_records_a_nonzero_exit_as_an_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def fake_run(argv, env, cwd):  # noqa: ANN001 -- test double
+        if argv[:4] == ["uv", "run", "python", "-c"]:
+            return 0, _PROBE_STDOUT, ""
         return 1, "", "docker: buildx build failed\nssh: connection refused\n"
 
     monkeypatch.setattr(runner_image_build, "_run_subprocess", fake_run)
@@ -213,6 +273,8 @@ async def test_beast_ssh_build_records_a_missing_pushed_line_as_an_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def fake_run(argv, env, cwd):  # noqa: ANN001 -- test double
+        if argv[:4] == ["uv", "run", "python", "-c"]:
+            return 0, _PROBE_STDOUT, ""
         return 0, "docker buildx build ...\n", ""
 
     monkeypatch.setattr(runner_image_build, "_run_subprocess", fake_run)

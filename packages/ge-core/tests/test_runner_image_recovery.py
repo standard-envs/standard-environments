@@ -102,8 +102,10 @@ async def test_aws_build_selects_aws_target_and_pinned_repository(
     seen = []
 
     async def run(argv, env, cwd):
-        seen.append(argv)
         assert env["DOCKER_HOST"] == "ssh://beast"
+        if argv[:4] == ["uv", "run", "python", "-c"]:
+            return 0, "c0ffeec0ffeec0ff\n", ""
+        seen.append(argv)
         return 0, "pushed registry/ge/aws-batch-runner@sha256:" + "b" * 64, ""
 
     async def verify(reference, digest, provider, env, cwd):
@@ -113,7 +115,7 @@ async def test_aws_build_selects_aws_target_and_pinned_repository(
     monkeypatch.setattr(builds, "_run_subprocess", run)
     monkeypatch.setattr(builds, "_verify_pushed_image", verify)
     result = await builds._build_beast_snapshot(
-        "contract", settings, "awsbatch", tmp_path
+        "c0ffeec0ffeec0ff", settings, "awsbatch", tmp_path
     )
     assert result.error is None
     assert seen[0][seen[0].index("--provider") + 1] == "awsbatch"
