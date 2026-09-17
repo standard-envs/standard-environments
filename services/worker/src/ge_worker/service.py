@@ -3956,11 +3956,13 @@ class JobService:
                     refresh_cache=self._studio_lane_refresh_at,
                 )
                 self._log_studio_waits(studio.wait_reasons)
-                # 429: a run-group's own max_concurrency is independent of
-                # (and stacks with) Studio's lane admission; a job either
-                # mechanism blocks is excluded everywhere studio.blocked_job_ids
-                # was, and a job both admit is reserved the smaller count.
-                group_concurrency = await run_group_concurrency_for_tick(session)
+                # 429: group caps are judged after Studio, so a Studio-blocked job
+                # never holds group budget; either block excludes the job.
+                group_concurrency = await run_group_concurrency_for_tick(
+                    session,
+                    runner_cap=self._services.settings.runner.n_concurrent_trials,
+                    studio=studio,
+                )
                 blocked_job_ids = list(
                     {*studio.blocked_job_ids, *group_concurrency.blocked_job_ids}
                 )

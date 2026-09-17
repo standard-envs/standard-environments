@@ -30,6 +30,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
+from ge_worker.studio_admission import StudioTickAdmission
 
 
 def _digest(seed: str) -> str:
@@ -43,6 +44,7 @@ async def _seed_capped_group(
     max_concurrency: int | None,
     count: int,
     environment: str = "gcpbatch",
+    n_attempts: int = 1,
 ) -> tuple[UUID, list[JobSubmission]]:
     """A run group of `count` PENDING siblings under one `max_concurrency`
     cap, each the current execution of its own slot -- the same lineage
@@ -88,13 +90,13 @@ async def _seed_capped_group(
         idempotency_key=f"concurrency-{tag}",
         request_digest=_digest(f"request-{tag}"),
         task_set_digest=_digest(f"tasks-{tag}"),
-        n_attempts=1,
+        n_attempts=n_attempts,
         selected_task_count=count,
         total_task_count=count,
         target_count=1,
         retry_max_retries=0,
         retry_spend_ceiling_usd=0,
-        planned_trial_count=count,
+        planned_trial_count=count * n_attempts,
         environment=environment,
         max_concurrency=max_concurrency,
         sandbox_project_id="p" if environment == "gcpbatch" else None,
@@ -103,9 +105,12 @@ async def _seed_capped_group(
     session.add(group)
     await session.flush()
     session.add(RunGroupTarget(group_id=group.group_id, ordinal=0, harness="nop"))
-    session.add(
-        RunGroupSampleOrdinal(group_id=group.group_id, sample_ordinal=0, n_attempts=1)
-    )
+    for sample in range(n_attempts):
+        session.add(
+            RunGroupSampleOrdinal(
+                group_id=group.group_id, sample_ordinal=sample, n_attempts=n_attempts
+            )
+        )
     await session.flush()
     jobs: list[JobSubmission] = []
     for ordinal in range(count):
@@ -160,7 +165,7 @@ async def _seed_capped_group(
             environment=environment,
             sandbox_project_id="p" if environment == "gcpbatch" else None,
             sandbox_region="us-east1" if environment == "gcpbatch" else None,
-            harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+            harbor_job_config={"n_attempts": n_attempts, "agents": [{"name": "nop"}]},
             max_attempts=3,
         )
         session.add(job)
@@ -255,6 +260,118 @@ async def test_a_quota_waiting_trial_still_counts_against_the_cap(
 
     assert admission.blocked_job_ids == [pending.job_id]
     assert admission.reservations == {}
+
+
+async def _add_second_sample(session: AsyncSession, group_id: UUID, job) -> None:
+    """Non-AWS groups bind one job to every sample slot of its task."""
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group_id,
+        task_id=job.task_id,
+        target_ordinal=0,
+        sample_ordinal=1,
+    )
+    session.add(slot)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=0,
+            group_id=group_id,
+            task_id=job.task_id,
+            job_id=job.job_id,
+        )
+    )
+    await session.flush()
+
+
+async def test_a_job_bound_to_several_slots_is_judged_once(session, users) -> None:
+    """Codex (PR 433): a job with two execution rows was reserved then blocked."""
+    group_id, jobs = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=2,
+        count=1,
+        n_attempts=2,
+    )
+    await _add_second_sample(session, group_id, jobs[0])
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.blocked_job_ids == []
+    assert admission.reservations == {jobs[0].job_id: 2}
+
+
+async def test_a_running_job_bound_to_several_slots_is_charged_once(
+    session, users
+) -> None:
+    group_id, jobs = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=3,
+        count=2,
+        n_attempts=2,
+    )
+    running, pending = jobs
+    await _add_second_sample(session, group_id, running)
+    await _add_second_sample(session, group_id, pending)
+    running.status = RunStatus.RUNNING
+    running.harbor_job_config = {**running.harbor_job_config, "n_concurrent_trials": 2}
+    await session.flush()
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.reservations == {pending.job_id: 1}
+
+
+async def test_the_worker_trial_limit_caps_the_group_reservation(
+    session, users
+) -> None:
+    """Codex (PR 433): the stamp never exceeds the runner's own trial limit."""
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=5, count=1
+    )
+    jobs[0].harbor_job_config = {"n_attempts": 3, "agents": [{"name": "nop"}]}
+    await session.flush()
+
+    admission = await run_group_concurrency_for_tick(session, runner_cap=1)
+
+    assert admission.reservations == {jobs[0].job_id: 1}
+
+
+async def test_a_studio_blocked_job_does_not_hold_the_group_cap(session, users) -> None:
+    """Codex (PR 433): the oldest job waits on Studio, so the next one takes the cap."""
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    admission = await run_group_concurrency_for_tick(session)
+    oldest = next(iter(admission.reservations))
+    younger = next(job.job_id for job in jobs if job.job_id != oldest)
+    studio = StudioTickAdmission(blocked_job_ids=[oldest], reservations={younger: 1})
+
+    joint = await run_group_concurrency_for_tick(session, studio=studio)
+
+    assert joint.reservations == {younger: 1}
+    assert joint.blocked_job_ids == []
+
+
+async def test_a_studio_reservation_limits_what_the_group_is_charged(
+    session, users
+) -> None:
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=3, count=2
+    )
+    for job in jobs:
+        job.harbor_job_config = {"n_attempts": 2, "agents": [{"name": "nop"}]}
+    await session.flush()
+    first = (await run_group_concurrency_for_tick(session)).reservations
+    oldest = next(job_id for job_id, count in first.items() if count == 2)
+    younger = next(job.job_id for job in jobs if job.job_id != oldest)
+    studio = StudioTickAdmission(reservations={oldest: 1, younger: 2})
+
+    joint = await run_group_concurrency_for_tick(session, studio=studio)
+
+    assert joint.reservations == {oldest: 1, younger: 2}
 
 
 async def test_an_uncapped_group_is_never_managed_by_this_admission(
