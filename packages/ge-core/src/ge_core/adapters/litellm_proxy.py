@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -33,6 +34,22 @@ from ge_core.scrubber import scrub as shape_scrub
 logger = logging.getLogger(__name__)
 # Observed on 1.97.0: delete -> "Model with id=<x> not found in db",
 # update -> "Authentication Error, model not found".
+#: The model_info fields a sync must land for admission to stay fresh (420).
+_PRICING_INFO_KEYS = (
+    "pricing_checked_at",
+    "pricing_version",
+    "input_cost_per_token",
+    "output_cost_per_token",
+)
+
+
+def rotated_model_id(info: Mapping[str, Any]) -> str:
+    """A row id that changes with the pricing stamp, so a rotation never
+    collides with the id it replaces."""
+    stamp = f"{info.get('pricing_version', '')}|{info.get('pricing_checked_at', '')}"
+    return f"{info['id']}@{hashlib.sha256(stamp.encode()).hexdigest()[:12]}"
+
+
 _MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
 _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
 IdentityTokenProvider = Callable[[], Awaitable[str]]
@@ -284,20 +301,60 @@ class LiteLlmProxyClient:
             "POST", "/model/delete", json={"id": alias}, accept_missing_model=True
         )
 
-    async def upsert_platform_model(self, payload: Mapping[str, Any]) -> None:
-        """Upsert an operator provider row without placing its secret in the DB."""
+    async def upsert_platform_model(
+        self, payload: Mapping[str, Any], *, existing_ids: Sequence[str] = ()
+    ) -> str:
+        """Upsert an operator provider row without placing its secret in the DB;
+        returns `created`, `updated` or `rotated` (420: see `_model_info_applied`)."""
+        requested = dict(payload)
+        info = dict(payload["model_info"])
+        if not existing_ids:
+            await self._request("POST", "/model/new", json=requested)
+            return "created"
+        # The live gateway's /model/update answers 200 and keeps the old
+        # model_info (prices, pricing_checked_at): apply it under the row's id
+        # and, when the answer still carries the old values, rotate the row.
+        requested["model_info"] = {**info, "id": existing_ids[0]}
         response = await self._request(
-            "POST", "/model/update", json=payload, accept_missing_model=True
+            "POST", "/model/update", json=requested, accept_missing_model=True
         )
         if self._is_missing_model_response(response):
             await self._request("POST", "/model/new", json=payload)
+            return "created"
+        if self._model_info_applied(response, info):
+            return "updated"
+        rotated = {**payload, "model_info": {**info, "id": rotated_model_id(info)}}
+        await self._request("POST", "/model/new", json=rotated)
+        for stale_id in existing_ids:
+            await self.delete_model(stale_id)
+        return "rotated"
+
+    @staticmethod
+    def _model_info_applied(response: httpx.Response, info: Mapping[str, Any]) -> bool:
+        """Whether the gateway's reply carries the pricing fields we sent."""
+        try:
+            payload = response.json()
+        except ValueError:
+            return False
+        served = payload.get("model_info") if isinstance(payload, Mapping) else None
+        if not isinstance(served, Mapping):
+            return False
+        return all(served.get(key) == info.get(key) for key in _PRICING_INFO_KEYS)
 
     async def platform_model_names(self, provider: PlatformGatewayProvider) -> set[str]:
-        return {
-            str(row["model_name"])
-            for row in await self._platform_model_rows(provider)
-            if isinstance(row.get("model_name"), str)
-        }
+        return set(await self.platform_model_ids(provider))
+
+    async def platform_model_ids(
+        self, provider: PlatformGatewayProvider
+    ) -> dict[str, list[str]]:
+        """Every row id per model name; a crashed rotation can leave two."""
+        ids: dict[str, list[str]] = {}
+        for row in await self._platform_model_rows(provider):
+            name = row.get("model_name")
+            row_id = row["model_info"].get("id")
+            if isinstance(name, str) and isinstance(row_id, str):
+                ids.setdefault(name, []).append(row_id)
+        return ids
 
     async def platform_models(
         self, provider: PlatformGatewayProvider

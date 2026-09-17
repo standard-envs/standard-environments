@@ -207,6 +207,12 @@ class GatewayUnreachableFromLane(RuntimeError):
 
 
 logger = logging.getLogger(__name__)
+
+#: 420 (Codex r1): a failed or lock-refused sync is asked again well inside
+#: the 24 h admission window, and one attempt never holds the task for long.
+_CHEAPERINFERENCE_SYNC_RETRY_SECONDS = 15 * 60
+_CHEAPERINFERENCE_SYNC_TIMEOUT_SECONDS = 10 * 60
+_CHEAPERINFERENCE_SYNC_LOCK_KEY = "cheaperinference-catalog-sync"
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
@@ -512,9 +518,10 @@ class JobService:
         #: 415 finding 1: last live Studio status refresh per endpoint
         #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
         self._studio_lane_refresh_at: dict[UUID, float] = {}
-        #: 420: worker-local CheaperInference sync schedule, never persisted.
+        #: 420: worker-local CheaperInference sync schedule, never persisted;
+        #: the sync itself runs as a tracked task under a DB advisory lock.
         self._cheaperinference_sync_next_at: float | None = None
-        self._cheaperinference_sync_lock = asyncio.Lock()
+        self._cheaperinference_sync_task: asyncio.Task[int] | None = None
         self._cheaperinference_sync_disabled_reason_logged = False
         #: 420: last attempt's outcome, for operators reading worker state.
         self._cheaperinference_sync_last_ok_at: datetime | None = None
@@ -815,68 +822,101 @@ class JobService:
     async def _cheaperinference_prices_are_stale(
         self, proxy: LiteLlmProxyClient, *, interval_seconds: int
     ) -> bool:
-        """True when a restart should sync now rather than wait a full cadence (420)."""
+        """True when a restart should sync now rather than wait a full cadence
+        (420): no rows, any row without an admissible price, or the oldest
+        price older than the cadence (Codex r1)."""
         try:
             models = await proxy.platform_models(
                 PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
             )
         except Exception:  # noqa: BLE001 -- unreadable state means sync to find out
             return True
-        observed = [m.price.observed_at for m in models if m.price is not None]
-        if not observed:
+        if not models or any(
+            m.price is None or m.availability_reason is not None for m in models
+        ):
             return True
-        return datetime.now(UTC) - min(observed) >= timedelta(seconds=interval_seconds)
+        oldest = min(m.price.observed_at for m in models if m.price is not None)
+        return datetime.now(UTC) - oldest >= timedelta(seconds=interval_seconds)
 
-    async def _sync_cheaperinference_catalog(self) -> int:
-        """Resync CheaperInference prices before the 24 h admission window lapses
-        (420). Never overlaps; a failure backs off to the next cadence."""
+    def _cheaperinference_sync_disabled_reason(self) -> str | None:
+        provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+        if self._settings.cheaperinference_sync_interval_seconds <= 0:
+            return "GE_WORKER_CHEAPERINFERENCE_SYNC_INTERVAL_SECONDS is 0"
+        if self._services.litellm_proxy is None:
+            return "no LiteLLM gateway is configured"
+        if not os.environ.get(provider.api_key_env):
+            return f"{provider.api_key_env} is not set"
+        return None
+
+    def _schedule_cheaperinference_sync(self) -> asyncio.Task[int] | None:
+        """Start the sync as a tracked background task when it is due (420,
+        Codex r1): the tick never waits on the gateway."""
+        task = self._cheaperinference_sync_task
+        if task is not None and not task.done():
+            return task
+        reason = self._cheaperinference_sync_disabled_reason()
+        if reason is not None:
+            if not self._cheaperinference_sync_disabled_reason_logged:
+                self._cheaperinference_sync_disabled_reason_logged = True
+                logger.info("cheaperinference price sync disabled: %s", reason)
+            return None
+        next_at = self._cheaperinference_sync_next_at
+        if next_at is not None and time.monotonic() < next_at:
+            return None
+        task = asyncio.create_task(self._run_cheaperinference_sync())
+        self._cheaperinference_sync_task = task
+        return task
+
+    async def _run_cheaperinference_sync(self) -> int:
+        """One sync attempt under a deployment-wide advisory lock; a failure
+        retries within `_CHEAPERINFERENCE_SYNC_RETRY_SECONDS`, never a cadence."""
         provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
         proxy = self._services.litellm_proxy
         interval = self._settings.cheaperinference_sync_interval_seconds
         api_key = os.environ.get(provider.api_key_env)
-        if interval <= 0 or proxy is None or not api_key:
-            if not self._cheaperinference_sync_disabled_reason_logged:
-                self._cheaperinference_sync_disabled_reason_logged = True
-                reason = (
-                    "GE_WORKER_CHEAPERINFERENCE_SYNC_INTERVAL_SECONDS is 0"
-                    if interval <= 0
-                    else "no LiteLLM gateway is configured"
-                    if proxy is None
-                    else f"{provider.api_key_env} is not set"
-                )
-                logger.info("cheaperinference price sync disabled: %s", reason)
-            return 0
-        if self._cheaperinference_sync_lock.locked():
-            return 0
-        async with self._cheaperinference_sync_lock:
-            # Re-check due-ness inside the lock: two callers can both pass the
-            # `locked()` fast path before either sets the next-due time.
-            now = time.monotonic()
-            if self._cheaperinference_sync_next_at is None:
+        assert proxy is not None and api_key
+        # A transaction-scoped lock: the session's rollback on exit (or the
+        # pool's reset if this task dies) releases it, so it can never leak.
+        async with self._sessionmaker() as session:
+            locked = await session.scalar(
+                sa.text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": _CHEAPERINFERENCE_SYNC_LOCK_KEY},
+            )
+            if not locked:
+                # Another worker holds the lock: it will sync; ask again later.
                 self._cheaperinference_sync_next_at = (
-                    now
-                    if await self._cheaperinference_prices_are_stale(
-                        proxy, interval_seconds=interval
-                    )
-                    else now + interval
+                    time.monotonic() + _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
                 )
-            if now < self._cheaperinference_sync_next_at:
+                logger.info("cheaperinference price sync: another worker holds it")
+                return 0
+            if self._cheaperinference_sync_next_at is None and not (
+                await self._cheaperinference_prices_are_stale(
+                    proxy, interval_seconds=interval
+                )
+            ):
+                self._cheaperinference_sync_next_at = time.monotonic() + interval
                 return 0
             self._cheaperinference_sync_next_at = time.monotonic() + interval
             try:
-                result = await sync_cheaperinference_catalog(
-                    proxy=proxy, api_key=api_key
+                result = await asyncio.wait_for(
+                    sync_cheaperinference_catalog(proxy=proxy, api_key=api_key),
+                    timeout=_CHEAPERINFERENCE_SYNC_TIMEOUT_SECONDS,
                 )
             except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
-                self._cheaperinference_sync_last_error = str(exc)
+                self._cheaperinference_sync_last_error = str(exc) or type(exc).__name__
+                self._cheaperinference_sync_next_at = time.monotonic() + min(
+                    interval, _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
+                )
                 logger.warning("cheaperinference price sync failed: %s", exc)
                 return 0
             self._cheaperinference_sync_last_error = None
             self._cheaperinference_sync_last_ok_at = datetime.now(UTC)
             logger.info(
-                "cheaperinference price sync: models=%s upserted=%s retired=%s",
+                "cheaperinference price sync: models=%s upserted=%s "
+                "rotated=%s retired=%s",
                 result.provider_models,
                 result.upserted,
+                result.rotated,
                 result.retired,
             )
             return result.upserted
@@ -3808,7 +3848,7 @@ class JobService:
             if indexed:
                 await session.commit()
                 touched += indexed
-            touched += await self._sync_cheaperinference_catalog()
+            self._schedule_cheaperinference_sync()
             if time.monotonic() >= getattr(self, "_runner_image_reconcile_after", 0.0):
                 self._runner_image_reconcile_after = time.monotonic() + 30.0
                 try:
@@ -4236,6 +4276,12 @@ class JobService:
         if self._runner_image_build_task is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._runner_image_build_task
+        if self._cheaperinference_sync_task is not None:
+            # A sync is safe to interrupt: an unapplied row reads as stale and
+            # the next start syncs again, so shutdown never waits on the gateway.
+            self._cheaperinference_sync_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._cheaperinference_sync_task
         runners = {id(self._services.runner): self._services.runner}
         runners.update(
             {id(runner): runner for runner in self._services.runners.values()}

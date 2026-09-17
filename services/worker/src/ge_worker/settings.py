@@ -98,8 +98,10 @@ class WorkerSettings(BaseSettings):
     runtime_index_batch: int = Field(default=64, ge=0, le=1000)
 
     #: How often the CheaperInference platform catalog resyncs so its 24 h
-    #: admission freshness window never lapses (420); `0` disables it.
-    cheaperinference_sync_interval_seconds: int = Field(default=6 * 3600, ge=0)
+    #: admission window never lapses (420); `0` disables it, 12 h is the ceiling.
+    cheaperinference_sync_interval_seconds: int = Field(
+        default=6 * 3600, ge=0, le=12 * 3600
+    )
 
     #: 233c-2 review finding 6: which `RUNNER_IMAGE_BUILD_EXECUTORS` rows this
     #: pool can run -- a worker with no SSH path to beast never claims one.

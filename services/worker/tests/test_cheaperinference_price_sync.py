@@ -3,22 +3,24 @@
 Wire shapes are production-shaped: the LiteLLM `/model/info` platform row is
 the one recorded in
 packages/ge-core/tests/test_litellm_proxy.py::test_proxy_lists_only_one_platform_providers_db_models.
-The sync's own wire protocol (CheaperInference's `/v1/models` catalog, the
-LiteLLM writes it produces) is already covered end-to-end in
-packages/ge-core/tests/test_cheaperinference_sync.py; this file covers only
-the worker's cadence, startup staleness check, backoff, and overlap guard, so
-`sync_cheaperinference_catalog` itself is monkeypatched with a stub.
+The sync's own wire protocol is covered in
+packages/ge-core/tests/test_cheaperinference_sync.py; this file covers the
+worker's cadence, startup staleness, bounded retry, off-tick task, and the
+deployment-wide advisory lock, so `sync_cheaperinference_catalog` is stubbed.
+The lock lives in Postgres, so these tests run on the real `engine`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
 
 import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ge_core.adapters.cheaperinference_sync import SyncResult
 from ge_core.adapters.factory import build_services
@@ -36,26 +38,27 @@ def _platform_info_rows(rows: list[dict]):
     return respond
 
 
-def _registered_row(*, age: timedelta) -> dict:
+def _registered_row(*, age: timedelta, priced: bool = True) -> dict:
     """Shaped like the LiteLLM `/model/info` row a prior sync writes."""
     observed_at = datetime.now(UTC) - age
-    return {
-        "model_name": "cheaperinference/gpt-4.1-nano",
-        "model_info": {
-            "ge_platform_provider": "cheaperinference",
-            "display_name": "GPT 4.1 Nano",
+    info = {
+        "ge_platform_provider": "cheaperinference",
+        "display_name": "GPT 4.1 Nano",
+    }
+    if priced:
+        info |= {
             "input_cost_per_token": 0.000000085,
             "output_cost_per_token": 0.00000034,
             "pricing_checked_at": observed_at.isoformat(),
-        },
-    }
+        }
+    return {"model_name": "cheaperinference/gpt-4.1-nano", "model_info": info}
 
 
-def _make_worker(tmp_path, proxy, *, interval_seconds: int):
+def _make_worker(tmp_path, engine: AsyncEngine, proxy, *, interval_seconds: int):
     settings = Settings(_env_file=None, data_dir=tmp_path)
     services = replace(build_services(settings), litellm_proxy=proxy)
     return service_module.JobService(
-        Mock(),
+        async_sessionmaker(engine, expire_on_commit=False),
         services,
         WorkerSettings(
             _env_file=None,
@@ -64,27 +67,43 @@ def _make_worker(tmp_path, proxy, *, interval_seconds: int):
     )
 
 
+def _proxy(http: httpx.AsyncClient) -> LiteLlmProxyClient:
+    return LiteLlmProxyClient(
+        base_url="https://gateway.test", master_key="sk-master", http=http
+    )
+
+
+async def _run(worker) -> int:
+    """Schedule the sync as the tick does and await the task it spawned."""
+    task = worker._schedule_cheaperinference_sync()  # noqa: SLF001
+    return await task if task is not None else 0
+
+
+def test_the_cadence_never_exceeds_twelve_hours() -> None:
+    """420 (Codex r1): red before -- a 48 h cadence silently outran the 24 h
+    admission window; the setting refuses anything past 12 h."""
+    with pytest.raises(ValueError, match="less than or equal to 43200"):
+        WorkerSettings(_env_file=None, cheaperinference_sync_interval_seconds=48 * 3600)
+
+
 async def test_sync_is_a_noop_without_a_platform_key(
-    tmp_path, monkeypatch, caplog
+    tmp_path, engine, monkeypatch, caplog
 ) -> None:
     """420: no CI_API_KEY means a clear, logged no-op -- never a crash."""
     monkeypatch.delenv("CI_API_KEY", raising=False)
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(_platform_info_rows([]))
     ) as http:
-        proxy = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        worker = _make_worker(tmp_path, proxy, interval_seconds=21600)
+        worker = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
         with caplog.at_level(logging.INFO, logger="ge_worker.service"):
-            touched = await worker._sync_cheaperinference_catalog()  # noqa: SLF001
+            touched = await _run(worker)
 
     assert touched == 0
     assert "CI_API_KEY is not set" in caplog.text
 
 
 async def test_worker_start_defers_when_recorded_prices_are_fresh(
-    tmp_path, monkeypatch
+    tmp_path, engine, monkeypatch
 ) -> None:
     """420: a restart must not resync before the cadence has elapsed."""
     monkeypatch.setenv("CI_API_KEY", "ci-secret")
@@ -98,23 +117,33 @@ async def test_worker_start_defers_when_recorded_prices_are_fresh(
         raise AssertionError("sync must not run while prices are still fresh")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        proxy = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        worker = _make_worker(tmp_path, proxy, interval_seconds=21600)  # 6 h
+        worker = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
         monkeypatch.setattr(
             service_module, "sync_cheaperinference_catalog", fail_if_called
         )
-        touched = await worker._sync_cheaperinference_catalog()  # noqa: SLF001
+        touched = await _run(worker)
 
     assert touched == 0
     assert len(requests) == 1  # the staleness check only, no sync attempt
 
 
-async def test_worker_start_syncs_when_recorded_prices_outrun_the_cadence(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    "rows",
+    [
+        pytest.param(
+            [_registered_row(age=timedelta(hours=7))], id="older-than-cadence"
+        ),
+        pytest.param([], id="no-rows-yet"),
+        pytest.param(
+            [_registered_row(age=timedelta(minutes=1), priced=False)], id="unpriced-row"
+        ),
+    ],
+)
+async def test_worker_start_syncs_when_recorded_prices_are_not_admissible(
+    tmp_path, engine, monkeypatch, rows
 ) -> None:
-    """420: a restart must sync right away once prices are older than the cadence."""
+    """420 (Codex r1): red before for the last two -- a restart syncs at once
+    when prices outran the cadence, and also when nothing is priced yet."""
     monkeypatch.setenv("CI_API_KEY", "ci-secret")
     calls: list[tuple[object, str]] = []
 
@@ -123,25 +152,22 @@ async def test_worker_start_syncs_when_recorded_prices_outrun_the_cadence(
         return SyncResult(provider_models=1, upserted=1, retired=0)
 
     async with httpx.AsyncClient(
-        transport=httpx.MockTransport(
-            _platform_info_rows([_registered_row(age=timedelta(hours=7))])
-        )
+        transport=httpx.MockTransport(_platform_info_rows(rows))
     ) as http:
-        proxy = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        worker = _make_worker(tmp_path, proxy, interval_seconds=21600)  # 6 h
+        proxy = _proxy(http)
+        worker = _make_worker(tmp_path, engine, proxy, interval_seconds=21600)
         monkeypatch.setattr(service_module, "sync_cheaperinference_catalog", fake_sync)
-        touched = await worker._sync_cheaperinference_catalog()  # noqa: SLF001
+        touched = await _run(worker)
 
         assert touched == 1
         assert calls == [(proxy, "ci-secret")]
 
 
-async def test_a_failed_sync_backs_off_and_never_raises(
-    tmp_path, monkeypatch, caplog
+async def test_a_failed_sync_retries_within_fifteen_minutes_and_never_raises(
+    tmp_path, engine, monkeypatch, caplog
 ) -> None:
-    """420: a failed sync logs the reason, keeps running, and backs off."""
+    """420 (Codex r1): red before -- a failure waited a whole cadence; now it
+    is retried within 15 min, still without overlapping or raising."""
     monkeypatch.setenv("CI_API_KEY", "ci-secret")
     attempts = 0
 
@@ -153,30 +179,86 @@ async def test_a_failed_sync_backs_off_and_never_raises(
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(_platform_info_rows([]))
     ) as http:
-        proxy = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        worker = _make_worker(tmp_path, proxy, interval_seconds=21600)
+        worker = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
         monkeypatch.setattr(
             service_module, "sync_cheaperinference_catalog", failing_sync
         )
         with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
-            touched = await worker._sync_cheaperinference_catalog()  # noqa: SLF001
-        touched_again = await worker._sync_cheaperinference_catalog()  # noqa: SLF001
+            touched = await _run(worker)
+        touched_again = await _run(worker)
+        retry_in = worker._cheaperinference_sync_next_at - time.monotonic()  # noqa: SLF001
 
     assert touched == 0
     assert touched_again == 0
     assert attempts == 1  # the second call is still backed off, not retried
-    assert worker._cheaperinference_sync_last_error == (
+    assert 0 < retry_in <= 15 * 60
+    assert worker._cheaperinference_sync_last_error == (  # noqa: SLF001
         "CheaperInference catalog is unavailable"
     )
     assert "cheaperinference price sync failed" in caplog.text
 
 
-async def test_two_concurrent_calls_never_run_the_sync_twice(
-    tmp_path, monkeypatch
+async def test_the_tick_schedules_the_sync_off_the_loop_without_overlap(
+    tmp_path, engine, monkeypatch
 ) -> None:
-    """420: concurrent callers must never overlap a sync in flight."""
+    """420 (Codex r1): red before -- the tick awaited the gateway inline; now
+    it returns at once and a later tick re-uses the task still in flight."""
+    monkeypatch.setenv("CI_API_KEY", "ci-secret")
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_sync(*, proxy, api_key):
+        started.set()
+        await release.wait()
+        return SyncResult(provider_models=0, upserted=5, retired=0)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_platform_info_rows([]))
+    ) as http:
+        worker = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
+        monkeypatch.setattr(service_module, "sync_cheaperinference_catalog", slow_sync)
+
+        first = worker._schedule_cheaperinference_sync()  # noqa: SLF001
+        assert first is not None and not first.done()
+        await started.wait()
+        assert worker._schedule_cheaperinference_sync() is first  # noqa: SLF001
+        release.set()
+        assert await first == 5
+        assert worker._schedule_cheaperinference_sync() is None  # noqa: SLF001
+
+
+async def test_close_cancels_an_in_flight_sync_instead_of_waiting_on_it(
+    tmp_path, engine, monkeypatch
+) -> None:
+    """420 (Codex r1): shutdown must not hang on a slow gateway; the sync is
+    a tracked task that close() cancels and drains."""
+    monkeypatch.setenv("CI_API_KEY", "ci-secret")
+    started = asyncio.Event()
+
+    async def hanging_sync(*, proxy, api_key):
+        started.set()
+        await asyncio.Event().wait()
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_platform_info_rows([]))
+    ) as http:
+        worker = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
+        monkeypatch.setattr(
+            service_module, "sync_cheaperinference_catalog", hanging_sync
+        )
+        task = worker._schedule_cheaperinference_sync()  # noqa: SLF001
+        await started.wait()
+        began = time.monotonic()
+        await worker.close()
+        assert time.monotonic() - began < 2.0
+        assert task is not None and task.cancelled()
+
+
+async def test_a_second_worker_yields_to_the_one_holding_the_lock(
+    tmp_path, engine, monkeypatch, caplog
+) -> None:
+    """420 (Codex r1): red before -- two worker replicas both synced; the
+    Postgres advisory lock lets only one run, the other retries later."""
     monkeypatch.setenv("CI_API_KEY", "ci-secret")
     started = asyncio.Event()
     release = asyncio.Event()
@@ -187,23 +269,25 @@ async def test_two_concurrent_calls_never_run_the_sync_twice(
         calls += 1
         started.set()
         await release.wait()
-        return SyncResult(provider_models=0, upserted=5, retired=0)
+        return SyncResult(provider_models=0, upserted=3, retired=0)
 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(_platform_info_rows([]))
     ) as http:
-        proxy = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        worker = _make_worker(tmp_path, proxy, interval_seconds=21600)
+        holder = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
+        other = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
         monkeypatch.setattr(service_module, "sync_cheaperinference_catalog", slow_sync)
 
-        first = asyncio.ensure_future(worker._sync_cheaperinference_catalog())
+        first = holder._schedule_cheaperinference_sync()  # noqa: SLF001
+        assert first is not None
         await started.wait()
-        second = await worker._sync_cheaperinference_catalog()  # noqa: SLF001
+        with caplog.at_level(logging.INFO, logger="ge_worker.service"):
+            second = await _run(other)
         release.set()
         first_result = await first
 
     assert calls == 1
-    assert second == 0
-    assert first_result == 5
+    assert (second, first_result) == (0, 3)
+    assert "another worker holds it" in caplog.text
+    retry_in = other._cheaperinference_sync_next_at - time.monotonic()  # noqa: SLF001
+    assert 0 < retry_in <= 15 * 60
