@@ -546,6 +546,29 @@ class ModelCatalogService:
             )
         return await source.list_models(credential, freshness)
 
+    async def account_catalog(
+        self,
+        provider_id: str,
+        *,
+        credential: ModelCredentialRef,
+        freshness: FreshnessRequirement = FreshnessRequirement.ADMISSION_FRESH,
+    ) -> ModelCatalog:
+        """One credential's own account listing (424): only a source that can
+        force the supplied credential over a platform key may answer."""
+        provider = self._providers.get(provider_id)
+        if provider is None:
+            raise KeyError(f"no provider row named {provider_id!r}")
+        source = self._sources.get(provider_id)
+        list_account = getattr(source, "list_account_models", None)
+        if source is None or list_account is None:
+            return unavailable_catalog(
+                provider,
+                provider.id,
+                CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+            )
+        result: ModelCatalog = await list_account(credential, freshness)
+        return result
+
     async def catalogs(
         self,
         surface: ModelSurface,

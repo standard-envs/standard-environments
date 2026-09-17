@@ -89,6 +89,7 @@ export function Workbench({
     judgeCredentialId,
     setJudgeCredentialId,
     setTarget,
+    setCredentialListings,
     start,
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
@@ -402,6 +403,7 @@ export function Workbench({
                  2026-08-26). Validation still gates the Run button. */
               target={chosenTargets?.[0] ?? null}
               onTargetChange={setTarget}
+              onCredentialListingsChange={setCredentialListings}
               devUserId={identity.userId}
               credentials={vaultCredentials}
               endpoints={endpoints}

@@ -20,6 +20,7 @@ from ge_api.services.credentials import (
     preferred_credential,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
+from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     credential_source_for,
@@ -44,8 +45,10 @@ __all__ = [
     "CredentialScope",
     "enumeration_credential",
     "cancel_platform_catalog_warm",
+    "credential_models_catalog",
     "credential_ref",
     "credential_scope",
+    "provider_for_credential",
     "schedule_platform_catalog_warm",
     "single_provider_catalog",
     "rejected_elsewhere",
@@ -237,6 +240,72 @@ async def single_provider_catalog(
     # no DB lock, so health is re-read after the await, not before it.
     await session.refresh(held)
     if credential_health(held) in RUNNABLE_HEALTH or provider.catalog_public:
+        return catalog
+    return replace(
+        catalog,
+        freshness=CatalogFreshness.UNAVAILABLE,
+        models=(),
+        fresh_until=None,
+        stale_until=None,
+        reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+    )
+
+
+def provider_for_credential(
+    service: ModelCatalogService, credential: UserCredential
+) -> ModelProvider | None:
+    """The live-HTTP-catalog row this credential can enumerate (424), or
+    `None` when its provider has no such adapter. A direct HTTP adapter row
+    wins over a CLI row sharing the credential provider (`openai` over `codex`)."""
+    matching = [
+        provider
+        for provider in service.providers.values()
+        if provider.credential_provider is credential.provider
+        and credential.kind in provider.catalog_credential_kinds
+    ]
+    direct = [provider for provider in matching if provider.id in HTTP_CATALOG_ADAPTERS]
+    chosen = direct or matching
+    return chosen[0] if chosen else None
+
+
+async def credential_models_catalog(
+    session: AsyncSession,
+    service: ModelCatalogService,
+    credential: UserCredential,
+    *,
+    freshness: FreshnessRequirement = FreshnessRequirement.ADMISSION_FRESH,
+) -> ModelCatalog:
+    """One credential's own priced account catalog (424): fetched once per
+    credential, independent of the roster's per-agent `choices` embedding.
+    Admission-fresh so a listing never shows prices launch would re-price."""
+    provider = provider_for_credential(service, credential)
+    # An unusable credential is refused before its key goes anywhere.
+    reason = (
+        CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+        if provider is None
+        else CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        if credential_health(credential) not in RUNNABLE_HEALTH
+        else None
+    )
+    if provider is None or reason is not None:
+        return ModelCatalog(
+            provider=credential.provider,
+            credential_id=credential.credential_id,
+            endpoint=f"{credential.provider.value} (no live catalog)",
+            freshness=CatalogFreshness.UNAVAILABLE,
+            models=(),
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            reason=reason,
+        )
+    catalog = await service.account_catalog(
+        provider.id, credential=credential_ref(credential), freshness=freshness
+    )
+    # Same revocation-safety window as `single_provider_catalog`: provider I/O
+    # holds no DB lock, so health is re-read after the await, not before it.
+    await session.refresh(credential)
+    if credential_health(credential) in RUNNABLE_HEALTH:
         return catalog
     return replace(
         catalog,

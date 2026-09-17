@@ -9,7 +9,9 @@ import {
 } from "@/data/run-setup";
 
 import {
+  agentOffersByokModel,
   agentOffersGatewayModel,
+  credentialListingRefusal,
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
@@ -19,6 +21,7 @@ import {
   harnessOptionLabel,
   platformRouteLabel,
   nativeRouteLabel,
+  rosterWithListings,
   studioLoadRefusal,
 } from "./harness-routing";
 
@@ -479,5 +482,223 @@ describe("route labels name the provider, not the gateway (principal, 2026-09-16
     expect(
       byokRouteLabel({ fundingRoute: "byo_api_key", credentialId: "c1", gateway: "litellm", catalog }),
     ).toBe("BYO key");
+  });
+});
+
+describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
+  const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+  const roster: AgentRosterEntry[] = [
+    {
+      name: "goose",
+      state: "available",
+      credentialProvider: undefined,
+      credentialKinds: ["api_key"],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: ["cheaperinference/acme-model"],
+            freshness: "fresh",
+          },
+        },
+      ],
+    },
+  ];
+  const target: RunTargetSelection = {
+    harness: "goose",
+    providerModelId: "cheaperinference/acme-model",
+    gateway: "litellm",
+    credentialId,
+    credentialSource: "byo_api_key",
+  };
+
+  it("refuses a target whose credential listing came back unavailable", () => {
+    const listings = new Map([
+      [
+        credentialId,
+        {
+          items: [],
+          total: 0,
+          freshness: "unavailable" as const,
+          reason: "credential_unusable" as const,
+        },
+      ],
+    ]);
+    expect(credentialListingRefusal(roster, [target], listings)).toBe(
+      "Personal CI: Add an API key to enumerate models.",
+    );
+  });
+
+  it("refuses a selected model a fresh listing no longer names or lists unavailable (Codex r3)", () => {
+    const base = {
+      providerModelId: "other-model",
+      harborModelName: "cheaperinference/other-model",
+      displayName: "Other",
+      contextLength: null,
+      inputModalities: [],
+      outputModalities: [],
+      supportedParameters: [],
+      price: null,
+      efforts: [],
+      isFree: false,
+      available: true,
+    };
+    const absent = new Map([
+      [credentialId, { items: [base], total: 1, freshness: "fresh" as const }],
+    ]);
+    expect(credentialListingRefusal(roster, [target], absent)).toBe(
+      "Personal CI: cheaperinference/acme-model is no longer in this account's catalog",
+    );
+    const listedUnavailable = new Map([
+      [
+        credentialId,
+        {
+          items: [
+            {
+              ...base,
+              harborModelName: "cheaperinference/acme-model",
+              available: false,
+              availabilityReason: "provider_unavailable" as const,
+            },
+          ],
+          total: 1,
+          freshness: "fresh" as const,
+        },
+      ],
+    ]);
+    expect(credentialListingRefusal(roster, [target], listedUnavailable)).toBe(
+      "Personal CI: cheaperinference/acme-model is provider_unavailable on this account",
+    );
+  });
+
+  it("passes a fresh listing that names the selected model, or none yet", () => {
+    const named = new Map([
+      [
+        credentialId,
+        {
+          items: [
+            {
+              providerModelId: "acme-model",
+              harborModelName: "cheaperinference/acme-model",
+              displayName: "Acme",
+              contextLength: null,
+              inputModalities: [],
+              outputModalities: [],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: false,
+              available: true,
+            },
+          ],
+          total: 1,
+          freshness: "fresh" as const,
+        },
+      ],
+    ]);
+    expect(credentialListingRefusal(roster, [target], named)).toBeNull();
+    expect(credentialListingRefusal(roster, [target], new Map())).toBeNull();
+  });
+
+  it("overlays a fresh listing onto the route so listing-only models are recognised (Codex r6)", () => {
+    const listed = {
+      providerModelId: "new-model",
+      harborModelName: "cheaperinference/new-model",
+      displayName: "New Model",
+      contextLength: 1000000,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      supportedParameters: [],
+      price: null,
+      efforts: [],
+      isFree: false,
+      available: true,
+    };
+    const gone = { ...listed, harborModelName: "cheaperinference/gone", available: false };
+    const overlaid = rosterWithListings(
+      roster,
+      new Map([
+        [
+          credentialId,
+          {
+            items: [listed, gone],
+            total: 2,
+            freshness: "fresh" as const,
+            freshUntil: "2026-09-17T01:00:00Z",
+          },
+        ],
+      ]),
+    );
+    // Recognised with the Harbor name as the submitted id; unavailable rows are not choices.
+    expect(agentOffersByokModel(overlaid[0], "cheaperinference/new-model", credentialId)).toBe(
+      true,
+    );
+    expect(agentOffersByokModel(overlaid[0], "cheaperinference/acme-model", credentialId)).toBe(
+      false,
+    );
+    const catalog = overlaid[0].modelRoutes?.[0].catalog;
+    expect(catalog?.choices).toEqual(["cheaperinference/new-model"]);
+    expect(catalog?.models?.map((model) => model.providerModelId)).toEqual([
+      "cheaperinference/new-model",
+      "cheaperinference/gone",
+    ]);
+    expect(catalog?.freshUntil).toBe("2026-09-17T01:00:00Z");
+    // The input roster is untouched.
+    expect(roster[0].modelRoutes?.[0].catalog.choices).toEqual(["cheaperinference/acme-model"]);
+  });
+
+  it("closes the route when its listing is unavailable and leaves it alone when stale (Codex r6)", () => {
+    const closed = rosterWithListings(
+      roster,
+      new Map([
+        [
+          credentialId,
+          {
+            items: [],
+            total: 0,
+            freshness: "unavailable" as const,
+            reason: "credential_unusable" as const,
+          },
+        ],
+      ]),
+    );
+    expect(agentOffersByokModel(closed[0], "cheaperinference/acme-model", credentialId)).toBe(
+      false,
+    );
+    expect(closed[0].modelRoutes?.[0].catalog).toMatchObject({
+      freshness: "unavailable",
+      reason: "credential_unusable",
+    });
+    const stale = rosterWithListings(
+      roster,
+      new Map([[credentialId, { items: [], total: 0, freshness: "stale" as const }]]),
+    );
+    expect(stale[0]).toBe(roster[0]);
+    // A listing without a verdict is not a fresh one (CodeRabbit r9).
+    const unmarked = rosterWithListings(
+      roster,
+      new Map([[credentialId, { items: [], total: 0 }]]),
+    );
+    expect(unmarked[0]).toBe(roster[0]);
+    expect(rosterWithListings(roster, new Map())).toBe(roster);
+  });
+
+  it("passes a stale listing without the model (the roster still speaks)", () => {
+    const stale = new Map([
+      [credentialId, { items: [], total: 0, freshness: "stale" as const }],
+    ]);
+    expect(credentialListingRefusal(roster, [target], stale)).toBeNull();
   });
 });

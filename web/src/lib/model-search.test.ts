@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry } from "@/contracts";
 import {
   directModelOptions,
   byokModelOptions,
+  byokModelOptionsWithListings,
   catalogModelToOption,
   liveModelFromOption,
   mergeModelOptions,
@@ -192,6 +193,172 @@ describe("byokModelOptions", () => {
         routes: ["byo_api_key"],
         credentialId,
         credentialProvider: "cheaperinference",
+      }),
+    ]);
+  });
+});
+
+describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
+  const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+  // Production shape (`_live_catalog` puts `harbor_model_name` in `choices`;
+  // the listing carries the bare provider id beside it).
+  const routed = {
+    ...openRouterAgent(),
+    modelRoutes: [
+      {
+        fundingRoute: "byo_api_key" as const,
+        provider: "cheaperinference",
+        credentialId,
+        gateway: "litellm" as const,
+        catalog: {
+          state: "gateway_proven" as const,
+          choices: ["cheaperinference/claude-fable-5.1"],
+          freshness: "fresh" as const,
+        },
+      },
+    ],
+  };
+  const listed: AgentCatalogModel = {
+    providerModelId: "claude-fable-5.1",
+    harborModelName: "cheaperinference/claude-fable-5.1",
+    displayName: "Claude Fable 5.1",
+    contextLength: 1000000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [],
+    price: {
+      inputUsdPerToken: "0.000007",
+      outputUsdPerToken: "0.000035",
+      requestUsd: null,
+      imageUsd: null,
+      webSearchUsd: null,
+      internalReasoningUsd: null,
+      inputCacheReadUsdPerToken: null,
+      inputCacheWriteUsdPerToken: null,
+      currency: "USD",
+      tokenUnit: "token",
+      requestUnit: "request",
+      imageUnit: "image",
+      observedAt: "2026-09-16T23:00:43.253Z",
+    },
+    efforts: [],
+    isFree: false,
+    available: true,
+  };
+
+  it("matches the listing by harbor model name and keeps the submitted id", () => {
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([[credentialId, { items: [listed], total: 1, freshness: "fresh" as const }]]),
+    );
+    expect(options).toEqual([
+      expect.objectContaining({
+        providerModelId: "cheaperinference/claude-fable-5.1",
+        displayName: "Claude Fable 5.1",
+        price: expect.objectContaining({ inputUsdPerToken: "0.000007" }),
+        credentialId,
+        sourceFreshness: "fresh",
+      }),
+    ]);
+  });
+
+  it("drops a credential's rows when its listing says unavailable", () => {
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([
+        [
+          credentialId,
+          {
+            items: [],
+            total: 0,
+            freshness: "unavailable" as const,
+            reason: "credential_unusable" as const,
+          },
+        ],
+      ]),
+    );
+    expect(options).toEqual([]);
+  });
+
+  it("replaces a roster row with what a fresh listing names instead (Codex r2, r4)", () => {
+    const other = {
+      ...listed,
+      providerModelId: "other-model",
+      harborModelName: "cheaperinference/other-model",
+      displayName: "Other Model",
+    };
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([[credentialId, { items: [other], total: 1, freshness: "fresh" as const }]]),
+    );
+    // The roster's model is gone; the listing-only model is selectable with
+    // its Harbor name as the submitted id and the route's credential.
+    expect(options).toEqual([
+      expect.objectContaining({
+        providerModelId: "cheaperinference/other-model",
+        displayName: "Other Model",
+        credentialId,
+        credentialProvider: "cheaperinference",
+        sourceFreshness: "fresh",
+      }),
+    ]);
+  });
+
+  it("lists the same model once per credential, not once overall (Codex r6)", () => {
+    const secondCredential = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+    const twoRoutes = {
+      ...routed,
+      modelRoutes: [
+        ...routed.modelRoutes,
+        {
+          ...routed.modelRoutes[0],
+          credentialId: secondCredential,
+          catalog: { ...routed.modelRoutes[0].catalog, choices: [] },
+        },
+      ],
+    };
+    const options = byokModelOptionsWithListings(
+      twoRoutes,
+      new Map([
+        [credentialId, { items: [listed], total: 1, freshness: "fresh" as const }],
+        [secondCredential, { items: [listed], total: 1, freshness: "fresh" as const }],
+      ]),
+    );
+    expect(
+      options.map((option) => [option.credentialId, option.providerModelId]),
+    ).toEqual([
+      [credentialId, "cheaperinference/claude-fable-5.1"],
+      [secondCredential, "cheaperinference/claude-fable-5.1"],
+    ]);
+  });
+
+  it("does not add listing-only models from a stale listing", () => {
+    const other = { ...listed, harborModelName: "cheaperinference/other-model" };
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([[credentialId, { items: [other], total: 1, freshness: "stale" as const }]]),
+    );
+    expect(options.map((option) => option.providerModelId)).toEqual([
+      "cheaperinference/claude-fable-5.1",
+    ]);
+  });
+
+  it("keeps the id-only row when only a stale listing lacks it", () => {
+    const gone = { ...listed, harborModelName: "cheaperinference/other-model" };
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([[credentialId, { items: [gone], total: 1, freshness: "stale" as const }]]),
+    );
+    expect(options).toEqual([
+      expect.objectContaining({ providerModelId: "cheaperinference/claude-fable-5.1" }),
+    ]);
+  });
+
+  it("keeps the id-only row while the listing has not loaded", () => {
+    expect(byokModelOptionsWithListings(routed, new Map())).toEqual([
+      expect.objectContaining({
+        providerModelId: "cheaperinference/claude-fable-5.1",
+        displayName: "cheaperinference/claude-fable-5.1",
       }),
     ]);
   });

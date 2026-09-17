@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -13,8 +13,13 @@ import {
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
-import { studioLoadRefusal } from "@/lib/harness-routing";
+import {
+  credentialListingRefusal,
+  rosterWithListings,
+  studioLoadRefusal,
+} from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
   submitRunGroup,
@@ -90,12 +95,20 @@ function BenchmarkRunLauncherIntent({
   // Shares the query cache with `useJudgeSetup`'s own vault call; this one
   // reads the endpoint list the studio load form and launch gate both need.
   const vault = useVault(devUserId);
-  const roster = agents.data ?? [];
   const endpoints = vault.resources.endpoints ?? [];
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
+  const [credentialListings, setCredentialListings] = useState<
+    ReadonlyMap<string, CredentialModelListing>
+  >(new Map());
+  // The picker's live listings ride the roster (424, Codex r6); memoised so
+  // the delisted-target lookup sees one roster per refresh (Codex r7).
+  const roster = useMemo(
+    () => rosterWithListings(agents.data ?? [], credentialListings),
+    [agents.data, credentialListings],
+  );
   const [rounds, setRounds] = useState(1);
   const [parallelism, setParallelism] = useState("");
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
@@ -158,6 +171,7 @@ function BenchmarkRunLauncherIntent({
     ) ??
     // Raw (possibly-undefined) resource, not the `[]` fallback below: the
     // gate must distinguish "still loading" from "resolved, none registered".
+    credentialListingRefusal(roster, targets, credentialListings) ??
     studioLoadRefusal(roster, targets, vault.resources.endpoints, activeStudioLoads) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
@@ -453,6 +467,7 @@ function BenchmarkRunLauncherIntent({
           onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
           onStudioLoadSettled={vault.actions["endpoints.refresh"]}
           onStudioLoadActive={onStudioLoadActive}
+          onCredentialListingsChange={setCredentialListings}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

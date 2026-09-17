@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from uuid import UUID
 from weakref import WeakValueDictionary
 
@@ -34,7 +34,9 @@ from fastapi import APIRouter, HTTPException, Query, status
 from ge_api.db.tables import UserCredential
 from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.schemas import (
+    AgentCatalogModelRead,
     CatalogRefreshRead,
+    CredentialModelsRead,
     CredentialOptionRead,
     UserCredentialCreate,
     UserCredentialRead,
@@ -57,6 +59,7 @@ from ge_api.services.credentials import (
     unusable_reason,
     validate_credential_material,
 )
+from ge_api.services.model_catalogs import credential_models_catalog
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -82,6 +85,45 @@ _VALIDATION_CACHE: OrderedDict[str, tuple[float, type[Exception] | None, str]] =
     OrderedDict()
 )
 _VALIDATION_CACHE_LOCK = asyncio.Lock()
+
+#: 424, Codex security: one in-flight account listing per principal, four per
+#: process, and a per-principal window so credential churn cannot turn the
+#: endpoint into sustained outbound provider traffic.
+_LISTING_PROCESS_SLOTS = asyncio.Semaphore(4)
+_LISTING_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
+    WeakValueDictionary()
+)
+_LISTING_WINDOW_SECONDS = 60.0
+_LISTING_WINDOW_LIMIT = 30
+_LISTING_RECENT: OrderedDict[str, deque[float]] = OrderedDict()
+_LISTING_RECENT_USERS = 1024
+
+
+def _admit_listing(user_id: str) -> None:
+    """Sliding-window admission; a full window is a 429 with `Retry-After`."""
+    now = time.monotonic()
+    recent = _LISTING_RECENT.setdefault(user_id, deque())
+    _LISTING_RECENT.move_to_end(user_id)
+    while recent and now - recent[0] >= _LISTING_WINDOW_SECONDS:
+        recent.popleft()
+    if len(recent) >= _LISTING_WINDOW_LIMIT:
+        retry_after = max(1, int(_LISTING_WINDOW_SECONDS - (now - recent[0])) + 1)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"at most {_LISTING_WINDOW_LIMIT} credential listings per "
+                f"{int(_LISTING_WINDOW_SECONDS)} s; retry in {retry_after} s"
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+    recent.append(now)
+    # Only expired windows are evicted (CodeRabbit r9): the least-recent entry
+    # is the oldest, so once it is still live every later one is too.
+    while len(_LISTING_RECENT) > _LISTING_RECENT_USERS:
+        _oldest, window = next(iter(_LISTING_RECENT.items()))
+        if window and now - window[-1] < _LISTING_WINDOW_SECONDS:
+            break
+        _LISTING_RECENT.popitem(last=False)
 
 
 async def _validate_registration_material(
@@ -363,6 +405,55 @@ async def get_user_credential(
             ),
         ) from exc
     return _read(credential)
+
+
+@router.get(
+    "/credentials/{credential_id}/models",
+    response_model=CredentialModelsRead,
+    summary="List one of your own credentials' priced account catalog",
+)
+async def get_credential_models(
+    principal: CurrentUser,
+    session: DbSession,
+    catalogs: ModelCatalogs,
+    credential_id: UUID,
+) -> CredentialModelsRead:
+    """The BYOK picker's per-credential listing (424): fetched once per
+    credential instead of embedded per agent in the roster."""
+    _admit_listing(principal.user_id)
+    tenant_slot = _LISTING_TENANT_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    # Queue before the first read: a parked request holds no pool connection
+    # (Codex security, PR 423 r6); the session checks one out lazily.
+    async with tenant_slot, _LISTING_PROCESS_SLOTS:
+        try:
+            credential = await read_credential(
+                session, credential_id=credential_id, user_id=principal.user_id
+            )
+        except CredentialNotFound as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
+        except CredentialForbidden as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "a credential belongs to the user who registered it; admin "
+                    "does not imply access to it"
+                ),
+            ) from exc
+        catalog = await credential_models_catalog(session, catalogs, credential)
+    return CredentialModelsRead(
+        items=[
+            AgentCatalogModelRead.model_validate(model, from_attributes=True)
+            for model in catalog.models
+        ],
+        total=len(catalog.models),
+        freshness=catalog.freshness,
+        reason=catalog.reason,
+        observed_at=catalog.observed_at,
+        fresh_until=catalog.fresh_until,
+        stale_until=catalog.stale_until,
+    )
 
 
 @router.patch(

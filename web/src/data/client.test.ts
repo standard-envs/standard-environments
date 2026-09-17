@@ -2434,6 +2434,29 @@ function credentialWire(overrides: Record<string, unknown> = {}) {
   };
 }
 
+describe("fetchCredentialModels (ticket 424)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("carries the API's status and Retry-After on a refused listing (Codex r8)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: "at most 30 credential listings per 60 s; retry in 7 s" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "Retry-After": "7" },
+        }),
+      ),
+    );
+    const client = await freshClient();
+    const failure = await client
+      .fetchCredentialModels("d13b3791-bba3-4ba8-a328-ad21f0696510")
+      .then(() => null, (error: unknown) => error);
+    expect(failure).toBeInstanceOf(client.ApiRequestError);
+    expect(failure).toMatchObject({ status: 429, retryAfterMs: 7_000 });
+    expect((failure as Error).message).toMatch(/credential listings per/);
+  });
+});
+
 describe("credentials", () => {
   it("reads real caller-private metadata and never a fixture fallback", async () => {
     const fetch = vi
@@ -2552,10 +2575,13 @@ describe("credentials", () => {
     // analysis-readiness reader (`trial-stream.ts`), which needs the same
     // wire-to-`Credential` mapping this module already had -- neither carries
     // a secret field, so reusing them here is the whole guarantee, not a gap.
+    // `fetchCredentialModels` (ticket 424) returns priced catalog rows, the
+    // same shape `fetchOpenRouterModelSearch` already returns -- no secret field.
     expect(names.sort()).toEqual([
       "addCredential",
       "credentialFromWire",
       "credentialWireSchema",
+      "fetchCredentialModels",
       "fetchCredentialOptions",
       "fetchCredentials",
       "revokeCredential",

@@ -1,4 +1,5 @@
 import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
 import {
   PLATFORM_KEY_PROVIDER,
   catalogModelProvider,
@@ -195,6 +196,68 @@ export function byokModelOptions(
         : {}),
     }));
   });
+}
+
+/** Overlays a live per-credential listing onto the roster's id-only BYOK
+ *  choices (ticket 424). A listing names models by `harborModelName`, the
+ *  same prefixed id the roster's `choices` carry and the run submits, so the
+ *  option keeps its id and gains the listing's metadata; an unavailable
+ *  listing is the credential's own verdict and drops its rows, and a fresh
+ *  listing drops the rows it no longer names. */
+export function byokModelOptionsWithListings(
+  agent: AgentRosterEntry,
+  listings: ReadonlyMap<string, CredentialModelListing>,
+): readonly OpenRouterModelOption[] {
+  const fromRoster = byokModelOptions(agent).flatMap((option) => {
+    if (!option.credentialId) return [option];
+    const listing = listings.get(option.credentialId);
+    if (!listing) return [option];
+    if (listing.freshness === "unavailable") return [];
+    const priced = listing.items.find(
+      (model) => model.harborModelName === option.providerModelId,
+    );
+    // A fresh listing is the whole account: a roster model missing from it
+    // is gone (Codex r2); a stale one keeps the id-only fallback.
+    if (!priced) return listing.freshness === "fresh" ? [] : [option];
+    return [
+      {
+        ...catalogModelToOption(
+          priced,
+          "byo_api_key",
+          listing.freshness ?? option.sourceFreshness,
+        ),
+        providerModelId: option.providerModelId,
+        credentialId: option.credentialId,
+        ...(option.credentialProvider
+          ? { credentialProvider: option.credentialProvider }
+          : {}),
+        ...(option.credentialLabel ? { credentialLabel: option.credentialLabel } : {}),
+      },
+    ];
+  });
+  // A fresh listing is the whole account (Codex r4): models it names that the
+  // roster snapshot never carried are selectable too.
+  // Deduplicated per credential (Codex r6): credential B's newly listed
+  // model is a row even when credential A's roster already names it.
+  const named = new Set(
+    fromRoster.map((option) => `${option.credentialId}\u0000${option.providerModelId}`),
+  );
+  const fromListings = (agent.modelRoutes ?? []).flatMap((route) => {
+    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) return [];
+    const listing = listings.get(route.credentialId);
+    if (listing?.freshness !== "fresh") return [];
+    const credentialId = route.credentialId;
+    return listing.items
+      .filter((model) => !named.has(`${credentialId}\u0000${model.harborModelName}`))
+      .map((model) => ({
+        ...catalogModelToOption(model, "byo_api_key", listing.freshness),
+        providerModelId: model.harborModelName,
+        credentialId: route.credentialId as string,
+        ...(route.provider ? { credentialProvider: route.provider } : {}),
+        ...(route.credentialLabel ? { credentialLabel: route.credentialLabel } : {}),
+      }));
+  });
+  return [...fromRoster, ...fromListings];
 }
 
 /** Whether an option carries real metadata, not just its id echoed back as

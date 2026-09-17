@@ -109,6 +109,129 @@ describe("OpenRouterModelCombobox", () => {
     );
   });
 
+  it("renders a price on a BYOK row from its credential's listing, keeping the submitted id (ticket 424, Codex r1)", () => {
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    // Production shape: the roster's choice is the Harbor name; the listing
+    // carries the bare provider id beside it (`_live_catalog`, ticket 424).
+    const priced = model("acme-model", {
+      harborModelName: "cheaperinference/acme-model",
+      provider: "cheaperinference",
+      displayName: "Acme Model",
+      isFree: false,
+      price: {
+        inputUsdPerToken: "0.00000125",
+        outputUsdPerToken: "0.00001",
+        requestUsd: null,
+        imageUsd: null,
+        webSearchUsd: null,
+        internalReasoningUsd: null,
+        inputCacheReadUsdPerToken: null,
+        inputCacheWriteUsdPerToken: null,
+        currency: "USD" as const,
+        tokenUnit: "token" as const,
+        requestUnit: "request" as const,
+        imageUnit: "image" as const,
+        observedAt: "2026-09-16T12:00:00Z",
+      },
+    });
+    const onSelect = vi.fn();
+    const routed = agent({
+      credentialProvider: undefined,
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: ["cheaperinference/acme-model"],
+            freshness: "fresh",
+          },
+        },
+      ],
+    });
+    const view = render(
+      <OpenRouterModelCombobox
+        id="funding"
+        label="funding model"
+        value=""
+        onSelect={onSelect}
+        agent={routed}
+      />,
+    );
+
+    // Before the listing resolves: the roster's id-only row, no price yet.
+    expect(
+      screen.getByRole("option", { name: /cheaperinference\/acme-model.*Personal CI/ }),
+    ).toHaveTextContent("pricing unavailable");
+
+    view.rerender(
+      <OpenRouterModelCombobox
+        id="funding"
+        label="funding model"
+        value=""
+        onSelect={onSelect}
+        agent={routed}
+        credentialListings={
+          new Map([[credentialId, { items: [priced], total: 1, freshness: "fresh" as const }]])
+        }
+      />,
+    );
+    const pricedRow = screen.getByRole("option", { name: /Acme Model.*Personal CI/ });
+    expect(pricedRow).toHaveTextContent("$1.25 input · $10 output / 1M tokens");
+    expect(pricedRow).not.toHaveTextContent("pricing unavailable");
+  });
+
+  it("drops a credential's rows and shows its own reason when its listing says unavailable (ticket 424, Codex r1)", () => {
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    render(
+      <OpenRouterModelCombobox
+        id="funding"
+        label="funding model"
+        value=""
+        source={`byok:${credentialId}`}
+        onSelect={vi.fn()}
+        agent={agent({
+          credentialProvider: undefined,
+          modelRoutes: [
+            {
+              fundingRoute: "byo_api_key",
+              provider: "cheaperinference",
+              credentialId,
+              credentialLabel: "Personal CI",
+              gateway: "litellm",
+              catalog: {
+                state: "gateway_proven",
+                choices: ["cheaperinference/acme-model"],
+                freshness: "fresh",
+              },
+            },
+          ],
+        })}
+        credentialListings={
+          new Map([
+            [
+              credentialId,
+              {
+                items: [],
+                total: 0,
+                freshness: "unavailable" as const,
+                reason: "credential_unusable" as const,
+              },
+            ],
+          ])
+        }
+      />,
+    );
+
+    expect(screen.queryByRole("option", { name: /acme-model/ })).toBeNull();
+    expect(
+      screen.getAllByRole("status").map((status) => status.textContent),
+    ).toContainEqual(expect.stringContaining("Add an API key to enumerate models."));
+  });
+
   it("falls back to the generic BYOK route label for an unlabeled credential", () => {
     const shared = model("cheaperinference/acme/model", {
       displayName: "Acme Model",

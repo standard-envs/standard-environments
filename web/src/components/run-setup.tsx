@@ -13,6 +13,7 @@ import type {
 } from "@/contracts";
 import {
   fetchOpenRouterModelSearch,
+  type CredentialModelListing,
   type JudgeSourceCatalog,
   type SandboxProvider,
 } from "@/data/client";
@@ -39,6 +40,8 @@ import {
   agentUsesOrderedRoute,
   gatewayModelId,
   agentForCredential,
+  credentialListingRefusal,
+  rosterWithListings,
   studioLoadRefusal,
 } from "@/lib/harness-routing";
 import { launchOptionRefusal } from "@/lib/launch-options";
@@ -479,6 +482,11 @@ export function useRunSetupController(
   const [chosenTargets, setChosenTargets] = useState<
     readonly RunTargetSelection[] | null
   >(null);
+  // The picker's live per-credential listings (ticket 424): the launch gate
+  // refuses a target whose credential's own listing came back unavailable.
+  const [credentialListings, setCredentialListings] = useState<
+    ReadonlyMap<string, CredentialModelListing>
+  >(new Map());
   const [sandboxProvider, setSandboxProvider] =
     useState<SandboxProvider>("docker");
   const [sandboxDiskGb, setSandboxDiskGb] = useState<number | undefined>();
@@ -501,7 +509,12 @@ export function useRunSetupController(
   const credentialSnapshot = vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
   const agents = useAgentRoster(devUserId);
-  const roster = useMemo(() => agents.data ?? [], [agents.data]);
+  // The picker's live listings ride the roster (424, Codex r6), so route
+  // recognition, target validation and defaults all see the same catalog.
+  const roster = useMemo(
+    () => rosterWithListings(agents.data ?? [], credentialListings),
+    [agents.data, credentialListings],
+  );
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
     roster,
@@ -525,6 +538,7 @@ export function useRunSetupController(
         confirmedDelisted,
         credentialSnapshot,
       ) ??
+      credentialListingRefusal(roster, selectedTargets, credentialListings) ??
       studioLoadRefusal(roster, selectedTargets, endpoints, undefined, "settings", endpointsError) ??
       judgeCatalogRefusal ??
       judgeConfigurationRefusal(
@@ -538,6 +552,7 @@ export function useRunSetupController(
     [
       chosenTargets,
       confirmedDelisted,
+      credentialListings,
       credentialSnapshot,
       endpoints,
       endpointsError,
@@ -598,6 +613,7 @@ export function useRunSetupController(
     sandboxDiskGb,
     setSandboxDiskGb,
     setTarget,
+    setCredentialListings,
     start,
   };
 }
@@ -962,6 +978,7 @@ export function EmptyRun({
   agentsError,
   target,
   onTargetChange,
+  onCredentialListingsChange,
   devUserId,
   credentials,
   endpoints,
@@ -1001,6 +1018,10 @@ export function EmptyRun({
   agentsError?: Error | null;
   target: RunTargetSelection | null;
   onTargetChange: (target: RunTargetSelection | null) => void;
+  /** Mirrors the picker's per-credential listings to the launch gate (424). */
+  onCredentialListingsChange?: (
+    listings: ReadonlyMap<string, CredentialModelListing>,
+  ) => void;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
   credentials?: readonly Credential[];
@@ -1091,6 +1112,7 @@ export function EmptyRun({
             credentials={credentials}
             endpoints={endpoints}
             maxTargets={1}
+            onCredentialListingsChange={onCredentialListingsChange}
           />
           <JudgeControls
             judgeCredentialId={judgeCredentialId}

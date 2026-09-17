@@ -1018,3 +1018,94 @@ async def test_cheaperinference_catalog_distinguishes_auth_from_outage() -> None
             credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
         )
         assert result.reason is expected
+
+
+async def test_list_account_models_prefers_the_supplied_key_over_platform() -> None:
+    """424, Codex r2: a per-credential picker must enumerate the user's own
+    account. Red before: `list_models` preferred the operator's platform key."""
+    body = json.dumps(
+        {"object": "list", "data": [{"id": "gpt-5.4", "object": "model"}]}
+    ).encode()
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["authorization"])
+        return httpx.Response(200, content=body)
+
+    provider = MODEL_PROVIDERS["openai"]
+    catalog = OpenAIModelsCatalog(
+        provider,
+        _SecretStore("sk-oai-user"),
+        transport=_client(handler),
+        platform_key="sk-oai-platform",
+    )
+    credential = _credential(CredentialProvider.OPENAI)
+
+    shared = await catalog.list_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    own = await catalog.list_account_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert seen == ["Bearer sk-oai-platform", "Bearer sk-oai-user"]
+    assert shared.credential_id is None
+    assert own.credential_id == credential.credential_id
+
+
+async def test_list_account_models_never_falls_back_to_the_platform_key() -> None:
+    """CodeRabbit (PR 423 r9): a credential kind the provider's catalog cannot
+    use is unusable for an account listing, not the platform account. Red
+    before: the platform key enumerated an account the credential cannot use."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["authorization"])
+        return httpx.Response(
+            200, content=json.dumps({"object": "list", "data": []}).encode()
+        )
+
+    catalog = OpenAIModelsCatalog(
+        MODEL_PROVIDERS["openai"],
+        _SecretStore("sk-oai-user"),
+        transport=_client(handler),
+        platform_key="sk-oai-platform",
+    )
+    credential = _credential(
+        CredentialProvider.OPENAI, kind=CredentialKind.OAUTH_SUBSCRIPTION
+    )
+
+    own = await catalog.list_account_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert seen == []
+    assert own.freshness is CatalogFreshness.UNAVAILABLE
+    assert own.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert own.credential_id == credential.credential_id
+
+
+async def test_list_account_models_marks_a_refresh_with_expired_prices_stale() -> None:
+    """424, Codex r3: CheaperInference can answer with prices it last checked
+    over 24 h ago; that refresh is stale, never fresh. Red before: FRESH."""
+    body = _cheaperinference_body(
+        ["claude-fable-5.1"],
+        pricing_checked_at=datetime.now(UTC) - timedelta(hours=25),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    provider = MODEL_PROVIDERS["cheaperinference"]
+    catalog = CheaperInferenceModelsCatalog(
+        provider, _SecretStore("ci-user"), transport=_client(handler)
+    )
+
+    result = await catalog.list_account_models(
+        _credential(CredentialProvider.CHEAPERINFERENCE),
+        FreshnessRequirement.ADMISSION_FRESH,
+    )
+
+    assert result.freshness is CatalogFreshness.STALE
+    assert result.reason is CatalogUnavailableReason.CACHE_EXPIRED
+    assert [m.provider_model_id for m in result.models] == ["claude-fable-5.1"]

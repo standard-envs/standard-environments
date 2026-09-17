@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   AgentCatalogModel,
@@ -31,7 +31,16 @@ import {
   platformRouteLabel,
 } from "@/lib/harness-routing";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
-import { DIRECT_SOURCE, OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import {
+  DIRECT_SOURCE,
+  OpenRouterModelCombobox,
+  type LoadCredentialModels,
+} from "@/components/openrouter-model-combobox";
+import {
+  ApiRequestError,
+  fetchCredentialModels,
+  type CredentialModelListing,
+} from "@/data/client";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
@@ -531,14 +540,24 @@ function targetForByokRoute(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   route: AgentModelRoute,
+  listing?: CredentialModelListing,
 ): RunTargetSelection {
+  // A fresh listing is the account's own catalog (Codex r4): the pick must be
+  // in it, and the default comes from it, not from the roster snapshot.
+  const fresh = listing?.freshness === "fresh" ? listing.items : undefined;
+  const listed = (id: string | undefined) =>
+    Boolean(id) && fresh?.some((model) => model.harborModelName === id && model.available);
   const offered = (id: string | undefined) =>
-    Boolean(id) && agentOffersByokModel(agent, id, route.credentialId);
+    fresh
+      ? listed(id)
+      : Boolean(id) && agentOffersByokModel(agent, id, route.credentialId);
   const providerModelId = offered(target.providerModelId)
     ? target.providerModelId
-    : route.catalog.models
-      ? route.catalog.models.find((model) => model.available)?.providerModelId
-      : route.catalog.choices[0];
+    : fresh
+      ? fresh.find((model) => model.available)?.harborModelName
+      : route.catalog.models
+        ? route.catalog.models.find((model) => model.available)?.providerModelId
+        : route.catalog.choices[0];
   return {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
@@ -550,14 +569,83 @@ function targetForByokRoute(
 
 /** A BYO gateway route with nothing selectable stays listed, disabled with the
  *  reason (SPEC §8.4a), instead of yielding a model-less target (CodeRabbit, PR 379). */
-function byokRouteRefusal(route: AgentModelRoute): string | undefined {
+function byokRouteRefusal(
+  route: AgentModelRoute,
+  listing?: CredentialModelListing,
+): string | undefined {
+  // The credential's own listing is the live verdict (ticket 424, Codex r2).
+  if (listing?.freshness === "unavailable") {
+    return listing.reason ?? "catalog unavailable";
+  }
   if (route.catalog.freshness === "unavailable") {
     return route.catalog.reason ?? "catalog unavailable";
   }
-  const selectable = route.catalog.models
-    ? route.catalog.models.some((model) => model.available)
-    : route.catalog.choices.length > 0;
+  const selectable =
+    listing?.freshness === "fresh"
+      ? listing.items.some((model) => model.available)
+      : route.catalog.models
+        ? route.catalog.models.some((model) => model.available)
+        : route.catalog.choices.length > 0;
   return selectable ? undefined : "no model available";
+}
+
+//: The API caches a transient listing failure for 15 s (`_FAILURE_TTL_SECONDS`).
+const LISTING_RETRY_MS = 15_000;
+//: A price is admissible for 24 h (`PRICE_MAX_AGE` in ge-core's CheaperInference
+//: catalog); a fresh listing is asked again once its earliest price ages out.
+const PRICE_TTL_MS = 24 * 60 * 60 * 1000;
+//: The API caches every unavailable verdict for the failure window only; these
+//: name a broken credential or platform setup that stays until someone fixes it.
+const TERMINAL_LISTING_REASONS = new Set<string>([
+  "credential_unusable",
+  "platform_key_missing",
+  "platform_key_unusable",
+  "connector_replaced",
+]);
+
+function transientListing(listing: CredentialModelListing): boolean {
+  return (
+    listing.freshness === "unavailable" &&
+    (listing.reason === undefined || !TERMINAL_LISTING_REASONS.has(listing.reason))
+  );
+}
+
+/** When a record must be asked again: a rejected request, a transient
+ *  unavailable verdict or a stale listing after the API's failure window; a
+ *  fresh listing when its `freshUntil` passes (Codex r4); never otherwise. */
+interface ListingRecord {
+  readonly listing?: CredentialModelListing;
+  readonly loadedAt: number;
+  /** The API's `Retry-After` on a refused request; the window otherwise. */
+  readonly retryAfterMs?: number;
+}
+
+function retryAfterOf(error: unknown): number | undefined {
+  return error instanceof ApiRequestError ? error.retryAfterMs : undefined;
+}
+
+/** A fresh record past its expiry reads as stale until the refresh lands. */
+function publishedListing(record: ListingRecord, now: number): CredentialModelListing {
+  const listing = record.listing as CredentialModelListing;
+  if (listing.freshness !== "fresh") return listing;
+  const expiresAt = listingExpiresAt(record);
+  if (expiresAt === undefined || expiresAt > now) return listing;
+  return { ...listing, freshness: "stale", reason: "cache_expired" };
+}
+
+function listingExpiresAt(record: ListingRecord): number | undefined {
+  const { listing, loadedAt } = record;
+  const window = loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
+  if (!listing || transientListing(listing) || listing.freshness === "stale") return window;
+  if (listing.freshness !== "fresh") return undefined;
+  const deadlines = [
+    listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN,
+    ...listing.items.map((model) =>
+      model.price ? Date.parse(model.price.observedAt) + PRICE_TTL_MS : Number.NaN,
+    ),
+  ].filter((value) => !Number.isNaN(value));
+  if (deadlines.length === 0) return undefined;
+  return Math.max(Math.min(...deadlines), window);
 }
 
 function credentialRouteLabel(credential: Credential): string {
@@ -573,6 +661,8 @@ export function AgentSelector({
   credentials,
   endpoints,
   maxTargets,
+  loadCredentialModels,
+  onCredentialListingsChange,
   onLoadStudioModel,
   onUnloadStudioModel,
   onLoadStudioProgress,
@@ -592,6 +682,13 @@ export function AgentSelector({
   /** The vault's self-hosted servers; only present model rows carrying a
    *  non-null `loadOptions` render the inline Studio load form. */
   endpoints?: readonly ModelEndpoint[];
+  /** Overrides the per-credential listing transport (ticket 424); tests
+   *  inject a controlled fake here. */
+  loadCredentialModels?: LoadCredentialModels;
+  /** Mirrors the fetched listings to the launch gate (`credentialListingRefusal`). */
+  onCredentialListingsChange?: (
+    listings: ReadonlyMap<string, CredentialModelListing>,
+  ) => void;
   onLoadStudioModel?: (
     endpointId: string,
     gatewayAlias: string,
@@ -614,6 +711,110 @@ export function AgentSelector({
   const atCap = maxTargets !== undefined && targets.length >= maxTargets;
   // At the cap a pick replaces the last target, so that target is not a peer.
   const peers = atCap ? targets.slice(0, -1) : targets;
+  // Every BYOK credential the selected targets can route through, fetched
+  // once here and shared by each target's combobox (ticket 424, Codex r1).
+  const credentialFetcher = useMemo<LoadCredentialModels | undefined>(
+    () =>
+      loadCredentialModels ??
+      (devUserId ? (credentialId, signal) => fetchCredentialModels(credentialId, signal) : undefined),
+    [loadCredentialModels, devUserId],
+  );
+  // The selected targets' own credentials lead, so they are asked first (r8).
+  const targetCredentialIds = useMemo(() => {
+    const active = new Set<string>();
+    const ids = new Set<string>();
+    for (const target of targets) {
+      if (target.credentialSource === "byo_api_key" && target.credentialId) {
+        active.add(target.credentialId);
+      }
+      const agent = agents.find((candidate) => candidate.name === target.harness);
+      for (const route of agent?.modelRoutes ?? []) {
+        if (route.fundingRoute === "byo_api_key" && route.credentialId) {
+          ids.add(route.credentialId);
+        }
+      }
+    }
+    const rest = Array.from(ids).filter((id) => !active.has(id)).sort();
+    return [...Array.from(active).sort(), ...rest].join(",");
+  }, [agents, targets]);
+  // `listing` is absent for a rejected request (network, non-2xx, bad
+  // payload): the id-only fallback stays and the request is retried (r3).
+  const [listingRecords, setListingRecords] = useState<ReadonlyMap<string, ListingRecord>>(
+    new Map(),
+  );
+  // Advanced by the expiry timer: the clock the published listings are read at.
+  const [clock, setClock] = useState(() => Date.now());
+  const inFlightRef = useRef<Map<string, AbortController>>(new Map());
+  useEffect(() => {
+    const inFlight = inFlightRef.current;
+    return () => {
+      for (const controller of inFlight.values()) controller.abort();
+      inFlight.clear();
+    };
+  }, []);
+  // The clock advances at a record's expiry, so a fresh listing whose prices
+  // aged out is published stale while its refresh is in flight (Codex r8).
+  const credentialListings = useMemo(
+    () =>
+      new Map(
+        Array.from(listingRecords).flatMap(([id, record]) =>
+          record.listing ? [[id, publishedListing(record, clock)] as const] : [],
+        ),
+      ),
+    [listingRecords, clock],
+  );
+  useEffect(() => {
+    onCredentialListingsChange?.(credentialListings);
+  }, [credentialListings, onCredentialListingsChange]);
+  // Keyed by the joined ids, so a re-rendered `targets` array never aborts
+  // and restarts a fetch that is still in flight; `listingExpiresAt` says
+  // when a record is asked again.
+  useEffect(() => {
+    if (!credentialFetcher || targetCredentialIds === "") return undefined;
+    const now = Date.now();
+    let nextRetryIn = Infinity;
+    const inFlight = inFlightRef.current;
+    const missing = targetCredentialIds.split(",").filter((id) => {
+      if (inFlight.has(id)) return false;
+      const record = listingRecords.get(id);
+      if (!record) return true;
+      const expiresAt = listingExpiresAt(record);
+      if (expiresAt === undefined) return false;
+      const remaining = expiresAt - now;
+      if (remaining <= 0) return true;
+      nextRetryIn = Math.min(nextRetryIn, remaining);
+      return false;
+    });
+    const timer =
+      nextRetryIn < Infinity
+        ? setTimeout(
+            () => setClock((previous) => Math.max(previous + 1, Date.now())),
+            nextRetryIn,
+          )
+        : undefined;
+    // Each listing is stored as its own request settles (Codex r7): the API
+    // serialises a principal's listings, so a fast one is not held behind a slow one.
+    for (const credentialId of missing) {
+      const controller = new AbortController();
+      inFlight.set(credentialId, controller);
+      credentialFetcher(credentialId, controller.signal)
+        .then(
+          (listing): Omit<ListingRecord, "loadedAt"> => ({ listing }),
+          (error: unknown) => ({ retryAfterMs: retryAfterOf(error) }),
+        )
+        .then((result) => {
+          if (inFlight.get(credentialId) !== controller) return;
+          inFlight.delete(credentialId);
+          const loadedAt = Date.now();
+          setListingRecords((current) =>
+            new Map(current).set(credentialId, { ...result, loadedAt }),
+          );
+        });
+    }
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [credentialFetcher, targetCredentialIds, listingRecords, clock]);
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
@@ -922,6 +1123,15 @@ export function AgentSelector({
             selfHostedSources.length +
             byokRoutes.length +
             (offersNativeRoute ? 1 : 0);
+          // A BYOK route's freshness note is its own (ticket 424 finding 2):
+          // the platform note never speaks for a route it does not fund.
+          const activeByokRoute = pickerSource?.startsWith("byok:")
+            ? byokRoutes.find((route) => `byok:${route.credentialId}` === pickerSource)
+            : undefined;
+          const platformNoteActive =
+            pickerSource === null ||
+            pickerSource === DIRECT_SOURCE ||
+            Boolean(pickerSource?.startsWith("provider:"));
           const unavailableReason = selfHostedTarget
             ? undefined
             : selectedModel && !selectedModel.available
@@ -929,13 +1139,22 @@ export function AgentSelector({
                   selectedModel.availabilityReason,
                   agent.credentialProvider,
                 ) ?? selectedModel.availabilityReason)
-              : agent.modelCatalog.freshness &&
-                  agent.modelCatalog.freshness !== "fresh"
-                ? (catalogUnavailableReasonLabel(
-                    agent.modelCatalog.reason,
-                    agent.credentialProvider,
-                  ) ?? agent.modelCatalog.reason)
-                : undefined;
+              : activeByokRoute
+                ? activeByokRoute.catalog.freshness &&
+                  activeByokRoute.catalog.freshness !== "fresh"
+                  ? (catalogUnavailableReasonLabel(
+                      activeByokRoute.catalog.reason,
+                      activeByokRoute.provider,
+                    ) ?? activeByokRoute.catalog.reason)
+                  : undefined
+                : platformNoteActive &&
+                    agent.modelCatalog.freshness &&
+                    agent.modelCatalog.freshness !== "fresh"
+                  ? (catalogUnavailableReasonLabel(
+                      agent.modelCatalog.reason,
+                      agent.credentialProvider,
+                    ) ?? agent.modelCatalog.reason)
+                  : undefined;
           // 193: a gateway-only row searches the same platform OpenRouter
           // catalog a BYO credential does; no credential path is required.
           const searchesOpenRouter =
@@ -992,7 +1211,14 @@ export function AgentSelector({
                           onTargetsChange(
                             targets.map((item, itemIndex) =>
                               itemIndex === index
-                                ? targetForByokRoute(agent, item, byok)
+                                ? targetForByokRoute(
+                                    agent,
+                                    item,
+                                    byok,
+                                    byok.credentialId
+                                      ? credentialListings.get(byok.credentialId)
+                                      : undefined,
+                                  )
                                 : item,
                             ),
                           );
@@ -1090,7 +1316,12 @@ export function AgentSelector({
                         <option value="credential">{nativeRouteLabel(agent)}</option>
                       ) : null}
                       {byokRoutes.map((route) => {
-                        const refusal = byokRouteRefusal(route);
+                        const refusal = byokRouteRefusal(
+                          route,
+                          route.credentialId
+                            ? credentialListings.get(route.credentialId)
+                            : undefined,
+                        );
                         if (!offered(`byok:${route.credentialId}`, refusal)) return null;
                         // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
                         const twin = byokRoutes.some(
@@ -1177,6 +1408,7 @@ export function AgentSelector({
                       endpoints={endpoints}
                       source={pickerSource}
                       devUserId={devUserId}
+                      credentialListings={credentialListings}
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
                         // so catalog-bound controls still render (Devin, PR 388).

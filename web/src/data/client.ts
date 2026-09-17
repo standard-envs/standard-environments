@@ -122,6 +122,8 @@ export class ApiRequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The API's `Retry-After`, in milliseconds, when it sent one (424, Codex r8). */
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiRequestError";
@@ -1167,6 +1169,57 @@ export async function fetchOpenRouterModelSearch(
     limit: wire.limit,
     offset: wire.offset,
     providerTotal: wire.provider_total,
+    ...(wire.freshness ? { freshness: wire.freshness } : {}),
+    ...(wire.reason ? { reason: wire.reason } : {}),
+    ...(wire.observed_at ? { observedAt: wire.observed_at } : {}),
+    ...(wire.fresh_until ? { freshUntil: wire.fresh_until } : {}),
+    ...(wire.stale_until ? { staleUntil: wire.stale_until } : {}),
+  };
+}
+
+const credentialModelsWireSchema = z.object({
+  items: z.array(agentCatalogModelWireSchema),
+  total: z.number().int().nonnegative(),
+  freshness: z.enum(["fresh", "stale", "unavailable"]).nullable().optional(),
+  reason: catalogReasonWireSchema.nullable().optional(),
+  observed_at: z.string().datetime({ offset: true }).nullable().optional(),
+  fresh_until: z.string().datetime({ offset: true }).nullable().optional(),
+  stale_until: z.string().datetime({ offset: true }).nullable().optional(),
+});
+
+export interface CredentialModelListing {
+  readonly items: readonly AgentCatalogModel[];
+  readonly total: number;
+  readonly freshness?: CatalogFreshness;
+  readonly reason?: CatalogUnavailableReason;
+  readonly observedAt?: string;
+  readonly freshUntil?: string;
+  readonly staleUntil?: string;
+}
+
+/** One BYOK credential's own priced account catalog (ticket 424), fetched
+ *  once per credential for any provider `HTTP_CATALOG_ADAPTERS` serves. */
+export async function fetchCredentialModels(
+  credentialId: string,
+  signal?: AbortSignal,
+): Promise<CredentialModelListing> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/credentials/${credentialId}/models`,
+    { method: "GET", signal },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const retryAfter = Number(response.headers.get("Retry-After"));
+    throw new ApiRequestError(
+      jobErrorDetail(payload, response.status),
+      response.status,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
+    );
+  }
+  const wire = credentialModelsWireSchema.parse(payload);
+  return {
+    items: wire.items.map(catalogModelFromWire),
+    total: wire.total,
     ...(wire.freshness ? { freshness: wire.freshness } : {}),
     ...(wire.reason ? { reason: wire.reason } : {}),
     ...(wire.observed_at ? { observedAt: wire.observed_at } : {}),
