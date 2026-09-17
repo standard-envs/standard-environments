@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_core.adapters.provider_http_catalogs import CheaperInferenceModelsCatalog
+from ge_core.config import DEFAULT_MAX_CREDENTIALS_PER_USER
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
@@ -98,6 +99,7 @@ __all__ = [
     "CredentialPreflight",
     "SWEEP_BATCH_LIMIT",
     "CredentialConflict",
+    "CredentialLimitExceeded",
     "CredentialRolesConflict",
     "CredentialSelectionAmbiguous",
     "resolve_job_credentials",
@@ -165,6 +167,26 @@ async def validate_credential_material(
     raise CredentialValidationUnavailable(
         "CheaperInference validation is temporarily unavailable"
     )
+
+
+async def _reject_over_cap(
+    session: AsyncSession, *, user_id: str, max_credentials: int
+) -> None:
+    """Refuse a new credential once *user_id* holds the cap; runs under
+    `lock_secret_registry`, so the count is never stale at the insert."""
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(UserCredential)
+        .where(
+            UserCredential.user_id == user_id,
+            UserCredential.revoked_at.is_(None),
+        )
+    )
+    if count is not None and count >= max_credentials:
+        raise CredentialLimitExceeded(
+            f"at most {max_credentials} active credentials per user; revoke "
+            "one to register another"
+        )
 
 
 async def reject_duplicate_credential(
@@ -249,6 +271,10 @@ class CredentialForbidden(Exception):
 
 class CredentialConflict(Exception):
     """This credential is already registered and live."""
+
+
+class CredentialLimitExceeded(Exception):
+    """This user already holds the maximum number of active credentials."""
 
 
 class CredentialRolesConflict(Exception):
@@ -1117,6 +1143,7 @@ async def register_credential(
     salt: str,
     label: str | None = None,
     expires_at: datetime | None = None,
+    max_credentials: int = DEFAULT_MAX_CREDENTIALS_PER_USER,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
 
@@ -1133,6 +1160,9 @@ async def register_credential(
     impossible: an empty or missing label was never refused, so nothing stops
     a client from sending its own ad-hoc string, but at least an *absent* one
     now reads as something a person recognises.
+
+    Refuses past `max_credentials` active rows for *user_id* (424 follow-up);
+    raises `CredentialLimitExceeded`.
     """
     label = label or provider_display_name(provider)
 
@@ -1161,6 +1191,8 @@ async def register_credential(
         secret=secret,
         salt=salt,
     )
+    # After the duplicate check (Codex): a full vault still reports a duplicate.
+    await _reject_over_cap(session, user_id=user_id, max_credentials=max_credentials)
 
     ref = await store.put(secret)
     credential = UserCredential(
