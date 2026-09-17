@@ -521,9 +521,8 @@ async def fail_studio_load(
     error: str,
     failure_retryable: bool,
 ) -> None:
-    """Fail a PENDING job studio_admission held on a Studio load that will
-    never complete (423): no lease exists yet, so unlike `nack` and
-    `fail_unstarted_launch` nothing here touches `attempts` or a lease."""
+    """Fail a PENDING job whose Studio load will never complete (423); no
+    lease exists yet, so `attempts` is untouched."""
     job.status = RunStatus.FAILED
     job.last_error = error
     job.failure_stage, job.failure_reason, job.failure_retryable = _failure_metadata(

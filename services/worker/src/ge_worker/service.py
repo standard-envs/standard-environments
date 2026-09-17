@@ -510,9 +510,8 @@ class JobService:
         #: 415 finding 1: last live Studio status refresh per endpoint
         #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
         self._studio_lane_refresh_at: dict[UUID, float] = {}
-        #: 423: this process's in-flight Studio loads, one per endpoint --
-        #: separate from the API process's own registry (each process loads
-        #: on the caller's behalf, joining a same-process load in flight).
+        #: 423: this process's Studio loads, one per endpoint; the API
+        #: process keeps its own registry.
         self._studio_load_jobs: dict[UUID, StudioLoadJob] = {}
 
     # -- submit ----------------------------------------------------------
@@ -3498,8 +3497,7 @@ class JobService:
     async def _fail_studio_load_losses(
         self, session: AsyncSession, load_failures: dict[UUID, tuple[str, bool]]
     ) -> None:
-        """423: a PENDING job studio_admission held on a Studio load that
-        failed or timed out never reaches claim -- fail it here instead."""
+        """423: fail a PENDING job whose Studio load failed or timed out."""
         for job_id, (error, retryable) in load_failures.items():
             job = await session.get(JobSubmission, job_id)
             if job is None or job.status is not RunStatus.PENDING:

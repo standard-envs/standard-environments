@@ -21,7 +21,7 @@ from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import Settings
 from ge_core.ports.runner import RunStatus
-from ge_worker.studio_admission import studio_admission_for_tick
+from ge_worker.studio_admission import _studio_load_outcome, studio_admission_for_tick
 
 
 class _StudioServer:
@@ -480,3 +480,48 @@ async def test_a_hung_load_times_out_and_fails_the_job(session, users) -> None:
     assert tracked.task is not None
     with contextlib.suppress(asyncio.CancelledError):
         await tracked.task
+
+
+async def test_a_load_committed_after_the_candidate_read_is_not_loaded_twice(
+    session, users
+) -> None:
+    """Controller review: red before -- a load whose commit landed between the
+    candidate read and this decision was dropped as stale and loaded again."""
+    alias = "sh-00000107-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-g",
+        alias=alias,
+        parallel_slots=2,
+        loaded=True,
+    )
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    load_jobs = {
+        endpoint.endpoint_id: StudioLoadJob(
+            load_request_id="req-committed",
+            gateway_alias=alias,
+            started_at=datetime.now(UTC),
+            state="loaded",
+        )
+    }
+
+    outcome = await _studio_load_outcome(
+        session,
+        endpoint_id=endpoint.endpoint_id,
+        gateway_alias=alias,
+        model_name=alias,
+        label="studio-load-g",
+        endpoint_in_use=False,
+        store=_UnusedStore(),
+        settings=Settings(),
+        resolver=_FakeResolver(),
+        transport=server,
+        proxy=None,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        jobs=load_jobs,
+    )
+
+    assert not outcome.failed
+    assert load_jobs[endpoint.endpoint_id].load_request_id == "req-committed"
+    assert all(call != ("POST", "/v1/load") for call in server.calls)

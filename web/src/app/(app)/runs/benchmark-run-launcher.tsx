@@ -184,9 +184,7 @@ function BenchmarkRunLauncherIntent({
       judge.judgeCredentialId,
     ) ??
     judgeRouteRefusal(judge.judgeSources, judge.judgeBackend, roster, targets);
-  // 423: an unloaded (or staged) Studio target no longer blocks launch --
-  // the worker loads it as part of the run. This is what tells the
-  // contributor that is about to happen, and what it will evict.
+  // 423: the worker loads an unloaded Studio target; say what loads and what it evicts.
   const loadNotices = useMemo(
     () => studioLoadNotices(roster, targets, vault.resources.endpoints),
     [roster, targets, vault.resources.endpoints],

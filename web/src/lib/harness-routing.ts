@@ -43,13 +43,6 @@ export function agentOffersSelfHostedModel(
   );
 }
 
-/** An unloaded (or staged) Studio target no longer blocks launch (423): the
- *  worker loads it as part of the run and holds the job visibly while it
- *  does. `endpoints` undefined means the list has not resolved yet --
- *  distinct from a resolved empty list -- and still blocks any self-hosted
- *  target rather than assuming it needs no load (PR 409 finding 3); an
- *  explicit manual load in flight (`activeLoads`, the inline Load form)
- *  still blocks too, so launch never races that specific in-flight call.
 /** The roster with each BYOK route's catalog replaced by its credential's
  *  live listing (ticket 424, Codex r6): a fresh listing is the account's
  *  whole catalog and an unavailable one its verdict, so every route check,
@@ -147,6 +140,8 @@ export function credentialListingRefusal(
   return null;
 }
 
+/** An unloaded Studio target no longer blocks launch (423); unresolved
+ *  endpoints (PR 409 finding 3) and a manual load in flight still do. */
 export function studioLoadRefusal(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
@@ -182,11 +177,8 @@ export interface StudioLoadNotice {
   readonly swapsOutLabel: string | null;
 }
 
-/** What launching each chosen unloaded (or staged) Studio target will do:
- *  the worker loads it as part of the run (423), and if a different model
- *  is currently loaded on the same endpoint, loading evicts it. One entry
- *  per distinct alias that needs a load; already-loaded targets are
- *  omitted, so an empty result means launch needs no load at all. */
+/** One entry per distinct unloaded Studio alias the worker will load (423),
+ *  naming the loaded model it evicts; empty means launch needs no load. */
 export function studioLoadNotices(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],

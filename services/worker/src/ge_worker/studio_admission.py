@@ -41,9 +41,8 @@ from ge_worker.store import claim_readiness_conditions
 
 logger = logging.getLogger(__name__)
 
-#: A load stuck "loading" longer than this is treated as hung and fails the
-#: job (addendum: Studio's own load timeout is the primary bound, set on the
-#: HTTP client in `studio_control._load_transport`; this is the backstop).
+#: Backstop for a load stuck "loading" (423 addendum); Studio's own load
+#: transport timeout is the primary bound.
 STUDIO_LOAD_HOLD_TIMEOUT_SECONDS = 900.0
 
 #: Server kinds whose probe reports a lane count; every other kind's
@@ -65,24 +64,20 @@ _ALIAS_MATCH = sa.or_(
 
 @dataclass(frozen=True)
 class StudioTickAdmission:
-    """One tick's snapshot: PENDING jobs that must wait, the
-    `n_concurrent_trials` reservation for one that may claim, and jobs a
-    Studio load has definitively doomed (423)."""
+    """One tick's snapshot: PENDING jobs that must wait, reservations for
+    those that may claim, and jobs a failed Studio load dooms (423)."""
 
     blocked_job_ids: list[UUID] = field(default_factory=list)
     reservations: dict[UUID, int] = field(default_factory=dict)
     wait_reasons: dict[UUID, str] = field(default_factory=dict)
-    #: job_id -> (error message, retryable). A failed or timed-out Studio
-    #: load; the caller fails the job outright, it never reaches claim.
+    #: job_id -> (error, retryable) for a failed or timed-out Studio load.
     load_failures: dict[UUID, tuple[str, bool]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class _LoadOutcome:
-    """What `_studio_load_outcome` decided for one (endpoint, model) pair a
-    candidate job needs but is not currently loaded: either it keeps waiting
-    (a load just started, is in flight, or is queued behind another one), or
-    the load has failed/timed out and the job it is for must fail outright."""
+    """Wait (a load started, in flight, or queued behind another) or fail
+    (the load failed or timed out) for one unloaded target."""
 
     reason: str
     failed: bool = False
@@ -243,9 +238,8 @@ async def _refresh_lane_facts(
 
 
 def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
-    """The same prefill the launcher's manual Load form defaults to
-    (`studio_control.load_options_for`), reshaped into a load request:
-    admission has no user in the loop to ask for anything more specific."""
+    """The manual Load form's default prefill (`load_options_for`) as a
+    load request; admission has no user to ask for anything else."""
     context_length = model.context_length or model.training_context_length or 4096
     return StudioLoadOptions(
         context_length=context_length,
@@ -264,6 +258,19 @@ async def _load_endpoint_for_load(
     )
 
 
+async def _alias_loaded_now(
+    session: AsyncSession, endpoint_id: UUID, gateway_alias: str
+) -> bool:
+    row = await session.execute(
+        sa.select(EndpointModel.loaded, EndpointModel.parallel_slots).where(
+            EndpointModel.endpoint_id == endpoint_id,
+            EndpointModel.gateway_alias == gateway_alias,
+            EndpointModel.disappeared_at.is_(None),
+        )
+    )
+    return any(loaded and slots for loaded, slots in row.all())
+
+
 async def _studio_load_outcome(
     session: AsyncSession,
     *,
@@ -280,12 +287,8 @@ async def _studio_load_outcome(
     sessionmaker: async_sessionmaker[AsyncSession],
     jobs: dict[UUID, StudioLoadJob],
 ) -> _LoadOutcome:
-    """Ensures a load is under way for `gateway_alias` on `endpoint_id`, or
-    reports why the candidate job must keep waiting or has failed outright
-    (ticket 423). One load per endpoint at a time: a load already in flight
-    for the same alias is joined, not restarted; one for a different alias
-    holds this job until it finishes. A currently-in-use endpoint (a running
-    or admitted job on it, any model) is never evicted to start a new load."""
+    """Start or join one load per endpoint for an unloaded target (423); an
+    endpoint serving a running or admitted job is never evicted."""
     job = jobs.get(endpoint_id)
     if job is not None and job.gateway_alias == gateway_alias:
         if job.state == "loading":
@@ -303,20 +306,17 @@ async def _studio_load_outcome(
             return _LoadOutcome(
                 f"loading {model_name} on {label} failed: {reason}", failed=True
             )
-        # job.state == "loaded", yet the candidate query that got us here
-        # already saw this alias as *not* loaded in the DB: Studio unloaded
-        # it again since (idle TTL, a restart, an outside actor -- addendum
-        # finding 2) and this registry entry is stale. Forget it and fall
-        # through to start a fresh load, same as no entry at all.
+        # "loaded" but the candidate read said not loaded: either the load's
+        # commit landed after that read (admit next tick) or Studio unloaded it.
+        if await _alias_loaded_now(session, endpoint_id, gateway_alias):
+            return _LoadOutcome(f"loading {model_name} on {label}")
         jobs.pop(endpoint_id, None)
         job = None
     if job is not None and job.state == "loading":
-        # A different alias is mid-load on this same box; only one load at a
-        # time, so this job waits behind it rather than queuing a second one.
+        # A different alias is mid-load on this box: one load at a time.
         return _LoadOutcome(f"waiting for the load on {label} to finish")
     if endpoint_in_use:
-        # Starting a load now would evict whatever a running/admitted job on
-        # this endpoint is using (addendum safety finding).
+        # Loading now would evict a running or admitted job's model.
         return _LoadOutcome(
             f"waiting for {label}'s current model to finish before loading {model_name}"
         )
@@ -330,8 +330,7 @@ async def _studio_load_outcome(
         None,
     )
     if endpoint is None or model is None:
-        # The row this tick's candidate query saw is already gone; the next
-        # tick's re-query settles it one way or the other.
+        # The row the candidate read saw is gone; the next tick settles it.
         return _LoadOutcome(f"model not loaded on {label}")
     try:
         await begin_load(
@@ -348,8 +347,7 @@ async def _studio_load_outcome(
             sessionmaker=sessionmaker,
         )
     except (EndpointNotFound, EndpointRefused) as exc:
-        # A concurrent caller (the endpoint owner's own manual Load button,
-        # racing this same tick) already claimed the load; join it next tick.
+        # A concurrent manual Load claimed it first; join it next tick.
         logger.info("could not start loading %s on %s: %s", model_name, label, exc)
         return _LoadOutcome(f"model not loaded on {label}")
     return _LoadOutcome(f"loading {model_name} on {label}")
@@ -377,12 +375,8 @@ async def studio_admission_for_tick(
     `store`/`settings` opt into the live refresh above (finding 1); omitted,
     admission reads only stored `endpoint_models` facts, as before.
 
-    `sessionmaker`/`load_jobs` (with `store`/`settings`) additionally opt an
-    unloaded Studio target into loading itself (423) instead of only waiting;
-    `load_jobs` is the caller's process-local load registry, read and written
-    across ticks the same way `refresh_cache` is. Omitted, an unloaded target
-    only ever waits, as before -- and a non-Studio lane-bearing kind (llama.cpp
-    has no remote load API) always only waits.
+    `sessionmaker`/`load_jobs` opt an unloaded Studio target into loading
+    itself (423); omitted, or for llama.cpp, it only waits.
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
@@ -400,8 +394,7 @@ async def studio_admission_for_tick(
         and sessionmaker is not None
         and load_jobs is not None
     )
-    # Rebound to non-Optional locals once, for the loop below -- mypy cannot
-    # carry the `load_triggering` flag's proof across that much control flow.
+    # Non-Optional locals: mypy cannot carry `load_triggering` into the loop.
     load_store: SecretStore | None = store
     load_settings: Settings | None = settings
     load_sessionmaker: async_sessionmaker[AsyncSession] | None = sessionmaker

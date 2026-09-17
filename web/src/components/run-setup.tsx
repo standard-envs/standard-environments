@@ -1069,9 +1069,7 @@ export function EmptyRun({
 }) {
   const running = status === "pending" || status === "running";
 
-  // 423: an unloaded (or staged) Studio target no longer blocks Run -- the
-  // worker loads it as part of the run. This notice is what tells the
-  // contributor that is about to happen, and what it will evict.
+  // 423: the worker loads an unloaded Studio target; say what loads and what it evicts.
   const loadNotices = useMemo(
     () => studioLoadNotices(agents, target ? [target] : [], endpoints),
     [agents, target, endpoints],
