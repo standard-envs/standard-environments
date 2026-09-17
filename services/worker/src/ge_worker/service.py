@@ -3975,6 +3975,7 @@ class JobService:
                     sessionmaker=self._sessionmaker,
                     load_jobs=self._studio_load_jobs,
                     claim_kinds=self._settings.kinds,
+                    claim_environments=self._served_environments(),
                 )
                 self._log_studio_waits(studio.wait_reasons)
                 await self._fail_studio_load_losses(session, studio.load_failures)

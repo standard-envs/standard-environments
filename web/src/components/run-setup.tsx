@@ -602,8 +602,8 @@ export function useRunSetupController(
   ]);
 
   const targetStudioLoadNotices = useMemo(
-    () => studioLoadNotices(roster, selectedTargets, endpoints),
-    [roster, selectedTargets, endpoints],
+    () => studioLoadNotices(roster, selectedTargets, endpoints, judgeModel),
+    [roster, selectedTargets, endpoints, judgeModel],
   );
 
   return {

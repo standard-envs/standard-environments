@@ -220,6 +220,24 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
       expect(studioLoadNotices([agent()], [target], undefined)).toEqual([]);
     });
 
+    it("names an unloaded self-hosted judge the worker will load (Codex, PR 430)", () => {
+      const notices = studioLoadNotices([agent()], [], [studioEndpoint(false)], ALIAS);
+      expect(notices).toEqual([
+        {
+          gatewayAlias: ALIAS,
+          modelLabel: "Qwen 3.8 27B",
+          endpointLabel: "workstation",
+          swapsOutLabel: null,
+        },
+      ]);
+    });
+
+    it("reports one notice when a target and the judge name the same alias", () => {
+      expect(
+        studioLoadNotices([agent()], [target], [studioEndpoint(false)], ALIAS),
+      ).toHaveLength(1);
+    });
+
     it("names the model and endpoint for an unloaded target, with no swap", () => {
       const notices = studioLoadNotices([agent()], [target], [studioEndpoint(false)]);
       expect(notices).toEqual([

@@ -178,19 +178,26 @@ export interface StudioLoadNotice {
 }
 
 /** One entry per distinct unloaded Studio alias the worker will load (423),
- *  naming the loaded model it evicts; empty means launch needs no load. */
+ *  naming the loaded model it evicts; empty means launch needs no load.
+ *  `judgeAlias` covers a self-hosted judge, which admission loads too (430). */
 export function studioLoadNotices(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
   endpoints: readonly ModelEndpoint[] | undefined,
+  judgeAlias: string | null = null,
 ): readonly StudioLoadNotice[] {
   if (!endpoints) return [];
   const notices: StudioLoadNotice[] = [];
   const seen = new Set<string>();
-  for (const target of targets) {
-    const agent = roster.find((candidate) => candidate.name === target.harness);
-    if (!agentOffersSelfHostedModel(agent, target.providerModelId)) continue;
-    const found = findStudioLoadModel(endpoints, target.providerModelId);
+  const aliases: (string | null | undefined)[] = targets
+    .filter((target) => {
+      const agent = roster.find((candidate) => candidate.name === target.harness);
+      return agentOffersSelfHostedModel(agent, target.providerModelId);
+    })
+    .map((target) => target.providerModelId);
+  if (judgeAlias) aliases.push(judgeAlias);
+  for (const alias of aliases) {
+    const found = findStudioLoadModel(endpoints, alias ?? undefined);
     if (!found || found.model.loaded === true || seen.has(found.model.gatewayAlias)) {
       continue;
     }

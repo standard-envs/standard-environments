@@ -135,6 +135,7 @@ async def _tick(
     transport: _StudioServer,
     settings: Settings | None = None,
     claim_kinds: list[str] | None = None,
+    claim_environments: list[str] | None = None,
 ):
     return await studio_admission_for_tick(
         session,
@@ -147,6 +148,7 @@ async def _tick(
         sessionmaker=sessionmaker,
         load_jobs=load_jobs,
         claim_kinds=claim_kinds,
+        claim_environments=claim_environments,
     )
 
 
@@ -663,6 +665,116 @@ async def test_a_worker_never_loads_for_a_kind_it_does_not_claim(
     assert endpoint.endpoint_id not in load_jobs
 
 
+async def test_a_second_worker_process_never_sends_a_duplicate_load(
+    session, users, engine
+) -> None:
+    """Codex (PR 430): load ownership is a Postgres advisory lock, so a peer
+    worker waits instead of sending its own /v1/load."""
+    import sqlalchemy as sa
+
+    alias = "sh-00000122-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-p",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+
+    async with engine.connect() as peer:
+        held = await peer.scalar(
+            sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"),
+            {"key": f"studio-load:{endpoint.endpoint_id}"},
+        )
+        assert held
+        admission = await _tick(
+            session,
+            sessionmaker=await _session_bound_sessionmaker(session),
+            load_jobs=load_jobs,
+            transport=server,
+        )
+
+    assert ("POST", "/v1/load") not in server.calls
+    assert load_jobs == {}
+    assert (
+        admission.wait_reasons[job.job_id]
+        == "waiting for the load on studio-load-p to finish"
+    )
+
+
+async def test_a_worker_never_loads_for_an_environment_it_does_not_serve(
+    session, users
+) -> None:
+    """Codex (PR 430): a split-lane worker must not swap a model for a job it
+    can never claim."""
+    alias = "sh-00000120-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-n",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    job = _job(
+        status=RunStatus.PENDING, alias=alias, environment="awsbatch", sandbox=True
+    )
+    session.add(job)
+    await session.flush()
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=_StudioServer(f"unsloth/{alias}", alias),
+        claim_environments=["docker", "gcpbatch"],
+    )
+
+    assert job.job_id not in admission.wait_reasons
+    assert job.job_id not in admission.blocked_job_ids
+    assert endpoint.endpoint_id not in load_jobs
+
+
+async def test_a_hung_load_is_swept_though_an_unclaimable_job_names_it(
+    session, users
+) -> None:
+    """Codex (PR 430): a job this worker never claims must not keep a
+    cancelled load alive past the 15-minute bound."""
+    alias = "sh-00000121-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-o",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    hung = _hung(alias, minutes=16)
+    load_jobs = {endpoint.endpoint_id: hung}
+
+    await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=_StudioServer(f"unsloth/{alias}", alias),
+        claim_kinds=["validity_gate"],
+    )
+
+    await asyncio.sleep(0)
+    assert load_jobs == {}
+    assert hung.task is not None and hung.task.cancelled()
+
+
 async def test_a_hung_load_of_another_alias_is_evicted_for_the_waiting_job(
     session, users
 ) -> None:
@@ -782,6 +894,49 @@ async def test_a_studio_load_error_echoing_a_key_is_scrubbed_before_it_is_stored
     reason, _retryable = second.load_failures[job.job_id]
     assert leaked not in reason
     assert "redacted" in reason
+
+
+async def test_a_key_shaped_catalog_label_is_scrubbed_before_the_job_records_it(
+    session, users
+) -> None:
+    """Codex security (PR 430): the endpoint controls display_name too, and the
+    assembled failure text reaches public `last_error`."""
+    from ge_worker import store as worker_store
+
+    alias = "sh-00000123-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-q",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    leaked = "sk-proj-" + "Q7wXk2Lm9" * 6
+    model.display_name = leaked
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.fail_load = True
+    server.fail_message = "no room"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    reason, retryable = second.load_failures[job.job_id]
+    await worker_store.fail_studio_load(
+        session, job, error=reason, failure_retryable=retryable
+    )
+
+    assert leaked not in (job.last_error or "")
+    assert "redacted" in (job.last_error or "")
 
 
 def test_a_studio_error_is_scrubbed_of_the_endpoint_key_it_was_sent() -> None:

@@ -27,7 +27,12 @@ from ge_api.services.endpoints import (
     Resolver,
     _probe_target,
 )
-from ge_api.services.studio_control import StudioLoadJob, begin_load, evict_job
+from ge_api.services.studio_control import (
+    StudioLoadInFlight,
+    StudioLoadJob,
+    begin_load,
+    evict_job,
+)
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
 from ge_core.adapters.studio_control import StudioLoadOptions
@@ -362,6 +367,9 @@ async def _studio_load_outcome(
             jobs=jobs,
             sessionmaker=sessionmaker,
         )
+    except StudioLoadInFlight:
+        # Another worker process owns this endpoint's load (430).
+        return _LoadOutcome(f"waiting for the load on {label} to finish")
     except (EndpointNotFound, EndpointRefused) as exc:
         # A concurrent manual Load claimed it first; join it next tick.
         logger.info("could not start loading %s on %s: %s", model_name, label, exc)
@@ -381,6 +389,7 @@ async def studio_admission_for_tick(
     sessionmaker: async_sessionmaker[AsyncSession] | None = None,
     load_jobs: dict[UUID, StudioLoadJob] | None = None,
     claim_kinds: Collection[str] | None = None,
+    claim_environments: Collection[str] | None = None,
 ) -> StudioTickAdmission:
     """Blocked jobs and lane reservations, read fresh every call so a reload
     or an unload is live on the very next tick -- nothing here is cached.
@@ -393,7 +402,8 @@ async def studio_admission_for_tick(
     admission reads only stored `endpoint_models` facts, as before.
 
     `sessionmaker`/`load_jobs` opt an unloaded Studio target into loading
-    itself (423), only for `claim_kinds` this worker claims; llama.cpp only waits.
+    itself (423), only for the `claim_kinds` and `claim_environments` this
+    worker claims; llama.cpp only waits.
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
@@ -444,6 +454,11 @@ async def studio_admission_for_tick(
             .where(
                 *claim_readiness_conditions(datetime.now(UTC)),
                 ModelEndpoint.server_kind.in_(LANE_BEARING_SERVER_KINDS),
+                *(
+                    [JobSubmission.environment.in_(list(claim_environments))]
+                    if claim_environments is not None
+                    else []
+                ),
             )
             .order_by(
                 JobSubmission.available_at,
@@ -478,7 +493,9 @@ async def studio_admission_for_tick(
         for endpoint_id, _slots, _loaded, alias, _name, _label, kind in endpoints:
             if kind is ServerKind.UNSLOTH_STUDIO:
                 studio_aliases[endpoint_id].add(alias)
-                reached.add(endpoint_id)
+                if job_loads:
+                    # Only a candidate this worker processes keeps a load (430).
+                    reached.add(endpoint_id)
         two_models = next(
             (row[5] for row in endpoints if len(studio_aliases.get(row[0], ())) > 1),
             None,
