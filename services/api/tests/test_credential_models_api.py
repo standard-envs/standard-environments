@@ -592,6 +592,71 @@ async def test_credential_models_uses_the_users_key_not_the_platform_key(
     assert [item["provider_model_id"] for item in items] == ["gpt-5.4"]
 
 
+async def test_credential_models_queues_before_touching_the_database(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """Codex security (PR 423 r6): a request parked behind the principal's slot
+    has read nothing yet, so it holds no pool connection while it waits. Red
+    before: read_credential ran, and checked a connection out, before the wait."""
+    import asyncio
+
+    from ge_api.routers import settings as settings_router
+
+    class _ParkingSlot(asyncio.Semaphore):
+        def __init__(self) -> None:
+            super().__init__(1)
+            self.parked = asyncio.Event()
+
+        async def acquire(self) -> bool:
+            self.parked.set()
+            return await super().acquire()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_RECORDED_CATALOG)
+
+    credential_id = await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app
+    )
+    reads: list[UUID] = []
+    real_read = settings_router.read_credential
+
+    async def counting_read(session, *, credential_id, user_id):
+        reads.append(credential_id)
+        return await real_read(session, credential_id=credential_id, user_id=user_id)
+
+    monkeypatch.setattr(settings_router, "read_credential", counting_read)
+    settings_router._LISTING_RECENT.clear()
+    slot = _ParkingSlot()
+    await slot.acquire()  # the test holds the principal's one slot
+    slot.parked.clear()  # only the request's own wait counts
+    settings_router._LISTING_TENANT_SLOTS[users["contributor"]] = slot
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(respond)
+    )
+    try:
+        request = asyncio.create_task(
+            client.get(
+                f"/settings/credentials/{credential_id}/models",
+                headers=as_user(users["contributor"]),
+            )
+        )
+        await asyncio.wait_for(slot.parked.wait(), timeout=5)
+        await asyncio.sleep(0)
+        assert reads == [], "parked behind the slot with a credential read already done"
+        slot.release()
+        response = await asyncio.wait_for(request, timeout=10)
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+        settings_router._LISTING_RECENT.clear()
+        settings_router._LISTING_TENANT_SLOTS.pop(users["contributor"], None)
+
+    assert response.status_code == 200, response.text
+    assert reads == [credential_id]
+
+
 async def test_credential_models_bounds_listings_per_principal(
     client: httpx.AsyncClient,
     api_app,

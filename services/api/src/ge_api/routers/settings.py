@@ -415,25 +415,27 @@ async def get_credential_models(
 ) -> CredentialModelsRead:
     """The BYOK picker's per-credential listing (424): fetched once per
     credential instead of embedded per agent in the roster."""
-    try:
-        credential = await read_credential(
-            session, credential_id=credential_id, user_id=principal.user_id
-        )
-    except CredentialNotFound as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
-    except CredentialForbidden as exc:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "a credential belongs to the user who registered it; admin does "
-                "not imply access to it"
-            ),
-        ) from exc
     _admit_listing(principal.user_id)
     tenant_slot = _LISTING_TENANT_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
+    # Queue before the first read: a parked request holds no pool connection
+    # (Codex security, PR 423 r6); the session checks one out lazily.
     async with tenant_slot, _LISTING_PROCESS_SLOTS:
+        try:
+            credential = await read_credential(
+                session, credential_id=credential_id, user_id=principal.user_id
+            )
+        except CredentialNotFound as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
+        except CredentialForbidden as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "a credential belongs to the user who registered it; admin "
+                    "does not imply access to it"
+                ),
+            ) from exc
         catalog = await credential_models_catalog(session, catalogs, credential)
     return CredentialModelsRead(
         items=[
