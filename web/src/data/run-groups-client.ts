@@ -59,7 +59,7 @@ const progressWireSchema = z.object({
   booting_count: z.number().int().nonnegative().default(0),
   grading_count: z.number().int().nonnegative().default(0),
   // 428: the same partition, split by which VM (agent or grader) is in that
-  // stage; the grader's own "running" equivalent is grading_count above.
+  // stage, counted per current execution; a running grader is grader_running_count.
   agent_placing_count: z.number().int().nonnegative().default(0),
   agent_acquiring_capacity_count: z.number().int().nonnegative().default(0),
   agent_booting_count: z.number().int().nonnegative().default(0),
@@ -67,6 +67,7 @@ const progressWireSchema = z.object({
   grader_placing_count: z.number().int().nonnegative().default(0),
   grader_acquiring_capacity_count: z.number().int().nonnegative().default(0),
   grader_booting_count: z.number().int().nonnegative().default(0),
+  grader_running_count: z.number().int().nonnegative().default(0),
 });
 
 const groupWireSchema = z.object({
@@ -243,8 +244,8 @@ export interface RunGroupProgress {
   readonly acquiringCapacityCount: number;
   readonly bootingCount: number;
   readonly gradingCount: number;
-  /** 428: the same partition, split by which VM is in that stage. The
-   *  grader's own "running" equivalent is `gradingCount` above. */
+  /** 428: stage counts per current execution, split by which VM is in that
+   *  stage; one task can report both its agent and its grader. */
   readonly agentPlacingCount: number;
   readonly agentAcquiringCapacityCount: number;
   readonly agentBootingCount: number;
@@ -252,6 +253,7 @@ export interface RunGroupProgress {
   readonly graderPlacingCount: number;
   readonly graderAcquiringCapacityCount: number;
   readonly graderBootingCount: number;
+  readonly graderRunningCount: number;
   readonly terminalCount: number;
   readonly succeededCount: number;
   readonly failedCount: number;
@@ -482,6 +484,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       graderPlacingCount: wire.progress.grader_placing_count,
       graderAcquiringCapacityCount: wire.progress.grader_acquiring_capacity_count,
       graderBootingCount: wire.progress.grader_booting_count,
+      graderRunningCount: wire.progress.grader_running_count,
       terminalCount: wire.progress.terminal_count,
       succeededCount: wire.progress.succeeded_count,
       failedCount: wire.progress.failed_count,

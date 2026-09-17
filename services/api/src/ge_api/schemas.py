@@ -860,6 +860,7 @@ class RunGroupProgressRead(BaseModel):
     grader_placing_count: int = Field(default=0, ge=0)
     grader_acquiring_capacity_count: int = Field(default=0, ge=0)
     grader_booting_count: int = Field(default=0, ge=0)
+    grader_running_count: int = Field(default=0, ge=0)
     terminal_count: int = Field(ge=0)
     succeeded_count: int = Field(ge=0)
     failed_count: int = Field(ge=0)

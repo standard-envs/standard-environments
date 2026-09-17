@@ -763,7 +763,7 @@ function phaseProgressLine(progress: RunGroupProgress): string | null {
     progress.graderAcquiringCapacityCount > 0
       ? `${progress.graderAcquiringCapacityCount} waiting on quota`
       : null,
-    progress.gradingCount > 0 ? `${progress.gradingCount} grading` : null,
+    progress.graderRunningCount > 0 ? `${progress.graderRunningCount} grading` : null,
   ].filter((part): part is string => part !== null);
   const segments = [
     agentParts.length > 0 ? `agents: ${agentParts.join(", ")}` : null,
@@ -813,12 +813,11 @@ function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): strin
   if (!quotaPaced.metric || quotaPaced.metric === UNKNOWN_METRIC) {
     return quotaPaced.metric === UNKNOWN_METRIC ? `${base}; checking capacity)` : `${base})`;
   }
-  // 428: name the metric, how much of it is in use, and how many VMs (agent
-  // or grader -- both draw on the same project quota) are still waiting.
+  // Agent placement refreshes this snapshot and grader placement does not, so label it.
   const inUse = quotaPaced.limit - quotaPaced.headroom;
   const waiting = Math.max(0, quotaPaced.groupSize - quotaPaced.waveSize);
   return (
-    `quota-paced by ${quotaPaced.metric} ${inUse}/${quotaPaced.limit}; ` +
-    `${waiting} VM${waiting === 1 ? "" : "s"} waiting; raise the quota`
+    `quota-paced by ${quotaPaced.metric} (last snapshot: ${inUse}/${quotaPaced.limit} in use, ` +
+    `${waiting} VM${waiting === 1 ? "" : "s"} waiting); raise the quota`
   );
 }

@@ -293,7 +293,7 @@ it("names the metric, in-use/limit, and waiting VMs, linked to the console quota
   renderTable();
 
   const badge = await screen.findByText(
-    "quota-paced by CPUS_ALL_REGIONS 28/32; 4 VMs waiting; raise the quota",
+    "quota-paced by CPUS_ALL_REGIONS (last snapshot: 28/32 in use, 4 VMs waiting); raise the quota",
   );
   expect(badge).toBeInTheDocument();
   expect(badge.closest("a")).toHaveAttribute(
@@ -332,6 +332,31 @@ it("names the phase under the pooled stage chips instead of reading as the group
   expect(
     await screen.findByText("agents: 7 running · graders: 2 booting, 5 waiting on quota"),
   ).toBeInTheDocument();
+});
+
+it("counts graders per execution, not the pooled per-task grading count (Codex, PR 435)", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          progress: {
+            queued_count: 0,
+            running_count: 1,
+            terminal_count: 0,
+            succeeded_count: 0,
+            failed_count: 0,
+            cancelled_count: 0,
+            grading_count: 1,
+            grader_running_count: 2,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(await screen.findByText("graders: 2 grading")).toBeInTheDocument();
 });
 
 it("omits the phase line when the group carries no phase-tagged stage counts", async () => {

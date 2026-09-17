@@ -9452,6 +9452,12 @@
             "title": "Grader Placing Count",
             "type": "integer"
           },
+          "grader_running_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Grader Running Count",
+            "type": "integer"
+          },
           "grading_count": {
             "default": 0,
             "minimum": 0.0,

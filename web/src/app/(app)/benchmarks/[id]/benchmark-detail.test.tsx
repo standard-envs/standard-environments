@@ -1585,6 +1585,7 @@ describe("BenchmarkDetail runs tab", () => {
             graderPlacingCount: 0,
             graderAcquiringCapacityCount: 0,
             graderBootingCount: 0,
+            graderRunningCount: 0,
             terminalCount: 1,
             succeededCount: 1,
             failedCount: 0,
