@@ -22,6 +22,8 @@ import {
   platformRouteLabel,
   nativeRouteLabel,
   rosterWithListings,
+  studioLoadNoticeText,
+  studioLoadNotices,
   studioLoadRefusal,
 } from "./harness-routing";
 
@@ -146,27 +148,24 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
     };
   }
 
-  it("blocks launch when the target's Studio model is not loaded", () => {
+  it("does not block launch when the target's Studio model is unloaded (423)", () => {
     expect(
       studioLoadRefusal([agent()], [target], [studioEndpoint(false)]),
-    ).toMatch(/load the self-hosted model/i);
+    ).toBeNull();
   });
 
-  it("points at Settings instead of a Load button when the caller has no inline form (ticket 421)", () => {
-    expect(
-      studioLoadRefusal(
-        [agent()],
-        [target],
-        [studioEndpoint(false)],
-        undefined,
-        "settings",
-      ),
-    ).toBe("Load the self-hosted model in Settings → Endpoints before launching.");
+  it("does not block launch when the target's Studio model was never activated (staged, 423 addendum)", () => {
+    const endpoint = studioEndpoint(false);
+    const staged: ModelEndpoint = {
+      ...endpoint,
+      models: [{ ...endpoint.models[0], loaded: null }],
+    };
+    expect(studioLoadRefusal([agent()], [target], [staged])).toBeNull();
   });
 
   it("names a failed endpoint query instead of checking forever (Codex, PR 421 r1)", () => {
     expect(
-      studioLoadRefusal([agent()], [target], undefined, undefined, "settings", new Error("boom")),
+      studioLoadRefusal([agent()], [target], undefined, undefined, new Error("boom")),
     ).toMatch(/could not be loaded.*boom/);
   });
 
@@ -210,6 +209,69 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
 
   it("keeps an empty resolved list meaning 'nothing to load'", () => {
     expect(studioLoadRefusal([agent()], [target], [])).toBeNull();
+  });
+
+  describe("studioLoadNotices / studioLoadNoticeText (423)", () => {
+    it("returns nothing for a target that is already loaded", () => {
+      expect(studioLoadNotices([agent()], [target], [studioEndpoint(true)])).toEqual([]);
+    });
+
+    it("returns nothing while the endpoint list has not resolved", () => {
+      expect(studioLoadNotices([agent()], [target], undefined)).toEqual([]);
+    });
+
+    it("names the model and endpoint for an unloaded target, with no swap", () => {
+      const notices = studioLoadNotices([agent()], [target], [studioEndpoint(false)]);
+      expect(notices).toEqual([
+        {
+          gatewayAlias: ALIAS,
+          modelLabel: "Qwen 3.8 27B",
+          endpointLabel: "workstation",
+          swapsOutLabel: null,
+        },
+      ]);
+      expect(studioLoadNoticeText(notices[0])).toBe(
+        "Launching will load Qwen 3.8 27B on workstation.",
+      );
+    });
+
+    it("names the model it will swap out when another model is loaded on the same endpoint", () => {
+      const endpoint = studioEndpoint(false);
+      const withLoadedSibling: ModelEndpoint = {
+        ...endpoint,
+        models: [
+          endpoint.models[0],
+          {
+            ...endpoint.models[0],
+            modelId: "qwen/qwen3.5-4b",
+            displayName: "Qwen 3.5 4B",
+            gatewayAlias: "sh-1a2b3c4d-qwen-qwen3.5-4b",
+            loaded: true,
+          },
+        ],
+      };
+      const notices = studioLoadNotices([agent()], [target], [withLoadedSibling]);
+      expect(notices).toEqual([
+        {
+          gatewayAlias: ALIAS,
+          modelLabel: "Qwen 3.8 27B",
+          endpointLabel: "workstation",
+          swapsOutLabel: "Qwen 3.5 4B",
+        },
+      ]);
+      expect(studioLoadNoticeText(notices[0])).toBe(
+        "Launching will load Qwen 3.8 27B on workstation, swapping out Qwen 3.5 4B.",
+      );
+    });
+
+    it("does not notice a target that is not a Studio model", () => {
+      const endpoint = studioEndpoint(false);
+      const plain: ModelEndpoint = {
+        ...endpoint,
+        models: [{ ...endpoint.models[0], loadOptions: null }],
+      };
+      expect(studioLoadNotices([agent()], [target], [plain])).toEqual([]);
+    });
   });
 });
 

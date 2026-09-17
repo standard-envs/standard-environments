@@ -18,6 +18,8 @@ import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
 import {
   credentialListingRefusal,
   rosterWithListings,
+  studioLoadNoticeText,
+  studioLoadNotices,
   studioLoadRefusal,
 } from "@/lib/harness-routing";
 import {
@@ -182,6 +184,15 @@ function BenchmarkRunLauncherIntent({
       judge.judgeCredentialId,
     ) ??
     judgeRouteRefusal(judge.judgeSources, judge.judgeBackend, roster, targets);
+  // 423: an unloaded (or staged) Studio target no longer blocks launch --
+  // the worker loads it as part of the run. This is what tells the
+  // contributor that is about to happen, and what it will evict.
+  const loadNotices = useMemo(
+    () => studioLoadNotices(roster, targets, vault.resources.endpoints),
+    [roster, targets, vault.resources.endpoints],
+  );
+  const loadNoticeText =
+    loadNotices.length > 0 ? loadNotices.map(studioLoadNoticeText).join(" ") : null;
   const lanes = laneReadiness.data?.lanes ?? [];
   const selectedLaneStatus =
     lanes.find((lane) => lane.provider === runLane) ?? null;
@@ -626,7 +637,9 @@ function BenchmarkRunLauncherIntent({
               ? "Launching…"
               : error
                 ? "Retry launch"
-                : "Launch run group"}
+                : loadNoticeText
+                  ? "Load and run"
+                  : "Launch run group"}
           </Button>
         </div>
       </div>
@@ -649,6 +662,10 @@ function BenchmarkRunLauncherIntent({
       ) : null}
 
       {laneRefusal ? <p className="mb-2 font-mono text-[11px] text-warn">{laneRefusal}</p> : null}
+
+      {!refusal && loadNoticeText ? (
+        <p className="mb-2 font-mono text-[11px] text-warn">{loadNoticeText}</p>
+      ) : null}
 
       {refusal || selectedCount === 0 ? (
         <p className="mb-2 font-mono text-[11px] text-warn">
