@@ -440,3 +440,39 @@ async def test_credential_models_reports_an_unavailable_catalog_reason(
     assert body["items"] == []
     assert body["freshness"] == "unavailable"
     assert body["reason"] == "provider_unavailable"
+
+
+async def test_credential_models_does_not_call_the_provider_for_a_revoked_credential(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch, api_app
+) -> None:
+    """Controller review, PR 424: an unusable credential is refused before its
+    key is sent anywhere, not after."""
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, json=_RECORDED_CATALOG)
+
+    credential_id = await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app
+    )
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=as_user(users["contributor"])
+    )
+    assert revoked.status_code in (200, 204), revoked.text
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(respond)
+    )
+    try:
+        response = await client.get(
+            f"/settings/credentials/{credential_id}/models",
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["items"] == []
+    assert body["reason"] == "credential_unusable"
+    assert calls == []

@@ -1195,9 +1195,8 @@ export interface CredentialModelListing {
   readonly staleUntil?: string;
 }
 
-/** One BYOK credential's own priced account catalog (ticket 424) -- fetched
-    once per credential, for any provider `HTTP_CATALOG_ADAPTERS` serves, not
-    a roster `choices` list rebuilt per agent. */
+/** One BYOK credential's own priced account catalog (ticket 424), fetched
+ *  once per credential for any provider `HTTP_CATALOG_ADAPTERS` serves. */
 export async function fetchCredentialModels(
   credentialId: string,
   signal?: AbortSignal,

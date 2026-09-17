@@ -274,7 +274,15 @@ async def credential_models_catalog(
     """One credential's own priced account catalog (424): fetched once per
     credential, independent of the roster's per-agent `choices` embedding."""
     provider = provider_for_credential(service, credential)
-    if provider is None:
+    # An unusable credential is refused before its key goes anywhere.
+    reason = (
+        CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+        if provider is None
+        else CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        if credential_health(credential) not in RUNNABLE_HEALTH
+        else None
+    )
+    if provider is None or reason is not None:
         return ModelCatalog(
             provider=credential.provider,
             credential_id=credential.credential_id,
@@ -284,7 +292,7 @@ async def credential_models_catalog(
             observed_at=None,
             fresh_until=None,
             stale_until=None,
-            reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+            reason=reason,
         )
     catalog = await service.catalog(
         provider.id, credential=credential_ref(credential), freshness=freshness
