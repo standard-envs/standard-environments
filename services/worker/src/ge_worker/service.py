@@ -93,7 +93,11 @@ from ge_api.services.jobs import (
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.sandbox import local_image_references, registry_image_map
+from ge_api.services.sandbox import (
+    demote_stale_images,
+    local_image_references,
+    registry_image_map,
+)
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_analysis import (
@@ -1326,6 +1330,15 @@ class JobService:
             )
             return job
 
+        # A job held on the registry liveness probe submit deferred (427):
+        # resolve it before touching bundles or credentials, never launch
+        # while it waits. Checked ahead of the 422 publish hold because a
+        # preflight-pending job never has a publish workflow yet.
+        if job.sandbox_preflight_pending_at is not None and (
+            await self._resolve_sandbox_preflight(session, job)
+        ):
+            return job
+
         # A job held on the image publish it started (422): recheck it before
         # touching bundles or credentials, and never launch while it waits.
         if job.pending_image_publish_workflow_id is not None and (
@@ -1751,6 +1764,86 @@ class JobService:
             handle.output_dir,
         )
         return job
+
+    async def _resolve_sandbox_preflight(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> bool:
+        """One tick of 427's deferred gcpbatch registry liveness probe: the
+        submit request found every ref this job needs already registry-mapped
+        but never confirmed the digests are live. True when this claim is
+        spent (failed); False once images are verified and written, and the
+        caller should fall through to a normal launch in the same claim."""
+        now = datetime.now(UTC)
+        if (
+            job.sandbox_preflight_deadline_at is not None
+            and now >= job.sandbox_preflight_deadline_at
+        ):
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error="sandbox image liveness probe did not complete in time; resubmit",
+                failure_reason="sandbox_preflight_timeout",
+                failure_retryable=False,
+            )
+            return True
+        digest: str | None = None
+        for entry in job.harbor_job_config.get("tasks") or []:
+            raw = entry.get("path") if isinstance(entry, dict) else None
+            digest = digest_from_bundle_path(raw) if raw else None
+            if digest:
+                break
+        local_refs = (
+            local_image_references(
+                await materialise_bundle(
+                    self._services.storage,
+                    digest,
+                    self._services.settings.bundle_root,
+                )
+            )
+            if digest
+            else []
+        )
+        started = time.monotonic()
+        mapping, unmapped = (
+            await registry_image_map(session, local_refs) if local_refs else ({}, [])
+        )
+        if mapping:
+            liveness = image_liveness_from_settings(
+                get_api_settings(), self._services.settings
+            )
+            mapping, stale = await demote_stale_images(mapping, liveness)
+            unmapped = [*unmapped, *stale]
+        logger.info(
+            "run-group preflight stage=liveness_probe context=%s elapsed_ms=%d",
+            job.job_id,
+            round((time.monotonic() - started) * 1000),
+        )
+        if local_refs and (digest is None or unmapped):
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=(
+                    f"sandbox image(s) {', '.join(unmapped) or 'for this task'} are "
+                    "no longer live in the registry; resubmit"
+                ),
+                failure_reason="sandbox_preflight_failed",
+                failure_retryable=False,
+            )
+            return True
+        for reference, registry in mapping.items():
+            session.add(
+                JobSandboxImage(
+                    job_id=job.job_id,
+                    reference=reference,
+                    registry_reference=registry,
+                )
+            )
+        job.sandbox_preflight_pending_at = None
+        job.sandbox_preflight_deadline_at = None
+        job.last_error = None
+        await session.flush()
+        await session.refresh(job, attribute_names=["sandbox_images"])
+        return False
 
     async def _recheck_image_publish(
         self, session: AsyncSession, job: JobSubmission

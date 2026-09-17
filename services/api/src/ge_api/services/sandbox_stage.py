@@ -13,6 +13,10 @@ from ge_core.ports.runner import RunStatus
 
 
 class SandboxStage(StrEnum):
+    #: 427: submit deferred this job's registry liveness probe to the worker.
+    CHECKING_IMAGES = "checking_images"
+    #: 422: this job is held on the dataset image publish it started.
+    PUBLISHING = "publishing"
     PLACING = "placing"
     #: Waiting on quota or a reservation; no VM secured yet (183).
     ACQUIRING_CAPACITY = "acquiring_capacity"
@@ -24,6 +28,8 @@ class SandboxStage(StrEnum):
 
 #: Earliest first: a task with several live jobs reports the least advanced one.
 STAGE_ORDER = (
+    SandboxStage.CHECKING_IMAGES,
+    SandboxStage.PUBLISHING,
     SandboxStage.PLACING,
     SandboxStage.ACQUIRING_CAPACITY,
     SandboxStage.BOOTING,
@@ -37,9 +43,21 @@ _NOT_YET_RUNNING = frozenset(
 
 
 def sandbox_stage(
-    environment: str, status: RunStatus, external_ref: str | None
+    environment: str,
+    status: RunStatus,
+    external_ref: str | None,
+    *,
+    preflight_pending: bool = False,
+    publish_pending: bool = False,
 ) -> SandboxStage | None:
-    """None unless the job is live; docker jobs are running the moment they are live."""
+    """None unless the job is live or held on a submit pre-flight stage (427,
+    422); docker jobs are running the moment they are live."""
+    if status is RunStatus.PENDING:
+        if preflight_pending:
+            return SandboxStage.CHECKING_IMAGES
+        if publish_pending:
+            return SandboxStage.PUBLISHING
+        return None
     if status is not RunStatus.RUNNING:
         return None
     if (

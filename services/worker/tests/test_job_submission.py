@@ -633,6 +633,160 @@ async def test_claim_submits_a_job_once_its_image_publish_completes_and_remaps(
     }
 
 
+# --- 427: defer a gcpbatch job's registry liveness probe to the worker ------
+
+
+async def _submit_pending_sandbox_preflight_job(
+    session, service, ingested_task, data_dir, *, deadline=None
+):
+    from datetime import UTC, datetime, timedelta
+
+    return await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "p", "region": "r"},
+        sandbox_preflight_pending=True,
+    ), deadline or (datetime.now(UTC) + timedelta(minutes=5))
+
+
+async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """427: the shared task corpus builds `python:3.12-slim` from source (a
+    local-only reference until it is recorded), matching what 427 defers to
+    the worker instead of probing it inline at submit."""
+    from ge_api.db.tables import EnvironmentImage
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    digest = "sha256:" + "d" * 64
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest=digest,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_sandbox_preflight_job(
+        session, service, ingested_task, data_dir
+    )
+    assert job.last_error == "checking image liveness"
+
+    live_calls: list[set[str]] = []
+
+    async def live(refs: set[str]) -> set[str]:
+        live_calls.append(refs)
+        return set()
+
+    monkeypatch.setattr(
+        "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: live
+    )
+    await service.tick()
+
+    await session.refresh(job)
+    assert live_calls == [{f"us-east1-docker.pkg.dev/p/ge/python@{digest}"}]
+    assert job.sandbox_preflight_pending_at is None
+    assert job.sandbox_preflight_deadline_at is None
+    assert job.last_error is None
+    # The fake runner resolves synchronously, so one tick both launches and
+    # ingests; what 427 cares about is that the deferred images got written
+    # and the job proceeded past the hold.
+    assert job.status is RunStatus.SUCCEEDED
+    assert [spec.job_id for spec in runner.submissions] == [job.job_id]
+    assert runner.submissions[0].environment_kwargs["images"] == {
+        "python:3.12-slim": f"us-east1-docker.pkg.dev/p/ge/python@{digest}"
+    }
+
+
+async def test_claim_fails_a_deferred_sandbox_preflight_when_the_image_is_dead(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    from ge_api.db.tables import EnvironmentImage
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    digest = "sha256:" + "e" * 64
+    registry_ref = f"us-east1-docker.pkg.dev/p/ge/python@{digest}"
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest=digest,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_sandbox_preflight_job(
+        session, service, ingested_task, data_dir
+    )
+
+    async def dead(refs: set[str]) -> set[str]:
+        return {registry_ref}
+
+    monkeypatch.setattr(
+        "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: dead
+    )
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "sandbox_preflight_failed"
+    assert job.failure_retryable is False
+    assert "python:3.12-slim" in (job.last_error or "")
+    assert runner.submissions == []
+
+
+async def test_claim_fails_a_deferred_sandbox_preflight_that_exceeded_its_deadline(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_sandbox_preflight_job(
+        session, service, ingested_task, data_dir
+    )
+    job.sandbox_preflight_deadline_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    async def never_called(*_a, **_k):  # pragma: no cover -- must not run
+        raise AssertionError("the ceiling must fail before probing liveness")
+
+    monkeypatch.setattr("ge_worker.service.demote_stale_images", never_called)
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "sandbox_preflight_timeout"
+    assert job.failure_retryable is False
+    assert runner.submissions == []
+
+
 async def test_gateway_route_is_materialized_only_at_launch_and_released_terminally(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

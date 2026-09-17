@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import logging
 import struct
+import time
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
@@ -69,13 +71,18 @@ from ge_api.services.runner_image_builds import (
     ensure_runner_image_build,
     rebuilding_message,
 )
-from ge_api.services.sandbox import ImagePublishPending, resolve_run_group_sandboxes
+from ge_api.services.sandbox import (
+    ImagePublishPending,
+    SandboxPreflightPending,
+    resolve_run_group_sandboxes,
+)
 from ge_core.config import RunnerEnvironment
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
 from ge_core.runner_contract import worker_runner_contract_digest
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
 _LINEAGE_CURSOR = struct.Struct("!IIII")
 
@@ -199,7 +206,13 @@ async def create_run_group(
             RunnerEnvironment.GCPBATCH.value,
             RunnerEnvironment.AWSBATCH.value,
         ):
+            contract_check_started = time.monotonic()
             reasons = await lane.readiness(services, session)
+            logger.info(
+                "run-group preflight stage=contract_check context=%s elapsed_ms=%d",
+                lane.provider,
+                round((time.monotonic() - contract_check_started) * 1000),
+            )
             if reasons:
                 # 233c-2b: a launch never refuses solely for a behind-contract
                 # image; every other reason refuses exactly as readiness reports.
@@ -239,10 +252,13 @@ async def create_run_group(
             storage=services.storage,
             bundle_root=services.settings.bundle_root,
         )
-        # A task held on 422's publish wait carries no execution plan yet; the
-        # uniform-plan check only binds the tasks that actually resolved.
+        # A task held on 422's publish wait, or 427's deferred liveness probe,
+        # carries no execution plan yet; the uniform-plan check only binds the
+        # tasks that actually resolved.
         resolved_plans = [
-            r for r in resolved_sandboxes if not isinstance(r, ImagePublishPending)
+            r
+            for r in resolved_sandboxes
+            if not isinstance(r, (ImagePublishPending, SandboxPreflightPending))
         ]
         shared_sandbox_plans = {
             (
@@ -283,8 +299,12 @@ async def create_run_group(
                 ]
         for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
             pending: ImagePublishPending | None = None
+            preflight_pending = isinstance(resolved, SandboxPreflightPending)
             if isinstance(resolved, ImagePublishPending):
                 pending = resolved
+                child_environment = RunnerEnvironment.GCPBATCH.value
+                child_kwargs = resolved.environment_kwargs
+            elif preflight_pending:
                 child_environment = RunnerEnvironment.GCPBATCH.value
                 child_kwargs = resolved.environment_kwargs
             else:
@@ -349,6 +369,7 @@ async def create_run_group(
                         pending_image_publish_dataset=(
                             pending.dataset if pending is not None else None
                         ),
+                        sandbox_preflight_pending=preflight_pending,
                     )
                     jobs.append(job)
                     job_slots.append((target_ordinal, sample_ordinal))

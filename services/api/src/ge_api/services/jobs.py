@@ -198,6 +198,10 @@ class JobSubmissionRefused(RuntimeError):
 #: with the same "resubmit" text the refusal would have used (422).
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
+#: How long a job waits on the worker's deferred registry liveness probe
+#: before failing outright (427) -- a few claim ticks, not a publish workflow.
+SANDBOX_PREFLIGHT_WAIT_CEILING = timedelta(minutes=5)
+
 
 def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
     """The `JobSubmission` fields a replacement inherits from a source that
@@ -214,6 +218,21 @@ def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
             datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
         ),
         "last_error": f"waiting for image publish {workflow_id}",
+    }
+
+
+def sandbox_preflight_hold(source: JobSubmission) -> dict[str, Any]:
+    """The `JobSubmission` fields a replacement inherits from a source that
+    died while held on its deferred registry liveness probe (427): the worker
+    reprobes before launch instead of launching unverified images."""
+    if source.sandbox_preflight_pending_at is None:
+        return {}
+    return {
+        "sandbox_preflight_pending_at": datetime.now(UTC),
+        "sandbox_preflight_deadline_at": (
+            datetime.now(UTC) + SANDBOX_PREFLIGHT_WAIT_CEILING
+        ),
+        "last_error": "checking image liveness",
     }
 
 
@@ -1085,6 +1104,7 @@ async def retry_agent_job(
             for row in source.sandbox_images
         ],
         **pending_publish_hold(source),
+        **sandbox_preflight_hold(source),
     )
     session.add(replacement)
     try:
@@ -2126,13 +2146,16 @@ async def submit_task_job(
     pending_image_publish_workflow_id: str | None = None,
     pending_image_publish_run_id: str | None = None,
     pending_image_publish_dataset: str | None = None,
+    sandbox_preflight_pending: bool = False,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
     The three `pending_image_publish_*` arguments hold the job on a publish
     `resolve_sandbox`/`resolve_run_group_sandboxes` already started (422)
     instead of launching it; the worker clears them once the publish
-    completes and the images remap.
+    completes and the images remap. `sandbox_preflight_pending` holds the job
+    on the worker's deferred registry liveness probe (427) instead of
+    running it in the submit request.
     """
     normalized_targets = tuple(targets or ())
     if (
@@ -2634,10 +2657,18 @@ async def submit_task_job(
             if pending_image_publish_workflow_id is not None
             else None
         ),
+        sandbox_preflight_pending_at=(
+            datetime.now(UTC) if sandbox_preflight_pending else None
+        ),
+        sandbox_preflight_deadline_at=(
+            datetime.now(UTC) + SANDBOX_PREFLIGHT_WAIT_CEILING
+            if sandbox_preflight_pending
+            else None
+        ),
         last_error=(
             f"waiting for image publish {pending_image_publish_workflow_id}"
             if pending_image_publish_workflow_id is not None
-            else None
+            else ("checking image liveness" if sandbox_preflight_pending else None)
         ),
     )
     session.add(job)

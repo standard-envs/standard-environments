@@ -18,4 +18,9 @@ describe("stage tone ladder", () => {
     expect(stageTone(undefined, "err")).toBe("err");
     expect(stageTone("acquiring_capacity", "ok")).toBe("warn");
   });
+
+  it("tones the two submit pre-flight stages neutral (427, 422)", () => {
+    expect(stageTone("checking_images", "ok")).toBe("neutral");
+    expect(stageTone("publishing", "ok")).toBe("neutral");
+  });
 });

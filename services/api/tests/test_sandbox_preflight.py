@@ -197,14 +197,22 @@ async def test_run_group_resolves_indexed_images_in_one_query(monkeypatch) -> No
         session=AsyncMock(),
     )
 
+    # The registry_image_map query still batches across the whole group in
+    # one call; what's deferred (427) is the liveness probe over the result,
+    # so every task with mapped refs is held for the worker's claim tick.
     assert calls == [["image-0:latest", "shared:latest", "image-1:latest"]]
-    assert [set(kwargs["images"]) for _environment, kwargs in resolved] == [
-        {"image-0:latest", "shared:latest"},
-        {"image-1:latest", "shared:latest"},
+    from ge_api.services.sandbox import SandboxPreflightPending
+
+    assert all(isinstance(entry, SandboxPreflightPending) for entry in resolved)
+    assert [entry.environment_kwargs for entry in resolved] == [
+        {"project_id": "p", "region": "r"},
+        {"project_id": "p", "region": "r"},
     ]
 
 
-async def test_run_group_maps_prebuilt_verifier_image(monkeypatch) -> None:
+async def test_run_group_defers_a_prebuilt_verifier_images_liveness_probe(
+    monkeypatch,
+) -> None:
     from ge_api.schemas import SandboxSelection
     from ge_api.services.sandbox import resolve_run_group_sandboxes
     from ge_api.services.task_runtime import inspect_task_runtime_files
@@ -240,9 +248,10 @@ async def test_run_group_maps_prebuilt_verifier_image(monkeypatch) -> None:
         session=AsyncMock(),
     )
 
-    assert resolved[0][1]["images"] == {
-        "grader:latest": "registry.example/grader@sha256:" + "a" * 64
-    }
+    from ge_api.services.sandbox import SandboxPreflightPending
+
+    assert isinstance(resolved[0], SandboxPreflightPending)
+    assert "images" not in resolved[0].environment_kwargs
 
 
 async def test_run_group_accepts_unindexed_runtime_by_default_without_storage_reads(
@@ -453,8 +462,12 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
     )
 
     assert mapped_refs == [["apex-accounting-env:0.1.0"]]
-    expected = f"registry.example/apex-accounting-env:0.1.0@sha256:{'b' * 64}"
-    assert resolved[0][1]["images"] == {"apex-accounting-env:0.1.0": expected}
+    from ge_api.services.sandbox import SandboxPreflightPending
+
+    # The image is DB-mapped from the just-indexed bundle facts, but 427
+    # defers its liveness probe to the worker rather than resolving it here.
+    assert isinstance(resolved[0], SandboxPreflightPending)
+    assert "images" not in resolved[0].environment_kwargs
     assert task.runtime_image_references == ["apex-accounting-env:0.1.0"]
     assert task.runtime_verifier_environment_mode == "separate"
 
@@ -499,37 +512,44 @@ async def _resolve_group_with_liveness(monkeypatch, dead: set[str]):
     async def mapped(_session, references):
         return ({ref: f"reg/{ref}@sha256:{'a' * 64}" for ref in references}, [])
 
+    liveness_calls = 0
+
     async def liveness(_refs):
+        nonlocal liveness_calls
+        liveness_calls += 1
         return dead
 
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
-    return await resolve_run_group_sandboxes(
+    resolved = await resolve_run_group_sandboxes(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=Settings(),
         tasks=[_one_gcpbatch_task(["image-0:latest"])],
         session=AsyncMock(),
         image_liveness=liveness,
     )
+    return resolved, liveness_calls
 
 
-async def test_run_group_refuses_a_mapped_but_dead_image(monkeypatch) -> None:
-    from ge_api.services.jobs import JobSubmissionRefused
+async def test_run_group_defers_a_mapped_images_liveness_probe_to_the_worker(
+    monkeypatch,
+) -> None:
+    """427: the registry liveness probe (`_SUBMIT_PROBES`, up to 30s/call) is
+    the dominant cost of a gcpbatch group submit; a task whose refs are all
+    DB-mapped is held for the worker's claim tick instead of this call ever
+    invoking `image_liveness` -- whether the image later proves live or dead
+    makes no difference to what the submit request does."""
+    from ge_api.services.sandbox import SandboxPreflightPending
 
-    with pytest.raises(JobSubmissionRefused) as exc:
-        await _resolve_group_with_liveness(
-            monkeypatch, {f"reg/image-0:latest@sha256:{'a' * 64}"}
-        )
-    assert "ge-ingest dataset-images publish example" in str(exc.value)
-
-
-async def test_run_group_admits_a_live_mapped_image(monkeypatch) -> None:
-    resolved = await _resolve_group_with_liveness(monkeypatch, set())
-    assert [kwargs["images"] for _environment, kwargs in resolved] == [
-        {"image-0:latest": f"reg/image-0:latest@sha256:{'a' * 64}"}
-    ]
+    for dead in (set(), {f"reg/image-0:latest@sha256:{'a' * 64}"}):
+        resolved, liveness_calls = await _resolve_group_with_liveness(monkeypatch, dead)
+        assert liveness_calls == 0
+        assert len(resolved) == 1
+        [entry] = resolved
+        assert isinstance(entry, SandboxPreflightPending)
+        assert "images" not in entry.environment_kwargs
 
 
 async def test_docker_lane_freezes_the_bundle_platform_image_from_the_registry(

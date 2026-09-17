@@ -43,6 +43,50 @@ def test_non_running_jobs_have_no_stage() -> None:
         assert sandbox_stage("gcpbatch", status, _handle()) is None
 
 
+def test_a_pending_job_holds_no_stage_without_a_submit_preflight_marker() -> None:
+    assert (
+        sandbox_stage(
+            "gcpbatch",
+            RunStatus.PENDING,
+            None,
+            preflight_pending=False,
+            publish_pending=False,
+        )
+        is None
+    )
+
+
+def test_a_job_holding_a_deferred_liveness_probe_is_checking_images() -> None:
+    """427: submit deferred the registry liveness probe to the worker."""
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.PENDING, None, preflight_pending=True)
+        is SandboxStage.CHECKING_IMAGES
+    )
+
+
+def test_a_job_held_on_its_own_publish_is_publishing() -> None:
+    """422: the job is held on the dataset image publish it started."""
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.PENDING, None, publish_pending=True)
+        is SandboxStage.PUBLISHING
+    )
+
+
+def test_a_deferred_liveness_probe_wins_over_a_publish_marker() -> None:
+    """A job never carries both markers at once (427 and 422 are mutually
+    exclusive per task), but the check order still resolves deterministically."""
+    assert (
+        sandbox_stage(
+            "gcpbatch",
+            RunStatus.PENDING,
+            None,
+            preflight_pending=True,
+            publish_pending=True,
+        )
+        is SandboxStage.CHECKING_IMAGES
+    )
+
+
 def test_docker_jobs_run_the_moment_they_are_live() -> None:
     assert sandbox_stage("docker", RunStatus.RUNNING, "51488") is SandboxStage.RUNNING
 
