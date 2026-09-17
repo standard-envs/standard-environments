@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T15:19:26.904027+00:00",
+    "extracted_at": "2026-09-17T15:26:00.512908+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -586,12 +586,12 @@
       ],
       "description": "Host GE state and services on GCP without coupling the application database to LiteLLM or a developer laptop.",
       "resource": "infra/control-plane/README.md",
-      "timestamp": "2026-09-17T15:19:26Z",
+      "timestamp": "2026-09-17T15:26:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c4127597b210df7eda0f231acc3c76c7736f1af83d7708590d945c2facaff633",
+        "sha256": "0dd404e702ba25611656575d3b7b578c6699681006bdeae16fe9ad1786b19e16",
         "word_count": 839,
         "verified_count": 1
       }
@@ -1394,13 +1394,13 @@
       ],
       "description": "Migrate the GE development database after green main CI, on the merge that adds a migration or an explicit owner dispatch.",
       "resource": ".github/workflows/migrate-database.yml",
-      "timestamp": "2026-09-17T15:19:26Z",
+      "timestamp": "2026-09-17T15:26:00Z",
       "stale_after": "2026-10-10T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6106916dfa83746106fa05f874b8272f14a9d01166c11321135e2be2de331e88",
-        "word_count": 610,
+        "sha256": "d9fa5ba31cd2f0b62d981fc8865d6043bbbdca4032eed2e013e09fe23df0fb37",
+        "word_count": 620,
         "verified_count": 1
       }
     },

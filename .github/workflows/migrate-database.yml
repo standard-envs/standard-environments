@@ -26,6 +26,10 @@ jobs:
     outputs:
       migrate: ${{ steps.check.outputs.migrate }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Decide whether main has a migration the last applied run has not seen
         id: check
         env:
@@ -42,7 +46,8 @@ jobs:
             exit 0
           fi
           applied=""
-          for run_id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/migrate-database.yml/runs?branch=main&status=success&per_page=30" \
+          # Every successful run, oldest last: no-op runs are successes too.
+          for run_id in $(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/migrate-database.yml/runs?branch=main&status=success&per_page=100" \
               --jq '.workflow_runs[].id'); do
             ok="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs" \
               --jq '[.jobs[] | select(.name == "migrate" and .conclusion == "success")] | length')"
@@ -56,9 +61,9 @@ jobs:
             echo "migrate=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed="$(gh api --paginate --slurp \
-            "repos/${GITHUB_REPOSITORY}/compare/${applied}...${TESTED_SHA}?per_page=100" \
-            --jq '[.[].files[]?.filename | select(startswith("services/api/migrations/versions/") or . == "services/api/src/ge_api/db/schema_revision.py")] | length')"
+          # git, not the compare API: its file list stops at 300 paths.
+          changed="$(git diff --name-only "${applied}...${TESTED_SHA}" -- \
+            services/api/migrations/versions services/api/src/ge_api/db/schema_revision.py | wc -l)"
           if [ "$changed" -gt 0 ]; then
             echo "Migration files changed since ${applied} was applied; migrating."
             echo "migrate=true" >> "$GITHUB_OUTPUT"
