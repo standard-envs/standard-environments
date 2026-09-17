@@ -3218,6 +3218,29 @@ async def test_a_regrade_refuses_to_switch_to_or_from_a_self_hosted_judge(
     )
 
 
+async def test_a_regrade_refuses_to_switch_to_a_cheaperinference_judge(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """425 controller review: red before -- the switch was accepted, then the
+    grader failed on a gateway key never widened for the new judge alias."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ci-judge-switch"
+    )
+    assert source.gateway_route is None
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "a regrade keeps the source's gateway route; switching to or from a "
+        "cheaperinference judge needs a new run"
+    )
+
+
 async def test_the_latest_finished_grading_replacement_is_the_one_reported(
     client, api_app, session, users, task, tmp_path
 ) -> None:

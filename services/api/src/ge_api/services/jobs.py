@@ -122,7 +122,6 @@ from ge_core.models.job_env import judge_provider_for_selector
 from ge_core.models.model_providers import ModelProvider, ModelSurface
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
-    is_self_hosted_judge_route,
 )
 from ge_core.models.platform_gateway_providers import (
     is_platform_gateway_model,
@@ -1227,14 +1226,22 @@ async def retry_grading_job(
     source_selector = next(
         (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
-    if judge_selector != source_selector and (
-        is_self_hosted_judge_route(judge_selector or "")
-        or is_self_hosted_judge_route(source_selector or "")
-    ):
-        # The gateway route is cloned, never rebuilt, on a regrade (Codex r2).
+    switched = next(
+        (
+            row
+            for row in (
+                _judge_rides_platform_gateway(judge_selector),
+                _judge_rides_platform_gateway(source_selector),
+            )
+            if row is not None
+        ),
+        None,
+    )
+    if judge_selector != source_selector and switched is not None:
+        # The gateway route is cloned, never rebuilt, on a regrade (Codex r2, 425).
         raise JobSubmissionRefused(
             "a regrade keeps the source's gateway route; switching to or from a "
-            "self-hosted judge needs a new run"
+            f"{switched.id} judge needs a new run"
         )
     source_judge = grading.credential_for(CredentialRole.JUDGE)
     if (
