@@ -2,6 +2,12 @@ name: Migrate database
 
 on:
   workflow_dispatch:
+  # A merge whose CI passed migrates on its own when it added a migration; the
+  # dispatch path stays for reruns. Same actor, approval and CI guards below.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
 
 concurrency:
   group: database-migration-dev
@@ -13,8 +19,39 @@ permissions:
   id-token: write
 
 jobs:
+  pending:
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      migrate: ${{ steps.check.outputs.migrate }}
+    steps:
+      - name: Decide whether this main head added a migration
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          # The commit CI just passed, not main's newest head: back-to-back
+          # merges each get their own check and the upgrade applies all pending.
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "migrate=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TESTED_SHA}" \
+            --jq '[.files[].filename | select(startswith("services/api/migrations/versions/") or . == "services/api/src/ge_api/db/schema_revision.py")] | length')"
+          if [ "$changed" -gt 0 ]; then
+            echo "migrate=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No migration in ${TESTED_SHA}; nothing to apply."
+            echo "migrate=false" >> "$GITHUB_OUTPUT"
+          fi
+
   migrate:
-    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1
+    needs: pending
+    if: needs.pending.outputs.migrate == 'true'
     environment: database-migration-dev
     runs-on: ubuntu-latest
     timeout-minutes: 60
