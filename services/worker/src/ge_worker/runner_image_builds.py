@@ -85,18 +85,21 @@ _IMAGE_LANES = ("gcpbatch", "awsbatch")
 
 
 def _live_image_references(runner: object) -> list[str]:
-    """The image reference(s) a runner last resolved: one for GCP, one per
-    region for AWS."""
+    """The image reference(s) a runner last resolved: one for GCP; for AWS,
+    whose readiness probe records none, each region's digest-pinned image."""
     info = getattr(runner, "runner_image_info", None)
-    if not isinstance(info, dict):
-        return []
-    if isinstance(info.get("digest"), str):
+    if isinstance(info, dict) and isinstance(info.get("digest"), str):
         return [info["digest"]]
-    return [
-        entry["digest"]
-        for entry in info.values()
-        if isinstance(entry, dict) and isinstance(entry.get("digest"), str)
-    ]
+    regions = getattr(runner, "regions", None)
+    if isinstance(regions, dict):
+        return sorted(
+            {
+                image
+                for region in regions.values()
+                if isinstance(image := getattr(region, "runner_image", None), str)
+            }
+        )
+    return []
 
 
 async def _record_ci_published_images(

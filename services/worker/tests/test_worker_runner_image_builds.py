@@ -668,3 +668,18 @@ async def test_advance_never_claims_a_pending_build_when_ci_managed(
         assert refreshed.status is RunStatus.PENDING
     finally:
         await _delete(engine, build.id)
+
+
+def test_live_image_references_read_aws_regions_the_probe_never_records() -> None:
+    """426 (self-review): red before -- AWS readiness leaves runner_image_info
+    empty, so a CI-managed AWS lane never recorded its image."""
+    image = "us-east1-docker.pkg.dev/proj/ge/aws-batch-runner@sha256:" + "a" * 64
+    aws = SimpleNamespace(
+        runner_image_info={},
+        regions={
+            "us-east-1": SimpleNamespace(runner_image=image),
+            "us-west-2": SimpleNamespace(runner_image=image),
+        },
+    )
+    assert poller_module._live_image_references(aws) == [image]
+    assert poller_module._live_image_references(None) == []
