@@ -285,6 +285,7 @@ function DraftRunControls({
     judgeCredentialId,
     setJudgeCredentialId,
     setTarget,
+    setCredentialListings,
     start,
   } = setup;
   const submit = useMutation({
@@ -364,6 +365,7 @@ function DraftRunControls({
         agentsError={agentsError}
         target={chosenTargets?.[0] ?? null}
         onTargetChange={setTarget}
+        onCredentialListingsChange={setCredentialListings}
         devUserId={identity.userId}
         credentials={vaultCredentials}
         endpoints={endpoints}
