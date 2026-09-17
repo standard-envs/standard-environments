@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T17:24:25.880901+00:00",
+    "extracted_at": "2026-09-17T17:40:53.330957+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -249,7 +249,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8f7fc8e5143e39e32a2ffc246680708cd205e602b75868c5065f1389aabe7fa2",
+        "sha256": "93715b43217f604472c4f5ddbd862bf0239d7c5050aefa36abcc79a84d20d5c3",
         "word_count": 1285,
         "verified_count": 1
       }
@@ -278,7 +278,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f5adfb4eb097e194fca8ef1f09ff04f0cdf23a532fc03bec7f5e3c7eb968f4a8",
+        "sha256": "eeae7385b1eaae32904d73872c3fb2c04c99c8d38800d23cb460538e4ab2a3fd",
         "word_count": 884,
         "verified_count": 1
       }
@@ -394,7 +394,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8e43e3c18aa38313ec2346f32ea8e5c8f04b6715c92fec6a3a5c8d8ef7010fe8",
+        "sha256": "2cfbcb70fc9ce6b5fa29574dfe540146b7fcaac6c36a816ff9cd6fc84be4e3cb",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -420,7 +420,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c5be840722dcbdf70c3e98cc1692c6393fd3e14fcae5ae9d89d259cad7ad145d",
+        "sha256": "b279fec990c8db76ca2fb969f08b3dd89ade115844e93f4f69e359dca008bb04",
         "word_count": 762,
         "verified_count": 1
       }
@@ -446,7 +446,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "76827f792b20cc29c515473b44e8e919e617d4386a3b79f768a3a238cb4540c3",
+        "sha256": "08be510434db2b08d6145e6ee6de3ce9e0cb3761029c31169e4fbf629c605a4b",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -558,7 +558,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "51a2a672940aa12e40c67bc4ccab724dff349c12de82846018adc939a97cdcdc",
+        "sha256": "244292984ffd442ad49847996e4a07bbd46d00dd8b30bf8c6e06525ae6dca356",
         "word_count": 6251,
         "verified_count": 1,
         "generated": {
@@ -620,7 +620,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fc8c3f0bcf1dd3ef2e9d1896adeac0a381a21df8fcc153e2d9c8eb5f9796dd8f",
+        "sha256": "80b24604e5f001fc5cc3449df8e5b98d825ee30cd93171d1b10101f737f40e45",
         "word_count": 2713,
         "verified_count": 1
       }
@@ -702,7 +702,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "674f925bd3b8a37b517fb3628beda53865380493232be952fcdceb360f88ee90",
+        "sha256": "ed30d6f886cd888a22303a88c09fd6fac368e53edc692e6b0dbd522e42e6d9fe",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c00f9d35489c83a19ac8d80db134a494e5b0cfea84ff079ba21bd8dca42951c6",
+        "sha256": "4c2914162251e40c202e4a048e99e70ddda3c196e237b7e79d417e51589d688c",
         "word_count": 4298,
         "verified_count": 1
       }
