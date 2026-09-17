@@ -1245,40 +1245,48 @@ async def _run_group_reads(
         .group_by(RunGroupJob.group_id, RunGroupJob.task_id)
         .subquery()
     )
-    # One child job per group stands for the whole matrix's launch snapshot
-    # (430): `finalize_run_group` already refuses a group whose children
-    # disagree on `harbor_job_config["agents"]` kwargs or credential, so any
-    # single representative reads the same effort/credential every sibling got.
-    group_representative_job = (
+    # 430: each target reads an initial child job of its own slots -- an AWS
+    # group launches one target per child, so a group-wide pick misreads the rest.
+    target_representative_job = (
         sa.select(
-            RunGroupJob.group_id,
-            sa.func.min(sa.cast(RunGroupJob.job_id, sa.Text))
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptSlot.target_ordinal,
+            sa.func.min(sa.cast(RunGroupAttemptInitialJob.job_id, sa.Text))
             .cast(sa.Uuid)
             .label("job_id"),
         )
-        .where(RunGroupJob.group_id.in_(group_ids))
-        .group_by(RunGroupJob.group_id)
+        .join(
+            RunGroupAttemptInitialJob,
+            RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
+        .group_by(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.target_ordinal)
         .subquery()
     )
     launch_snapshot_rows = await session.execute(
         sa.select(
-            group_representative_job.c.group_id,
+            target_representative_job.c.group_id,
+            target_representative_job.c.target_ordinal,
             JobSubmission.job_id,
             JobSubmission.harbor_job_config,
             JobSubmission.credential_source,
         ).join(
             JobSubmission,
-            JobSubmission.job_id == group_representative_job.c.job_id,
+            JobSubmission.job_id == target_representative_job.c.job_id,
         )
     )
-    launch_snapshot_by_group: dict[
-        UUID, tuple[UUID, dict[str, Any], CredentialSource | None]
+    launch_snapshot_by_target: dict[
+        tuple[UUID, int], tuple[UUID, dict[str, Any], CredentialSource | None]
     ] = {
-        row.group_id: (row.job_id, row.harbor_job_config or {}, row.credential_source)
+        (row.group_id, row.target_ordinal): (
+            row.job_id,
+            row.harbor_job_config or {},
+            row.credential_source,
+        )
         for row in launch_snapshot_rows
     }
     judge_by_job_id: dict[UUID, JudgeSelectorsRead] = await judge_selectors_for_jobs(
-        session, (job_id for job_id, _, _ in launch_snapshot_by_group.values())
+        session, (job_id for job_id, _, _ in launch_snapshot_by_target.values())
     )
     quota_paced_rows = await session.execute(
         sa.select(
@@ -1493,8 +1501,8 @@ async def _run_group_reads(
             )
         )
     for group_id, ordinal, harness, model_name in targets:
-        job_id, harbor_job_config, credential_source = launch_snapshot_by_group.get(
-            group_id, (None, {}, None)
+        job_id, harbor_job_config, credential_source = launch_snapshot_by_target.get(
+            (group_id, ordinal), (None, {}, None)
         )
         targets_by_group[group_id].append(
             RunGroupTargetRead(
@@ -1656,17 +1664,19 @@ def _harbor_aggregates(
 def _target_reasoning_effort(
     harbor_job_config: dict[str, Any], ordinal: int, harness: str
 ) -> str | None:
-    """A representative child job's persisted kwarg for this target's effort
-    option (430); `None` when the harness declares no effort kwarg at all."""
+    """The target's own child job's effort kwarg (430); a one-agent child
+    (AWS) carries only this target, a matrix child carries every target in order."""
     entries = harbor_job_config.get("agents") or []
-    if ordinal >= len(entries) or not isinstance(entries[ordinal], dict):
+    index = 0 if len(entries) == 1 else ordinal
+    if index >= len(entries) or not isinstance(entries[index], dict):
         return None
-    if entries[ordinal].get("name") != harness:
+    entry = entries[index]
+    if entry.get("name") != harness:
         return None
     row = provider_row_for_harness(harness)
     if row is None or row.effort_agent_kwarg is None:
         return None
-    value = (entries[ordinal].get("kwargs") or {}).get(row.effort_agent_kwarg)
+    value = (entry.get("kwargs") or {}).get(row.effort_agent_kwarg)
     return str(value) if value is not None else None
 
 

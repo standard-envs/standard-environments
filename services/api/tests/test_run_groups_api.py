@@ -6782,6 +6782,62 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
     assert body["progress"]["terminal_count"] == 3
 
 
+async def test_aws_run_group_targets_read_their_own_child_jobs(
+    client, session, users, monkeypatch
+):
+    """430 controller review: red before -- one child job stood for every
+    target, but an AWS group launches one target per child job."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    async def resolve(selection, *, tasks, **kwargs):
+        return [
+            (
+                "awsbatch",
+                {"resources": {"vcpus": 4, "memory_mib": 8192, "disk_gib": 100}},
+            )
+            for _ in tasks
+        ]
+
+    _stub_lane_reasons(monkeypatch, "awsbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
+    )
+    body = _request(dataset_id, tasks, key="aws-per-target-snapshot")
+    body["run"].update(sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"])
+    response = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    slot_jobs = await session.execute(
+        sa.select(RunGroupAttemptSlot.target_ordinal, RunGroupAttemptInitialJob.job_id)
+        .join(
+            RunGroupAttemptInitialJob,
+            RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id == group_id)
+    )
+    by_ordinal: dict[int, list[UUID]] = {}
+    for ordinal, job_id in slot_jobs.all():
+        by_ordinal.setdefault(ordinal, []).append(job_id)
+    for ordinal, source in (
+        (0, CredentialSource.PLATFORM),
+        (1, CredentialSource.BYO_API_KEY),
+    ):
+        for job_id in by_ordinal[ordinal]:
+            job = await session.get(JobSubmission, job_id)
+            assert job is not None
+            job.credential_source = source
+        await session.flush()
+    await session.commit()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+
+    targets = detail.json()["targets"]
+    assert [(t["harness"], t["credential_source"]) for t in targets] == [
+        ("nop", "platform"),
+        ("oracle", "byo_api_key"),
+    ]
+
+
 async def test_aws_slots_get_distinct_physical_jobs(
     client, session, users, monkeypatch
 ):

@@ -172,9 +172,8 @@ export const trialWireSchema = z.object({
   /* 191: the model the CLI actually ran, read from its trajectory at ingest. */
   resolved_model_name: z.string().nullable().optional().default(null),
   model_provider: z.string().nullable().default(null),
-  /* 430: the launch snapshot's credential tier -- always present, `unknown`
-     when it predates the concept or was never recorded. */
-  credential_source: credentialSourceWireSchema,
+  /* 430: the launch snapshot's credential tier; `unknown` when unrecorded. */
+  credential_source: credentialSourceWireSchema.optional().default("unknown"),
   /* 430: this trial's own job REWARDKIT_JUDGE/_MODEL selectors, when it ran one. */
   judge: judgeSelectorsWireSchema.nullable().optional().default(null),
   exception_type: z.string().nullable(),
