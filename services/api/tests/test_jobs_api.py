@@ -6441,3 +6441,46 @@ async def test_an_oauth_launch_is_admitted_from_its_cli_list_when_the_key_is_rej
 
     assert response.status_code == 202, response.text
     assert seen == ["oauth_subscription"]
+
+
+async def test_a_job_whose_publish_started_is_held_not_refused(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """422 router wiring: `ImagePublishPending` from the pre-flight becomes a
+    held PENDING row. Red before: it subclasses the refusal and surfaced as 409."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def pending(*_a, **_k):
+        raise ImagePublishPending(
+            dataset="example",
+            workflow_id="dataset-images/plain/example",
+            run_id="run-7",
+            environment_kwargs={"project_id": "p", "region": "r"},
+        )
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", pending)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "sandbox": {"provider": "gcpbatch", "project_id": "p", "region": "r"},
+        },
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.status is RunStatus.PENDING
+    assert job.environment == "gcpbatch"
+    assert job.environment_kwargs == {"project_id": "p", "region": "r"}
+    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    assert job.pending_image_publish_run_id == "run-7"
+    assert job.pending_image_publish_dataset == "example"
+    assert job.pending_image_publish_deadline_at is not None
+    assert job.last_error == "waiting for image publish dataset-images/plain/example"

@@ -282,12 +282,13 @@ async def create_run_group(
                     for model in model_choices
                 ]
         for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
-            pending = resolved if isinstance(resolved, ImagePublishPending) else None
-            child_environment, child_kwargs = (
-                (RunnerEnvironment.GCPBATCH.value, pending.environment_kwargs)
-                if pending is not None
-                else resolved
-            )
+            pending: ImagePublishPending | None = None
+            if isinstance(resolved, ImagePublishPending):
+                pending = resolved
+                child_environment = RunnerEnvironment.GCPBATCH.value
+                child_kwargs = resolved.environment_kwargs
+            else:
+                child_environment, child_kwargs = resolved
             for target_ordinal, launch in enumerate(launches):
                 for sample_ordinal in range(samples):
                     job = await submit_task_job(

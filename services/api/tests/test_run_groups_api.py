@@ -7713,3 +7713,45 @@ def test_canonical_intent_drops_an_unset_disk_and_keeps_a_named_one() -> None:
         request({"provider": "gcpbatch", "disk_gb": 80})
     )
     assert sized["run"]["sandbox"]["disk_gb"] == 80
+
+
+async def test_a_task_whose_publish_started_is_held_while_its_siblings_launch(
+    client, session, users, monkeypatch
+) -> None:
+    """422 router wiring: one task's held entry never blocks the group, and
+    only that task's children carry the publish markers."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        assert len(tasks) == 2
+        return [
+            ("gcpbatch", {}),
+            ImagePublishPending(
+                dataset="example",
+                workflow_id="dataset-images/plain/example",
+                run_id="run-7",
+                environment_kwargs={},
+            ),
+        ]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-held-task")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    held: dict[UUID, bool] = {}
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        assert job.status is RunStatus.PENDING
+        assert job.environment == "gcpbatch"
+        held.setdefault(job.task_id, job.pending_image_publish_workflow_id is not None)
+        assert held[job.task_id] == (job.pending_image_publish_workflow_id is not None)
+    assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
