@@ -494,6 +494,74 @@ describe("AgentSelector", () => {
     }
   });
 
+  it("asks again after a rejected listing request instead of keeping the fallback for the session (Codex r3)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const providerModelId = "cheaperinference/acme-model";
+      const routed: AgentRosterEntry = {
+        ...openRouterAgent("goose", []),
+        credentialProvider: undefined,
+        satisfyingCredentialId: undefined,
+        satisfyingCredentialSource: undefined,
+        modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+        modelRoutes: [
+          {
+            fundingRoute: "byo_api_key",
+            provider: "cheaperinference",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialLabel: "Personal CI",
+            gateway: "litellm",
+            catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+          },
+        ],
+      };
+      const byokTarget: RunTargetSelection = {
+        harness: "goose",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      };
+      const loadCredentialModels = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("502 Bad Gateway"))
+        .mockResolvedValue({
+          items: [
+            {
+              ...model("acme-model"),
+              harborModelName: providerModelId,
+              provider: "cheaperinference",
+              displayName: "Acme Model",
+            },
+          ],
+          total: 1,
+          freshness: "fresh",
+        });
+
+      render(
+        <AgentSelector
+          agents={[routed]}
+          targets={[byokTarget]}
+          onTargetsChange={vi.fn()}
+          loadCredentialModels={loadCredentialModels}
+        />,
+      );
+
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(1));
+      // The id-only fallback stays while the request has failed.
+      expect(screen.getByRole("option", { name: /acme-model.*Personal CI/ })).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(screen.getByRole("option", { name: /Acme Model.*Personal CI/ })).toBeInTheDocument(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("offers another harness after the first target is selected", async () => {
     const agents = [openRouterAgent("aider")];
     const onTargetsChange = vi.fn();

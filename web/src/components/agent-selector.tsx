@@ -672,12 +672,19 @@ export function AgentSelector({
     }
     return Array.from(ids).sort().join(",");
   }, [agents, targets]);
+  // `listing` is absent for a rejected request (network, non-2xx, bad
+  // payload): the id-only fallback stays and the request is retried (r3).
   const [listingRecords, setListingRecords] = useState<
-    ReadonlyMap<string, { listing: CredentialModelListing; loadedAt: number }>
+    ReadonlyMap<string, { listing?: CredentialModelListing; loadedAt: number }>
   >(new Map());
   const [retryTick, setRetryTick] = useState(0);
   const credentialListings = useMemo(
-    () => new Map(Array.from(listingRecords, ([id, record]) => [id, record.listing])),
+    () =>
+      new Map(
+        Array.from(listingRecords).flatMap(([id, record]) =>
+          record.listing ? [[id, record.listing] as const] : [],
+        ),
+      ),
     [listingRecords],
   );
   useEffect(() => {
@@ -693,7 +700,7 @@ export function AgentSelector({
     const missing = targetCredentialIds.split(",").filter((id) => {
       const record = listingRecords.get(id);
       if (!record) return true;
-      if (!transientListing(record.listing)) return false;
+      if (record.listing && !transientListing(record.listing)) return false;
       const remaining = record.loadedAt + LISTING_RETRY_MS - now;
       if (remaining <= 0) return true;
       nextRetryIn = Math.min(nextRetryIn, remaining);
@@ -713,16 +720,16 @@ export function AgentSelector({
       missing.map((credentialId) =>
         credentialFetcher(credentialId, controller.signal)
           .then((listing) => [credentialId, listing] as const)
-          .catch(() => undefined),
+          .catch(() => [credentialId, undefined] as const),
       ),
     ).then((entries) => {
       if (controller.signal.aborted) return;
-      const loaded = entries.filter((entry) => entry !== undefined);
-      if (loaded.length === 0) return;
       const loadedAt = Date.now();
       setListingRecords((current) => {
         const next = new Map(current);
-        for (const [credentialId, listing] of loaded) next.set(credentialId, { listing, loadedAt });
+        for (const [credentialId, listing] of entries) {
+          next.set(credentialId, listing ? { listing, loadedAt } : { loadedAt });
+        }
         return next;
       });
     });

@@ -512,6 +512,10 @@ async def test_credential_models_refetches_when_cached_prices_are_older_than_a_d
                 headers=as_user(users["contributor"]),
             )
             assert response.status_code == 200, response.text
+            # Codex r3: prices the provider itself last checked 25 h ago read
+            # stale, never fresh.
+            assert response.json()["freshness"] == "stale"
+            assert response.json()["reason"] == "cache_expired"
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)
 

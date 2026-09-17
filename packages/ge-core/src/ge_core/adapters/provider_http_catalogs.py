@@ -7,7 +7,7 @@ import asyncio
 import json
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -138,8 +138,19 @@ class _CachedHttpCatalog:
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
         """The supplied credential's own account, never the platform key
-        (424, Codex r2): what a per-credential picker must show."""
-        return await self._list(credential, freshness, prefer_credential=True)
+        (424, Codex r2): what a per-credential picker must show. A refresh
+        whose prices are already expired reads stale, never fresh (r3)."""
+        catalog = await self._list(credential, freshness, prefer_credential=True)
+        if (
+            catalog.freshness is CatalogFreshness.FRESH
+            and not self._admission_cache_is_fresh(catalog)
+        ):
+            return replace(
+                catalog,
+                freshness=CatalogFreshness.STALE,
+                reason=CatalogUnavailableReason.CACHE_EXPIRED,
+            )
+        return catalog
 
     async def _list(
         self,

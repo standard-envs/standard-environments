@@ -539,11 +539,81 @@ describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
     );
   });
 
-  it("passes a fresh or not-yet-loaded listing", () => {
-    expect(credentialListingRefusal(roster, [target], new Map())).toBeNull();
-    const fresh = new Map([
-      [credentialId, { items: [], total: 0, freshness: "fresh" as const }],
+  it("refuses a selected model a fresh listing no longer names or lists unavailable (Codex r3)", () => {
+    const base = {
+      providerModelId: "other-model",
+      harborModelName: "cheaperinference/other-model",
+      displayName: "Other",
+      contextLength: null,
+      inputModalities: [],
+      outputModalities: [],
+      supportedParameters: [],
+      price: null,
+      efforts: [],
+      isFree: false,
+      available: true,
+    };
+    const absent = new Map([
+      [credentialId, { items: [base], total: 1, freshness: "fresh" as const }],
     ]);
-    expect(credentialListingRefusal(roster, [target], fresh)).toBeNull();
+    expect(credentialListingRefusal(roster, [target], absent)).toBe(
+      "Personal CI: cheaperinference/acme-model is no longer in this account's catalog",
+    );
+    const listedUnavailable = new Map([
+      [
+        credentialId,
+        {
+          items: [
+            {
+              ...base,
+              harborModelName: "cheaperinference/acme-model",
+              available: false,
+              availabilityReason: "provider_unavailable" as const,
+            },
+          ],
+          total: 1,
+          freshness: "fresh" as const,
+        },
+      ],
+    ]);
+    expect(credentialListingRefusal(roster, [target], listedUnavailable)).toBe(
+      "Personal CI: cheaperinference/acme-model is provider_unavailable on this account",
+    );
+  });
+
+  it("passes a fresh listing that names the selected model, or none yet", () => {
+    const named = new Map([
+      [
+        credentialId,
+        {
+          items: [
+            {
+              providerModelId: "acme-model",
+              harborModelName: "cheaperinference/acme-model",
+              displayName: "Acme",
+              contextLength: null,
+              inputModalities: [],
+              outputModalities: [],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: false,
+              available: true,
+            },
+          ],
+          total: 1,
+          freshness: "fresh" as const,
+        },
+      ],
+    ]);
+    expect(credentialListingRefusal(roster, [target], named)).toBeNull();
+    expect(credentialListingRefusal(roster, [target], new Map())).toBeNull();
+  });
+
+  it("passes a stale listing without the model (the roster still speaks)", () => {
+    const stale = new Map([
+      [credentialId, { items: [], total: 0, freshness: "stale" as const }],
+    ]);
+    expect(credentialListingRefusal(roster, [target], stale)).toBeNull();
   });
 });

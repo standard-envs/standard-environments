@@ -1051,3 +1051,29 @@ async def test_list_account_models_prefers_the_supplied_key_over_platform() -> N
     assert seen == ["Bearer sk-oai-platform", "Bearer sk-oai-user"]
     assert shared.credential_id is None
     assert own.credential_id == credential.credential_id
+
+
+async def test_list_account_models_marks_a_refresh_with_expired_prices_stale() -> None:
+    """424, Codex r3: CheaperInference can answer with prices it last checked
+    over 24 h ago; that refresh is stale, never fresh. Red before: FRESH."""
+    body = _cheaperinference_body(
+        ["claude-fable-5.1"],
+        pricing_checked_at=datetime.now(UTC) - timedelta(hours=25),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    provider = MODEL_PROVIDERS["cheaperinference"]
+    catalog = CheaperInferenceModelsCatalog(
+        provider, _SecretStore("ci-user"), transport=_client(handler)
+    )
+
+    result = await catalog.list_account_models(
+        _credential(CredentialProvider.CHEAPERINFERENCE),
+        FreshnessRequirement.ADMISSION_FRESH,
+    )
+
+    assert result.freshness is CatalogFreshness.STALE
+    assert result.reason is CatalogUnavailableReason.CACHE_EXPIRED
+    assert [m.provider_model_id for m in result.models] == ["claude-fable-5.1"]

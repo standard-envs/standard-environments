@@ -66,7 +66,7 @@ export function credentialListingRefusal(
   for (const target of targets) {
     if (target.credentialSource !== "byo_api_key" || !target.credentialId) continue;
     const listing = listings.get(target.credentialId);
-    if (listing?.freshness !== "unavailable") continue;
+    if (!listing) continue;
     const route = roster
       .find((agent) => agent.name === target.harness)
       ?.modelRoutes?.find(
@@ -75,11 +75,26 @@ export function credentialListingRefusal(
           candidate.credentialId === target.credentialId,
       );
     const label = route?.credentialLabel ?? `credential ${target.credentialId.slice(0, 8)}`;
-    const reason =
-      catalogUnavailableReasonLabel(listing.reason, route?.provider) ??
-      listing.reason ??
-      "catalog unavailable";
-    return `${label}: ${reason}`;
+    if (listing.freshness === "unavailable") {
+      const reason =
+        catalogUnavailableReasonLabel(listing.reason, route?.provider) ??
+        listing.reason ??
+        "catalog unavailable";
+      return `${label}: ${reason}`;
+    }
+    // A fresh listing is the whole account (Codex r3): the selected model
+    // must still be in it and available.
+    if (listing.freshness === "fresh" && target.providerModelId) {
+      const listed = listing.items.find(
+        (model) => model.harborModelName === target.providerModelId,
+      );
+      if (!listed) {
+        return `${label}: ${target.providerModelId} is no longer in this account's catalog`;
+      }
+      if (!listed.available) {
+        return `${label}: ${target.providerModelId} is ${listed.availabilityReason ?? "unavailable"} on this account`;
+      }
+    }
   }
   return null;
 }
