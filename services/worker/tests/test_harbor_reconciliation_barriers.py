@@ -42,6 +42,11 @@ BarrierName = Literal[
 ]
 
 
+#: A loop blocked by the barrier never finishes a heartbeat at all; the bound
+#: only absorbs CI load (2026-09-16: 1 s tripped beside the local-Harbor test).
+HEARTBEAT_BOUND_SECONDS = 5
+
+
 class _Barrier:
     """One test-only, once-consumed blocking operation."""
 
@@ -225,7 +230,7 @@ async def test_r14a_reconciliation_barriers_leave_event_loop_free_for_lease_work
             f"barrier not reached: {barrier_name}"
         )
         renewed_expiry = await asyncio.wait_for(
-            _heartbeat_once(factory, lease_probe_id), timeout=1
+            _heartbeat_once(factory, lease_probe_id), timeout=HEARTBEAT_BOUND_SECONDS
         )
         assert previous_expiry is not None
         assert renewed_expiry > previous_expiry
@@ -339,7 +344,9 @@ async def test_r14a_cleanup_waits_for_durable_convergence_and_ack_waits_for_clea
                 assert durable_trial.harbor_payload[AUTHORITY_KEY] == "host_attested"
                 assert durable_job is not None
                 assert durable_job.status is RunStatus.RUNNING
-            await asyncio.wait_for(_heartbeat_once(factory, job.job_id), timeout=1)
+            await asyncio.wait_for(
+                _heartbeat_once(factory, job.job_id), timeout=HEARTBEAT_BOUND_SECONDS
+            )
             assert ack_calls == []
             assert cleanup_state.is_dir()
         finally:

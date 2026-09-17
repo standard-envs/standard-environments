@@ -21,7 +21,8 @@ from ge_core.live_trajectory import (
     write_tail_cursor,
 )
 
-RAW_AGENT = "antigravity-cli"
+RAW_AGENT = "terminus-2"
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:
@@ -1124,3 +1125,64 @@ def test_raw_rotation_resets_source_state_without_reusing_step_ids(
     rotated = tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
 
     assert rotated.projection.steps == [_raw_step(2, "after")]
+
+
+def test_tail_reads_the_log_file_the_row_names(tmp_path: Path) -> None:
+    """cline-cli writes `agent/cline.txt`; the tail opens that, not cline-cli.txt."""
+    trial = tmp_path / "task__trial"
+    (trial / "agent").mkdir(parents=True)
+    line = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()[0]
+    (trial / "agent" / "cline.txt").write_text(line + "\n")
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="cline-cli")
+    assert result.cursor is not None
+    assert result.cursor.source == "agent/cline.txt"
+
+
+def test_structured_tail_forwards_blank_lines_as_paragraph_breaks(
+    tmp_path: Path,
+) -> None:
+    """A prose log's blank line is its paragraph boundary; the tail must hand it
+    to the projector instead of skipping it (Codex, 417)."""
+    trial, transcript = _raw_trial(tmp_path, agent="trae-agent")
+    transcript.write_text("first paragraph\n\nsecond paragraph\n")
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="trae-agent")
+
+    assert [s["message"] for s in result.projection.steps] == [
+        "first paragraph",
+        "second paragraph",
+    ]
+
+
+def test_universal_restart_seeds_totals_from_the_published_batch(
+    tmp_path: Path,
+) -> None:
+    """After a publisher restart the token count must continue from the durable
+    batch, as the codex restore already does (Codex, 417)."""
+    lines = (FIXTURES / "opencode-stream.jsonl").read_text().splitlines()
+    finishes = [i for i, line in enumerate(lines) if '"step_finish"' in line]
+    first_total, second_total = (
+        json.loads(lines[i])["part"]["tokens"]["total"] for i in finishes[:2]
+    )
+    trial, transcript = _raw_trial(tmp_path, agent="opencode")
+    transcript.write_text("\n".join(lines[: finishes[0] + 1]) + "\n")
+    published = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="opencode")
+    assert published.projection.total_tokens == first_total
+    assert published.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=published.cursor,
+            steps=published.projection.steps,
+            last_step_id=len(published.projection.steps),
+            total_tokens=published.projection.total_tokens,
+        ),
+    )
+    with transcript.open("a") as stream:
+        stream.write("\n".join(lines[finishes[0] + 1 : finishes[1] + 1]) + "\n")
+
+    resumed = RawTextNativeTailer().tail(
+        trial, last_step_id=len(published.projection.steps), agent_name="opencode"
+    )
+
+    assert resumed.projection.total_tokens == first_total + second_total

@@ -1,0 +1,173 @@
+/opt/openhands-venv/lib/python3.13/site-packages/fastmcp/server/auth/providers/jwt.py:10: AuthlibDeprecationWarning: authlib.jose module is deprecated, please use joserfc instead.
+It will be compatible before version 2.0.0.
+  from authlib.jose import JsonWebKey, JsonWebToken
+/opt/openhands-venv/lib/python3.13/site-packages/authlib/integrations/httpx_client/assertion_client.py:5: AuthlibDeprecationWarning: The httpx module is deprecated; please use httpx2 instead.
+  from ._compat import httpx2
+[92m21:58:39 - openhands:INFO[0m: utils.py:152 - config.toml not found: [Errno 2] No such file or directory: 'config.toml'. Toml values have not been applied.
+[92m21:58:39 - openhands:INFO[0m: llm_registry.py:87 - [LLM registry 57c4d938-1155-4e86-93cc-1a4d5d0ae1af]: Registering service for agent
+[92m21:58:40 - openhands:WARNING[0m: local_runtime.py:160 - Initializing LocalRuntime. WARNING: NO SANDBOX IS USED. This is an experimental feature, please report issues to https://github.com/OpenHands/OpenHands/issues. `run_as_openhands` will be ignored since the current user will be used to launch the server. We highly recommend using a sandbox (eg. DockerRuntime) unless you are running in a controlled environment.
+User ID: 0. Username: root.
+[92m21:58:40 - openhands:WARNING[0m: local_runtime.py:251 - Workspace base path is set to /app. It will be used as the path for the agent to run in. Be careful, the agent can EDIT files in this directory!
+[92m21:58:40 - openhands:INFO[0m: local_runtime.py:268 - Using workspace directory: /app
+[92m21:58:40 - openhands:INFO[0m: local_runtime.py:633 - Creating a server
+[92m21:58:40 - openhands:INFO[0m: local_runtime.py:673 - Starting server with command: ['/opt/openhands-venv/bin/python', '-u', '-m', 'openhands.runtime.action_execution_server', '31000', '--working-dir', '/app', '--plugins', 'agent_skills', 'jupyter', '--username', 'root', '--user-id', '0', '--no-enable-browser']
+[92m21:58:40 - openhands:INFO[0m: local_runtime.py:366 - [runtime 8bc5db65-c296-42-e8fe92f560c7cd7] Waiting for server to become ready at http://localhost:31000...
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: /opt/openhands-venv/lib/python3.13/site-packages/fastmcp/server/auth/providers/jwt.py:10: AuthlibDeprecationWarning: authlib.jose module is deprecated, please use joserfc instead.
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: It will be compatible before version 2.0.0.
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: from authlib.jose import JsonWebKey, JsonWebToken
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: /opt/openhands-venv/lib/python3.13/site-packages/authlib/integrations/httpx_client/assertion_client.py:5: AuthlibDeprecationWarning: The httpx module is deprecated; please use httpx2 instead.
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: from ._compat import httpx2
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: [92m21:58:43 - openhands:WARNING[0m: action_execution_server.py:654 - Starting Action Execution Server
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: [92m21:58:43 - openhands:INFO[0m: action_execution_server.py:680 - Starting file viewer server
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: [92m21:58:43 - openhands:INFO[0m: file_viewer_server.py:92 - File viewer server URL saved to /tmp/oh-server-url: http://localhost:31389
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: [92m21:58:43 - openhands:INFO[0m: file_viewer_server.py:93 - Starting file viewer server on port 31389
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: [92m21:58:43 - openhands:INFO[0m: action_execution_server.py:685 - File viewer server started at http://localhost:31389
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: [92m21:58:43 - openhands:INFO[0m: action_execution_server.py:700 - Initializing ActionExecutor...
+[92m21:58:43 - openhands:INFO[0m: local_runtime.py:715 - server: [92m21:58:43 - openhands:INFO[0m: action_execution_server.py:217 - No max memory limit set, using all available system memory
+[92m21:58:44 - openhands:INFO[0m: local_runtime.py:715 - server: [92m21:58:44 - openhands:INFO[0m: action_execution_server.py:232 - Browser environment is not enabled in config
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ERROR:    Traceback (most recent call last):
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/starlette/routing.py", line 694, in lifespan
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: async with self.lifespan_context(app) as maybe_state:
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ~~~~~~~~~~~~~~~~~~~~~^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/contextlib.py", line 214, in __aenter__
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: return await anext(self.gen)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/action_execution_server.py", line 709, in lifespan
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: await client.ainit()
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/action_execution_server.py", line 301, in ainit
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: await wait_all(
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ...<2 lines>...
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: )
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/utils/async_utils.py", line 87, in wait_all
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: raise errors[0]
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/utils/async_utils.py", line 82, in wait_all
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: results.append(task.result())
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ~~~~~~~~~~~^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/action_execution_server.py", line 336, in _init_plugin
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: await plugin.initialize(self.username)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/plugins/jupyter/__init__.py", line 146, in initialize
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: _obs = await self.run(
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: IPythonRunCellAction(code='import sys; print(sys.executable)')
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: )
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/plugins/jupyter/__init__.py", line 180, in run
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: obs = await self._run(action)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/plugins/jupyter/__init__.py", line 164, in _run
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: await self.kernel.initialize()
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/plugins/jupyter/execute_server.py", line 70, in initialize
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: await self.execute(r'%colors nocolor')
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/asyncio/__init__.py", line 193, in async_wrapped
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: return await copy(fn, *args, **kwargs)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/asyncio/__init__.py", line 112, in __call__
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: do = await self.iter(retry_state=retry_state)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/asyncio/__init__.py", line 157, in iter
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: result = await action(retry_state)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/_utils.py", line 111, in inner
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: return call(*args, **kwargs)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/__init__.py", line 393, in <lambda>
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: self._add_action_func(lambda rs: rs.outcome.result())
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ~~~~~~~~~~~~~~~~~^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/concurrent/futures/_base.py", line 453, in result
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: return self.__get_result()
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ~~~~~~~~~~~~~~~~~^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/concurrent/futures/_base.py", line 402, in __get_result
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: raise self._exception
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/asyncio/__init__.py", line 116, in __call__
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: result = await fn(*args, **kwargs)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/plugins/jupyter/execute_server.py", line 146, in execute
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: await self._connect()
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/plugins/jupyter/execute_server.py", line 126, in _connect
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: self.ws = await websocket_connect(ws_req)
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: tornado.simple_httpclient.HTTPTimeoutError: Timeout during request
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: 
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: ERROR:    Application startup failed. Exiting.
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: /opt/openhands-venv/lib/python3.13/site-packages/litellm/llms/custom_httpx/async_client_cleanup.py:66: DeprecationWarning: There is no current event loop
+[92m21:59:05 - openhands:INFO[0m: local_runtime.py:715 - server: loop = asyncio.get_event_loop()
+[92m21:59:06 - openhands:INFO[0m: local_runtime.py:719 - server process exited, reading remaining output.
+[92m21:59:06 - openhands:INFO[0m: local_runtime.py:728 - server log output thread finished.
+[92m22:00:40 - openhands:ERROR[0m: logger.py:360 - Uncaught exception
+Traceback (most recent call last):
+  File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/__init__.py", line 473, in __call__
+    result = fn(*args, **kwargs)
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/impl/local/local_runtime.py", line 425, in _wait_until_alive
+    raise RuntimeError('Server process died')
+RuntimeError: Server process died
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/core/main.py", line 378, in <module>
+    asyncio.run(
+    ~~~~~~~~~~~^
+        run_controller(
+        ^^^^^^^^^^^^^^^
+    ...<6 lines>...
+        )
+        ^
+    )
+    ^
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/asyncio/runners.py", line 196, in run
+    return runner.run(main)
+           ~~~~~~~~~~^^^^^^
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/asyncio/runners.py", line 119, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/asyncio/base_events.py", line 726, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/core/main.py", line 122, in run_controller
+    call_async_from_sync(runtime.connect)
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/utils/async_utils.py", line 51, in call_async_from_sync
+    result = future.result()
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/concurrent/futures/_base.py", line 460, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/concurrent/futures/_base.py", line 402, in __get_result
+    raise self._exception
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/utils/async_utils.py", line 41, in run
+    return asyncio.run(arun())
+           ~~~~~~~~~~~^^^^^^^^
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/asyncio/runners.py", line 196, in run
+    return runner.run(main)
+           ~~~~~~~~~~^^^^^^
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/asyncio/runners.py", line 119, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/asyncio/base_events.py", line 726, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/utils/async_utils.py", line 34, in arun
+    result = await coro
+             ^^^^^^^^^^
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/runtime/impl/local/local_runtime.py", line 369, in connect
+    await call_sync_from_async(self._wait_until_alive)
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/utils/async_utils.py", line 17, in call_sync_from_async
+    result = await coro
+             ^^^^^^^^^^
+  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/opt/openhands-venv/lib/python3.13/site-packages/openhands/utils/async_utils.py", line 16, in <lambda>
+    coro = loop.run_in_executor(None, lambda: fn(*args, **kwargs))
+                                              ~~^^^^^^^^^^^^^^^^^
+  File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/__init__.py", line 331, in wrapped_f
+    return copy(f, *args, **kw)
+  File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/__init__.py", line 470, in __call__
+    do = self.iter(retry_state=retry_state)
+  File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/__init__.py", line 371, in iter
+    result = action(retry_state)
+  File "/opt/openhands-venv/lib/python3.13/site-packages/tenacity/__init__.py", line 414, in exc_check
+    raise retry_exc from fut.exception()
+tenacity.RetryError: RetryError[<Future at 0x7fffcaa975d0 state=finished raised RuntimeError>]

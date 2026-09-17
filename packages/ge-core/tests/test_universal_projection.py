@@ -1,0 +1,464 @@
+"""One projector every harness streams through (414): shape rows pin the eight
+CLIs with retained logs; the heuristic lift reads everything else."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from ge_core import codex_projection, universal_projection
+from ge_core.codex_projection import TailLimitError
+from ge_core.harness_shapes import HARNESS_SHAPES
+from ge_core.universal_projection import UniversalProjector, shaped
+
+FIXTURES = Path(__file__).parent / "fixtures"
+ANSI = re.compile(r"\x1b\[")
+
+
+def _lines(name: str) -> list[str]:
+    return (FIXTURES / name).read_text().splitlines()
+
+
+def _tool_calls(steps: list[dict]) -> list[dict]:
+    return [call for step in steps for call in step.get("tool_calls") or []]
+
+
+def _results(steps: list[dict]) -> list[dict]:
+    return [
+        result
+        for step in steps
+        for result in (step.get("observation") or {}).get("results", [])
+    ]
+
+
+# Expectations derived from the raw logs with independent counting (see the
+# fixture's event vocabulary), never from the projector's own output.
+SHAPED = {
+    "pi": dict(
+        fixture="pi-stream.jsonl",
+        tool_calls=24,  # toolCall blocks in assistant message_end events
+        results=24,
+        real_results=19,  # tool_execution_end events; the fifth turn is cut off
+        user_steps=1,  # one message_end with role user
+        first_tool="bash",
+        agent_steps_min=4,  # turn_end events (a fifth turn is still open)
+        model="openrouter/nex-agi/nex-n2.5-pro:free",
+        total_tokens="message_end.usage",
+        metrics_steps_min=4,
+    ),
+    "copilot-cli": dict(
+        fixture="copilot-cli-stream.jsonl",
+        tool_calls=2,
+        results=2,
+        agent_steps=3,  # assistant.message events
+        model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+        final_prefix="Done",
+        thinking_steps_min=1,
+    ),
+    "cline-cli": dict(
+        fixture="cline-cli-stream.jsonl",
+        tool_calls=6,  # content_end contentType=tool
+        results=6,
+        thinking_steps_min=1,
+        any_contains="Submission recorded",
+        model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",  # model.id
+    ),
+    "kimi-cli": dict(
+        fixture="kimi-cli-stream.jsonl",
+        tool_calls=2,
+        results=2,
+        first_tool="WriteFile",
+        final_contains="Created",
+    ),
+    "kimi-code": dict(
+        fixture="kimi-code-0.43.1-stream.jsonl",
+        tool_calls=2,
+        results=2,
+        first_tool="Write",
+        final_prefix="Created",
+    ),
+    "mimo": dict(
+        fixture="mimo-stream.jsonl",
+        tool_calls=2,
+        results=2,
+        tools=["write", "bash"],
+        any_prefix="Created",
+        total_tokens="step_finish",  # the sum of part.tokens.total, counted below
+    ),
+    "opencode": dict(
+        fixture="opencode-stream.jsonl",
+        tool_calls=3,
+        results=3,
+        tools=["bash", "write", "read"],
+        any_prefix="Created",
+        total_tokens="step_finish",
+    ),
+    "antigravity-cli": dict(
+        fixture="antigravity-cli-stream.jsonl",
+        tool_calls=41,  # 30 tool DONE + 11 tool ERROR step updates
+        results=41,
+        error_results=11,
+        model="gemini-3.7-flash-medium",
+        any_contains="Legal Evaluation",
+    ),
+}
+
+
+@pytest.mark.parametrize("harness", sorted(SHAPED))
+def test_shaped_fixture_projects_the_trajectory_the_log_describes(harness: str) -> None:
+    want = SHAPED[harness]
+    projector = shaped(HARNESS_SHAPES[harness])()
+    projection = projector.feed(_lines(want["fixture"]), finalize=True)
+    steps = projection.steps
+    agent_steps = [s for s in steps if s["source"] == "agent"]
+    calls = _tool_calls(steps)
+    results = _results(steps)
+    assert len(calls) == want["tool_calls"], [c["function_name"] for c in calls]
+    assert len(results) == want["results"]
+    assert all(r["content"] for r in results)
+    if "tools" in want:
+        assert [c["function_name"] for c in calls] == want["tools"]
+    if "first_tool" in want:
+        assert calls[0]["function_name"] == want["first_tool"]
+    if "user_steps" in want:
+        assert sum(1 for s in steps if s["source"] == "user") == want["user_steps"]
+    if "agent_steps" in want:
+        assert len(agent_steps) == want["agent_steps"]
+    if "agent_steps_min" in want:
+        assert len(agent_steps) >= want["agent_steps_min"]
+    if "model" in want:
+        assert projection.agent["model_name"] == want["model"]
+    if "final_prefix" in want:
+        assert agent_steps[-1]["message"].startswith(want["final_prefix"])
+    if "final_contains" in want:
+        assert want["final_contains"] in agent_steps[-1]["message"]
+    if "any_prefix" in want:
+        assert any(s["message"].startswith(want["any_prefix"]) for s in agent_steps)
+    if "any_contains" in want:
+        assert any(want["any_contains"] in s["message"] for s in agent_steps)
+    if "real_results" in want:
+        real = [r for r in results if not r["content"].startswith("[no result")]
+        assert len(real) == want["real_results"]
+    if "thinking_steps_min" in want:
+        assert (
+            sum(1 for s in agent_steps if s.get("reasoning_content"))
+            >= want["thinking_steps_min"]
+        )
+    if "error_results" in want:
+        assert (
+            sum(1 for r in results if r["content"].startswith("[error]"))
+            == want["error_results"]
+        )
+    if "metrics_steps_min" in want:
+        assert (
+            sum(1 for s in agent_steps if s.get("metrics")) >= want["metrics_steps_min"]
+        )
+    if want.get("total_tokens") == "message_end.usage":
+        counted = sum(
+            json.loads(line)["message"]["usage"]["totalTokens"]
+            for line in _lines(want["fixture"])
+            if line.startswith('{"type":"message_end"')
+            and json.loads(line)["message"]["role"] == "assistant"
+        )
+        assert counted > 0 and projection.total_tokens == counted
+    elif want.get("total_tokens") == "step_finish":
+        counted = sum(
+            json.loads(line)["part"]["tokens"]["total"]
+            for line in _lines(want["fixture"])
+            if line.startswith('{"type":"step_finish"')
+        )
+        assert counted > 0 and projection.total_tokens == counted
+    elif "total_tokens" in want:
+        assert projection.total_tokens == want["total_tokens"]
+    assert [s["step_id"] for s in steps] == list(range(1, len(steps) + 1))
+    assert all(step["message"] is not None for step in steps)
+
+
+@pytest.mark.parametrize("harness", sorted(SHAPED))
+def test_shaped_projection_is_the_same_fed_line_by_line(harness: str) -> None:
+    lines = _lines(SHAPED[harness]["fixture"])
+    whole = shaped(HARNESS_SHAPES[harness])().feed(lines, finalize=True)
+    incremental = shaped(HARNESS_SHAPES[harness])()
+    steps: list[dict] = []
+    for line in lines:
+        steps.extend(incremental.feed_line(line))
+    steps.extend(incremental.feed([], finalize=True).steps)
+    assert steps == whole.steps
+
+
+@pytest.mark.parametrize(
+    ("fixture", "tool_calls_min"),
+    [
+        ("pi-stream.jsonl", 19),
+        ("copilot-cli-stream.jsonl", 2),
+        ("kimi-cli-stream.jsonl", 2),
+        ("cline-cli-stream.jsonl", 6),
+        ("codex-0.150.1-exec-stream.jsonl", 20),
+    ],
+)
+def test_heuristic_lift_reads_json_logs_it_has_never_seen(
+    fixture: str, tool_calls_min: int
+) -> None:
+    projection = UniversalProjector().feed(_lines(fixture), finalize=True)
+    calls = _tool_calls(projection.steps)
+    assert len(calls) >= tool_calls_min
+    assert all(c["function_name"] for c in calls)
+    assert len(_results(projection.steps)) >= tool_calls_min
+    assert any(s["message"] for s in projection.steps if s["source"] == "agent")
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [
+        ("trae-agent-stream.txt", "LBO"),
+        ("mini-swe-agent-2.4.6-stream.txt", "summary.csv"),
+        ("openhands-stream.txt", "openhands"),
+    ],
+)
+def test_heuristic_lift_turns_prose_logs_into_clean_paragraph_steps(
+    fixture: str, expected: str
+) -> None:
+    projection = UniversalProjector().feed(_lines(fixture), finalize=True)
+    steps = projection.steps
+    assert len(steps) >= 3
+    for step in steps:
+        assert step["source"] == "agent"
+        assert step["message"].strip()
+        assert not ANSI.search(step["message"])
+        assert re.search(r"[A-Za-z0-9]", step["message"])  # never decoration only
+    assert any(expected in s["message"] for s in steps)
+
+
+def test_prose_paragraphs_are_bounded_and_cut_with_a_note(monkeypatch) -> None:
+    monkeypatch.setattr(universal_projection, "MAX_PARAGRAPH_CHARS", 64)
+    projection = UniversalProjector().feed(["x" * 200], finalize=True)
+    assert len(projection.steps) == 1
+    assert projection.steps[0]["message"].startswith("x" * 64)
+    assert "omitted from live preview" in projection.steps[0]["message"]
+
+
+def test_universal_projection_refuses_a_line_beyond_the_supported_size(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(universal_projection, "MAX_SUPPORTED_OVERSIZED_LINE_BYTES", 16)
+    with pytest.raises(TailLimitError, match="line limit"):
+        UniversalProjector(native_line_limit=8).feed_line('{"type":"x"}' + "y" * 16)
+
+
+def test_universal_projection_refuses_more_steps_than_the_preview_budget(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(universal_projection, "MAX_PREVIEW_STEPS", 2)
+    with pytest.raises(TailLimitError, match="step limit"):
+        shaped(HARNESS_SHAPES["pi"])().feed(_lines("pi-stream.jsonl"), finalize=True)
+
+
+def test_limits_are_the_shared_codex_constants() -> None:
+    assert universal_projection.MAX_PREVIEW_STEPS is codex_projection.MAX_PREVIEW_STEPS
+    assert (
+        universal_projection.MAX_SUPPORTED_OVERSIZED_LINE_BYTES
+        is codex_projection.MAX_SUPPORTED_OVERSIZED_LINE_BYTES
+    )
+
+
+def test_a_partial_json_line_is_a_prose_step_not_a_crash() -> None:
+    line = json.dumps({"type": "text", "part": {"text": "half"}})[:-4]
+    steps = UniversalProjector().feed([line], finalize=True).steps
+    assert len(steps) == 1 and steps[0]["message"].startswith('{"type"')
+
+
+def test_shape_rows_only_name_paths_that_resolve_in_their_fixture() -> None:
+    """A row is data; a typo in a path must fail here, not silently in production."""
+    for harness, want in SHAPED.items():
+        shape = HARNESS_SHAPES[harness]
+        events = []
+        for line in _lines(want["fixture"]):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                events.append(event)
+        for kind, rule in shape.rules.items():
+            matching = [e for e in events if shape.kind_of(e) == kind]
+            assert matching, f"{harness}: rule {kind!r} matches no fixture event"
+            for path in rule.paths():
+                assert any(
+                    universal_projection.resolve_path(e, path) is not None
+                    for e in matching
+                ), f"{harness}: {kind!r} path {path!r} resolves in no event"
+
+
+def test_flush_idle_shows_prose_that_is_still_waiting_for_a_paragraph_break() -> None:
+    projector = UniversalProjector()
+    assert projector.feed_line("thinking out loud") == []
+    assert projector.has_pending
+    steps = projector.flush_idle()
+    assert [s["message"] for s in steps] == ["thinking out loud"]
+    assert not projector.has_pending
+    assert projector.flush_idle() == []
+
+
+def test_flush_idle_closes_a_structured_turn_with_nothing_outstanding() -> None:
+    """kimi-code's final assistant record has no boundary after it; at EOF the
+    answer must show and the tail must be able to commit past it (Codex P1)."""
+    kimi_code = _lines("kimi-code-0.43.1-stream.jsonl")
+    projector = shaped(HARNESS_SHAPES["kimi-code"])()
+    assert projector.feed_line('{"role":"assistant","content":"Done."}') == []
+    assert projector.has_pending
+    steps = projector.flush_idle()
+    assert [s["message"] for s in steps] == ["Done."]
+    assert not projector.has_pending
+
+    # An unanswered tool call keeps the turn open: its result is still coming.
+    with_call = next(line for line in kimi_code if '"tool_calls"' in line)
+    assert projector.feed_line(with_call) == []
+    assert projector.flush_idle() == []
+    assert projector.has_pending
+
+    # A message still arriving as deltas is not closed mid-sentence either.
+    kimi_cli = _lines("kimi-cli-stream.jsonl")
+    streaming = shaped(HARNESS_SHAPES["kimi-cli"])()
+    first_delta = next(line for line in kimi_cli if '"ContentPart"' in line)
+    assert streaming.feed_line(first_delta) == []
+    assert streaming.flush_idle() == []
+    assert streaming.has_pending
+
+
+def test_antigravity_tool_error_without_output_keeps_the_error_message() -> None:
+    """An ERROR step update may carry only `tool_info.error.message`; the
+    viewer needs that text, not the literal state (Codex)."""
+    lines = _lines("antigravity-cli-stream.jsonl")
+    event = next(
+        e
+        for e in (json.loads(line) for line in lines if line.strip())
+        if e.get("step_update", {}).get("state") == "ERROR"
+    )
+    message = event["step_update"]["tool_info"]["error"]["message"]
+    del event["step_update"]["tool_info"]["output"]
+    projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
+    projection = projector.feed([json.dumps(event)], finalize=True)
+    results = _results(projection.steps)
+    assert [r["content"] for r in results] == [f"[error] {message}"]
+
+
+def test_antigravity_result_adds_only_what_the_deltas_did_not_stream() -> None:
+    """The final `result.response` repeats the streamed `text_delta` prefix; only
+    the remainder is new, so the answer is not shown twice (Codex)."""
+    lines = _lines("antigravity-cli-stream.jsonl")
+    events = [json.loads(line) for line in lines if line.strip()]
+    response = next(e for e in events if e.get("event") == "result")["result"][
+        "response"
+    ]
+    last_agent = max(
+        i
+        for i, e in enumerate(events)
+        if e.get("step_update", {}).get("step_type") == "agent_response"
+        and e["step_update"]["state"] == "DONE"
+    )
+    streamed = "".join(
+        e["step_update"]["text_delta"]
+        for e in events[:last_agent]
+        if e.get("step_update", {}).get("state") == "ACTIVE"
+        and e["step_update"]["step_type"] == "agent_response"
+        and e["step_update"]["step_index"]
+        == events[last_agent]["step_update"]["step_index"]
+    )
+    assert response.startswith(streamed) and len(response) > len(streamed)
+
+    projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
+    projection = projector.feed(lines, finalize=True)
+    agent_steps = [s for s in projection.steps if s["source"] == "agent"]
+    heading = "# Legal Evaluation: Chances"
+    assert sum(1 for s in agent_steps if heading in s["message"]) == 1
+    assert agent_steps[-2]["message"] == streamed.strip()
+    assert agent_steps[-1]["message"] == response[len(streamed) :].strip()
+
+
+def test_prose_budget_never_goes_negative_when_a_line_fills_it_exactly(
+    monkeypatch,
+) -> None:
+    """Counting a separator after the last line let `room` reach -1, so the next
+    line was cut to `text[:-1]` with an omission note (Codex, 417 round 2)."""
+    monkeypatch.setattr(universal_projection, "MAX_PARAGRAPH_CHARS", 8)
+    projection = UniversalProjector().feed(["abcd", "efg", "hij"], finalize=True)
+    messages = [s["message"] for s in projection.steps if s["source"] == "agent"]
+    assert messages == ["abcd\nefg", "hij"]
+
+
+def test_heuristic_lift_does_not_read_tool_payloads_as_events() -> None:
+    """A tool's arguments or result may embed `role`, `tool` and `input` keys of
+    their own; they describe data, not the turn (Codex, 417 round 2)."""
+    event = universal_projection.heuristic_lift(
+        {
+            "type": "tool_use",
+            "tool": "http_post",
+            "input": {"body": {"role": "user", "tool": "nested", "input": {"x": 1}}},
+        }
+    )
+    assert [c["function_name"] for c in event.calls] == ["http_post"]
+    assert event.role == "agent"
+
+    event = universal_projection.heuristic_lift(
+        {
+            "type": "tool_result",
+            "tool_call_id": "c1",
+            "result": {"messages": [{"role": "system", "tool": "x", "args": {}}]},
+        }
+    )
+    assert event.calls == []
+    assert event.role == "agent"
+
+
+def test_usage_keys_are_bounded_like_any_other_pending_bytes() -> None:
+    """Every distinct numeric usage key was kept forever; a log that mints a new
+    key per event grew the totals without bound (Codex, 417 round 2)."""
+    projector = UniversalProjector()
+    lines = [
+        json.dumps({"type": "turn_end", "usage": {f"k{i}": 1, "input": 1}})
+        for i in range(universal_projection.MAX_USAGE_KEYS + 50)
+    ]
+    with pytest.raises(TailLimitError, match="usage"):
+        projector.feed(lines)
+
+
+def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
+    projector = UniversalProjector()
+    lines = [
+        json.dumps({"type": "turn_end", "usage": {"input": 3, "output": i}})
+        for i in range(4)
+    ]
+    projector.feed(lines, finalize=True)
+    assert projector.total_usage == {"input": 12, "output": 6}
+
+
+def test_usage_totals_count_cache_tokens_reported_beside_the_input() -> None:
+    """cline's run_result reports inputTokens, outputTokens and cacheReadTokens
+    apart; the total and prompt count include the cache, as the claude-code
+    projector already does (Codex, 417 round 3)."""
+    usage = {"inputTokens": 18261, "outputTokens": 954, "cacheReadTokens": 14499}
+    assert universal_projection._usage_total(usage) == 33714
+    assert universal_projection._metrics(usage) == {
+        "prompt_tokens": 32760,
+        "completion_tokens": 954,
+        "cached_tokens": 14499,
+        "total_tokens": 33714,
+    }
+
+
+def test_kimi_status_updates_carry_the_usage() -> None:
+    """Every kimi-cli StatusUpdate holds the finished call's token_usage; the
+    shape read it as nothing, so totals stayed None (Codex, 417 round 3)."""
+    lines = _lines("kimi-cli-stream.jsonl")
+    expected = 0
+    for line in lines:
+        record = json.loads(line)
+        if record.get("params", {}).get("type") == "StatusUpdate":
+            expected += sum(record["params"]["payload"]["token_usage"].values())
+    assert expected > 0
+    projection = shaped(HARNESS_SHAPES["kimi-cli"])().feed(lines, finalize=True)
+    assert projection.total_tokens == expected
+    assert any("metrics" in s for s in projection.steps)

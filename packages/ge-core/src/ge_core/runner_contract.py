@@ -66,6 +66,8 @@ _LIVE_PATHS = tuple(
         "goose_projection.py",
         "claude_code_projection.py",
         "grok_build_projection.py",
+        "universal_projection.py",
+        "harness_shapes.py",
     )
 )
 

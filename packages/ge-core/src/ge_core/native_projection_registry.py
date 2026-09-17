@@ -15,7 +15,9 @@ from ge_core.codex_projection import (
 )
 from ge_core.goose_projection import IncrementalGooseProjector
 from ge_core.grok_build_projection import IncrementalGrokBuildProjector
+from ge_core.harness_shapes import HARNESS_SHAPES
 from ge_core.live_trajectory import LiveTier
+from ge_core.universal_projection import shaped
 
 
 class IncrementalProjector(Protocol):
@@ -69,6 +71,12 @@ class HarnessLiveProfile:
     #: The projector for `agent/<name>.txt` when `source` is elsewhere (codex:
     #: exec JSONL when no rollout tree is mounted). None means `projector`.
     text_projector: IncrementalProjectorFactory | None = None
+    #: The CLI's live log under `agent/`; None means `<name>.txt`.
+    log_file: str | None = None
+
+    @property
+    def agent_log_name(self) -> str:
+        return self.log_file or f"{self.name}.txt"
 
     @property
     def agent_txt_projector(self) -> IncrementalProjectorFactory | None:
@@ -77,8 +85,33 @@ class HarnessLiveProfile:
         return self.text_projector
 
 
-def _raw(name: str) -> HarnessLiveProfile:
-    return HarnessLiveProfile(name, LiveTier.RAW, LiveSource.AGENT_TXT)
+#: Live logs not named after the agent, as seen in retained trials (414).
+_LOG_FILES: dict[str, str] = {
+    "antigravity-sdk": "antigravity_sdk.txt",
+    "cline-cli": "cline.txt",
+    "deerflow": "deerflow.jsonl",
+    "mcode": "mcode.jsonl",
+    "nemo-agent": "nemo-agent-output.txt",
+    "openhands-sdk": "openhands_sdk.txt",
+    "qwen-coder": "qwen-code.txt",
+}
+
+
+def _universal(name: str) -> HarnessLiveProfile:
+    """The CLI's live log through the universal projector: its shape row when
+    a retained log gave us one, the heuristic lift otherwise."""
+    return HarnessLiveProfile(
+        name,
+        LiveTier.INCREMENTAL,
+        LiveSource.AGENT_TXT,
+        shaped(HARNESS_SHAPES.get(name), name),
+        log_file=_LOG_FILES.get(name),
+    )
+
+
+def _none(name: str) -> HarnessLiveProfile:
+    """No `agent/<name>.txt` is written (Harbor's own agents, oracle, nop)."""
+    return HarnessLiveProfile(name, LiveTier.RAW, LiveSource.NONE)
 
 
 #: Harness name -> live profile. Add a fixture-backed row here, never a
@@ -111,10 +144,14 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
             LiveSource.AGENT_TXT,
             IncrementalGrokBuildProjector,
         ),
-        # Text-only floors, declared rather than defaulted: a harness missing
-        # here fails `test_every_runnable_harness_has_a_live_profile`.
+        # Every other harness streams through the universal projector; a
+        # harness missing here fails `test_every_runnable_harness_has_a_live_profile`.
         *(
-            _raw(name)
+            _none(name)
+            for name in ("nop", "oracle", "terminus", "terminus-1", "terminus-2")
+        ),
+        *(
+            _universal(name)
             for name in (
                 "acp",
                 "aider",
@@ -140,19 +177,14 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
                 "mimo",
                 "mini-swe-agent",
                 "nemo-agent",
-                "nop",
                 "openclaw",
                 "opencode",
                 "openhands",
                 "openhands-sdk",
-                "oracle",
                 "pi",
                 "qwen-coder",
                 "rovodev-cli",
                 "swe-agent",
-                "terminus",
-                "terminus-1",
-                "terminus-2",
                 "trae-agent",
                 "vibe",
                 # GE custom agents (ge_core.harbor.custom_agents).
@@ -189,6 +221,12 @@ SAME_FILE_PROJECTED_AGENTS: frozenset[str] = frozenset(
 
 def live_profile_for(agent_name: str) -> HarnessLiveProfile | None:
     return HARNESS_LIVE_PROFILES.get(agent_name)
+
+
+def agent_log_name(agent_name: str) -> str:
+    """The file under `agent/` the live tail reads for this harness."""
+    profile = live_profile_for(agent_name)
+    return profile.agent_log_name if profile is not None else f"{agent_name}.txt"
 
 
 def incremental_projector_for(

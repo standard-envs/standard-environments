@@ -74,6 +74,7 @@ from ge_core.layer_manifest import (
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
+    agent_log_name,
     incremental_projector_for,
 )
 from ge_core.ports.identity import Principal
@@ -1542,12 +1543,13 @@ def project_oversized_transcript(
     projector = incremental_projector_for(agent_name)
     if projector is None:
         return None
+    log_name = agent_log_name(agent_name)  # `cline.txt` for cline-cli (414)
     transcript = _Entry(
-        name=f"agent/{agent_name}.txt",
+        name=f"agent/{log_name}",
         kind="agent-transcript",
         root=trial_dir,
         segments=("agent",),
-        filename=f"{agent_name}.txt",
+        filename=log_name,
     )
     trajectory_identity = _entry_identity(_TRAJECTORY_ENTRY(trial_dir))
     if trajectory_identity is None:

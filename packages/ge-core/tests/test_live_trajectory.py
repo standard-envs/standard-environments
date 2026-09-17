@@ -660,3 +660,27 @@ def test_live_stream_listing_fails_closed_at_output_and_trial_limits(
     monkeypatch.setattr(live_module, "_MAX_LIVE_STREAMS", 1)
 
     assert list_live_streams(tmp_path, JOB_ID) == []
+
+
+def test_read_meta_ignores_fields_a_newer_writer_added(tmp_path: Path) -> None:
+    """An API a release behind the worker still streams (414: `live_tier`)."""
+    trial = tmp_path / "task__trial"
+    trial.mkdir()
+    stream_ref = make_stream_ref(uuid4(), trial.name)
+    meta = LiveStreamMeta(
+        stream_ref=stream_ref,
+        trial_name=trial.name,
+        agent_name="pi",
+        model_name=None,
+        state=LiveStreamState.RUNNING,
+        last_step_id=1,
+    )
+    write_meta(trial, meta)
+    control = trial / ".ge-live" / "meta.json"
+    payload = json.loads(control.read_text())
+    payload["field_from_the_future"] = {"nested": True}
+    control.write_text(json.dumps(payload))  # the newer writer's file, in place
+    restored = read_meta(trial)
+    assert restored is not None
+    assert restored.last_step_id == 1
+    assert not hasattr(restored, "field_from_the_future")
