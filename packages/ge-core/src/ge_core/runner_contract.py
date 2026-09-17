@@ -1,5 +1,6 @@
-"""233c: the runner-image contract as one digest, baked at build and compared
-at readiness; a checkout-less worker's `GE_RUNNER_CONTRACT` ships in 233c-2.
+"""The runner-image contract (426): the worker-to-VM manifest schema plus the
+Harbor pin, baked as labels at build and compared at readiness. Source bytes
+are not part of it, so a merge that leaves the boundary alone never blocks a lane.
 """
 
 from __future__ import annotations
@@ -8,78 +9,22 @@ import hashlib
 import logging
 import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
-from ge_core.gcp_batch.manifest import manifest_schema_hash
-from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.gcp_batch.manifest import MANIFEST_SCHEMA_LABEL, manifest_schema_hash
 from ge_core.harbor.pin import PinUnreadable, harbor_pin
 
-#: OCI label baked at build: `runner_contract_digest()` of the checkout that
-#: built the image.
+#: OCI label baked at build: `runner_contract_digest()` of the building process.
 RUNNER_CONTRACT_LABEL = "ge.runner_contract"
+#: OCI label baked at build: the Harbor fork commit the image installs.
+HARBOR_COMMIT_LABEL = "ge.harbor.commit"
 #: A readiness poll must not add a registry round trip per call.
 READINESS_CACHE_TTL_SECONDS = 60.0
-#: Set by a deploy for a worker with no checkout to hash from (233c-2).
+#: Set by a deploy to override the computed digest (233c-2).
 _CONTRACT_ENV = "GE_RUNNER_CONTRACT"
 _GIT_TIMEOUT_SECONDS = 5.0
 logger = logging.getLogger(__name__)
-#: Checkouts already reported as missing a contract path (INFO once each).
-_INCOMPLETE_LOGGED: set[str] = set()
-
-#: Content-hashed, relative to the repo root. `manifest.py`'s own object-path
-#: helpers (`manifest_object` et al.) aren't covered by `manifest_schema_hash()`.
-_DIRECT_AGENT_SOURCE_PATHS = tuple(
-    sorted(
-        {
-            "packages/ge-core/src/ge_core/harbor/custom_agents.py",
-            "packages/ge-core/src/ge_core/harbor/source_identity.py",
-            "packages/ge-core/src/ge_core/harbor/pin.py",
-            "packages/ge-core/src/ge_core/benchmark_agents/model.py",
-            "packages/ge-core/src/ge_core/benchmark_agents/artifacts.py",
-            "packages/ge-core/src/ge_core/scrubber.py",
-            "packages/ge-core/src/ge_core/sensitive-key-policy.json",
-            *(
-                f"packages/ge-core/src/ge_core/{path}"
-                for binding in CUSTOM_AGENT_BINDINGS
-                for path in binding.direct_source_paths
-            ),
-        }
-    )
-)
-
-#: The VM publishes live steps itself (414): the tail, fold, and file contract
-#: it runs are part of what the image does.
-_LIVE_PATHS = tuple(
-    f"packages/ge-core/src/ge_core/{name}"
-    for name in (
-        "live/native_tail.py",
-        "live/publisher.py",
-        "live/watcher.py",
-        "live/cost.py",
-        "live/vm.py",
-        "live_relay.py",
-        "gcp_batch/objects.py",
-        "live_trajectory.py",
-        "native_projection_registry.py",
-        "codex_projection.py",
-        "codex_exec_projection.py",
-        "goose_projection.py",
-        "claude_code_projection.py",
-        "grok_build_projection.py",
-        "universal_projection.py",
-        "harness_shapes.py",
-    )
-)
-
-CONTRACT_PATHS: tuple[str, ...] = (
-    "images/batch-runner/Dockerfile",
-    "packages/ge-core/src/ge_core/gcp_batch/runner.py",
-    "packages/ge-core/src/ge_core/aws_batch/runner.py",
-    "packages/ge-core/src/ge_core/adapters/local_runner.py",
-    "packages/ge-core/src/ge_core/gcp_batch/manifest.py",
-    *_LIVE_PATHS,
-    *_DIRECT_AGENT_SOURCE_PATHS,
-)
 
 
 def repo_root(cwd: Path | None = None) -> Path | None:
@@ -100,43 +45,51 @@ def repo_root(cwd: Path | None = None) -> Path | None:
     return Path(result.stdout.strip())
 
 
-def _harbor_pin_ingredient() -> str:
-    """The Harbor pin as read from installed metadata -- agrees at build and
-    run time by construction, since both call the same function."""
+def harbor_commit_ingredient() -> str:
+    """What the image's `ge.harbor.commit` label carries for this pin: the fork
+    commit, else the version identity, else `unpinned`."""
     try:
-        return harbor_pin().identity
+        pin = harbor_pin()
     except PinUnreadable:
         return "unpinned"
+    return pin.commit or pin.identity
 
 
-def runner_contract_digest(root: Path) -> str:
-    """sha256 of `CONTRACT_PATHS`' raw bytes under `root`, plus
-    `manifest_schema_hash()` and the Harbor pin; truncated like its sibling."""
+def contract_digest(*, manifest_schema: str, harbor_commit: str) -> str:
+    """The one derivation both sides use; truncated like `manifest_schema_hash`."""
     hasher = hashlib.sha256()
-    for rel in CONTRACT_PATHS:
-        hasher.update(rel.encode())
-        hasher.update((root / rel).read_bytes())
-    hasher.update(manifest_schema_hash().encode())
-    hasher.update(_harbor_pin_ingredient().encode())
+    hasher.update(f"manifest_schema={manifest_schema}\n".encode())
+    hasher.update(f"harbor_commit={harbor_commit}\n".encode())
     return hasher.hexdigest()[:16]
 
 
+def runner_contract_digest() -> str:
+    """This process's contract: the schema it sends across the boundary and
+    the Harbor pin it installed."""
+    return contract_digest(
+        manifest_schema=manifest_schema_hash(),
+        harbor_commit=harbor_commit_ingredient(),
+    )
+
+
+def image_contract_digest(labels: Mapping[str, object]) -> str | None:
+    """The contract a published image was built for, from the labels it
+    carries; `None` when either ingredient label is missing."""
+    schema = labels.get(MANIFEST_SCHEMA_LABEL)
+    commit = labels.get(HARBOR_COMMIT_LABEL)
+    if not isinstance(schema, str) or not isinstance(commit, str):
+        return None
+    if not schema or not commit:
+        return None
+    return contract_digest(manifest_schema=schema, harbor_commit=commit)
+
+
 def worker_runner_contract_digest() -> str | None:
-    """This worker's own contract digest: `GE_RUNNER_CONTRACT` if a deploy
-    set it, else computed from an auto-detected checkout, else `None`."""
+    """`GE_RUNNER_CONTRACT` if a deploy set it, else this process's digest."""
     env = os.environ.get(_CONTRACT_ENV, "").strip()
     if env:
         return env
-    root = repo_root()
-    if root is None:
-        return None
-    try:
-        return runner_contract_digest(root)
-    except OSError as exc:  # sparse or foreign checkout: unknown, never a refusal
-        if str(root) not in _INCOMPLETE_LOGGED:
-            _INCOMPLETE_LOGGED.add(str(root))
-            logger.info("runner contract unknown: %s lacks %s", root, exc.filename)
-        return None
+    return runner_contract_digest()
 
 
 def contract_unknown_side(
@@ -183,11 +136,14 @@ def contract_mismatch_reason(
 
 
 __all__ = [
-    "CONTRACT_PATHS",
+    "HARBOR_COMMIT_LABEL",
     "READINESS_CACHE_TTL_SECONDS",
     "RUNNER_CONTRACT_LABEL",
+    "contract_digest",
     "contract_mismatch_reason",
     "contract_unknown_side",
+    "harbor_commit_ingredient",
+    "image_contract_digest",
     "repo_root",
     "runner_contract_digest",
     "worker_runner_contract_digest",

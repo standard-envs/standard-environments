@@ -108,9 +108,9 @@ from ge_core.ports.runner import (
 from ge_core.ports.storage import ObjectStorage
 from ge_core.runner_contract import (
     READINESS_CACHE_TTL_SECONDS,
-    RUNNER_CONTRACT_LABEL,
     contract_mismatch_reason,
     contract_unknown_side,
+    image_contract_digest,
     worker_runner_contract_digest,
 )
 
@@ -475,7 +475,7 @@ class GcpBatchRunner:
     ) -> str | None:
         """233c: `runner_image_behind_contract`, or `None`; logs the unknown
         side once per digest. Hashing the checkout stays off the event loop."""
-        image_contract = labels.get(RUNNER_CONTRACT_LABEL)
+        image_contract = image_contract_digest(labels)
         worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
         side = contract_unknown_side(
             image_contract=image_contract, worker_contract=worker_contract

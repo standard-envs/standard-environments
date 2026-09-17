@@ -15,8 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ge_core.config import Settings
-from ge_core.gcp_batch.manifest import manifest_schema_hash
-from ge_core.runner_contract import repo_root, runner_contract_digest
+from ge_core.runner_contract import image_contract_digest, repo_root
 
 _BUILD_SCRIPT = "scripts/build_batch_runner_image.py"
 _BUILD_TIMEOUT_SECONDS = 1800.0
@@ -156,11 +155,8 @@ async def _verify_pushed_image(
     try:
         config = json.loads(out)
         labels = config.get("Labels", {})
-        if (
-            labels.get("ge.runner_contract") != digest
-            or labels.get("ge.manifest_schema") != manifest_schema_hash()
-        ):
-            return "published runner image does not match the requested contract/schema"
+        if image_contract_digest(labels) != digest:
+            return "published runner image does not match the requested contract"
         if config.get("Entrypoint") != ["python", "-m", _RUNNER_ENTRYPOINTS[provider]]:
             return "published runner image has the wrong provider entrypoint"
     except (ValueError, AttributeError, TypeError):
@@ -218,13 +214,6 @@ async def _beast_ssh_build(
         return RunnerImageBuildOutcome(
             argv=[], env_keys=[], error="no checkout available to build from"
         )
-    current_digest = runner_contract_digest(root)
-    if current_digest != digest:
-        return RunnerImageBuildOutcome(
-            argv=[],
-            env_keys=[],
-            error=f"checkout contract {current_digest} != requested {digest}",
-        )
     try:
         async with _build_checkout(root) as checkout:
             return await _build_beast_snapshot(digest, settings, provider, checkout)
@@ -237,22 +226,6 @@ async def _beast_ssh_build(
 async def _build_beast_snapshot(
     digest: str, settings: Settings, provider: str, root: Path
 ) -> RunnerImageBuildOutcome:
-    # Finding 3: this checkout must produce the row's requested digest,
-    # never silently bake whatever the checkout happens to be.
-    try:
-        checkout_digest = runner_contract_digest(root)
-    except OSError as exc:
-        return RunnerImageBuildOutcome(
-            argv=[],
-            env_keys=[],
-            error=f"cannot verify checkout contract: {exc}",
-        )
-    if checkout_digest != digest:
-        return RunnerImageBuildOutcome(
-            argv=[],
-            env_keys=[],
-            error=f"checkout contract {checkout_digest} != requested {digest}",
-        )
     try:
         reference = runner_image_reference(settings, provider)
     except ValueError as exc:
@@ -317,12 +290,6 @@ async def _build_beast_snapshot(
     if verification_error:
         return RunnerImageBuildOutcome(
             argv=argv, env_keys=["DOCKER_HOST"], error=verification_error
-        )
-    if runner_contract_digest(root) != digest:
-        return RunnerImageBuildOutcome(
-            argv=argv,
-            env_keys=["DOCKER_HOST"],
-            error="checkout contract changed during build",
         )
     return RunnerImageBuildOutcome(
         argv=argv, env_keys=["DOCKER_HOST"], pushed_digest=pushed

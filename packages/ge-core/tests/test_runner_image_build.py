@@ -34,11 +34,8 @@ def _settings(runner_image: str | None) -> Settings:
 
 @pytest.fixture(autouse=True)
 def _matching_checkout_digest(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Finding 3's mismatch check is exercised in its own tests below; every
-    other test's checkout is made to agree with the digest it requests."""
-    monkeypatch.setattr(
-        runner_image_build, "runner_contract_digest", lambda root: _MATCHING_DIGEST
-    )
+    """The pushed-image label check is exercised in its own tests; here the
+    published image always verifies."""
 
     async def verified(*args):
         return None
@@ -100,28 +97,24 @@ async def test_beast_ssh_build_refuses_with_no_runner_image_setting() -> None:
     assert outcome.argv == []
 
 
-async def test_beast_ssh_build_refuses_a_contract_digest_mismatch(
+async def test_beast_ssh_build_does_not_gate_on_the_checkout_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """233c-2 review finding 3: red before -- without the check, a stale
-    checkout silently bakes and pushes the wrong contract."""
-    called = False
+    """426: the contract is the schema plus the Harbor pin; the checkout's
+    source bytes never refuse a build. Red before: the old guard refused."""
+    seen: list[list[str]] = []
 
-    async def fail_if_called(argv, env, cwd):  # noqa: ANN001 -- test double
-        nonlocal called
-        called = True
+    async def fake_run(argv, env, cwd):  # noqa: ANN001 -- test double
+        seen.append(argv)
         return 0, _SCRIPT_STDOUT, ""
 
-    monkeypatch.setattr(runner_image_build, "_run_subprocess", fail_if_called)
+    monkeypatch.setattr(runner_image_build, "_run_subprocess", fake_run)
     settings = _settings("us-east1-docker.pkg.dev/proj/ge/batch-runner:main")
 
     outcome = await _beast_ssh_build("requested-digest", settings)
 
-    assert called is False
-    assert outcome.error == (
-        f"checkout contract {_MATCHING_DIGEST} != requested requested-digest"
-    )
-    assert outcome.argv == []
+    assert outcome.error is None
+    assert seen and seen[0][:3] == ["uv", "run", "python"]
 
 
 async def test_beast_ssh_build_invokes_the_exact_command_and_records_the_digest(

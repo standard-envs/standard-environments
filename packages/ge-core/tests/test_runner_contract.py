@@ -1,86 +1,89 @@
-"""233c: the runner-contract digest and its mismatch-reason helpers."""
+"""426: the runner-contract digest (schema + Harbor pin) and its mismatch helpers."""
 
 from __future__ import annotations
 
-import logging
-import shutil
 from pathlib import Path
 
 import pytest
 
 from ge_core import runner_contract
+from ge_core.gcp_batch.manifest import MANIFEST_SCHEMA_LABEL, manifest_schema_hash
 from ge_core.runner_contract import (
-    CONTRACT_PATHS,
+    HARBOR_COMMIT_LABEL,
+    RUNNER_CONTRACT_LABEL,
+    contract_digest,
     contract_mismatch_reason,
     contract_unknown_side,
+    harbor_commit_ingredient,
+    image_contract_digest,
     repo_root,
     runner_contract_digest,
     worker_runner_contract_digest,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+#: Production shape: the labels `images/batch-runner/Dockerfile` bakes.
+_LIVE_GCP_LABELS = {
+    MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
+    HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
+    "ge.source_commit": "66b5410c4ac8b53085e18c7e192233a4299a6fcf",
+    "ge.built_at": "2026-09-16T23:33:51Z",
+    RUNNER_CONTRACT_LABEL: "a6803a9d93a8c204",
+}
 
 
-def _write_tree(root: Path) -> None:
-    for rel in CONTRACT_PATHS:
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"content of {rel}\n")
+def test_the_digest_is_the_schema_and_the_harbor_pin_only() -> None:
+    expected = contract_digest(
+        manifest_schema=manifest_schema_hash(),
+        harbor_commit=harbor_commit_ingredient(),
+    )
+    assert runner_contract_digest() == expected
+    assert worker_runner_contract_digest() == expected
 
 
-def test_digest_is_stable_across_an_unrelated_file_change(tmp_path: Path) -> None:
-    _write_tree(tmp_path)
-    before = runner_contract_digest(tmp_path)
+def test_a_source_only_change_does_not_move_the_digest(monkeypatch) -> None:
+    """426: 22 merges since 09-10 touched runner sources without touching the
+    boundary; none of them may flip a lane to `rebuild_required`."""
+    before = runner_contract_digest()
 
-    (
-        tmp_path / "packages" / "ge-core" / "src" / "ge_core" / "other_module.py"
-    ).write_text("unrelated = 1\n", encoding="utf-8")
-    (
-        tmp_path / "packages" / "ge-core" / "src" / "ge_core" / "other_module.py"
-    ).parent.mkdir(parents=True, exist_ok=True)
+    def _no_reads(self: Path) -> bytes:
+        raise AssertionError(f"the contract read {self}")
 
-    after = runner_contract_digest(tmp_path)
-    assert after == before
+    monkeypatch.setattr(Path, "read_bytes", _no_reads)
+    assert runner_contract_digest() == before
 
 
-def test_a_changed_contract_path_changes_the_digest(tmp_path: Path) -> None:
-    _write_tree(tmp_path)
-    before = runner_contract_digest(tmp_path)
-
-    for rel in CONTRACT_PATHS:
-        variant = tmp_path.parent / (tmp_path.name + "-variant")
-        shutil.copytree(tmp_path, variant)
-        (variant / rel).write_text("changed\n")
-
-        after = runner_contract_digest(variant)
-        assert after != before, f"editing {rel} did not move the digest"
-        shutil.rmtree(variant)
+def test_a_schema_change_moves_the_digest(monkeypatch) -> None:
+    before = runner_contract_digest()
+    monkeypatch.setattr(runner_contract, "manifest_schema_hash", lambda: "0" * 16)
+    assert runner_contract_digest() != before
 
 
-def test_the_manifest_object_path_helpers_move_the_digest(tmp_path: Path) -> None:
-    """Codex review round 1 finding 3: manifest_schema_hash() covers the
-    model schemas, not manifest_object()/done_object()/error_object()."""
-    _write_tree(tmp_path)
-    before = runner_contract_digest(tmp_path)
-
-    manifest_path = tmp_path / "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text("def manifest_object(job_id, phase): return 'changed'\n")
-
-    after = runner_contract_digest(tmp_path)
-    assert after != before
+def test_a_harbor_pin_change_moves_the_digest(monkeypatch) -> None:
+    before = runner_contract_digest()
+    monkeypatch.setattr(runner_contract, "harbor_commit_ingredient", lambda: "f" * 40)
+    assert runner_contract_digest() != before
 
 
-def test_build_time_and_runtime_digests_agree_for_the_real_checkout() -> None:
-    """No mocks: both call paths hash the same files on disk in this repo."""
-    build_time = runner_contract_digest(REPO_ROOT)
+def test_an_image_built_before_426_matches_from_its_ingredient_labels() -> None:
+    """The live GCP image carries an old-algorithm `ge.runner_contract`; the
+    ingredient labels alone decide, so it needs no rebuild."""
+    assert image_contract_digest(_LIVE_GCP_LABELS) == runner_contract_digest()
 
-    detected_root = repo_root(cwd=REPO_ROOT)
-    assert detected_root is not None
-    runtime = runner_contract_digest(detected_root)
 
-    assert build_time == runtime
-    assert build_time == worker_runner_contract_digest()
+def test_an_image_with_an_older_schema_label_is_behind() -> None:
+    labels = {**_LIVE_GCP_LABELS, MANIFEST_SCHEMA_LABEL: "2d1b4e740f99fb6f"}
+    image = image_contract_digest(labels)
+    assert image is not None and image != runner_contract_digest()
+
+
+def test_image_contract_is_unknown_without_both_ingredient_labels() -> None:
+    assert image_contract_digest({MANIFEST_SCHEMA_LABEL: "a" * 16}) is None
+    assert image_contract_digest({HARBOR_COMMIT_LABEL: "b" * 40}) is None
+    assert (
+        image_contract_digest({MANIFEST_SCHEMA_LABEL: "", HARBOR_COMMIT_LABEL: "b"})
+        is None
+    )
+    assert image_contract_digest({}) is None
 
 
 def test_repo_root_is_none_outside_any_checkout(tmp_path: Path) -> None:
@@ -181,21 +184,3 @@ def test_contract_mismatch_reason_tells_a_digest_pinned_setting_to_repoint() -> 
     assert pinned is not None and tagged is not None
     assert "then point GE_GCPBATCH__RUNNER_IMAGE at the newly pushed image" in pinned
     assert "then point" not in tagged
-
-
-def test_worker_digest_is_unknown_when_a_contract_path_is_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.delenv("GE_RUNNER_CONTRACT", raising=False)
-    monkeypatch.setattr(runner_contract, "repo_root", lambda cwd=None: tmp_path)
-    runner_contract._INCOMPLETE_LOGGED.clear()
-    with caplog.at_level(logging.INFO, logger="ge_core.runner_contract"):
-        assert worker_runner_contract_digest() is None
-        assert worker_runner_contract_digest() is None
-    unknown = [r for r in caplog.records if "runner contract unknown" in r.message]
-    assert len(unknown) == 1
-    assert "images/batch-runner/Dockerfile" in unknown[0].message
-
-
-def test_contract_hashes_the_named_object_store_the_live_relay_depends_on() -> None:
-    assert "packages/ge-core/src/ge_core/gcp_batch/objects.py" in CONTRACT_PATHS

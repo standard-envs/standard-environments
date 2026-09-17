@@ -16,7 +16,7 @@ from ge_core.gcp_batch.manifest import (
     manifest_schema_hash,
 )
 from ge_core.gcp_batch.registry import RegistryImageResolver
-from ge_core.runner_contract import RUNNER_CONTRACT_LABEL
+from ge_core.runner_contract import HARBOR_COMMIT_LABEL, contract_digest
 
 IMAGE = (
     "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/runner-us-east-2@sha256:"
@@ -31,6 +31,23 @@ IMAGE_SAME_DIGEST_AS_A = (
     "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/runner-us-west-2@sha256:"
     + "a" * 64
 )
+
+#: 426: fake images carry the two ingredient labels the Dockerfile bakes; a
+#: distinct Harbor commit per fixture gives each image its own contract.
+IMAGE_PIN, WORKER_PIN, SAME_PIN, EAST_PIN = "1" * 40, "2" * 40, "3" * 40, "4" * 40
+
+
+def _image_labels(harbor_commit: str) -> dict[str, str]:
+    return {
+        MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
+        HARBOR_COMMIT_LABEL: harbor_commit,
+    }
+
+
+def _contract_for(harbor_commit: str) -> str:
+    return contract_digest(
+        manifest_schema=manifest_schema_hash(), harbor_commit=harbor_commit
+    )
 
 
 def _region(name, runner_image):
@@ -666,13 +683,11 @@ async def test_contract_reasons_surfaces_a_behind_contract_mismatch(
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
 
     async def fetch(url):
-        return json.dumps(
-            {"config": {"Labels": {RUNNER_CONTRACT_LABEL: "image-contract"}}}
-        ).encode()
+        return json.dumps({"config": {"Labels": _image_labels(IMAGE_PIN)}}).encode()
 
     _install_resolver(monkeypatch, _resolver(fetch))
 
@@ -680,8 +695,8 @@ async def test_contract_reasons_surfaces_a_behind_contract_mismatch(
 
     assert len(reasons) == 1
     assert "runner_image_behind_contract" in reasons[0]
-    assert "image-contract" in reasons[0]
-    assert "worker-contract" in reasons[0]
+    assert _contract_for(IMAGE_PIN) in reasons[0]
+    assert _contract_for(WORKER_PIN) in reasons[0]
 
 
 async def test_contract_reasons_is_empty_on_a_matching_contract(
@@ -690,13 +705,11 @@ async def test_contract_reasons_is_empty_on_a_matching_contract(
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
-        lambda: "same-contract",
+        lambda: _contract_for(SAME_PIN),
     )
 
     async def fetch(url):
-        return json.dumps(
-            {"config": {"Labels": {RUNNER_CONTRACT_LABEL: "same-contract"}}}
-        ).encode()
+        return json.dumps({"config": {"Labels": _image_labels(SAME_PIN)}}).encode()
 
     _install_resolver(monkeypatch, _resolver(fetch))
 
@@ -719,8 +732,8 @@ async def test_contract_reasons_names_one_reason_per_mismatched_region(
         west_image: "sha256:" + "2" * 64,
     }
     labels_by_image = {
-        east_image: {RUNNER_CONTRACT_LABEL: "east-contract"},
-        west_image: {RUNNER_CONTRACT_LABEL: "same-contract"},
+        east_image: _image_labels(EAST_PIN),
+        west_image: _image_labels(SAME_PIN),
     }
 
     async def respond(request):
@@ -746,13 +759,13 @@ async def test_contract_reasons_names_one_reason_per_mismatched_region(
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
-        lambda: "same-contract",
+        lambda: _contract_for(SAME_PIN),
     )
 
     reasons = await runner.contract_reasons()
 
     assert len(reasons) == 1
-    assert "east-contract" in reasons[0]
+    assert _contract_for(EAST_PIN) in reasons[0]
 
 
 async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
@@ -767,9 +780,7 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     )
 
     async def fetch(url):
-        return json.dumps(
-            {"config": {"Labels": {RUNNER_CONTRACT_LABEL: "image-contract"}}}
-        ).encode()
+        return json.dumps({"config": {"Labels": _image_labels(IMAGE_PIN)}}).encode()
 
     _install_resolver(monkeypatch, _resolver(fetch))
 
@@ -797,21 +808,19 @@ async def test_contract_reasons_probes_readiness_without_ensure_ready(
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
 
     async def fetch(url):
-        return json.dumps(
-            {"config": {"Labels": {RUNNER_CONTRACT_LABEL: "image-contract"}}}
-        ).encode()
+        return json.dumps({"config": {"Labels": _image_labels(IMAGE_PIN)}}).encode()
 
     _install_resolver(monkeypatch, _resolver(fetch))
 
     reasons = await runner.contract_reasons()
 
     assert len(reasons) == 1
-    assert "image-contract" in reasons[0]
-    assert "worker-contract" in reasons[0]
+    assert _contract_for(IMAGE_PIN) in reasons[0]
+    assert _contract_for(WORKER_PIN) in reasons[0]
     runner.clients.check_account.assert_not_called()
     runner.registry_credentials.ensure.assert_not_called()
 
@@ -851,7 +860,7 @@ async def test_contract_reasons_is_cached_within_the_ttl_and_refreshes_after(
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
     runner = _ensure_ready_runner(tmp_path)
     calls = {"manifest": 0, "blob": 0}
@@ -862,7 +871,7 @@ async def test_contract_reasons_is_cached_within_the_ttl_and_refreshes_after(
             calls["blob"] += 1
             return httpx.Response(
                 200,
-                json={"config": {"Labels": {RUNNER_CONTRACT_LABEL: "image-contract"}}},
+                json={"config": {"Labels": _image_labels(IMAGE_PIN)}},
             )
         calls["manifest"] += 1
         return httpx.Response(200, json={"config": {"digest": "sha256:" + "b" * 64}})
