@@ -1018,3 +1018,36 @@ async def test_cheaperinference_catalog_distinguishes_auth_from_outage() -> None
             credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
         )
         assert result.reason is expected
+
+
+async def test_list_account_models_prefers_the_supplied_key_over_platform() -> None:
+    """424, Codex r2: a per-credential picker must enumerate the user's own
+    account. Red before: `list_models` preferred the operator's platform key."""
+    body = json.dumps(
+        {"object": "list", "data": [{"id": "gpt-5.4", "object": "model"}]}
+    ).encode()
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["authorization"])
+        return httpx.Response(200, content=body)
+
+    provider = MODEL_PROVIDERS["openai"]
+    catalog = OpenAIModelsCatalog(
+        provider,
+        _SecretStore("sk-oai-user"),
+        transport=_client(handler),
+        platform_key="sk-oai-platform",
+    )
+    credential = _credential(CredentialProvider.OPENAI)
+
+    shared = await catalog.list_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    own = await catalog.list_account_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert seen == ["Bearer sk-oai-platform", "Bearer sk-oai-user"]
+    assert shared.credential_id is None
+    assert own.credential_id == credential.credential_id

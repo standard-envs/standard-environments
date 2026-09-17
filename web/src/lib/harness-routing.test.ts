@@ -10,6 +10,7 @@ import {
 
 import {
   agentOffersGatewayModel,
+  credentialListingRefusal,
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
@@ -479,5 +480,70 @@ describe("route labels name the provider, not the gateway (principal, 2026-09-16
     expect(
       byokRouteLabel({ fundingRoute: "byo_api_key", credentialId: "c1", gateway: "litellm", catalog }),
     ).toBe("BYO key");
+  });
+});
+
+describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
+  const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+  const roster: AgentRosterEntry[] = [
+    {
+      name: "goose",
+      state: "available",
+      credentialProvider: undefined,
+      credentialKinds: ["api_key"],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: ["cheaperinference/acme-model"],
+            freshness: "fresh",
+          },
+        },
+      ],
+    },
+  ];
+  const target: RunTargetSelection = {
+    harness: "goose",
+    providerModelId: "cheaperinference/acme-model",
+    gateway: "litellm",
+    credentialId,
+    credentialSource: "byo_api_key",
+  };
+
+  it("refuses a target whose credential listing came back unavailable", () => {
+    const listings = new Map([
+      [
+        credentialId,
+        {
+          items: [],
+          total: 0,
+          freshness: "unavailable" as const,
+          reason: "credential_unusable" as const,
+        },
+      ],
+    ]);
+    expect(credentialListingRefusal(roster, [target], listings)).toBe(
+      "Personal CI: Add an API key to enumerate models.",
+    );
+  });
+
+  it("passes a fresh or not-yet-loaded listing", () => {
+    expect(credentialListingRefusal(roster, [target], new Map())).toBeNull();
+    const fresh = new Map([
+      [credentialId, { items: [], total: 0, freshness: "fresh" as const }],
+    ]);
+    expect(credentialListingRefusal(roster, [target], fresh)).toBeNull();
   });
 });

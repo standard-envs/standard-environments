@@ -280,6 +280,26 @@ describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
     expect(options).toEqual([]);
   });
 
+  it("drops a roster row a fresh listing no longer names (Codex r2)", () => {
+    const gone = { ...listed, harborModelName: "cheaperinference/other-model" };
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([[credentialId, { items: [gone], total: 1, freshness: "fresh" as const }]]),
+    );
+    expect(options).toEqual([]);
+  });
+
+  it("keeps the id-only row when only a stale listing lacks it", () => {
+    const gone = { ...listed, harborModelName: "cheaperinference/other-model" };
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([[credentialId, { items: [gone], total: 1, freshness: "stale" as const }]]),
+    );
+    expect(options).toEqual([
+      expect.objectContaining({ providerModelId: "cheaperinference/claude-fable-5.1" }),
+    ]);
+  });
+
   it("keeps the id-only row while the listing has not loaded", () => {
     expect(byokModelOptionsWithListings(routed, new Map())).toEqual([
       expect.objectContaining({

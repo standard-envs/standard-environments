@@ -315,6 +315,7 @@ async def _register_cheaperinference_credential(
     *,
     user_key: str = "contributor",
     secret: str = "ci-private-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+    provider: str = "cheaperinference",
 ) -> UUID:
     async def accept(*args, **kwargs):
         return None
@@ -329,9 +330,9 @@ async def _register_cheaperinference_credential(
     response = await client.post(
         "/settings/credentials",
         json={
-            "provider": "cheaperinference",
+            "provider": provider,
             "kind": "api_key",
-            "label": "My CheaperInference",
+            "label": f"My {provider}",
             "secret": secret,
         },
         headers=as_user(users[user_key]),
@@ -535,3 +536,53 @@ def test_an_openai_api_key_resolves_to_the_direct_openai_row_not_codex() -> None
 
     assert provider is not None
     assert provider.id == "openai"
+
+
+async def test_credential_models_uses_the_users_key_not_the_platform_key(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """Codex r2 P2 (PR 423): with `GE_API_CATALOG_KEYS__OPENAI` set, the
+    per-credential endpoint must still enumerate the user's own account.
+    Red before: the shared cache path answered with the platform key."""
+    from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
+
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["authorization"])
+        return httpx.Response(
+            200, json={"object": "list", "data": [{"id": "gpt-5.4", "object": "model"}]}
+        )
+
+    credential_id = await _register_cheaperinference_credential(
+        client,
+        users,
+        monkeypatch,
+        api_app,
+        provider="openai",
+        secret="sk-user-key-1234567890",
+    )
+    source = OpenAIModelsCatalog(
+        MODEL_PROVIDERS["openai"],
+        _FakeSecretStore(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        platform_key="sk-platform-key",
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
+        {"openai": source}, MODEL_PROVIDERS
+    )
+    try:
+        response = await client.get(
+            f"/settings/credentials/{credential_id}/models",
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    assert seen == ["Bearer ci-test-secret"]
+    items = response.json()["items"]
+    assert [item["provider_model_id"] for item in items] == ["gpt-5.4"]

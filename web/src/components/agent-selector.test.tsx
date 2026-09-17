@@ -365,6 +365,135 @@ describe("AgentSelector", () => {
     expect(loadCredentialModels).toHaveBeenCalledWith(OTHER_CREDENTIAL_ID, expect.anything());
   });
 
+  it("disables a BYOK route and reports it to the launch gate once its listing says unavailable (Codex r2)", async () => {
+    const providerModelId = "cheaperinference/acme-model";
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId: OTHER_CREDENTIAL_ID,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+        },
+      ],
+    };
+    const byokTarget: RunTargetSelection = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm",
+      credentialId: OTHER_CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const unavailable = {
+      items: [],
+      total: 0,
+      freshness: "unavailable" as const,
+      reason: "credential_unusable" as const,
+    };
+    const onCredentialListingsChange = vi.fn();
+
+    render(
+      <AgentSelector
+        agents={[routed]}
+        targets={[byokTarget]}
+        onTargetsChange={vi.fn()}
+        loadCredentialModels={vi.fn().mockResolvedValue(unavailable)}
+        onCredentialListingsChange={onCredentialListingsChange}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", {
+          name: /Personal CI.*credential_unusable/,
+        }),
+      ).toBeDisabled(),
+    );
+    const reported = onCredentialListingsChange.mock.calls.at(-1)?.[0] as Map<string, unknown>;
+    expect(reported.get(OTHER_CREDENTIAL_ID)).toEqual(unavailable);
+  });
+
+  it("asks again for a transient unavailable listing after the API's failure window (Codex r2)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const providerModelId = "cheaperinference/acme-model";
+      const routed: AgentRosterEntry = {
+        ...openRouterAgent("goose", []),
+        credentialProvider: undefined,
+        satisfyingCredentialId: undefined,
+        satisfyingCredentialSource: undefined,
+        modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+        modelRoutes: [
+          {
+            fundingRoute: "byo_api_key",
+            provider: "cheaperinference",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialLabel: "Personal CI",
+            gateway: "litellm",
+            catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+          },
+        ],
+      };
+      const byokTarget: RunTargetSelection = {
+        harness: "goose",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      };
+      const loadCredentialModels = vi
+        .fn()
+        .mockResolvedValueOnce({
+          items: [],
+          total: 0,
+          freshness: "unavailable",
+          reason: "provider_timeout",
+        })
+        .mockResolvedValue({
+          items: [
+            {
+              ...model("acme-model"),
+              harborModelName: providerModelId,
+              provider: "cheaperinference",
+              displayName: "Acme Model",
+            },
+          ],
+          total: 1,
+          freshness: "fresh",
+        });
+
+      render(
+        <AgentSelector
+          agents={[routed]}
+          targets={[byokTarget]}
+          onTargetsChange={vi.fn()}
+          loadCredentialModels={loadCredentialModels}
+        />,
+      );
+
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(screen.queryByRole("option", { name: /acme-model/ })).toBeNull(),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(screen.getByRole("option", { name: /Acme Model.*Personal CI/ })).toBeInTheDocument(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("offers another harness after the first target is selected", async () => {
     const agents = [openRouterAgent("aider")];
     const onTargetsChange = vi.fn();

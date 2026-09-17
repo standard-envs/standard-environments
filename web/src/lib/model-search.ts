@@ -202,7 +202,8 @@ export function byokModelOptions(
  *  choices (ticket 424). A listing names models by `harborModelName`, the
  *  same prefixed id the roster's `choices` carry and the run submits, so the
  *  option keeps its id and gains the listing's metadata; an unavailable
- *  listing is the credential's own verdict and drops its rows. */
+ *  listing is the credential's own verdict and drops its rows, and a fresh
+ *  listing drops the rows it no longer names. */
 export function byokModelOptionsWithListings(
   agent: AgentRosterEntry,
   listings: ReadonlyMap<string, CredentialModelListing>,
@@ -215,7 +216,9 @@ export function byokModelOptionsWithListings(
     const priced = listing.items.find(
       (model) => model.harborModelName === option.providerModelId,
     );
-    if (!priced) return [option];
+    // A fresh listing is the whole account: a roster model missing from it
+    // is gone (Codex r2); a stale one keeps the id-only fallback.
+    if (!priced) return listing.freshness === "fresh" ? [] : [option];
     return [
       {
         ...catalogModelToOption(

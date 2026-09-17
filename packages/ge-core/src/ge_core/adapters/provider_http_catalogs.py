@@ -128,12 +128,32 @@ class _CachedHttpCatalog:
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
+        return await self._list(
+            credential, freshness, prefer_credential=self._PREFER_SUPPLIED_CREDENTIAL
+        )
+
+    async def list_account_models(
+        self,
+        credential: ModelCredentialRef,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        """The supplied credential's own account, never the platform key
+        (424, Codex r2): what a per-credential picker must show."""
+        return await self._list(credential, freshness, prefer_credential=True)
+
+    async def _list(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+        *,
+        prefer_credential: bool,
+    ) -> ModelCatalog:
         # The provider row says which credential kinds may enumerate (192).
         accepted_kinds = self._provider.catalog_credential_kinds
         use_credential = (
             credential is not None
             and credential.kind in accepted_kinds
-            and (self._platform_key is None or self._PREFER_SUPPLIED_CREDENTIAL)
+            and (self._platform_key is None or prefer_credential)
         )
         if use_credential:
             assert credential is not None

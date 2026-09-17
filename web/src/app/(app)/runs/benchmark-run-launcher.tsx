@@ -13,8 +13,9 @@ import {
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
-import { studioLoadRefusal } from "@/lib/harness-routing";
+import { credentialListingRefusal, studioLoadRefusal } from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
   submitRunGroup,
@@ -96,6 +97,9 @@ function BenchmarkRunLauncherIntent({
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
+  const [credentialListings, setCredentialListings] = useState<
+    ReadonlyMap<string, CredentialModelListing>
+  >(new Map());
   const [rounds, setRounds] = useState(1);
   const [parallelism, setParallelism] = useState("");
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
@@ -158,6 +162,7 @@ function BenchmarkRunLauncherIntent({
     ) ??
     // Raw (possibly-undefined) resource, not the `[]` fallback below: the
     // gate must distinguish "still loading" from "resolved, none registered".
+    credentialListingRefusal(roster, targets, credentialListings) ??
     studioLoadRefusal(roster, targets, vault.resources.endpoints, activeStudioLoads) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
@@ -453,6 +458,7 @@ function BenchmarkRunLauncherIntent({
           onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
           onStudioLoadSettled={vault.actions["endpoints.refresh"]}
           onStudioLoadActive={onStudioLoadActive}
+          onCredentialListingsChange={setCredentialListings}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

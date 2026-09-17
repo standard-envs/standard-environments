@@ -9,6 +9,7 @@ import type {
   ModelEndpoint,
   RunTargetSelection,
 } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { findStudioLoadModel, isSelfHostedAlias } from "@/lib/self-hosted";
 
@@ -54,6 +55,35 @@ const STUDIO_LOAD_BLOCKED_MESSAGE: Record<"inline" | "settings", string> = {
  *  `endpoints` undefined means the list has not resolved yet -- distinct
  *  from a resolved empty list -- and blocks any self-hosted target rather
  *  than assuming it needs no load (PR 409 finding 3). */
+/** A selected BYOK target whose credential's own listing came back
+ *  unavailable cannot launch (ticket 424, Codex r2): the listing is the
+ *  live verdict, the roster only a snapshot. */
+export function credentialListingRefusal(
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+  listings: ReadonlyMap<string, CredentialModelListing>,
+): string | null {
+  for (const target of targets) {
+    if (target.credentialSource !== "byo_api_key" || !target.credentialId) continue;
+    const listing = listings.get(target.credentialId);
+    if (listing?.freshness !== "unavailable") continue;
+    const route = roster
+      .find((agent) => agent.name === target.harness)
+      ?.modelRoutes?.find(
+        (candidate) =>
+          candidate.fundingRoute === "byo_api_key" &&
+          candidate.credentialId === target.credentialId,
+      );
+    const label = route?.credentialLabel ?? `credential ${target.credentialId.slice(0, 8)}`;
+    const reason =
+      catalogUnavailableReasonLabel(listing.reason, route?.provider) ??
+      listing.reason ??
+      "catalog unavailable";
+    return `${label}: ${reason}`;
+  }
+  return null;
+}
+
 export function studioLoadRefusal(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],

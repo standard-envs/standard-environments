@@ -299,7 +299,7 @@ async def credential_models_catalog(
             stale_until=None,
             reason=reason,
         )
-    catalog = await service.catalog(
+    catalog = await service.account_catalog(
         provider.id, credential=credential_ref(credential), freshness=freshness
     )
     # Same revocation-safety window as `single_provider_catalog`: provider I/O

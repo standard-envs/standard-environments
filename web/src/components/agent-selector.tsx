@@ -555,7 +555,14 @@ function targetForByokRoute(
 
 /** A BYO gateway route with nothing selectable stays listed, disabled with the
  *  reason (SPEC §8.4a), instead of yielding a model-less target (CodeRabbit, PR 379). */
-function byokRouteRefusal(route: AgentModelRoute): string | undefined {
+function byokRouteRefusal(
+  route: AgentModelRoute,
+  listing?: CredentialModelListing,
+): string | undefined {
+  // The credential's own listing is the live verdict (ticket 424, Codex r2).
+  if (listing?.freshness === "unavailable") {
+    return listing.reason ?? "catalog unavailable";
+  }
   if (route.catalog.freshness === "unavailable") {
     return route.catalog.reason ?? "catalog unavailable";
   }
@@ -563,6 +570,23 @@ function byokRouteRefusal(route: AgentModelRoute): string | undefined {
     ? route.catalog.models.some((model) => model.available)
     : route.catalog.choices.length > 0;
   return selectable ? undefined : "no model available";
+}
+
+//: The API caches a transient listing failure for 15 s (`_FAILURE_TTL_SECONDS`).
+const LISTING_RETRY_MS = 15_000;
+const TRANSIENT_LISTING_REASONS = new Set([
+  "provider_timeout",
+  "provider_rate_limited",
+  "provider_unavailable",
+  "harbor_unavailable",
+]);
+
+function transientListing(listing: CredentialModelListing): boolean {
+  return (
+    listing.freshness === "unavailable" &&
+    listing.reason !== undefined &&
+    TRANSIENT_LISTING_REASONS.has(listing.reason)
+  );
 }
 
 function credentialRouteLabel(credential: Credential): string {
@@ -579,6 +603,7 @@ export function AgentSelector({
   endpoints,
   maxTargets,
   loadCredentialModels,
+  onCredentialListingsChange,
   onLoadStudioModel,
   onUnloadStudioModel,
   onLoadStudioProgress,
@@ -601,6 +626,10 @@ export function AgentSelector({
   /** Overrides the per-credential listing transport (ticket 424); tests
    *  inject a controlled fake here. */
   loadCredentialModels?: LoadCredentialModels;
+  /** Mirrors the fetched listings to the launch gate (`credentialListingRefusal`). */
+  onCredentialListingsChange?: (
+    listings: ReadonlyMap<string, CredentialModelListing>,
+  ) => void;
   onLoadStudioModel?: (
     endpointId: string,
     gatewayAlias: string,
@@ -643,17 +672,42 @@ export function AgentSelector({
     }
     return Array.from(ids).sort().join(",");
   }, [agents, targets]);
-  const [credentialListings, setCredentialListings] = useState<
-    ReadonlyMap<string, CredentialModelListing>
+  const [listingRecords, setListingRecords] = useState<
+    ReadonlyMap<string, { listing: CredentialModelListing; loadedAt: number }>
   >(new Map());
+  const [retryTick, setRetryTick] = useState(0);
+  const credentialListings = useMemo(
+    () => new Map(Array.from(listingRecords, ([id, record]) => [id, record.listing])),
+    [listingRecords],
+  );
+  useEffect(() => {
+    onCredentialListingsChange?.(credentialListings);
+  }, [credentialListings, onCredentialListingsChange]);
   // Keyed by the joined ids, so a re-rendered `targets` array never aborts
-  // and restarts a fetch that is still in flight.
+  // and restarts a fetch that is still in flight. A transient unavailable
+  // verdict (the API caches it 15 s) is asked again after that window.
   useEffect(() => {
     if (!credentialFetcher || targetCredentialIds === "") return undefined;
-    const missing = targetCredentialIds
-      .split(",")
-      .filter((id) => !credentialListings.has(id));
-    if (missing.length === 0) return undefined;
+    const now = Date.now();
+    let nextRetryIn = Infinity;
+    const missing = targetCredentialIds.split(",").filter((id) => {
+      const record = listingRecords.get(id);
+      if (!record) return true;
+      if (!transientListing(record.listing)) return false;
+      const remaining = record.loadedAt + LISTING_RETRY_MS - now;
+      if (remaining <= 0) return true;
+      nextRetryIn = Math.min(nextRetryIn, remaining);
+      return false;
+    });
+    const timer =
+      nextRetryIn < Infinity
+        ? setTimeout(() => setRetryTick((tick) => tick + 1), nextRetryIn)
+        : undefined;
+    if (missing.length === 0) {
+      return () => {
+        if (timer !== undefined) clearTimeout(timer);
+      };
+    }
     const controller = new AbortController();
     Promise.all(
       missing.map((credentialId) =>
@@ -665,14 +719,18 @@ export function AgentSelector({
       if (controller.signal.aborted) return;
       const loaded = entries.filter((entry) => entry !== undefined);
       if (loaded.length === 0) return;
-      setCredentialListings((current) => {
+      const loadedAt = Date.now();
+      setListingRecords((current) => {
         const next = new Map(current);
-        for (const [credentialId, listing] of loaded) next.set(credentialId, listing);
+        for (const [credentialId, listing] of loaded) next.set(credentialId, { listing, loadedAt });
         return next;
       });
     });
-    return () => controller.abort();
-  }, [credentialFetcher, targetCredentialIds, credentialListings]);
+    return () => {
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [credentialFetcher, targetCredentialIds, listingRecords, retryTick]);
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
@@ -1167,7 +1225,12 @@ export function AgentSelector({
                         <option value="credential">{nativeRouteLabel(agent)}</option>
                       ) : null}
                       {byokRoutes.map((route) => {
-                        const refusal = byokRouteRefusal(route);
+                        const refusal = byokRouteRefusal(
+                          route,
+                          route.credentialId
+                            ? credentialListings.get(route.credentialId)
+                            : undefined,
+                        );
                         if (!offered(`byok:${route.credentialId}`, refusal)) return null;
                         // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
                         const twin = byokRoutes.some(
