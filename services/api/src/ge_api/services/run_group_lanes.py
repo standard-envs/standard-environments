@@ -96,14 +96,24 @@ def requires_runner_rebuild(reasons: list[str]) -> bool:
     return bool(reasons) and all(r.startswith(CONTRACT_REASON_PREFIX) for r in reasons)
 
 
+#: 426: appended when CI, not a worker-initiated build, is expected to fix
+#: a behind-contract lane -- names the missing publish instead of a rebuild.
+_CI_MANAGED_NOTE = (
+    " (CI publishes this image on merge to main when its inputs change; "
+    "no automatic rebuild is queued)"
+)
+
+
 async def _annotate_contract_reason(
-    session: AsyncSession, reason: str, provider: str = "gcpbatch"
+    session: AsyncSession, reason: str, services: Services, provider: str = "gcpbatch"
 ) -> str:
     """233c-2 review adjustment 1: append rebuild-in-progress/last-failed
     news from `runner_image_builds` to the readiness reason -- read-only,
     fails open like the rest of readiness by leaving the reason unchanged."""
     if not reason.startswith(CONTRACT_REASON_PREFIX):
         return reason
+    if not services.settings.runner_image_beast_build_enabled:
+        return reason + _CI_MANAGED_NOTE
     digest = await asyncio.to_thread(worker_runner_contract_digest)
     if digest is None:
         return reason
@@ -192,7 +202,7 @@ async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[s
         and isinstance(runner, GcpBatchRunner)
         and (reason := await runner.contract_reason()) is not None
     ):
-        reasons.append(await _annotate_contract_reason(session, reason))
+        reasons.append(await _annotate_contract_reason(session, reason, services))
     return reasons
 
 
@@ -203,7 +213,7 @@ async def _awsbatch_reasons(services: Services, session: AsyncSession) -> list[s
         await _reset_if_rebuilt(runner, session, services, "awsbatch")
         reasons.extend(
             [
-                await _annotate_contract_reason(session, reason, "awsbatch")
+                await _annotate_contract_reason(session, reason, services, "awsbatch")
                 for reason in await runner.contract_reasons()
             ]
         )

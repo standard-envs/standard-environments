@@ -208,7 +208,12 @@ async def create_run_group(
                     if requires_runner_rebuild(reasons)
                     else None
                 )
-                if digest is None:
+                # 426: CI-managed images never get a worker-initiated build;
+                # the launch refuses like any other readiness reason.
+                if (
+                    digest is None
+                    or not services.settings.runner_image_beast_build_enabled
+                ):
                     raise RunGroupRefused("; ".join(reasons))
                 build = await ensure_runner_image_build(
                     session,

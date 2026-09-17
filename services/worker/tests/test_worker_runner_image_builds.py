@@ -527,7 +527,10 @@ async def test_background_detection_enqueues_both_providers_without_a_launch(
 
     monkeypatch.setattr(poller_module, "lane_readiness", stale)
     services = SimpleNamespace(
-        settings=SimpleNamespace(runner_image_build_executor="beast_ssh")
+        settings=SimpleNamespace(
+            runner_image_build_executor="beast_ssh",
+            runner_image_beast_build_enabled=True,
+        )
     )
     ids = []
     try:
@@ -547,3 +550,36 @@ async def test_background_detection_enqueues_both_providers_without_a_launch(
     finally:
         for id in ids:
             await _delete(engine, id)
+
+
+async def test_reconcile_never_queues_a_beast_build_when_ci_managed(
+    engine, monkeypatch
+):
+    """426: red before -- with the beast fallback off, CI is the publisher
+    and a behind-contract lane must never get a worker-initiated build."""
+    from ge_api.services.run_group_lanes import LaneStatus, lane_for
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(poller_module, "worker_runner_contract_digest", lambda: DIGEST)
+
+    async def stale(services, session):
+        return [LaneStatus(lane_for("gcpbatch"), ["runner_image_behind_contract: x"])]
+
+    monkeypatch.setattr(poller_module, "lane_readiness", stale)
+    services = SimpleNamespace(
+        settings=SimpleNamespace(
+            runner_image_build_executor="beast_ssh",
+            runner_image_beast_build_enabled=False,
+        )
+    )
+    async with factory() as session:
+        touched = await poller_module.reconcile_runner_images(session, services)
+        rows = list(
+            await session.scalars(
+                sa.select(RunnerImageBuild).where(
+                    RunnerImageBuild.contract_digest == DIGEST
+                )
+            )
+        )
+    assert touched == 0
+    assert rows == []

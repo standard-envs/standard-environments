@@ -630,6 +630,10 @@ class Settings(BaseSettings):
     #: 233c-2: selects a row in `RUNNER_IMAGE_BUILD_EXECUTORS` (ge_core);
     #: `beast_ssh` is implemented, `cloud_build` is a documented TODO.
     runner_image_build_executor: str = "beast_ssh"
+    #: 426: True (current behaviour) queues a beast SSH rebuild on a
+    #: behind-contract lane; False assumes CI publishes on merge and only
+    #: waits or refuses, naming the missing publish instead of rebuilding.
+    runner_image_beast_build_enabled: bool = True
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
     openrouter_base_url: str | None = None

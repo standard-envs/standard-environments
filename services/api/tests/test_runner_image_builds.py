@@ -16,7 +16,6 @@ from ge_api.services.runner_image_builds import (
     build_status_note,
     claim_next_pending_build,
     ensure_runner_image_build,
-    fail_jobs_awaiting_build,
     latest_succeeded_finished_at,
     rebuilding_message,
     record_build_failed,
@@ -384,39 +383,11 @@ def _pending_job(*, digest: str | None, now: datetime) -> JobSubmission:
     )
 
 
-async def test_fail_jobs_awaiting_build_fails_only_matching_pending_jobs(
-    session: AsyncSession, users: dict[str, str]
-) -> None:
-    """233c-2b: red before -- the function does not exist, so nothing fails
-    the jobs a dead-end build left admission-gated forever."""
-    now = datetime.now(UTC)
-    waiting = _pending_job(digest=DIGEST, now=now)
-    other_digest = _pending_job(digest="other-digest", now=now)
-    unstamped = _pending_job(digest=None, now=now)
-    session.add_all([waiting, other_digest, unstamped])
-    await session.flush()
-
-    failed = await fail_jobs_awaiting_build(session, contract_digest=DIGEST)
-
-    assert failed == 1
-    await session.refresh(waiting)
-    assert waiting.status is RunStatus.FAILED
-    assert waiting.failure_reason == "runner_image_build_failed"
-    assert waiting.failure_retryable is False
-    assert (
-        waiting.last_error == "runner image build failed; see runner-image build logs"
-    )
-    await session.refresh(other_digest)
-    await session.refresh(unstamped)
-    assert other_digest.status is RunStatus.PENDING
-    assert unstamped.status is RunStatus.PENDING
-
-
-async def test_record_build_failed_propagates_to_waiting_jobs(
+async def test_record_build_failed_leaves_waiting_jobs_pending(
     session: AsyncSession, users: dict[str, str], client: httpx.AsyncClient
 ) -> None:
-    """233c-2b: the executor-failure path (not just the sweep) must fail the
-    jobs it was gating -- a fixed digest never resurrects them later."""
+    """426: red before -- a failed build must not fail the jobs it was
+    gating; they stay PENDING and the lane row names the failure instead."""
     build = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
@@ -430,23 +401,24 @@ async def test_record_build_failed_propagates_to_waiting_jobs(
 
     await session.refresh(waiting)
     await session.refresh(build)
-    assert waiting.status is RunStatus.FAILED
-    assert waiting.failure_reason == "runner_image_build_failed"
-    assert waiting.failure_stage == "agent"
-    assert waiting.failure_retryable is False
-    assert (
-        waiting.last_error == "runner image build failed; see runner-image build logs"
-    )
+    assert waiting.status is RunStatus.PENDING
+    assert waiting.failure_reason is None
+    assert waiting.last_error is None
     assert build.error == diagnostic
     response = await client.get(
         f"/jobs/{waiting.job_id}", headers=as_user(users["contributor"])
     )
     assert response.status_code == 200
-    assert response.json()["last_error"] == waiting.last_error
+    assert response.json()["status"] == "pending"
     assert "builder.internal" not in response.text
     assert "/srv/private/runner-checkout" not in response.text
 
-    # A later successful build for the same digest must not reopen it.
+    note = await build_status_note(session, DIGEST)
+    assert note is not None
+    assert "last rebuild failed" in note
+
+    # A later successful build for the same digest admits it normally --
+    # nothing had to "resurrect" a job that was never failed.
     second = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
@@ -459,13 +431,14 @@ async def test_record_build_failed_propagates_to_waiting_jobs(
         env_keys=[],
     )
     await session.refresh(waiting)
-    assert waiting.status is RunStatus.FAILED
+    assert waiting.status is RunStatus.PENDING
 
 
-async def test_sweep_stale_running_builds_fails_its_waiting_jobs_too(
+async def test_sweep_stale_running_builds_leaves_waiting_jobs_pending(
     session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """233c-2b: the `worker lost` sweep is a build failure too."""
+    """426: the `worker lost` sweep is a build failure too -- it must not
+    fail the jobs it was gating either."""
     build = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
@@ -478,5 +451,5 @@ async def test_sweep_stale_running_builds_fails_its_waiting_jobs_too(
     await sweep_stale_running_builds(session, lease_seconds=120)
 
     await session.refresh(waiting)
-    assert waiting.status is RunStatus.FAILED
-    assert waiting.failure_reason == "runner_image_build_failed"
+    assert waiting.status is RunStatus.PENDING
+    assert waiting.failure_reason is None

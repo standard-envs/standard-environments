@@ -19,10 +19,13 @@ from ge_api.services.run_group_lanes import _awsbatch_reasons, _gcpbatch_reasons
 _FAKE_SESSION = object()  # never touched once build_status_note is monkeypatched
 
 
-def _gcp_services(runner: object | None) -> SimpleNamespace:
+def _gcp_services(
+    runner: object | None, *, beast_build_enabled: bool = True
+) -> SimpleNamespace:
     settings = SimpleNamespace(
         storage=SimpleNamespace(backend=None, bucket=None, project=None),
         gcpbatch=SimpleNamespace(project="proj", region="us-east1"),
+        runner_image_beast_build_enabled=beast_build_enabled,
     )
     return SimpleNamespace(settings=settings, runner_for=lambda env: runner)
 
@@ -135,12 +138,24 @@ async def test_gcpbatch_reasons_tolerates_no_runner_registered(
     assert await _gcpbatch_reasons(services, _FAKE_SESSION) == []
 
 
+def _aws_services(
+    runner: object | None,
+    *,
+    missing: list[str] | None = None,
+    beast_build_enabled: bool = True,
+) -> SimpleNamespace:
+    settings = SimpleNamespace(
+        awsbatch=SimpleNamespace(missing=lambda: missing or []),
+        runner_image_beast_build_enabled=beast_build_enabled,
+    )
+    return SimpleNamespace(settings=settings, runner_for=lambda env: runner)
+
+
 async def test_awsbatch_reasons_surfaces_live_contract_mismatches() -> None:
-    settings = SimpleNamespace(awsbatch=SimpleNamespace(missing=lambda: []))
     runner = _FakeAwsRunner(
         ["runner_image_behind_contract: a", "runner_image_behind_contract: b"]
     )
-    services = SimpleNamespace(settings=settings, runner_for=lambda env: runner)
+    services = _aws_services(runner)
 
     reasons = await _awsbatch_reasons(services, _FAKE_SESSION)
 
@@ -154,11 +169,8 @@ async def test_awsbatch_reasons_surfaces_live_contract_mismatches() -> None:
 async def test_awsbatch_reasons_skips_the_live_check_when_settings_already_refuse() -> (
     None
 ):
-    settings = SimpleNamespace(
-        awsbatch=SimpleNamespace(missing=lambda: ["GE_AWSBATCH__ENABLED is false"])
-    )
     runner = _FakeAwsRunner(["should never be read"])
-    services = SimpleNamespace(settings=settings, runner_for=lambda env: runner)
+    services = _aws_services(runner, missing=["GE_AWSBATCH__ENABLED is false"])
 
     reasons = await _awsbatch_reasons(services, _FAKE_SESSION)
 
@@ -167,10 +179,50 @@ async def test_awsbatch_reasons_skips_the_live_check_when_settings_already_refus
 
 
 async def test_awsbatch_reasons_tolerates_no_runner_registered() -> None:
-    settings = SimpleNamespace(awsbatch=SimpleNamespace(missing=lambda: []))
-    services = SimpleNamespace(settings=settings, runner_for=lambda env: None)
+    services = _aws_services(None)
 
     assert await _awsbatch_reasons(services, _FAKE_SESSION) == []
+
+
+async def test_gcpbatch_reasons_names_the_missing_publish_when_beast_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """426: with the beast fallback off, the reason names CI instead of a
+    rebuild -- `build_status_note` (DB-backed) must not even be consulted."""
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.preflight_reasons", lambda *a, **k: []
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.build_status_note",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not be called")),
+    )
+    runner = _FakeGcpRunner("runner_image_behind_contract: x")
+    services = _gcp_services(runner, beast_build_enabled=False)
+
+    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
+
+    assert reasons == [
+        "runner_image_behind_contract: x (CI publishes this image on merge to "
+        "main when its inputs change; no automatic rebuild is queued)"
+    ]
+
+
+async def test_awsbatch_reasons_names_the_missing_publish_when_beast_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.build_status_note",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not be called")),
+    )
+    runner = _FakeAwsRunner(["runner_image_behind_contract: a"])
+    services = _aws_services(runner, beast_build_enabled=False)
+
+    reasons = await _awsbatch_reasons(services, _FAKE_SESSION)
+
+    assert reasons == [
+        "runner_image_behind_contract: a (CI publishes this image on merge to "
+        "main when its inputs change; no automatic rebuild is queued)"
+    ]
 
 
 async def test_gcpbatch_reasons_appends_the_rebuild_status_note(

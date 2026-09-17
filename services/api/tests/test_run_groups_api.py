@@ -823,6 +823,44 @@ async def test_gcpbatch_launch_still_refuses_for_a_non_contract_reason(
     )
 
 
+async def test_gcpbatch_launch_refuses_without_queuing_a_beast_build_when_ci_managed(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    """426: red before -- with the beast fallback off, a behind-contract
+    launch must refuse (naming the missing publish) instead of queuing a
+    worker-initiated rebuild."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    _stub_lane_reasons(
+        monkeypatch,
+        "gcpbatch",
+        [f"{_run_group_lanes.CONTRACT_REASON_PREFIX}: ge/batch-runner@sha256:aa"],
+    )
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    )
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.worker_runner_contract_digest",
+        lambda: "digest-ci-managed",
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"runner_image_beast_build_enabled": False}
+        ),
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-ci-managed")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 409, response.text
+    assert _run_group_lanes.CONTRACT_REASON_PREFIX in response.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(RunnerImageBuild))
+        == 0
+    )
+
+
 async def test_catalog_image_digest_changes_separate_docker_fingerprints(
     client, session, users
 ) -> None:

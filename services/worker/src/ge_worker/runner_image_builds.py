@@ -51,7 +51,12 @@ def _bust_contract_caches(services: Services) -> None:
 
 
 async def reconcile_runner_images(session: AsyncSession, services: Services) -> int:
-    """Adopt builds and detect incompatible images without waiting for a run."""
+    """Adopt builds and detect incompatible images without waiting for a run.
+
+    426: with `runner_image_beast_build_enabled` off, CI is the publisher --
+    no worker-initiated build is ever queued here."""
+    if not services.settings.runner_image_beast_build_enabled:
+        return 0
     digest = await asyncio.to_thread(worker_runner_contract_digest)
     if digest is None:
         return 0
