@@ -7,8 +7,8 @@ timestamp: "2026-09-11T20:37:00Z"
 tags: [security, byok, specification, review]
 verified:
   by: "controller"
-  at: "2026-09-17T00:55:09Z"
-  method: "422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: the BYOK boundary preserves optional cache prices and refuses stale queued snapshots without widening plaintext custody. No open decision below changed."
+  at: "2026-09-17T15:52:10Z"
+  method: "ticket 429: reviewed against this note after attesting auth-byok-run-security-spec.md, which depends on it; nothing this note documents changed; then as before: 422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: the BYOK boundary preserves optional cache prices and refuses stale queued snapshots without widening plaintext custody. No open decision below changed."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"

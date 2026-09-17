@@ -7,8 +7,8 @@ timestamp: "2026-09-11T20:25:00Z"
 tags: [workos, identity, security, migrations]
 verified:
   by: "controller"
-  at: "2026-09-17T00:54:55Z"
-  method: "422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: PR348 late-review re-attestation: the unmerged CheaperInference migration now includes optional cache-price columns. Migration round-trip, route schema, single-head, and runtime revision checks passed; WorkOS behavior is unchanged."
+  at: "2026-09-17T15:52:10Z"
+  method: "ticket 429: reviewed against this note after a change to a file this concept is also mapped to (user-set max concurrency for subscription-routed run groups); nothing this note documents changed; then as before: 422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: PR348 late-review re-attestation: the unmerged CheaperInference migration now includes optional cache-price columns. Migration round-trip, route schema, single-head, and runtime revision checks passed; WorkOS behavior is unchanged."
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"

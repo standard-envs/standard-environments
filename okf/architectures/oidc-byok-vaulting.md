@@ -19,8 +19,8 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
   by: "controller"
-  at: "2026-09-13T15:15:18Z"
-  method: "settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
+  at: "2026-09-17T15:52:10Z"
+  method: "ticket 429: reviewed against this note after a change to a file this concept is also mapped to (user-set max concurrency for subscription-routed run groups); nothing this note documents changed; then as before: settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
   status: pass
 stale_after: "2027-08-29"
 related:
