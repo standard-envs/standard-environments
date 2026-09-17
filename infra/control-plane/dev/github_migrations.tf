@@ -24,7 +24,7 @@ resource "google_iam_workload_identity_pool_provider" "github_migrations" {
     "assertion.repository_id == '${var.github_repository_id}'",
     "assertion.repository_owner_id == '${var.github_repository_owner_id}'",
     "assertion.actor_id == '${var.github_migration_approver_id}'",
-    "assertion.event_name == 'workflow_dispatch'",
+    "assertion.event_name in ['workflow_dispatch', 'workflow_run']",
     "assertion.ref == 'refs/heads/main'",
     "assertion.sub == '${var.github_oidc_subject_prefix}:environment:${var.github_migration_environment}'",
     "assertion.workflow_ref == '${var.github_repository}/.github/workflows/migrate-database.yml@refs/heads/main'",
