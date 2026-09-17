@@ -4,15 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-<<<<<<< HEAD
-<<<<<<< HEAD
-    "extracted_at": "2026-09-17T01:13:31.822991+00:00",
-=======
-    "extracted_at": "2026-09-17T00:19:05.560934+00:00",
->>>>>>> a7ceb334 (okf: attest notes for PR 422 r1)
-=======
-    "extracted_at": "2026-09-17T00:30:25.793417+00:00",
->>>>>>> 8e4abf63 (okf: attest notes for PR 422 r2)
+    "extracted_at": "2026-09-17T01:14:10.948864+00:00",
     "root_path": ".",
     "node_count": 361,
     "edge_count": 887,
@@ -737,15 +729,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-<<<<<<< HEAD
-<<<<<<< HEAD
-        "sha256": "18c6880da01123514d9d2dcd6b47e0ece67ed36eca660e5657003eba61243b34",
-=======
-        "sha256": "3c490f6cd68f6e822b2cb25801f5fec17a4a657f5eb983f78c54cb3bd1b7eab2",
->>>>>>> a7ceb334 (okf: attest notes for PR 422 r1)
-=======
-        "sha256": "16479669e1fdfea3af68c84eb792882c2eb81404619c1f56731df6365d18d42c",
->>>>>>> 8e4abf63 (okf: attest notes for PR 422 r2)
+        "sha256": "ca8591fc35b8c15b85356a5847a676441e07bd255694fe1690d154382dc2218f",
         "word_count": 3945,
         "verified_count": 1
       }
