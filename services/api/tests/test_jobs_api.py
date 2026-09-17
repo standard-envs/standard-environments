@@ -464,6 +464,48 @@ async def test_a_cheaperinference_judge_with_a_gateway_route_assigns_no_credenti
         )
         == 0
     )
+    # 425 Codex: red before -- the key's budget covered only the agent, so
+    # grading on the same key could exhaust it; one judge trial is added.
+    settings = get_api_settings()
+    agent_only = estimate_task_job_usd(
+        agents=["goose"],
+        models=None,
+        n_attempts=1,
+        tokens_per_trial=settings.job_estimated_tokens_per_trial,
+        usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
+    )
+    assert float(route.max_budget_usd) == pytest.approx(2 * agent_only)
+
+
+async def test_a_cheaperinference_judge_on_a_byok_route_is_refused(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """425 Codex: red before -- a platform-funded judge joined the user's own
+    CheaperInference key, mixing two funding sources in one usage row."""
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {
+                    "harness": "goose",
+                    "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                }
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "is platform-funded and cannot share a run on your own" in response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
 
 
 async def test_a_cheaperinference_judge_without_the_gateway_is_refused(

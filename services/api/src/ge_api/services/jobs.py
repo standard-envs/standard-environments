@@ -124,6 +124,7 @@ from ge_core.models.model_shapes import (
     is_self_hosted_alias,
 )
 from ge_core.models.platform_gateway_providers import (
+    PLATFORM_GATEWAY_PROVIDERS,
     is_platform_gateway_model,
     normalize_platform_gateway_model,
 )
@@ -300,6 +301,17 @@ def _with_user_gateway_budget(
     return max(
         base_estimated_usd,
         per_token * estimated_tokens_per_trial * trial_count,
+    )
+
+
+def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
+    """A gateway-routed judge the platform pays per token (425); self-hosted
+    judges run on the caller's own endpoint and cost the gateway nothing."""
+    provider = _judge_rides_platform_gateway(selector)
+    return (
+        provider
+        if provider is not None and provider.id in PLATFORM_GATEWAY_PROVIDERS
+        else None
     )
 
 
@@ -506,6 +518,15 @@ async def _cheaperinference_byok_intent(
         proof = registry.platform_litellm_plan(harnesses, canonical_model)
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
+    billed_judge = _billed_gateway_judge(judge_selector)
+    if billed_judge is not None:
+        # One key carries one funding source: never mix platform judge spend
+        # into the user's own-key route (425 Codex).
+        raise JobSubmissionRefused(
+            f"a {billed_judge.id} judge is platform-funded and cannot share a run "
+            "on your own CheaperInference key; pick a platform-routed target or "
+            "another judge"
+        )
     judge_model, judge_model_quantization = _gateway_judge_intent(
         self_hosted,
         judge_selector=judge_selector,
@@ -2318,6 +2339,15 @@ async def submit_task_job(
         estimated_tokens_per_trial=estimated_tokens_per_trial,
         trial_count=trial_count,
     )
+    if gateway_intent is not None and _billed_gateway_judge(judge_selector):
+        # The judge spends on the same key: budget one more trial's worth each.
+        estimated_usd += estimate_task_job_usd(
+            agents=["judge"],
+            models=None,
+            n_attempts=trial_count,
+            tokens_per_trial=estimated_tokens_per_trial,
+            usd_per_million_tokens=blended_usd_per_million_tokens,
+        )
     bindings: dict[CredentialRole, UUID] = {}
     selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):

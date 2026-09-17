@@ -12,7 +12,6 @@ from test_agents_roster import (
     _service_with_fake_codex,
 )
 from test_credential_models_api import (
-    _RECORDED_CATALOG,
     _recorded_catalog_now,
     _register_cheaperinference_credential,
     _service_with_real_cheaperinference,
@@ -155,22 +154,43 @@ async def test_claude_oauth_judge_serves_the_live_cli_catalog(
     ]
 
 
-async def test_cheaperinference_judge_serves_the_same_priced_catalog_as_the_run_picker(
+async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
     client: httpx.AsyncClient,
     api_app,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """425 acceptance: the judge catalog is the same account/platform
-    catalog as the run picker (ticket 424), priced and fresh."""
+    """425 Codex: red before -- the picker listed the caller's own account
+    catalog, but the judge grades on the operator's synced platform rows."""
+    import dataclasses
+
+    from ge_api.deps import get_model_catalogs
+    from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
 
     def respond(request: httpx.Request) -> httpx.Response:
-        assert request.headers["authorization"] == "Bearer ci-test-secret"
         return httpx.Response(200, json=_recorded_catalog_now())
 
-    await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
-    from ge_api.deps import get_model_catalogs
+    class _PlatformCatalog:
+        async def platform_models(self, provider):
+            assert provider.id == "cheaperinference"
+            return (
+                CatalogModel(
+                    provider_model_id="cheaperinference/glm-5.3-flash",
+                    harbor_model_name="openai/cheaperinference/glm-5.3-flash",
+                    display_name="GLM 5.3 Flash",
+                ),
+                CatalogModel(
+                    provider_model_id="cheaperinference/gpt-4.1-nano",
+                    harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
+                    display_name="GPT 4.1 Nano",
+                    availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+                ),
+            )
 
+    await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, litellm_proxy=_PlatformCatalog()
+    )
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
         _service_with_real_cheaperinference(respond)
     )
@@ -186,20 +206,22 @@ async def test_cheaperinference_judge_serves_the_same_priced_catalog_as_the_run_
         row for row in response.json()["sources"] if row["id"] == "cheaperinference"
     )
     assert source["state"] == "live"
-    assert source["judge_selector"] == JudgeSelector.PROVIDER_ROUTE.value
     assert source["judge_route_prefix"] == "openai/cheaperinference"
-    # 425 layer B: the judge always rides the platform gateway route, never
-    # a per-user credential (own-key judging is a later layer).
     assert source["credential_required"] is False
-    assert len(_RECORDED_CATALOG["data"]) == 8
-    assert [model["slug"] for model in source["models"]] == [
-        "claude-fable-5.1",
-        "claude-opus-5",
-        "deepseek-v4.1-flash",
-        "glm-5.3",
-        "glm-5.3-flash",
-        "gpt-6-astra",
-    ]
+    # Only the platform row with an admissible price, never the account list.
+    assert [model["slug"] for model in source["models"]] == ["glm-5.3-flash"]
+
+
+async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    response = await client.get("/judges/models", headers=as_user(users["contributor"]))
+
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["state"] == "unavailable"
+    assert source["models"] == []
 
 
 def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:
