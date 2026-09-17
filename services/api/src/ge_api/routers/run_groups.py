@@ -69,7 +69,7 @@ from ge_api.services.runner_image_builds import (
     ensure_runner_image_build,
     rebuilding_message,
 )
-from ge_api.services.sandbox import resolve_run_group_sandboxes
+from ge_api.services.sandbox import ImagePublishPending, resolve_run_group_sandboxes
 from ge_core.config import RunnerEnvironment
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
@@ -239,6 +239,11 @@ async def create_run_group(
             storage=services.storage,
             bundle_root=services.settings.bundle_root,
         )
+        # A task held on 422's publish wait carries no execution plan yet; the
+        # uniform-plan check only binds the tasks that actually resolved.
+        resolved_plans = [
+            r for r in resolved_sandboxes if not isinstance(r, ImagePublishPending)
+        ]
         shared_sandbox_plans = {
             (
                 environment,
@@ -250,9 +255,9 @@ async def create_run_group(
                     )
                 ),
             )
-            for environment, kwargs in resolved_sandboxes
+            for environment, kwargs in resolved_plans
         }
-        if len(shared_sandbox_plans) != 1:
+        if len(shared_sandbox_plans) > 1:
             raise RunGroupRefused("child jobs resolved to different execution plans")
 
         jobs = []
@@ -276,9 +281,13 @@ async def create_run_group(
                     for agent in body.run.agents
                     for model in model_choices
                 ]
-        for selected, (child_environment, child_kwargs) in zip(
-            prepared.tasks, resolved_sandboxes, strict=True
-        ):
+        for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
+            pending = resolved if isinstance(resolved, ImagePublishPending) else None
+            child_environment, child_kwargs = (
+                (RunnerEnvironment.GCPBATCH.value, pending.environment_kwargs)
+                if pending is not None
+                else resolved
+            )
             for target_ordinal, launch in enumerate(launches):
                 for sample_ordinal in range(samples):
                     job = await submit_task_job(
@@ -329,6 +338,15 @@ async def create_run_group(
                         runner_contract_digest=wanted_runner_contract_digest,
                         cheaperinference_byok_enabled=(
                             services.settings.cheaperinference_byok_enabled
+                        ),
+                        pending_image_publish_workflow_id=(
+                            pending.workflow_id if pending is not None else None
+                        ),
+                        pending_image_publish_run_id=(
+                            pending.run_id if pending is not None else None
+                        ),
+                        pending_image_publish_dataset=(
+                            pending.dataset if pending is not None else None
                         ),
                     )
                     jobs.append(job)

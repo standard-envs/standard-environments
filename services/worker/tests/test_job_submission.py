@@ -387,6 +387,182 @@ async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
     ]
 
 
+# --- 422: hold a gcpbatch job on the publish it started ----------------------
+
+
+async def _submit_pending_gcpbatch_job(
+    session, service, ingested_task, data_dir, *, deadline=None
+):
+    from datetime import UTC, datetime, timedelta
+
+    return await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "p", "region": "r"},
+        pending_image_publish_workflow_id="dataset-images/plain/example",
+        pending_image_publish_run_id="run-1",
+        pending_image_publish_dataset="example",
+    ), deadline or (datetime.now(UTC) + timedelta(minutes=45))
+
+
+async def test_claim_defers_a_job_still_waiting_on_its_image_publish(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_api.services.temporal_control import ImagesPublishStatus
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    attempts_before = job.attempts
+
+    class StillRunning:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str | None]] = []
+
+        async def poll_images(self, workflow_id, *, run_id=None):
+            self.calls.append((workflow_id, run_id))
+            return ImagesPublishStatus(done=False, failed=False, error=None)
+
+    fake = StillRunning()
+    service._image_publish_client = fake
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.last_error == "waiting for image publish dataset-images/plain/example"
+    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    # A defer restores the attempt claim() charged: no ground is lost waiting.
+    assert job.attempts == attempts_before
+    assert runner.submissions == []
+    assert fake.calls == [("dataset-images/plain/example", "run-1")]
+
+
+async def test_claim_fails_a_job_whose_image_publish_failed(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_api.services.temporal_control import ImagesPublishStatus
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class Failed:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True, failed=True, error="registry push denied"
+            )
+
+    service._image_publish_client = Failed()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "image_publish_failed"
+    assert "registry push denied" in job.last_error
+    assert runner.submissions == []
+
+
+async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    job.pending_image_publish_deadline_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    class NeverCalled:
+        async def poll_images(self, *_a, **_k):  # pragma: no cover -- must not run
+            raise AssertionError("the ceiling must fail before polling Temporal")
+
+    service._image_publish_client = NeverCalled()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "image_publish_timeout"
+    assert "run `ge-ingest dataset-images publish example`" in job.last_error
+    assert runner.submissions == []
+
+
+async def test_claim_submits_a_job_once_its_image_publish_completes_and_remaps(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The shared task corpus builds `python:3.12-slim` from source (a local-only
+    reference until it is recorded), matching what 422 actually holds a job on."""
+    from ge_api.db.tables import EnvironmentImage
+    from ge_api.services.temporal_control import ImagesPublishStatus
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    digest = "sha256:" + "a" * 64
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest=digest,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class Completed:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(done=True, failed=False, error=None)
+
+    service._image_publish_client = Completed()
+
+    await service.tick()
+
+    await session.refresh(job)
+    # The fake runner resolves synchronously, so one tick both launches and
+    # ingests; what 422 cares about is that the launch happened at all.
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.pending_image_publish_workflow_id is None
+    assert job.pending_image_publish_run_id is None
+    assert job.pending_image_publish_dataset is None
+    assert job.pending_image_publish_deadline_at is None
+    assert job.last_error is None
+    assert [spec.job_id for spec in runner.submissions] == [job.job_id]
+    assert runner.submissions[0].environment_kwargs["images"] == {
+        "python:3.12-slim": f"us-east1-docker.pkg.dev/p/ge/python@{digest}"
+    }
+
+
 async def test_gateway_route_is_materialized_only_at_launch_and_released_terminally(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

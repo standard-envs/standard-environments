@@ -242,10 +242,11 @@ def get_image_publisher(request: Request) -> ImagePublishStarter | None:
 
     client = TemporalDatasetWorkflowClient(get_settings().temporal)
 
-    async def start(dataset: str) -> str | None:
-        # The pre-flight only needs the workflow id for its refusal message;
-        # start_images also carries the run id that `--wait` binds to (PR 230).
-        return (await client.start_images(dataset)).workflow_id
+    async def start(dataset: str) -> tuple[str, str | None] | None:
+        # `run_id` binds a later await to the exact run this call started (or
+        # joined), never a subsequent reuse of the same workflow id (PR 230, 422).
+        started = await client.start_images(dataset)
+        return started.workflow_id, started.run_id
 
     request.app.state.image_publisher = start
     return start

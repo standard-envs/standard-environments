@@ -5858,6 +5858,66 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
         await submit_task_job(session, task, models=["openai/gpt-5.4"], **submit)
 
 
+async def test_submit_task_job_holds_a_pending_image_publish(
+    api_app, session, task, tmp_path
+) -> None:
+    """422: a held submission is queued (not failed), with the workflow id
+    and deadline recorded on the row and echoed in `last_error`."""
+    from datetime import UTC, datetime
+
+    from ge_api.services.jobs import IMAGE_PUBLISH_WAIT_CEILING
+    from ge_core.ports.runner import RunStatus
+
+    before = datetime.now(UTC)
+    job = await submit_task_job(
+        session,
+        task,
+        meter=api_app.state.services.meter,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "p", "region": "r"},
+        pending_image_publish_workflow_id="dataset-images/plain/example",
+        pending_image_publish_run_id="run-1",
+        pending_image_publish_dataset="example",
+    )
+
+    assert job.status is RunStatus.PENDING
+    assert job.last_error == "waiting for image publish dataset-images/plain/example"
+    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    assert job.pending_image_publish_run_id == "run-1"
+    assert job.pending_image_publish_dataset == "example"
+    assert job.pending_image_publish_deadline_at is not None
+    assert (
+        before + IMAGE_PUBLISH_WAIT_CEILING
+        <= job.pending_image_publish_deadline_at
+        <= datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
+    )
+
+
+async def test_submit_task_job_without_a_pending_publish_leaves_the_fields_unset(
+    api_app, session, task, tmp_path
+) -> None:
+    """An ordinary submission never sets 422's hold columns."""
+    job = await submit_task_job(
+        session,
+        task,
+        meter=api_app.state.services.meter,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+
+    assert job.pending_image_publish_workflow_id is None
+    assert job.pending_image_publish_run_id is None
+    assert job.pending_image_publish_dataset is None
+    assert job.pending_image_publish_deadline_at is None
+    assert job.last_error is None
+
+
 async def test_oauth_launch_beside_an_api_key_enumerates_with_the_api_key(
     client, api_app, session, task, tmp_path
 ) -> None:

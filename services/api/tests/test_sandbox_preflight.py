@@ -1070,3 +1070,149 @@ def test_docker_job_row_exposes_its_frozen_images() -> None:
             )
         }
     }
+
+
+# --- 422: hold a gcpbatch job on the publish it started ----------------------
+
+
+async def _resolve_group_pending(monkeypatch, *, publisher):
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    async def unmapped(_session, references):
+        return {}, list(references)
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", unmapped)
+    return await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[_one_gcpbatch_task(["image-0:latest"])],
+        session=AsyncMock(),
+        image_publisher=publisher,
+    )
+
+
+async def test_run_group_holds_a_task_on_its_publish_instead_of_refusing(
+    monkeypatch,
+) -> None:
+    """422: the only refusal is local-only images and the publish started, so
+    the task is held rather than the whole group being refused."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        return f"dataset-images/plain/{dataset}", "run-1"
+
+    resolved = await _resolve_group_pending(monkeypatch, publisher=start)
+
+    assert len(resolved) == 1
+    pending = resolved[0]
+    assert isinstance(pending, ImagePublishPending)
+    assert pending.dataset == "example"
+    assert pending.workflow_id == "dataset-images/plain/example"
+    assert pending.run_id == "run-1"
+    assert pending.environment_kwargs == {"project_id": "p", "region": "r"}
+
+
+async def test_run_group_still_refuses_unmapped_images_without_a_publisher(
+    monkeypatch,
+) -> None:
+    """The 179 behaviour is unchanged when there is nothing to wait on."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    with pytest.raises(JobSubmissionRefused, match="is local-only"):
+        await _resolve_group_pending(monkeypatch, publisher=None)
+
+
+async def test_resolve_sandbox_holds_a_single_job_on_its_publish(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The single-job `/jobs` path (422) holds exactly like a run group."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
+    from ge_core.config import Settings
+
+    root = _docker_bundle(tmp_path, 'docker_image = "apex-agents-env:0.2.0"')
+
+    async def materialised(_storage, _digest, _root):
+        return root
+
+    async def unmapped(_session, references):
+        return {}, list(references)
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        return f"dataset-images/plain/{dataset}", "run-7"
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", unmapped)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+
+    with pytest.raises(ImagePublishPending) as exc:
+        await resolve_sandbox(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=Settings(),
+            storage=object(),
+            task=task,
+            bundle_root=tmp_path,
+            session=AsyncMock(),
+            image_publisher=start,
+        )
+    assert exc.value.dataset == "example"
+    assert exc.value.workflow_id == "dataset-images/plain/example"
+    assert exc.value.run_id == "run-7"
+
+
+async def test_resolve_sandbox_does_not_hold_when_another_reason_also_refuses(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """422's hold only applies when images are the *only* refusal; a second
+    reason (here: shared verifier mode) still fails the submission outright."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_sandbox
+    from ge_core.config import Settings
+
+    root = tmp_path / "bundle"
+    (root / "environment" / "filesystem").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "apex-agents-env:0.2.0"\n'
+        '[[steps]]\nname = "a"\n'
+    )
+
+    async def materialised(_storage, _digest, _root):
+        return root
+
+    async def unmapped(_session, references):
+        return {}, list(references)
+
+    started: list[str] = []
+
+    async def start(dataset: str) -> tuple[str, str | None]:
+        started.append(dataset)
+        return f"dataset-images/plain/{dataset}", "run-1"
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", unmapped)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+
+    with pytest.raises(JobSubmissionRefused, match="\\[\\[steps\\]\\]"):
+        await resolve_sandbox(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=Settings(),
+            storage=object(),
+            task=task,
+            bundle_root=tmp_path,
+            session=AsyncMock(),
+            image_publisher=start,
+        )
+    # The publish still starts (179): the images are named either way.
+    assert started == ["example"]
