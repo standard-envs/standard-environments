@@ -113,8 +113,7 @@ async def _record_ci_published_images(
             ):
                 touched += 1
         _adopt_pinned_image(runner, verified)
-    if touched:
-        await session.commit()
+    await session.commit()  # also ends an idempotent pass's read transaction
     return touched
 
 

@@ -324,30 +324,48 @@ async def test_reset_if_rebuilt_uses_equality_so_clock_skew_cannot_hide_a_build(
     assert runner.contract_cache_marker == finished
 
 
-async def test_reset_if_rebuilt_leaves_the_configured_tag_when_ci_managed(
+async def test_reset_if_rebuilt_clears_gcp_cache_without_adopting_when_ci_managed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """426 (Codex): red before -- with the beast build off, the CI-published
-    `:main` tag is authoritative; the API must not re-resolve or reset it."""
+    """426 (Codex r1, CodeRabbit): the configured GCP tag is never replaced by
+    a recorded digest, but a newly recorded build clears the cached verdict once."""
+    from datetime import UTC, datetime
+
     from ge_api.services import run_group_lanes as lanes
+
+    finished = datetime.now(UTC)
 
     class _Runner:
         resets = 0
+        contract_cache_marker = None
 
         def reset_contract_cache(self) -> None:
             self.resets += 1
 
-    def never() -> str:
-        raise AssertionError("the digest must not even be computed when CI-managed")
+        def adopt_runner_image(self, reference: str) -> None:
+            raise AssertionError("a CI-managed GCP lane must not adopt a digest")
+
+    async def latest(session, digest, provider="gcpbatch"):  # noqa: ANN001
+        return SimpleNamespace(
+            pushed_digest="ref@sha256:" + "c" * 64, finished_at=finished
+        )
+
+    async def latest_at(session, digest, provider="gcpbatch"):  # noqa: ANN001
+        return finished
 
     runner = _Runner()
-    monkeypatch.setattr(lanes, "worker_runner_contract_digest", never)
-    await lanes._reset_if_rebuilt(
-        runner,  # type: ignore[arg-type]
-        session=_FAKE_SESSION,  # type: ignore[arg-type]
-        services=_gcp_services(runner, beast_build_enabled=False),  # type: ignore[arg-type]
-    )
-    assert runner.resets == 0
+    monkeypatch.setattr(lanes, "worker_runner_contract_digest", lambda: "d1")
+    monkeypatch.setattr(lanes, "latest_succeeded_build", latest)
+    monkeypatch.setattr(lanes, "latest_succeeded_finished_at", latest_at)
+    services = _gcp_services(runner, beast_build_enabled=False)
+    for _ in range(2):
+        await lanes._reset_if_rebuilt(
+            runner,  # type: ignore[arg-type]
+            session=_FAKE_SESSION,  # type: ignore[arg-type]
+            services=services,  # type: ignore[arg-type]
+        )
+    assert runner.resets == 1
+    assert runner.contract_cache_marker == finished
 
 
 async def test_reset_if_rebuilt_still_adopts_a_ci_published_aws_image(

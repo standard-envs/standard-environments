@@ -627,6 +627,8 @@ async def test_reconcile_records_only_a_positively_verified_ci_image(
             touched_again = await poller_module.reconcile_runner_images(
                 session, services
             )
+            # CodeRabbit: an idempotent pass still ends its read transaction.
+            assert not session.in_transaction()
             rows = list(
                 await session.scalars(
                     sa.select(RunnerImageBuild).where(
