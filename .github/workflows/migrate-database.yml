@@ -49,7 +49,7 @@ jobs:
           applied=""
           # Only the migrate job deploys to this environment, newest first, so
           # no-op runs cost no requests and the scan stays within the rate limit.
-          for deployment in $(gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=database-migration-dev&per_page=100" \
+          for deployment in $(gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=database-migration-dev&per_page=100" \
               --jq '.[] | "\(.id):\(.sha)"'); do
             state="$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${deployment%%:*}/statuses?per_page=1" \
               --jq '.[0].state // empty')"

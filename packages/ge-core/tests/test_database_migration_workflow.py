@@ -33,7 +33,10 @@ def test_migration_runs_on_owner_dispatch_or_green_main_ci() -> None:
     check = pending["steps"][-1]["run"]
     assert 'if [ "$EVENT" = workflow_dispatch ]' in check
     # Codex r2: scan deployment records, never one jobs request per no-op run.
-    assert "deployments?environment=database-migration-dev" in check
+    assert (
+        'gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment='
+        "database-migration-dev" in check
+    )
     assert '"$state" = success' in check
     assert "actions/runs/" not in check
     assert config["permissions"]["deployments"] == "read"
