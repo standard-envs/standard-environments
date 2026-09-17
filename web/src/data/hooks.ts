@@ -1500,6 +1500,27 @@ export const MAX_STEP_CHARS = 200_000;
 
 /** Tool calls of one ATIF step that expand into rows; the rest are counted. */
 export const MAX_CALL_ROWS = 512;
+/** Rows of one trajectory that mount at all: the newest, behind one count of
+ * the earlier ones (Codex, PR 420 r6). */
+export const MAX_TRANSCRIPT_ROWS = 2048;
+
+function boundedRows(rows: TranscriptStep[]): TranscriptStep[] {
+  if (rows.length <= MAX_TRANSCRIPT_ROWS) return rows;
+  const kept = rows.slice(rows.length - MAX_TRANSCRIPT_ROWS);
+  const dropped = rows.length - kept.length;
+  const first = kept[0];
+  return [
+    {
+      id: "rows-omitted",
+      kind: "think",
+      name: "Agent",
+      detail: `… ${dropped.toLocaleString()} earlier rows are not shown; download the trace for the rest.`,
+      durationMs: 0,
+      ...(first?.stepId !== undefined ? { stepId: first.stepId } : {}),
+    },
+    ...kept,
+  ];
+}
 
 export function boundedStepText(text: string): string {
   if (text.length <= MAX_STEP_CHARS) return text;
@@ -1770,7 +1791,7 @@ function transcriptFromAtifView(
       cache: trajectory.final_metrics?.total_cached_tokens ?? null,
       output: trajectory.final_metrics?.total_completion_tokens ?? null,
     },
-    steps: converted,
+    steps: boundedRows(converted),
     ...(context?.lane !== undefined ? { lane: context.lane } : {}),
     ...(context?.phase !== undefined ? { phase: context.phase } : {}),
     ...(context?.liveTier !== undefined ? { liveTier: raw ? "raw" : context.liveTier } : {}),

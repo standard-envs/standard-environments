@@ -26,6 +26,7 @@ import {
   useAgentRoster,
   useForkComparison,
   MAX_CALL_ROWS,
+  MAX_TRANSCRIPT_ROWS,
   useLiveTranscript,
   usePlatformRun,
   useTaskList,
@@ -2489,6 +2490,30 @@ describe("useWorkspace with a live trial", () => {
     await waitFor(() => expect(mounted.result.current.transcript?.steps).toHaveLength(2));
     expect(mounted.result.current.transcript?.phase).toBe("verifier");
     mounted.unmount();
+  });
+
+  it("keeps at most MAX_TRANSCRIPT_ROWS rows of a trajectory, newest last, and says how many earlier rows it dropped (Codex, PR 420 r6)", () => {
+    const n = MAX_TRANSCRIPT_ROWS + 500;
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code" },
+        steps: Array.from({ length: n }, (_, i) => ({
+          step_id: i + 1,
+          source: "agent",
+          tool_calls: [{ tool_call_id: `c${i}`, function_name: "read", arguments: { path: `/${i}` } }],
+          observation: { results: [{ source_call_id: `c${i}`, content: `r${i}` }] },
+        })),
+      },
+      "complete",
+    );
+
+    expect(transcript.steps).toHaveLength(MAX_TRANSCRIPT_ROWS + 1);
+    expect(transcript.steps[0]?.kind).toBe("think");
+    expect(transcript.steps[0]?.detail).toContain("500 earlier rows");
+    expect(transcript.steps[1]?.stepId).toBe(501);
+    expect(transcript.steps.at(-1)?.result).toContain(`r${n - 1}`);
   });
 
   it("expands at most MAX_CALL_ROWS calls of one step and says how many it left out (Codex, PR 420 r3)", () => {

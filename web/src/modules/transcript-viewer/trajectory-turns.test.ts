@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TranscriptStep } from "@/contracts";
 
-import { outlineTrajectory } from "./trajectory-turns";
+import { groupRows, outlineTrajectory } from "./trajectory-turns";
 
 /**
  * Grouping is tested as a function rather than through the renderer, which is
@@ -18,6 +18,22 @@ const step = (
   detail: "detail",
   durationMs: 0,
   ...over,
+});
+
+describe("groupRows", () => {
+  it("groups a long run of raw chunks in linear time (Codex, PR 420 r6)", () => {
+    const n = 50_000;
+    const rows = Array.from({ length: n }, (_, i) =>
+      step({ id: `o${i}`, kind: "output", detail: `chunk ${i}` }),
+    );
+    const started = performance.now();
+
+    const groups = groupRows(rows);
+
+    expect(performance.now() - started).toBeLessThan(1500); // quadratic copying took seconds
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.kind === "output" ? groups[0].steps.length : 0).toBe(n);
+  });
 });
 
 describe("outlineTrajectory", () => {

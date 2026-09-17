@@ -37,16 +37,21 @@ export type RowGroup =
   | { readonly kind: "row"; readonly step: TranscriptStep }
   | { readonly kind: "output"; readonly steps: readonly TranscriptStep[] };
 
-/** Adjacent raw chunks belong together: a poll boundary is not a line break. */
+/** Adjacent raw chunks belong together: a poll boundary is not a line break.
+ * One group grows in place, so a long run costs its length, not its square. */
 export function groupRows(rows: readonly TranscriptStep[]): RowGroup[] {
   const groups: RowGroup[] = [];
+  let run: TranscriptStep[] | null = null;
   for (const step of rows) {
-    const last = groups[groups.length - 1];
-    if (step.kind === "output" && last?.kind === "output") {
-      groups[groups.length - 1] = { kind: "output", steps: [...last.steps, step] };
-    } else if (step.kind === "output") {
-      groups.push({ kind: "output", steps: [step] });
+    if (step.kind === "output") {
+      if (run === null) {
+        run = [step];
+        groups.push({ kind: "output", steps: run });
+      } else {
+        run.push(step);
+      }
     } else {
+      run = null;
       groups.push({ kind: "row", step });
     }
   }
