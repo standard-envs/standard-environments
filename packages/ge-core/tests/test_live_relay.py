@@ -4,11 +4,13 @@ worker pulls them into the same file contract the API already reads (414)."""
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import uuid4
 
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import (
+    LOG_TAIL_BYTES,
     LOG_TAIL_NAME,
     LiveRelayPull,
     LiveRelayPush,
@@ -24,8 +26,10 @@ from ge_core.live_trajectory import (
     make_stream_ref,
     read_latest_step_batch,
     read_meta,
+    read_relay_cursor,
     read_steps,
     write_meta,
+    write_relay_cursor,
 )
 
 JOB_ID = uuid4()
@@ -43,7 +47,13 @@ def _cursor(offset: int) -> LiveTailCursor:
     )
 
 
-def _publish_step(trial: Path, step_id: int, *, state=LiveStreamState.RUNNING) -> None:
+def _publish_step(
+    trial: Path,
+    step_id: int,
+    *,
+    state=LiveStreamState.RUNNING,
+    message: str | None = None,
+) -> None:
     stream_ref = make_stream_ref(JOB_ID, trial.name)
     append_step_batch(
         trial,
@@ -55,7 +65,7 @@ def _publish_step(trial: Path, step_id: int, *, state=LiveStreamState.RUNNING) -
                     "step_id": step_id,
                     "timestamp": None,
                     "source": "agent",
-                    "message": f"step {step_id}",
+                    "message": message or f"step {step_id}",
                 }
             ],
             last_step_id=step_id,
@@ -100,13 +110,14 @@ async def test_push_then_pull_reproduces_the_live_directory(tmp_path: Path) -> N
     store = _CountingStore(tmp_path / "bucket")
     push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
 
-    assert await push.sync(source_out) == 3
+    assert await push.sync(source_out) == 4  # two batches, the meta, the trial index
     prefix = live_prefix(JOB_ID, PHASE)
     assert prefix == f"jobs/{JOB_ID}/agent/live/"
     assert [n async for n in store.names(prefix)] == [
         f"{prefix}task__trial/batches/00000001.jsonl",
         f"{prefix}task__trial/batches/00000002.jsonl",
         f"{prefix}task__trial/meta.json",
+        f"{prefix}trials.json",
     ]
     # Nothing changed: nothing is re-uploaded.
     assert await push.sync(source_out) == 0
@@ -390,3 +401,133 @@ async def test_push_scrubs_the_log_tail_and_drops_partial_lines(tmp_path: Path) 
     assert "auth [redacted] ok\n" in text
     assert text.startswith("x" * 99 + "\n")  # the cut first line is dropped
     assert text.endswith("\n")
+
+
+class _ListingStore(LocalNamedObjectStore):
+    """Records every listing and bounded read the pull asks for."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.listings: list[tuple[str, str]] = []
+        self.bounded_reads: list[tuple[str, int]] = []
+        self.reads: list[str] = []
+
+    async def names(self, prefix: str, *, after: str = "") -> AsyncIterator[str]:
+        self.listings.append((prefix, after))
+        async for name in super().names(prefix, after=after):
+            yield name
+
+    async def read(self, name: str) -> bytes:
+        self.reads.append(name)
+        return await super().read(name)
+
+    async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+        self.bounded_reads.append((name, max_bytes))
+        return await super().read_prefix(name, max_bytes)
+
+
+async def test_pull_refuses_an_oversized_log_tail_without_downloading_it(
+    tmp_path: Path,
+) -> None:
+    """A VM that puts a huge object at the tail's key must not make the shared
+    worker read it whole on every poll (Codex P1, 418 r2)."""
+    store = _ListingStore(tmp_path / "bucket")
+    prefix = live_prefix(JOB_ID, PHASE)
+    await store.write(f"{prefix}{LOG_TAIL_NAME}", b"x" * (LOG_TAIL_BYTES * 4))
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+
+    report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
+
+    assert report.log_tail is None
+    assert not (worker_out / LOG_TAIL_NAME).exists()
+    assert f"{prefix}{LOG_TAIL_NAME}" not in store.reads
+    assert (f"{prefix}{LOG_TAIL_NAME}", LOG_TAIL_BYTES + 1) in store.bounded_reads
+    assert all(size <= LOG_TAIL_BYTES + 1 for _, size in store.bounded_reads)
+
+
+async def test_pull_lists_only_the_objects_after_its_cursor(tmp_path: Path) -> None:
+    """Work per poll must follow what is new, not the whole history: the push
+    keeps a trial index and the pull lists each trial's batches past its
+    cursor (Codex security, 418 r2)."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    store = _ListingStore(tmp_path / "bucket")
+    push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
+    await push.sync(source_out)
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    assert (await pull.pull(worker_out)).batches_applied == 2
+    _publish_step(trial, 3)
+    await push.sync(source_out)
+    store.listings.clear()
+
+    assert (await pull.pull(worker_out)).batches_applied == 1
+
+    prefix = live_prefix(JOB_ID, PHASE)
+    assert store.listings == [
+        (f"{prefix}task__trial/batches/", f"{prefix}task__trial/batches/00000002.jsonl")
+    ]
+    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2, 3]
+
+
+async def test_pull_starts_the_stream_over_when_a_retried_vm_pushes_from_step_one(
+    tmp_path: Path,
+) -> None:
+    """A Spot retry reruns the phase from scratch: its steps restart at 1 while
+    the push continues the object sequence; the mirror must restart with it,
+    never splice two executions (Codex, 418 r2)."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    _publish_step(trial, 3)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    await pull.pull(worker_out)
+    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2, 3]
+
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    retried = _trial(retry_out)
+    _publish_step(retried, 1, message="retry step 1")  # a different execution
+    retry_push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
+    await retry_push.sync(retry_out)
+    await pull.pull(worker_out)
+    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1]
+
+    _publish_step(retried, 2, message="retry step 2")
+    await retry_push.sync(retry_out)
+    await pull.pull(worker_out)
+    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2]
+    meta = read_meta(worker_out / "task__trial")
+    assert meta is not None and meta.last_step_id == 2
+
+
+def test_restore_keeps_the_archives_newer_live_state(tmp_path: Path) -> None:
+    """The VM finishes its stream before archiving, so the archive can hold
+    final batches the worker never pulled; a failed last pull must not let the
+    older stash erase them (Codex, 418 r2)."""
+    tree = tmp_path / "agent"
+    out = tree / "jobs" / str(JOB_ID)
+    trial = _trial(out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    write_relay_cursor(trial, 2)
+    stash = stash_live_state(tree, into=tmp_path / "stash")
+    # The archive lands: the VM's own, fuller copy of the same trial.
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    _publish_step(trial, 3, state=LiveStreamState.COMPLETE)
+
+    stash.restore()
+
+    assert [s["step_id"] for s in read_steps(trial)] == [1, 2, 3]
+    meta = read_meta(trial)
+    assert meta is not None and meta.state is LiveStreamState.COMPLETE
+    assert read_relay_cursor(trial) == 2  # the stash's cursor survives

@@ -5013,11 +5013,12 @@ async def test_terminal_reconcile_pulls_the_relay_once_more_before_sealing(
 
 
 class _BlockingPull:
-    """A pull that only ends when cancelled, recording what happened to it."""
+    """A pull that outlasts the poll interval, recording what happened to it."""
 
     def __init__(self, events: list[str]) -> None:
         self.events = events
         self.started = asyncio.Event()
+        self.release = asyncio.Event()
 
     async def pull(self, output_dir: Path):
         self.events.append("pull started")
@@ -5025,10 +5026,12 @@ class _BlockingPull:
             return SimpleNamespace(trials=[], batches_applied=0, log_tail=None)
         self.started.set()
         try:
-            await asyncio.Event().wait()  # the first pull hangs until cancelled
+            await self.release.wait()  # the first pull is slow, not stuck
         except asyncio.CancelledError:
             self.events.append("pull cancelled")
             raise
+        self.events.append("pull finished")
+        return SimpleNamespace(trials=[], batches_applied=0, log_tail=None)
 
 
 class SlowRelayRunner(FakeRunner):
@@ -5045,12 +5048,13 @@ class SlowRelayRunner(FakeRunner):
         return await super().status(handle)
 
 
-async def test_a_poll_settles_the_in_flight_relay_pull_before_asking_the_runner(
+async def test_a_poll_waits_for_the_in_flight_relay_pull_before_asking_the_runner(
     session, users, worker_settings
 ) -> None:
     """The runner's terminal status materialises `job.output_dir`; a pull still
-    writing into it would race the extraction (Codex, 418). The poll cancels
-    the pull first; the next poll's pull replays idempotently."""
+    writing into it would race the extraction (Codex, 418). The poll lets the
+    pull finish first: cancelling it every poll would restart a slow pull from
+    scratch forever (Codex, 418 r2)."""
     runner = SlowRelayRunner(result=job_result([trial_result()]))
     service = make_service(
         session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
@@ -5061,6 +5065,7 @@ async def test_a_poll_settles_the_in_flight_relay_pull_before_asking_the_runner(
     await service.poll(session, job)
     await asyncio.wait_for(runner.pull.started.wait(), 5)
     runner.status_value = RunStatus.SUCCEEDED
+    asyncio.get_running_loop().call_later(0.05, runner.pull.release.set)
 
     outcome = await asyncio.wait_for(service.poll(session, job), 10)
     await _drain_live_previews(service)
@@ -5069,6 +5074,6 @@ async def test_a_poll_settles_the_in_flight_relay_pull_before_asking_the_runner(
     assert runner.events[:4] == [
         "status running",
         "pull started",
-        "pull cancelled",
+        "pull finished",
         "status succeeded",
     ]

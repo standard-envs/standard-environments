@@ -48,6 +48,7 @@ class LiveStreamState(StrEnum):
 _TERMINAL_STATES = frozenset(
     {LiveStreamState.COMPLETE, LiveStreamState.FAILED, LiveStreamState.CANCELLED}
 )
+TERMINAL_STATES = _TERMINAL_STATES  # a sealed stream never restarts or regresses
 
 
 class LiveStreamMeta(BaseModel):

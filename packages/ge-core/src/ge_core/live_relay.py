@@ -4,6 +4,7 @@ The VM pushes step batches, meta, and a log tail; the worker replays them locall
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -15,13 +16,17 @@ from uuid import UUID
 
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.live_trajectory import (
+    TERMINAL_STATES,
     LiveStepBatch,
     LiveStreamMeta,
     append_step_batch,
+    live_directory,
+    live_publication_lock,
     read_latest_step_batch,
     read_meta,
     read_relay_cursor,
     read_step_records,
+    read_steps,
     safe_trial_directory,
     write_meta,
     write_relay_cursor,
@@ -37,6 +42,8 @@ _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _BATCH_NAME = re.compile(r"batches/(\d{8})\.jsonl$")
 _MAX_BATCH_OBJECT_BYTES = 8 * 1024 * 1024
 _MAX_META_OBJECT_BYTES = 64 * 1024
+_MAX_INDEX_OBJECT_BYTES = 64 * 1024
+TRIAL_INDEX_NAME = "trials.json"
 
 
 def live_prefix(job_id: UUID | str, phase: str) -> str:
@@ -59,6 +66,7 @@ class LiveRelayPush:
         self._prefix = live_prefix(job_id, phase)
         self._trials: dict[str, _TrialPushState] = {}
         self._log_digest: str | None = None
+        self._indexed: tuple[str, ...] = ()
 
     async def sync(
         self,
@@ -69,6 +77,7 @@ class LiveRelayPush:
     ) -> int:
         """Push what changed since the last call; return how many objects went up."""
         written = 0
+        live: list[str] = []
         for name in _trial_names(output_dir):
             try:
                 trial = safe_trial_directory(output_dir, name)
@@ -76,7 +85,16 @@ class LiveRelayPush:
                 continue
             if not (trial / ".ge-live").is_dir():
                 continue
+            live.append(name)
             written += await self._sync_trial(name, trial)
+        if tuple(live) != self._indexed and live:
+            # The pull discovers trials from this index, not from listing the
+            # whole prefix on every poll.
+            await self._store.write(
+                f"{self._prefix}{TRIAL_INDEX_NAME}", json.dumps(live).encode()
+            )
+            self._indexed = tuple(live)
+            written += 1
         if harbor_log is not None:
             written += await self._sync_log(harbor_log, scrub)
         return written
@@ -158,56 +176,81 @@ class LiveRelayPull:
 
     async def pull(self, output_dir: Path) -> PullReport:
         report = PullReport()
-        batches: dict[str, list[tuple[int, str]]] = {}
-        metas: dict[str, str] = {}
-        log_name: str | None = None
-        async for name in self._store.names(self._prefix):
-            relative = name[len(self._prefix) :]
-            if relative == "harbor.log.tail":
-                log_name = name
-                continue
-            trial, separator, rest = relative.partition("/")
-            if not separator or not _TRIAL_NAME.fullmatch(trial):
-                continue
-            match = _BATCH_NAME.fullmatch(rest)
-            if match is not None:
-                batches.setdefault(trial, []).append((int(match.group(1)), name))
-            elif rest == "meta.json":
-                metas[trial] = name
-        for trial in sorted(set(batches) | set(metas)):
+        for trial in await self._trials():
             try:
                 trial_dir = safe_trial_directory(output_dir, trial)
             except ValueError:
                 continue
             trial_dir.mkdir(mode=0o700, exist_ok=True)
             report.trials.append(trial)
-            applied, complete = await self._apply_batches(
-                trial_dir, sorted(batches.get(trial, []))
-            )
+            applied, complete = await self._apply_batches(trial_dir, trial)
             report.batches_applied += applied
-            if trial in metas and complete:
+            if complete:
                 # Meta advertising step N lands only once every batch up to N did.
-                await self._apply_meta(trial_dir, metas[trial])
-        if log_name is not None:
-            try:
-                report.log_tail = await self._store.read(log_name)
-            except NamedObjectMissing:
-                report.log_tail = None
-            if report.log_tail is not None:
-                _write_log_tail(output_dir, report.log_tail)
+                await self._apply_meta(trial_dir, f"{self._prefix}{trial}/meta.json")
+        report.log_tail = await self._log_tail()
+        if report.log_tail is not None:
+            _write_log_tail(output_dir, report.log_tail)
         return report
 
-    async def _apply_batches(
-        self, trial_dir: Path, ordered: list[tuple[int, str]]
-    ) -> tuple[int, bool]:
-        """(batches applied, whether every listed batch is now applied)."""
+    async def _trials(self) -> list[str]:
+        """Trial names from the push's index; a full listing only before an
+        index exists (a VM image from before the index wrote none)."""
+        try:
+            raw = await self._store.read_prefix(
+                f"{self._prefix}{TRIAL_INDEX_NAME}", _MAX_INDEX_OBJECT_BYTES + 1
+            )
+            if len(raw) <= _MAX_INDEX_OBJECT_BYTES:
+                listed = json.loads(raw)
+                if isinstance(listed, list):
+                    return sorted(
+                        {
+                            n
+                            for n in listed
+                            if isinstance(n, str) and _TRIAL_NAME.fullmatch(n)
+                        }
+                    )
+        except (NamedObjectMissing, ValueError):
+            pass
+        found: set[str] = set()
+        async for name in self._store.names(self._prefix):
+            trial, separator, _ = name[len(self._prefix) :].partition("/")
+            if separator and _TRIAL_NAME.fullmatch(trial):
+                found.add(trial)
+        return sorted(found)
+
+    async def _log_tail(self) -> bytes | None:
+        """The bounded tail, never a whole oversized object (a VM's key, its bytes)."""
+        name = f"{self._prefix}{LOG_TAIL_NAME}"
+        try:
+            tail = await self._store.read_prefix(name, LOG_TAIL_BYTES + 1)
+        except NamedObjectMissing:
+            return None
+        if len(tail) > LOG_TAIL_BYTES:
+            logger.warning(
+                "live relay log tail %s exceeds %d bytes", name, LOG_TAIL_BYTES
+            )
+            return None
+        return tail
+
+    async def _apply_batches(self, trial_dir: Path, trial: str) -> tuple[int, bool]:
+        """(batches applied, whether every listed batch is now applied); only the
+        objects past the relay cursor are listed, so a poll costs what is new."""
         cursor = read_relay_cursor(trial_dir)
+        batch_prefix = f"{self._prefix}{trial}/batches/"
+        ordered: list[tuple[int, str]] = []
+        async for name in self._store.names(
+            batch_prefix, after=f"{batch_prefix}{cursor:08d}.jsonl"
+        ):
+            match = _BATCH_NAME.fullmatch(name[len(f"{self._prefix}{trial}/") :])
+            if match is not None:
+                ordered.append((int(match.group(1)), name))
         applied = 0
-        for sequence, name in ordered:
+        for sequence, name in sorted(ordered):
             if sequence <= cursor:
                 continue
             try:
-                raw = await self._store.read(name)
+                raw = await self._store.read_prefix(name, _MAX_BATCH_OBJECT_BYTES + 1)
                 if len(raw) > _MAX_BATCH_OBJECT_BYTES:
                     raise ValueError(
                         f"batch object exceeds {_MAX_BATCH_OBJECT_BYTES} bytes"
@@ -220,6 +263,17 @@ class LiveRelayPull:
                 return applied, False
             latest = read_latest_step_batch(trial_dir)
             already = latest is not None and batch.last_step_id <= latest.last_step_id
+            if (
+                already
+                and _starts_over(batch)
+                and not _sealed(trial_dir)
+                and not _matches_local(trial_dir, batch)
+            ):
+                # A retried VM (spot preemption) reran the phase from scratch:
+                # its stream restarts at step 1 and so does the mirror. A
+                # cursorless replay of the same steps is not a restart.
+                _restart_stream(trial_dir)
+                already = False
             if not already:
                 try:
                     append_step_batch(trial_dir, batch)
@@ -232,13 +286,36 @@ class LiveRelayPull:
 
     async def _apply_meta(self, trial_dir: Path, name: str) -> None:
         try:
-            raw = await self._store.read(name)
+            raw = await self._store.read_prefix(name, _MAX_META_OBJECT_BYTES + 1)
             if len(raw) > _MAX_META_OBJECT_BYTES:
                 return
             meta = LiveStreamMeta.model_validate_json(raw)
             write_meta(trial_dir, meta)  # never regresses a sealed stream
         except (NamedObjectMissing, ValueError):
             return
+
+
+def _starts_over(batch: LiveStepBatch) -> bool:
+    first = batch.steps[0].get("step_id") if batch.steps else None
+    return type(first) is int and first == 1
+
+
+def _matches_local(trial_dir: Path, batch: LiveStepBatch) -> bool:
+    local = {step.get("step_id"): step for step in read_steps(trial_dir)}
+    return all(local.get(step.get("step_id")) == step for step in batch.steps)
+
+
+def _sealed(trial_dir: Path) -> bool:
+    meta = read_meta(trial_dir)
+    return meta is not None and meta.state in TERMINAL_STATES
+
+
+def _restart_stream(trial_dir: Path) -> None:
+    """Drop the mirrored steps and meta; the relay cursor keeps its place."""
+    live = live_directory(trial_dir)
+    with live_publication_lock(trial_dir):
+        for name in ("steps.jsonl", "meta.json"):
+            (live / name).unlink(missing_ok=True)
 
 
 def _trial_names(output_dir: Path) -> list[str]:
@@ -285,17 +362,35 @@ class LiveStash:
     relative: list[str] = field(default_factory=list)
 
     def restore(self) -> None:
-        """Put the stashed state back, replacing whatever the archive carried."""
+        """Put the stashed state back over the archive's copy, unless the
+        archive's live state reaches further: the VM finishes its stream before
+        archiving, so a failed last pull must not lose those final batches."""
         for name in self.relative:
             source = self.into / name
             target = self.tree / name
             if target.is_dir() and not target.is_symlink():
+                if _archive_reaches_further(source, target):
+                    # The archive's fuller copy stays; only the relay cursor
+                    # (the worker's own bookkeeping) comes over from the stash.
+                    write_relay_cursor(target.parent, read_relay_cursor(source.parent))
+                    shutil.rmtree(source, ignore_errors=True)
+                    continue
                 shutil.rmtree(target)
             elif target.exists() or target.is_symlink():
                 target.unlink()
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(source), str(target))
         shutil.rmtree(self.into, ignore_errors=True)
+
+
+def _archive_reaches_further(stashed: Path, archived: Path) -> bool:
+    if archived.name != LIVE_DIR_NAME:
+        return False
+    mine = read_latest_step_batch(stashed.parent)
+    theirs = read_latest_step_batch(archived.parent)
+    if theirs is None:
+        return False
+    return mine is None or theirs.last_step_id > mine.last_step_id
 
 
 def stash_live_state(tree: Path, *, into: Path) -> LiveStash:

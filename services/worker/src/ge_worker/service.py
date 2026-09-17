@@ -1008,10 +1008,11 @@ class JobService:
         return await self._with_observer(job, runner, runner.status, handle)
 
     async def _settle_live_pull(self, job_id: UUID) -> None:
+        """Let an in-flight pull finish: cancelling it each poll would restart
+        a slow pull from scratch forever (Codex, 418 r2)."""
         task = self._preview_tasks.get(job_id)
         if task is None or task.done():
             return
-        task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
     async def _runner_cancel(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
