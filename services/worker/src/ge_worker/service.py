@@ -1783,9 +1783,23 @@ class JobService:
             self._image_publish_client = TemporalDatasetWorkflowClient(
                 self._services.settings.temporal
             )
-        publish_status = await self._image_publish_client.poll_images(
-            workflow_id, run_id=job.pending_image_publish_run_id
-        )
+        try:
+            publish_status = await self._image_publish_client.poll_images(
+                workflow_id, run_id=job.pending_image_publish_run_id
+            )
+        except Exception as exc:  # noqa: BLE001 -- a Temporal outage must not strand the claim
+            # CodeRabbit r1: the poll escaping here left the job RUNNING with a
+            # spent attempt until the lease expired.
+            await store.defer_unstarted_launch(
+                session,
+                job,
+                error=(
+                    f"image publish {workflow_id} poll failed: "
+                    f"{type(exc).__name__}: {exc}"
+                ),
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return True
         if not publish_status.done:
             await store.defer_unstarted_launch(
                 session,

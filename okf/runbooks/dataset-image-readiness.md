@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Dataset Image Readiness and Pre-Publish"
-description: "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial."
+description: "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422)."
 resource: "services/api/src/ge_api/services/dataset_images.py"
 tags:
   - runbook
@@ -104,8 +104,9 @@ image is refused **at submit**, before any VM, with:
 The check is **fail-open**: if the registry is unreachable from the API host it
 never refuses a valid submission (the mid-trial classifier remains the backstop),
 which is why the flag ships **off by default** -- turn it on only once the API
-host can reach the registry. It is not admin-gated: a stale image is caught for
-every submitter, not only admins.
+host can reach the registry. The liveness check is not admin-gated: a stale
+image is caught for every submitter. What differs by role is what happens next:
+a non-admin is refused at submit; an admin's job is held on the publish (below).
 
 Since 422 an admin submission whose *only* refusal is local-only images is not
 refused when the publish workflow starts: the job (or that task's children in a
@@ -125,7 +126,9 @@ refusal reason still get the submit-time refusal above.
 3. `publish <ds> --wait` on (2)'s dataset -> completes, then `verify` is clean.
 4. Launch real batches on a ready dataset -> zero `environment_image_unavailable`.
 5. Gate (needs the API deployed with the flag on): submit against a dataset with a
-   stale row -> early refusal that names the publish command, not a mid-trial death.
+   stale row as a non-admin -> early refusal that names the publish command, not
+   a mid-trial death; as an admin -> a `PENDING` job whose `last_error` names
+   the publish workflow, which launches once the publish completes.
 
 ## Per-task source builds (GE-265)
 

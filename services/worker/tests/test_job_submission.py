@@ -449,6 +449,40 @@ async def test_claim_defers_a_job_still_waiting_on_its_image_publish(
     assert fake.calls == [("dataset-images/plain/example", "run-1")]
 
 
+async def test_claim_defers_a_held_job_when_the_publish_poll_itself_fails(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """CodeRabbit r1, PR 425: a Temporal connect or describe failure is an
+    outage, not a verdict; the claim is returned with its attempt restored.
+    Red before: the exception escaped `tick()` and the job stayed RUNNING."""
+    data_dir = tmp_path / "data-poll-fails"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    attempts_before = job.attempts
+
+    class Unreachable:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            raise RuntimeError("temporal frontend unreachable")
+
+    service._image_publish_client = Unreachable()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == attempts_before
+    assert job.lease_token is None
+    assert "poll failed: RuntimeError: temporal frontend unreachable" in (
+        job.last_error or ""
+    )
+    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    assert runner.submissions == []
+
+
 async def test_claim_fails_a_job_whose_image_publish_failed(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
