@@ -1,0 +1,442 @@
+"""Per-credential BYOK model listing with prices (ticket 424).
+
+The roster deliberately embeds only `choices` for a BYOK route to avoid
+repeating price objects per agent; this endpoint is the picker's own fetch
+for the priced rows, once per credential.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from decimal import Decimal
+from uuid import UUID
+
+import httpx
+import pytest
+
+from ge_api.deps import get_model_catalogs
+from ge_api.testing import as_user
+from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.adapters.provider_http_catalogs import CheaperInferenceModelsCatalog
+from ge_core.models.model_providers import MODEL_PROVIDERS
+
+# A trimmed, field-exact copy of a live `/v1/models` response (recorded
+# 2026-09-16): six usable chat models plus two non-chat rows the normalizer
+# must drop (video and image endpoints), matching the real 66-in/60-out shape.
+_RECORDED_CATALOG = {
+    "object": "list",
+    "data": [
+        {
+            "id": "claude-fable-5.1",
+            "context_length": 1000000,
+            "max_output_tokens": 128000,
+            "object": "model",
+            "owned_by": "Anthropic",
+            "provider": "Anthropic",
+            "type": "text",
+            "endpoint": "/v1/chat/completions",
+            "capabilities": {
+                "vision": True,
+                "video": False,
+                "reasoning": True,
+                "streaming": True,
+                "image_generation": False,
+                "image_edit": False,
+            },
+            "is_free": False,
+            "available_until": None,
+            "pricing": {
+                "currency": "USD",
+                "input_per_million": "7.000000",
+                "cache_read_input_per_million": "0.175000",
+                "cache_write_input_per_million": "8.500000",
+                "output_per_million": "35.000000",
+                "source": "catalog",
+                "list_input_per_million": "10.000000",
+                "list_output_per_million": "50.000000",
+                "zero_data_retention": False,
+            },
+        },
+        {
+            "id": "claude-opus-5",
+            "context_length": 1000000,
+            "max_output_tokens": 128000,
+            "object": "model",
+            "owned_by": "Anthropic",
+            "provider": "Anthropic",
+            "type": "text",
+            "endpoint": "/v1/chat/completions",
+            "capabilities": {
+                "vision": False,
+                "video": False,
+                "reasoning": True,
+                "streaming": True,
+                "image_generation": False,
+                "image_edit": False,
+            },
+            "is_free": False,
+            "available_until": None,
+            "pricing": {
+                "currency": "USD",
+                "input_per_million": "3.500000",
+                "cache_read_input_per_million": "0.350000",
+                "cache_write_input_per_million": "4.250000",
+                "output_per_million": "17.500000",
+                "source": "catalog",
+                "list_input_per_million": "5.000000",
+                "list_output_per_million": "25.000000",
+                "zero_data_retention": False,
+            },
+        },
+        {
+            "id": "deepseek-v4.1-flash",
+            "context_length": 1048576,
+            "max_output_tokens": 384000,
+            "object": "model",
+            "owned_by": "DeepSeek",
+            "provider": "DeepSeek",
+            "type": "text",
+            "endpoint": "/v1/chat/completions",
+            "capabilities": {
+                "vision": True,
+                "video": False,
+                "reasoning": True,
+                "streaming": True,
+                "image_generation": False,
+                "image_edit": False,
+            },
+            "is_free": False,
+            "available_until": None,
+            "pricing": {
+                "currency": "USD",
+                "input_per_million": "0.105000",
+                "cache_read_input_per_million": "0.002100",
+                "cache_write_input_per_million": "0.105000",
+                "output_per_million": "0.420000",
+                "source": "catalog",
+                "list_input_per_million": "0.150000",
+                "list_output_per_million": "0.600000",
+                "zero_data_retention": False,
+            },
+        },
+        {
+            "id": "glm-5.3",
+            "context_length": 1000000,
+            "max_output_tokens": 131072,
+            "object": "model",
+            "owned_by": "Z.ai",
+            "provider": "Z.ai",
+            "type": "text",
+            "endpoint": "/v1/chat/completions",
+            "capabilities": {
+                "vision": False,
+                "video": False,
+                "reasoning": True,
+                "streaming": True,
+                "image_generation": False,
+                "image_edit": False,
+            },
+            "is_free": False,
+            "available_until": None,
+            "pricing": {
+                "currency": "USD",
+                "input_per_million": "0.770000",
+                "cache_read_input_per_million": "0.119000",
+                "cache_write_input_per_million": "0.770000",
+                "output_per_million": "2.420000",
+                "source": "catalog",
+                "list_input_per_million": "1.400000",
+                "list_output_per_million": "4.400000",
+                "zero_data_retention": False,
+            },
+        },
+        {
+            "id": "glm-5.3-flash",
+            "context_length": 1048576,
+            "max_output_tokens": 131072,
+            "object": "model",
+            "owned_by": "Z.ai",
+            "provider": "Z.ai",
+            "type": "text",
+            "endpoint": "/v1/chat/completions",
+            "capabilities": {
+                "vision": True,
+                "video": True,
+                "reasoning": True,
+                "streaming": True,
+                "image_generation": False,
+                "image_edit": False,
+            },
+            "is_free": False,
+            "available_until": None,
+            "pricing": {
+                "currency": "USD",
+                "input_per_million": "0.056398",
+                "cache_read_input_per_million": "0.011280",
+                "cache_write_input_per_million": "0.056398",
+                "output_per_million": "0.187966",
+                "source": "catalog",
+                "list_input_per_million": "0.150000",
+                "list_output_per_million": "0.500000",
+                "zero_data_retention": False,
+            },
+        },
+        {
+            "id": "gpt-6-astra",
+            "context_length": 1050000,
+            "max_output_tokens": 128000,
+            "object": "model",
+            "owned_by": "OpenAI",
+            "provider": "OpenAI",
+            "type": "text",
+            "endpoint": "/v1/chat/completions",
+            "capabilities": {
+                "vision": True,
+                "video": False,
+                "reasoning": True,
+                "streaming": True,
+                "image_generation": False,
+                "image_edit": False,
+            },
+            "is_free": False,
+            "available_until": None,
+            "pricing": {
+                "currency": "USD",
+                "input_per_million": "7.000000",
+                "cache_read_input_per_million": "0.700000",
+                "cache_write_input_per_million": "8.500000",
+                "output_per_million": "35.000000",
+                "source": "catalog",
+                "list_input_per_million": "10.000000",
+                "list_output_per_million": "50.000000",
+                "zero_data_retention": False,
+            },
+        },
+        # Dropped: not a chat endpoint (video generation).
+        {
+            "id": "seedance-2.0",
+            "context_length": None,
+            "max_output_tokens": None,
+            "object": "model",
+            "owned_by": "Bytedance",
+            "provider": "Bytedance",
+            "type": "video",
+            "endpoint": "/v1/videos/generations",
+            "capabilities": {
+                "vision": False,
+                "video": True,
+                "reasoning": False,
+                "streaming": True,
+                "image_generation": True,
+                "image_edit": False,
+            },
+            "is_free": False,
+            "available_until": None,
+            "pricing": {
+                "currency": "USD",
+                "input_per_million": "0.000000",
+                "output_per_million": "0.000000",
+                "media_unit_price": "0.128520",
+                "media_unit": "second",
+                "source": "catalog",
+                "list_input_per_million": "0.000000",
+                "list_output_per_million": "0.000000",
+                "zero_data_retention": False,
+            },
+        },
+        # Dropped: not a streaming chat model (image generation).
+        {
+            "id": "nano-banana",
+            "context_length": None,
+            "max_output_tokens": None,
+            "object": "model",
+            "owned_by": "Google",
+            "provider": "Google",
+            "type": "image",
+            "endpoint": "/v1/images/generations",
+            "capabilities": {
+                "vision": False,
+                "video": False,
+                "reasoning": False,
+                "streaming": False,
+                "image_generation": True,
+                "image_edit": False,
+            },
+            "is_free": False,
+            "available_until": None,
+            "pricing": {
+                "currency": "USD",
+                "input_per_million": "0.210000",
+                "output_per_million": "1.750000",
+                "media_unit_price": "0.031200",
+                "media_unit": "image",
+                "source": "catalog",
+                "list_input_per_million": "0.300000",
+                "list_output_per_million": "2.500000",
+                "zero_data_retention": False,
+            },
+        },
+    ],
+    "pricing_version": "sha256:7f81ceebfee9f05a5ed36931",
+    "pricing_checked_at": "2026-09-16T23:00:43.253Z",
+    "pricing_updated_at": "2026-08-05T00:00:00.000Z",
+}
+
+
+class _FakeSecretStore:
+    async def put(self, secret: str) -> str:
+        del secret
+        return "fake-ref"
+
+    async def get(self, ref: str) -> str:
+        del ref
+        return "ci-test-secret"
+
+    async def delete(self, ref: str) -> None:
+        del ref
+
+
+def _service_with_real_cheaperinference(respond) -> ModelCatalogService:
+    """The real adapter and normalizer, over a mocked transport -- proves the
+    route drives production parsing, not a test double's shortcut."""
+    provider = MODEL_PROVIDERS["cheaperinference"]
+    transport = httpx.MockTransport(respond)
+    source = CheaperInferenceModelsCatalog(
+        provider, _FakeSecretStore(), transport=httpx.AsyncClient(transport=transport)
+    )
+    return ModelCatalogService({"cheaperinference": source}, MODEL_PROVIDERS)
+
+
+async def _register_cheaperinference_credential(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    api_app,
+    *,
+    user_key: str = "contributor",
+    secret: str = "ci-private-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+) -> UUID:
+    async def accept(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "cheaperinference",
+            "kind": "api_key",
+            "label": "My CheaperInference",
+            "secret": secret,
+        },
+        headers=as_user(users[user_key]),
+    )
+    assert response.status_code == 201, response.text
+    return UUID(response.json()["credential_id"])
+
+
+async def test_credential_models_returns_priced_rows_shaped_like_the_recorded_catalog(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer ci-test-secret"
+        return httpx.Response(200, json=_RECORDED_CATALOG)
+
+    credential_id = await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(respond)
+    )
+    try:
+        response = await client.get(
+            f"/settings/credentials/{credential_id}/models",
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # 8 in the recorded page, 6 usable chat models -- the video and image
+    # rows are dropped by the normalizer's shape filter, same as production.
+    assert len(_RECORDED_CATALOG["data"]) == 8
+    assert body["total"] == 6
+    assert [item["provider_model_id"] for item in body["items"]] == [
+        "claude-fable-5.1",
+        "claude-opus-5",
+        "deepseek-v4.1-flash",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "gpt-6-astra",
+    ]
+    fable = next(
+        item
+        for item in body["items"]
+        if item["provider_model_id"] == "claude-fable-5.1"
+    )
+    assert Decimal(str(fable["price"]["input_usd_per_token"])) == Decimal(
+        "7.000000"
+    ) / Decimal(1_000_000)
+    assert Decimal(str(fable["price"]["output_usd_per_token"])) == Decimal(
+        "35.000000"
+    ) / Decimal(1_000_000)
+    assert body["freshness"] == "fresh"
+    assert body["reason"] is None
+
+
+async def test_credential_models_refuses_a_foreign_credential(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    credential_id = await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app, user_key="contributor"
+    )
+
+    response = await client.get(
+        f"/settings/credentials/{credential_id}/models",
+        headers=as_user(users["reviewer"]),
+    )
+
+    assert response.status_code == 403, response.text
+
+
+async def test_credential_models_reports_an_unavailable_catalog_reason(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    # OpenRouter has no per-credential live-catalog adapter (it is served
+    # through the gateway instead), so this credential's provider row has no
+    # entry the endpoint can enumerate.
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "OpenRouter key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+
+    response = await client.get(
+        f"/settings/credentials/{credential_id}/models",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["items"] == []
+    assert body["freshness"] == "unavailable"
+    assert body["reason"] == "provider_unavailable"
