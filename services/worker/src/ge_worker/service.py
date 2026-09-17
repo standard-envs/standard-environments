@@ -1768,24 +1768,8 @@ class JobService:
     async def _resolve_sandbox_preflight(
         self, session: AsyncSession, job: JobSubmission
     ) -> bool:
-        """One tick of 427's deferred gcpbatch registry liveness probe: the
-        submit request found every ref this job needs already registry-mapped
-        but never confirmed the digests are live. True when this claim is
-        spent (failed); False once images are verified and written, and the
-        caller should fall through to a normal launch in the same claim."""
-        now = datetime.now(UTC)
-        if (
-            job.sandbox_preflight_deadline_at is not None
-            and now >= job.sandbox_preflight_deadline_at
-        ):
-            await store.fail_unstarted_launch(
-                session,
-                job,
-                error="sandbox image liveness probe did not complete in time; resubmit",
-                failure_reason="sandbox_preflight_timeout",
-                failure_retryable=False,
-            )
-            return True
+        """427's deferred liveness probe at claim; it fails open within 30 s, so
+        no wall-clock deadline applies. True when the job failed (a dead image)."""
         digest: str | None = None
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
@@ -1839,7 +1823,6 @@ class JobService:
                 )
             )
         job.sandbox_preflight_pending_at = None
-        job.sandbox_preflight_deadline_at = None
         job.last_error = None
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])

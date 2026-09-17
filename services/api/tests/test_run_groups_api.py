@@ -7809,6 +7809,38 @@ async def test_a_task_whose_publish_started_is_held_while_its_siblings_launch(
 # --- 427: defer the gcpbatch registry liveness probe to the worker ----------
 
 
+async def test_group_refuses_a_deferred_liveness_task_with_a_different_plan(
+    client, session, users, monkeypatch
+) -> None:
+    """427 controller review: a liveness-deferred task skips the router's plan
+    check, and the service-level check on created jobs still refuses a mix."""
+    from ge_api.services.sandbox import SandboxPreflightPending
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        return [
+            ("gcpbatch", {"project_id": "project-a", "region": "us-east1"}),
+            SandboxPreflightPending(
+                environment_kwargs={"project_id": "project-b", "region": "us-east1"}
+            ),
+        ]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-deferred-divergent")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "child jobs resolved to different execution plans"
+    )
+
+
 async def test_a_deferred_liveness_task_is_held_while_its_siblings_launch(
     client, session, users, monkeypatch
 ) -> None:
@@ -7845,7 +7877,6 @@ async def test_a_deferred_liveness_task_is_held_while_its_siblings_launch(
         held.setdefault(job.task_id, job.sandbox_preflight_pending_at is not None)
         assert held[job.task_id] == (job.sandbox_preflight_pending_at is not None)
         if job.sandbox_preflight_pending_at is not None:
-            assert job.sandbox_preflight_deadline_at is not None
             assert job.last_error == "checking image liveness"
     assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
     stages = {child["task_id"]: child["stage"] for child in response.json()["children"]}

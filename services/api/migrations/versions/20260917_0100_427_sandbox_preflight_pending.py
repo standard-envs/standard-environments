@@ -16,12 +16,7 @@ def upgrade() -> None:
         "job_submissions",
         sa.Column("sandbox_preflight_pending_at", sa.DateTime(timezone=True)),
     )
-    op.add_column(
-        "job_submissions",
-        sa.Column("sandbox_preflight_deadline_at", sa.DateTime(timezone=True)),
-    )
 
 
 def downgrade() -> None:
-    op.drop_column("job_submissions", "sandbox_preflight_deadline_at")
     op.drop_column("job_submissions", "sandbox_preflight_pending_at")

@@ -637,10 +637,8 @@ async def test_claim_submits_a_job_once_its_image_publish_completes_and_remaps(
 
 
 async def _submit_pending_sandbox_preflight_job(
-    session, service, ingested_task, data_dir, *, deadline=None
+    session, service, ingested_task, data_dir
 ):
-    from datetime import UTC, datetime, timedelta
-
     return await submit_task_job(
         session,
         ingested_task,
@@ -653,7 +651,7 @@ async def _submit_pending_sandbox_preflight_job(
         environment="gcpbatch",
         environment_kwargs={"project_id": "p", "region": "r"},
         sandbox_preflight_pending=True,
-    ), deadline or (datetime.now(UTC) + timedelta(minutes=5))
+    )
 
 
 async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
@@ -683,7 +681,7 @@ async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
     runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
     service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
     service._services = replace(service._services, runners={"gcpbatch": runner})
-    job, _deadline = await _submit_pending_sandbox_preflight_job(
+    job = await _submit_pending_sandbox_preflight_job(
         session, service, ingested_task, data_dir
     )
     assert job.last_error == "checking image liveness"
@@ -702,7 +700,6 @@ async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
     await session.refresh(job)
     assert live_calls == [{f"us-east1-docker.pkg.dev/p/ge/python@{digest}"}]
     assert job.sandbox_preflight_pending_at is None
-    assert job.sandbox_preflight_deadline_at is None
     assert job.last_error is None
     # The fake runner resolves synchronously, so one tick both launches and
     # ingests; what 427 cares about is that the deferred images got written
@@ -712,6 +709,53 @@ async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
     assert runner.submissions[0].environment_kwargs["images"] == {
         "python:3.12-slim": f"us-east1-docker.pkg.dev/p/ge/python@{digest}"
     }
+
+
+async def test_a_deferred_preflight_claimed_long_after_submit_still_launches(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """427 controller review: the removed 5-minute deadline from submit failed
+    every held job a busy queue claimed later, before any probe ran."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.db.tables import EnvironmentImage
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    digest = "sha256:" + "d" * 64
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest=digest,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job = await _submit_pending_sandbox_preflight_job(
+        session, service, ingested_task, data_dir
+    )
+    long_ago = datetime.now(UTC) - timedelta(hours=1)
+    job.sandbox_preflight_pending_at = long_ago
+    job.submitted_at = long_ago
+    await session.flush()
+
+    async def live(refs: set[str]) -> set[str]:
+        return set()
+
+    monkeypatch.setattr(
+        "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: live
+    )
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.failure_reason is None
+    assert [spec.job_id for spec in runner.submissions] == [job.job_id]
 
 
 async def test_claim_fails_a_deferred_sandbox_preflight_when_the_image_is_dead(
@@ -739,7 +783,7 @@ async def test_claim_fails_a_deferred_sandbox_preflight_when_the_image_is_dead(
     runner = FakeRunner()
     service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
     service._services = replace(service._services, runners={"gcpbatch": runner})
-    job, _deadline = await _submit_pending_sandbox_preflight_job(
+    job = await _submit_pending_sandbox_preflight_job(
         session, service, ingested_task, data_dir
     )
 
@@ -756,34 +800,6 @@ async def test_claim_fails_a_deferred_sandbox_preflight_when_the_image_is_dead(
     assert job.failure_reason == "sandbox_preflight_failed"
     assert job.failure_retryable is False
     assert "python:3.12-slim" in (job.last_error or "")
-    assert runner.submissions == []
-
-
-async def test_claim_fails_a_deferred_sandbox_preflight_that_exceeded_its_deadline(
-    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
-) -> None:
-    from datetime import UTC, datetime, timedelta
-
-    data_dir = tmp_path / "data"
-    runner = FakeRunner()
-    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
-    service._services = replace(service._services, runners={"gcpbatch": runner})
-    job, _deadline = await _submit_pending_sandbox_preflight_job(
-        session, service, ingested_task, data_dir
-    )
-    job.sandbox_preflight_deadline_at = datetime.now(UTC) - timedelta(seconds=1)
-    await session.flush()
-
-    async def never_called(*_a, **_k):  # pragma: no cover -- must not run
-        raise AssertionError("the ceiling must fail before probing liveness")
-
-    monkeypatch.setattr("ge_worker.service.demote_stale_images", never_called)
-    await service.tick()
-
-    await session.refresh(job)
-    assert job.status is RunStatus.FAILED
-    assert job.failure_reason == "sandbox_preflight_timeout"
-    assert job.failure_retryable is False
     assert runner.submissions == []
 
 

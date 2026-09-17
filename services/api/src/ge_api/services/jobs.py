@@ -198,10 +198,6 @@ class JobSubmissionRefused(RuntimeError):
 #: with the same "resubmit" text the refusal would have used (422).
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
-#: How long a job waits on the worker's deferred registry liveness probe
-#: before failing outright (427) -- a few claim ticks, not a publish workflow.
-SANDBOX_PREFLIGHT_WAIT_CEILING = timedelta(minutes=5)
-
 
 def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
     """The `JobSubmission` fields a replacement inherits from a source that
@@ -222,16 +218,12 @@ def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
 
 
 def sandbox_preflight_hold(source: JobSubmission) -> dict[str, Any]:
-    """The `JobSubmission` fields a replacement inherits from a source that
-    died while held on its deferred registry liveness probe (427): the worker
-    reprobes before launch instead of launching unverified images."""
+    """A replacement of a job still held on its deferred liveness probe (427)
+    is held too, so the worker reprobes instead of launching unverified images."""
     if source.sandbox_preflight_pending_at is None:
         return {}
     return {
         "sandbox_preflight_pending_at": datetime.now(UTC),
-        "sandbox_preflight_deadline_at": (
-            datetime.now(UTC) + SANDBOX_PREFLIGHT_WAIT_CEILING
-        ),
         "last_error": "checking image liveness",
     }
 
@@ -2659,11 +2651,6 @@ async def submit_task_job(
         ),
         sandbox_preflight_pending_at=(
             datetime.now(UTC) if sandbox_preflight_pending else None
-        ),
-        sandbox_preflight_deadline_at=(
-            datetime.now(UTC) + SANDBOX_PREFLIGHT_WAIT_CEILING
-            if sandbox_preflight_pending
-            else None
         ),
         last_error=(
             f"waiting for image publish {pending_image_publish_workflow_id}"
