@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-17T00:54:55Z"
-  method: "422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: Combined PR347 refresh admission and PR348 CheaperInference cache-price routing. Refresh locking, durable rotations, vault-only gateway activation, and focused credential/core/API/worker checks passed. No live migration or deployment claimed."
+  at: "2026-09-17T15:30:26Z"
+  method: "423: service.py's only change here is a new pre-claim Studio-load-failure handler in the tick loop; the subscription refresh path this ADR describes is untouched.; then as before: 422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: Combined PR347 refresh admission and PR348 CheaperInference cache-price routing. Refresh locking, durable rotations, vault-only gateway activation, and focused credential/core/API/worker checks passed. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
