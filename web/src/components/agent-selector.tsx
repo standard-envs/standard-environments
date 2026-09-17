@@ -536,14 +536,24 @@ function targetForByokRoute(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   route: AgentModelRoute,
+  listing?: CredentialModelListing,
 ): RunTargetSelection {
+  // A fresh listing is the account's own catalog (Codex r4): the pick must be
+  // in it, and the default comes from it, not from the roster snapshot.
+  const fresh = listing?.freshness === "fresh" ? listing.items : undefined;
+  const listed = (id: string | undefined) =>
+    Boolean(id) && fresh?.some((model) => model.harborModelName === id && model.available);
   const offered = (id: string | undefined) =>
-    Boolean(id) && agentOffersByokModel(agent, id, route.credentialId);
+    fresh
+      ? listed(id)
+      : Boolean(id) && agentOffersByokModel(agent, id, route.credentialId);
   const providerModelId = offered(target.providerModelId)
     ? target.providerModelId
-    : route.catalog.models
-      ? route.catalog.models.find((model) => model.available)?.providerModelId
-      : route.catalog.choices[0];
+    : fresh
+      ? fresh.find((model) => model.available)?.harborModelName
+      : route.catalog.models
+        ? route.catalog.models.find((model) => model.available)?.providerModelId
+        : route.catalog.choices[0];
   return {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
@@ -566,9 +576,12 @@ function byokRouteRefusal(
   if (route.catalog.freshness === "unavailable") {
     return route.catalog.reason ?? "catalog unavailable";
   }
-  const selectable = route.catalog.models
-    ? route.catalog.models.some((model) => model.available)
-    : route.catalog.choices.length > 0;
+  const selectable =
+    listing?.freshness === "fresh"
+      ? listing.items.some((model) => model.available)
+      : route.catalog.models
+        ? route.catalog.models.some((model) => model.available)
+        : route.catalog.choices.length > 0;
   return selectable ? undefined : "no model available";
 }
 
@@ -587,6 +600,23 @@ function transientListing(listing: CredentialModelListing): boolean {
     listing.reason !== undefined &&
     TRANSIENT_LISTING_REASONS.has(listing.reason)
   );
+}
+
+/** When a record must be asked again: a rejected request, a transient
+ *  unavailable verdict or a stale listing after the API's failure window; a
+ *  fresh listing when its `freshUntil` passes (Codex r4); never otherwise. */
+function listingExpiresAt(record: {
+  listing?: CredentialModelListing;
+  loadedAt: number;
+}): number | undefined {
+  const { listing, loadedAt } = record;
+  const window = loadedAt + LISTING_RETRY_MS;
+  if (!listing || transientListing(listing) || listing.freshness === "stale") return window;
+  if (listing.freshness === "fresh" && listing.freshUntil) {
+    const until = Date.parse(listing.freshUntil);
+    return Number.isNaN(until) ? undefined : Math.max(until, window);
+  }
+  return undefined;
 }
 
 function credentialRouteLabel(credential: Credential): string {
@@ -691,8 +721,8 @@ export function AgentSelector({
     onCredentialListingsChange?.(credentialListings);
   }, [credentialListings, onCredentialListingsChange]);
   // Keyed by the joined ids, so a re-rendered `targets` array never aborts
-  // and restarts a fetch that is still in flight. A transient unavailable
-  // verdict (the API caches it 15 s) is asked again after that window.
+  // and restarts a fetch that is still in flight; `listingExpiresAt` says
+  // when a record is asked again.
   useEffect(() => {
     if (!credentialFetcher || targetCredentialIds === "") return undefined;
     const now = Date.now();
@@ -700,8 +730,9 @@ export function AgentSelector({
     const missing = targetCredentialIds.split(",").filter((id) => {
       const record = listingRecords.get(id);
       if (!record) return true;
-      if (record.listing && !transientListing(record.listing)) return false;
-      const remaining = record.loadedAt + LISTING_RETRY_MS - now;
+      const expiresAt = listingExpiresAt(record);
+      if (expiresAt === undefined) return false;
+      const remaining = expiresAt - now;
       if (remaining <= 0) return true;
       nextRetryIn = Math.min(nextRetryIn, remaining);
       return false;
@@ -1134,7 +1165,14 @@ export function AgentSelector({
                           onTargetsChange(
                             targets.map((item, itemIndex) =>
                               itemIndex === index
-                                ? targetForByokRoute(agent, item, byok)
+                                ? targetForByokRoute(
+                                    agent,
+                                    item,
+                                    byok,
+                                    byok.credentialId
+                                      ? credentialListings.get(byok.credentialId)
+                                      : undefined,
+                                  )
                                 : item,
                             ),
                           );

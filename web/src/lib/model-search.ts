@@ -208,7 +208,7 @@ export function byokModelOptionsWithListings(
   agent: AgentRosterEntry,
   listings: ReadonlyMap<string, CredentialModelListing>,
 ): readonly OpenRouterModelOption[] {
-  return byokModelOptions(agent).flatMap((option) => {
+  const fromRoster = byokModelOptions(agent).flatMap((option) => {
     if (!option.credentialId) return [option];
     const listing = listings.get(option.credentialId);
     if (!listing) return [option];
@@ -235,6 +235,24 @@ export function byokModelOptionsWithListings(
       },
     ];
   });
+  // A fresh listing is the whole account (Codex r4): models it names that the
+  // roster snapshot never carried are selectable too.
+  const named = new Set(fromRoster.map((option) => option.providerModelId));
+  const fromListings = (agent.modelRoutes ?? []).flatMap((route) => {
+    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) return [];
+    const listing = listings.get(route.credentialId);
+    if (listing?.freshness !== "fresh") return [];
+    return listing.items
+      .filter((model) => !named.has(model.harborModelName))
+      .map((model) => ({
+        ...catalogModelToOption(model, "byo_api_key", listing.freshness),
+        providerModelId: model.harborModelName,
+        credentialId: route.credentialId as string,
+        ...(route.provider ? { credentialProvider: route.provider } : {}),
+        ...(route.credentialLabel ? { credentialLabel: route.credentialLabel } : {}),
+      }));
+  });
+  return [...fromRoster, ...fromListings];
 }
 
 /** Whether an option carries real metadata, not just its id echoed back as

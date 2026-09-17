@@ -280,13 +280,39 @@ describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
     expect(options).toEqual([]);
   });
 
-  it("drops a roster row a fresh listing no longer names (Codex r2)", () => {
-    const gone = { ...listed, harborModelName: "cheaperinference/other-model" };
+  it("replaces a roster row with what a fresh listing names instead (Codex r2, r4)", () => {
+    const other = {
+      ...listed,
+      providerModelId: "other-model",
+      harborModelName: "cheaperinference/other-model",
+      displayName: "Other Model",
+    };
     const options = byokModelOptionsWithListings(
       routed,
-      new Map([[credentialId, { items: [gone], total: 1, freshness: "fresh" as const }]]),
+      new Map([[credentialId, { items: [other], total: 1, freshness: "fresh" as const }]]),
     );
-    expect(options).toEqual([]);
+    // The roster's model is gone; the listing-only model is selectable with
+    // its Harbor name as the submitted id and the route's credential.
+    expect(options).toEqual([
+      expect.objectContaining({
+        providerModelId: "cheaperinference/other-model",
+        displayName: "Other Model",
+        credentialId,
+        credentialProvider: "cheaperinference",
+        sourceFreshness: "fresh",
+      }),
+    ]);
+  });
+
+  it("does not add listing-only models from a stale listing", () => {
+    const other = { ...listed, harborModelName: "cheaperinference/other-model" };
+    const options = byokModelOptionsWithListings(
+      routed,
+      new Map([[credentialId, { items: [other], total: 1, freshness: "stale" as const }]]),
+    );
+    expect(options.map((option) => option.providerModelId)).toEqual([
+      "cheaperinference/claude-fable-5.1",
+    ]);
   });
 
   it("keeps the id-only row when only a stale listing lacks it", () => {
