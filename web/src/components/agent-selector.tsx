@@ -50,17 +50,33 @@ function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
     ?.providerModelId;
 }
 
-function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
-  const live = agent.modelCatalog.models;
-  if (live) {
-    if (agent.modelCatalog.freshness !== "fresh")
-      return firstSelfHostedModel(agent);
-    return (
-      live.find((model) => model.available)?.providerModelId ??
-      firstSelfHostedModel(agent)
-    );
+/** The first route a fresh pick can run: native, then self-hosted, then the
+ *  platform gateway, then the caller's own keys (Codex, PR 421 r1). */
+function firstSelectableRoute(
+  agent: AgentRosterEntry,
+): { providerModelId: string; gateway?: "litellm"; credentialId?: string } | undefined {
+  const native = firstSelectableNativeModel(agent) ?? firstSelfHostedModel(agent);
+  if (native) return { providerModelId: native };
+  const gateway = agent.gatewayModels;
+  if (gateway && gateway.freshness !== "unavailable") {
+    const id = gateway.models
+      ? gateway.models.find((model) => model.available)?.providerModelId
+      : gateway.choices[0];
+    if (id) return { providerModelId: id, gateway: "litellm" };
   }
-  return agent.modelCatalog.choices[0] ?? firstSelfHostedModel(agent);
+  for (const route of agent.modelRoutes ?? []) {
+    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) continue;
+    if (route.catalog.freshness === "unavailable") continue;
+    const id = route.catalog.models
+      ? route.catalog.models.find((model) => model.available)?.providerModelId
+      : route.catalog.choices[0];
+    if (id) return { providerModelId: id, gateway: "litellm", credentialId: route.credentialId };
+  }
+  return undefined;
+}
+
+function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
+  return firstSelectableRoute(agent)?.providerModelId;
 }
 
 function firstSelectableNativeModel(
@@ -98,11 +114,13 @@ function targetFor(
   credentialId?: string,
 ): RunTargetSelection | null {
   if (agent.state !== "available") return null;
-  const providerModelId =
-    preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId)
-      ? preferredModel
-      : firstSelectableModel(agent);
+  const preferred =
+    preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId);
+  const fallback = preferred ? undefined : firstSelectableRoute(agent);
+  const providerModelId = preferred ? preferredModel : fallback?.providerModelId;
   if (agent.modelCatalog.models && !providerModelId) return null;
+  gateway = gateway ?? fallback?.gateway;
+  credentialId = credentialId ?? fallback?.credentialId;
   const gatewayRouted = agentUsesGatewayRoute(
     agent,
     providerModelId,
@@ -554,6 +572,7 @@ export function AgentSelector({
   devUserId,
   credentials,
   endpoints,
+  maxTargets,
   onLoadStudioModel,
   onUnloadStudioModel,
   onLoadStudioProgress,
@@ -566,6 +585,8 @@ export function AgentSelector({
   isLoading?: boolean;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
+  /** Caps ordered targets; omit for the unlimited multi-harness launcher. */
+  maxTargets?: number;
   /** The vault's credentials: a native route with several usable ones is a choice. */
   credentials?: readonly Credential[];
   /** The vault's self-hosted servers; only present model rows carrying a
@@ -590,22 +611,25 @@ export function AgentSelector({
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
   );
+  const atCap = maxTargets !== undefined && targets.length >= maxTargets;
+  // At the cap a pick replaces the last target, so that target is not a peer.
+  const peers = atCap ? targets.slice(0, -1) : targets;
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
         agent,
-        reason: harnessReason(agent, targets, agents, credentials),
+        reason: harnessReason(agent, peers, agents, credentials),
       })),
-    [agents, targets, credentials],
+    [agents, peers, credentials],
   );
 
   function addHarness(name: string) {
     const agent = agents.find((candidate) => candidate.name === name);
-    if (!agent || harnessReason(agent, targets, agents, credentials)) {
+    if (!agent || harnessReason(agent, peers, agents, credentials)) {
       setPendingHarness("");
       return;
     }
-    const selected = targets[0];
+    const selected = peers[0];
     const selectedAgent = agents.find(
       (candidate) => candidate.name === selected?.harness,
     );
@@ -623,9 +647,9 @@ export function AgentSelector({
     );
     if (!target) return;
     const routed = agentUsesOrderedRoute;
-    const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
+    const selectionIsOrdered = selectionUsesOrderedRoute(peers, agents);
     const canJoinOrdered =
-      targets.length === 0 || (selectionIsOrdered && routed(agent));
+      peers.length === 0 || (selectionIsOrdered && routed(agent));
     const selectedCredential = credentials?.find(
       (credential) => credential.id === selected?.credentialId,
     );
@@ -643,7 +667,7 @@ export function AgentSelector({
         : target;
     // A non-joinable agent replaces the selection; stranding it behind remove
     // cost the principal a session (2026-08-26).
-    onTargetsChange(canJoinOrdered ? [...targets, joiningTarget] : [target]);
+    onTargetsChange(canJoinOrdered ? [...peers, joiningTarget] : [target]);
     setPendingHarness("");
   }
 
@@ -654,44 +678,46 @@ export function AgentSelector({
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      <div data-launch-step="harness" className="grid gap-1">
-        <label
-          htmlFor="add-harness"
-          className="font-mono text-[10.5px] text-faint"
-        >
-          Harness
-        </label>
-        <select
-          id="add-harness"
-          aria-label="Harness"
-          className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-          value={pendingHarness}
-          onChange={(event) => {
-            if (event.target.value) addHarness(event.target.value);
-          }}
-          disabled={isLoading || agents.length === 0}
-        >
-          <option value="">
-            {isLoading
-              ? "loading harnesses…"
-              : targets.length > 0
-                ? "add another harness…"
-                : "add harness…"}
-          </option>
-          {addable.map(({ agent, reason }) => (
-            <option
-              key={agent.name}
-              value={agent.name}
-              disabled={Boolean(reason)}
-              title={reason}
-            >
-              {agent.name}
-              {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
+      {(
+        <div data-launch-step="harness" className="grid gap-1">
+          <label
+            htmlFor="add-harness"
+            className="font-mono text-[10.5px] text-faint"
+          >
+            Harness
+          </label>
+          <select
+            id="add-harness"
+            aria-label="Harness"
+            className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+            value={atCap ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
+            onChange={(event) => {
+              if (event.target.value) addHarness(event.target.value);
+            }}
+            disabled={isLoading || agents.length === 0}
+          >
+            <option value="">
+              {isLoading
+                ? "loading harnesses…"
+                : targets.length > 0 && !atCap
+                  ? "add another harness…"
+                  : "add harness…"}
             </option>
-          ))}
-        </select>
-      </div>
-      {addable.length > 0 ? (
+            {addable.map(({ agent, reason }) => (
+              <option
+                key={agent.name}
+                value={agent.name}
+                disabled={Boolean(reason)}
+                title={reason}
+              >
+                {agent.name}
+                {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {!atCap && addable.length > 0 ? (
         <details className="max-w-full font-mono text-[10px] text-faint">
           <summary className="cursor-pointer">Harness compatibility</summary>
           <ul className="mt-1 grid gap-1">

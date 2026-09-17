@@ -5,7 +5,6 @@ import type { AgentRosterEntry, Credential } from "@/contracts";
 import * as client from "@/data/client";
 
 import {
-  carryOptionsIntoPick,
   resolveRunTargets,
   runTargetRefusal,
   useDelistedTargetConfirmation, selectAvailableTargets } from "./run-setup";
@@ -737,48 +736,5 @@ describe("runTargetRefusal with launch options (layer 3)", () => {
         },
       ]),
     ).toBe("Launch options apply to the native route only.");
-  });
-});
-
-
-describe("carryOptionsIntoPick (Devin / Codex, PR 388 r1)", () => {
-  const optioned = agent({
-    launchOptions: [
-      {
-        name: "reasoning_effort",
-        kind: "enum",
-        choices: ["low", "high"],
-        source: "cli_flag",
-        catalogField: "efforts",
-      },
-      { name: "map_tokens", kind: "int", choices: [], source: "cli_flag" },
-    ],
-  });
-  const previous = {
-    harness: "aider",
-    providerModelId: "acme/one",
-    credentialId: "cred-1",
-    options: { reasoning_effort: "high", map_tokens: 1024 },
-  };
-
-  it("keeps the options when the workbench repicks the same agent with another credential", () => {
-    const next = { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" };
-    expect(carryOptionsIntoPick(optioned, previous, next)).toEqual({
-      ...next,
-      options: { reasoning_effort: "high", map_tokens: 1024 },
-    });
-  });
-
-  it("resets only the catalog-bound option when the model changes with the credential", () => {
-    const next = { harness: "aider", providerModelId: "acme/two", credentialId: "cred-2" };
-    expect(carryOptionsIntoPick(optioned, previous, next).options).toEqual({
-      map_tokens: 1024,
-    });
-  });
-
-  it("carries nothing onto a different agent or from no previous target", () => {
-    const next = { harness: "goose", providerModelId: "acme/one" };
-    expect(carryOptionsIntoPick(optioned, previous, next)).toEqual(next);
-    expect(carryOptionsIntoPick(optioned, null, next)).toEqual(next);
   });
 });

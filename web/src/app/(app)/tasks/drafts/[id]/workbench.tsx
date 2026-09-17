@@ -257,6 +257,10 @@ function DraftRunControls({
   const {
     run,
     roster,
+    agentsLoading,
+    agentsError,
+    vaultCredentials,
+    endpoints,
     judgeChoices,
     judgeSources,
     judgeCatalogLoading,
@@ -280,9 +284,7 @@ function DraftRunControls({
     setJudgeEffort,
     judgeCredentialId,
     setJudgeCredentialId,
-    pickAgent,
-    pickModel,
-    pickOptions,
+    setTarget,
     start,
   } = setup;
   const submit = useMutation({
@@ -358,10 +360,13 @@ function DraftRunControls({
       {run.job ? <JobLogs jobId={run.job.id} terminal={!active} /> : null}
       <EmptyRun
         agents={roster}
+        agentsLoading={agentsLoading}
+        agentsError={agentsError}
         target={chosenTargets?.[0] ?? null}
-        onPickAgent={pickAgent}
-        onPickModel={pickModel}
-        onPickOptions={pickOptions}
+        onTargetChange={setTarget}
+        devUserId={identity.userId}
+        credentials={vaultCredentials}
+        endpoints={endpoints}
         sandboxProvider={sandboxProvider}
         onPickSandbox={setSandboxProvider}
         sandboxDiskGb={sandboxDiskGb}

@@ -42,6 +42,13 @@ export function agentOffersSelfHostedModel(
   );
 }
 
+/** Where a blocked caller sends the contributor to load: the runs launcher
+ *  has the inline form, the task workbench (ticket 421) points at Settings. */
+const STUDIO_LOAD_BLOCKED_MESSAGE: Record<"inline" | "settings", string> = {
+  inline: "Load the self-hosted model before launching (see its Load button above).",
+  settings: "Load the self-hosted model in Settings → Endpoints before launching.",
+};
+
 /** A Studio model with a chosen target must be loaded before it can run a
  *  trial; the inline load form is how the contributor unblocks this.
  *  `endpoints` undefined means the list has not resolved yet -- distinct
@@ -52,6 +59,8 @@ export function studioLoadRefusal(
   targets: readonly RunTargetSelection[],
   endpoints: readonly ModelEndpoint[] | undefined,
   activeLoads: ReadonlySet<string> = new Set(),
+  loadHint: "inline" | "settings" = "inline",
+  endpointsError: Error | null = null,
 ): string | null {
   const selfHostedTargets = targets.filter((target) => {
     const agent = roster.find((candidate) => candidate.name === target.harness);
@@ -59,7 +68,9 @@ export function studioLoadRefusal(
   });
   if (selfHostedTargets.length === 0) return null;
   if (endpoints === undefined) {
-    return "Checking self-hosted model state…";
+    return endpointsError
+      ? `Self-hosted model state could not be loaded (${endpointsError.message}); retry from Settings → Endpoints.`
+      : "Checking self-hosted model state…";
   }
   if (
     selfHostedTargets.some(
@@ -72,9 +83,7 @@ export function studioLoadRefusal(
     const found = findStudioLoadModel(endpoints, target.providerModelId);
     return Boolean(found) && found?.model.loaded !== true;
   });
-  return blocked
-    ? "Load the self-hosted model before launching (see its Load button above)."
-    : null;
+  return blocked ? STUDIO_LOAD_BLOCKED_MESSAGE[loadHint] : null;
 }
 
 export function agentOffersModel(
@@ -176,162 +185,6 @@ export function agentOffersGatewayModel(
         (model) => model.providerModelId === providerModelId && model.available,
       )
     : catalog.choices.includes(providerModelId);
-}
-
-export function discoverableModels(
-  agents: readonly AgentRosterEntry[],
-): readonly string[] {
-  return modelDiscoveryOptions(agents)
-    .filter((model) => model.available)
-    .map((model) => model.id);
-}
-
-export interface ModelDiscoveryOption {
-  readonly id: string;
-  readonly available: boolean;
-  readonly reason?: string;
-  /** Candidate user-funded routes; selection binds one only when exactly one
-   *  valid credential offers the model on the selected harness. */
-  readonly byokCredentialIds?: readonly string[];
-  /** Native credential choices whose scoped catalog offers the model; a sole
-   *  match binds the credential, several leave the pick to the caller (PR 379). */
-  readonly nativeCredentialIds?: readonly string[];
-  /** Self-hosted aliases render under their own group with the server's
-   *  display name; provider models keep the id as the label. */
-  readonly group?: "self-hosted";
-  readonly label?: string;
-}
-
-export function modelDiscoveryOptions(
-  agents: readonly AgentRosterEntry[],
-): readonly ModelDiscoveryOption[] {
-  const options = new Map<string, ModelDiscoveryOption>();
-  const retain = (
-    id: string,
-    available: boolean,
-    reason?: string,
-    extra: Pick<
-      ModelDiscoveryOption,
-      "group" | "label" | "byokCredentialIds" | "nativeCredentialIds"
-    > = {},
-  ) => {
-    const current = options.get(id);
-    const byokCredentialIds = [
-      ...new Set([
-        ...(current?.byokCredentialIds ?? []),
-        ...(extra.byokCredentialIds ?? []),
-      ]),
-    ];
-    const nativeCredentialIds = [
-      ...new Set([
-        ...(current?.nativeCredentialIds ?? []),
-        ...(extra.nativeCredentialIds ?? []),
-      ]),
-    ];
-    const bindings = {
-      ...(byokCredentialIds.length > 0 ? { byokCredentialIds } : {}),
-      ...(nativeCredentialIds.length > 0 ? { nativeCredentialIds } : {}),
-    };
-    if (!current || (!current.available && available)) {
-      options.set(id, {
-        id,
-        available,
-        ...(reason ? { reason } : {}),
-        ...extra,
-        ...bindings,
-      });
-    } else if (byokCredentialIds.length > 0 || nativeCredentialIds.length > 0) {
-      options.set(id, { ...current, ...bindings });
-    }
-  };
-  for (const agent of agents) {
-    for (const route of agent.modelRoutes ?? []) {
-      if (route.fundingRoute !== "byo_api_key") continue;
-      for (const model of route.catalog.models ?? []) {
-        retain(
-          model.providerModelId,
-          agent.state === "available" &&
-            route.catalog.freshness !== "unavailable" &&
-            model.available,
-          model.availabilityReason ?? route.catalog.reason ?? agent.reason,
-          route.credentialId
-            ? { byokCredentialIds: [route.credentialId] }
-            : {},
-        );
-      }
-      if (!route.catalog.models) {
-        for (const model of route.catalog.choices) {
-          retain(
-            model,
-            agent.state === "available" &&
-            route.catalog.freshness !== "unavailable",
-            route.catalog.reason,
-            {
-              ...(route.credentialId
-                ? { byokCredentialIds: [route.credentialId] }
-                : {}),
-            },
-          );
-        }
-      }
-    }
-    for (const model of agent.gatewayModels?.models ?? []) {
-      retain(
-        model.providerModelId,
-        agent.state === "available" && model.available,
-        model.availabilityReason ?? agent.gatewayModels?.reason ?? agent.reason,
-      );
-    }
-    if (!agent.gatewayModels?.models) {
-      for (const model of agent.gatewayModels?.choices ?? []) {
-        retain(model, agent.state === "available", agent.reason);
-      }
-    }
-    for (const model of agent.selfHostedModels?.models ?? []) {
-      retain(model.providerModelId, agent.state === "available", agent.reason, {
-        group: "self-hosted",
-        label: model.displayName,
-      });
-    }
-    for (const choice of agent.credentialChoices ?? []) {
-      const scoped = agentForCredential(agent, choice.credentialId);
-      const bind = { nativeCredentialIds: [choice.credentialId] };
-      for (const model of choice.modelCatalog.models ?? []) {
-        retain(
-          model.providerModelId,
-          agentOffersModel(scoped, model.providerModelId),
-          model.availabilityReason ?? choice.modelCatalog.reason ?? agent.reason,
-          bind,
-        );
-      }
-      if (!choice.modelCatalog.models) {
-        for (const model of choice.modelCatalog.choices) {
-          retain(model, agentOffersModel(scoped, model), agent.reason, bind);
-        }
-      }
-    }
-    if (agent.modelCatalog.models) {
-      for (const model of agent.modelCatalog.models) {
-        const available =
-          agent.state === "available" &&
-          agent.modelCatalog.freshness === "fresh" &&
-          model.available;
-        retain(
-          model.providerModelId,
-          available,
-          model.availabilityReason ?? agent.modelCatalog.reason ?? agent.reason,
-        );
-      }
-    } else if (agent.state === "available") {
-      for (const model of agent.modelCatalog.choices) retain(model, true);
-    }
-    const gatewayModel = gatewayModelId(agent);
-    if (gatewayModel)
-      retain(gatewayModel, agent.state === "available", agent.reason);
-  }
-  return [...options.values()].sort((left, right) =>
-    left.id.localeCompare(right.id),
-  );
 }
 
 export function agentUsesOrderedRoute(
