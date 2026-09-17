@@ -8,7 +8,9 @@ for the priced rows, once per credential.
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -283,6 +285,12 @@ _RECORDED_CATALOG = {
 }
 
 
+def _recorded_catalog_now() -> dict[str, Any]:
+    """The recorded page with its prices checked now: the adapter admits a
+    price for 24 h, so a fresh-expecting test cannot pin the recorded clock."""
+    return {**_RECORDED_CATALOG, "pricing_checked_at": datetime.now(UTC).isoformat()}
+
+
 class _FakeSecretStore:
     async def put(self, secret: str) -> str:
         del secret
@@ -349,7 +357,7 @@ async def test_credential_models_returns_priced_rows_shaped_like_the_recorded_ca
 ) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer ci-test-secret"
-        return httpx.Response(200, json=_RECORDED_CATALOG)
+        return httpx.Response(200, json=_recorded_catalog_now())
 
     credential_id = await _register_cheaperinference_credential(
         client, users, monkeypatch, api_app
@@ -392,6 +400,12 @@ async def test_credential_models_returns_priced_rows_shaped_like_the_recorded_ca
     ) / Decimal(1_000_000)
     assert body["freshness"] == "fresh"
     assert body["reason"] is None
+    # The prices are current, not the recorded clock (Codex r9: the suite
+    # would go red 24 h after the recording otherwise).
+    priced_at = datetime.fromisoformat(
+        fable["price"]["observed_at"].replace("Z", "+00:00")
+    )
+    assert datetime.now(UTC) - priced_at < timedelta(minutes=5)
 
 
 async def test_credential_models_refuses_a_foreign_credential(
@@ -452,7 +466,7 @@ async def test_credential_models_does_not_call_the_provider_for_a_revoked_creden
 
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
-        return httpx.Response(200, json=_RECORDED_CATALOG)
+        return httpx.Response(200, json=_recorded_catalog_now())
 
     credential_id = await _register_cheaperinference_credential(
         client, users, monkeypatch, api_app
@@ -488,8 +502,6 @@ async def test_credential_models_refetches_when_cached_prices_are_older_than_a_d
     """Codex r1 P1 (PR 423): CheaperInference prices are valid for 24 hours;
     a picker must not show a week-old cached listing as fresh. Red before:
     the display requirement served the cache and the transport saw one call."""
-    from datetime import UTC, datetime, timedelta
-
     stale_prices = {
         **_RECORDED_CATALOG,
         "pricing_checked_at": (datetime.now(UTC) - timedelta(hours=25)).isoformat(),
@@ -615,7 +627,7 @@ async def test_credential_models_queues_before_touching_the_database(
             return await super().acquire()
 
     def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=_RECORDED_CATALOG)
+        return httpx.Response(200, json=_recorded_catalog_now())
 
     credential_id = await _register_cheaperinference_credential(
         client, users, monkeypatch, api_app
@@ -669,7 +681,7 @@ async def test_credential_models_bounds_listings_per_principal(
     from ge_api.routers import settings as settings_router
 
     def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=_RECORDED_CATALOG)
+        return httpx.Response(200, json=_recorded_catalog_now())
 
     credential_id = await _register_cheaperinference_credential(
         client, users, monkeypatch, api_app
