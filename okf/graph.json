@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T15:15:05.257309+00:00",
+    "extracted_at": "2026-09-17T15:21:23.646040+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -244,12 +244,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-13T16:10:00Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2eeb3a05c332c79c6eb76a941ab65e445e85403a356d06441a18553266bff8ba",
+        "sha256": "1a894f38d9dc1b45bae80313dc215abb250026e89f571ab03634d5605ad72b13",
         "word_count": 1285,
         "verified_count": 1
       }
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-15T15:56:26Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "93579e81540391dfb96bde7f3f83825c6d31bb8706c8110400c946dff3bde6ca",
+        "sha256": "98087b85436ee54dd9af34cf5381fe4a4497c199ab3c92b00cb7eb59ab867b84",
         "word_count": 942,
         "verified_count": 1
       }
@@ -468,12 +468,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-16T23:30:00Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a0a1cf9e3374de7693f418536d19ce53f517ec8e3c324ea44959de0137fe1a91",
+        "sha256": "312198c5d9c2bd03355ff25220c55c40156a1c983fec374c8344a891e562ef96",
         "word_count": 2526,
         "verified_count": 1
       }
@@ -558,7 +558,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2abae4de852713fcdb03c2cca44dcf4171b5300ece0aee2d0c1d7d3179f1a2b2",
+        "sha256": "8f444ed84b7576a441e66e063d59a698136112096dea264525c19927649f8bfb",
         "word_count": 6251,
         "verified_count": 1,
         "generated": {
@@ -697,12 +697,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-15T22:00:52Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "86712d035954b8ca83aa3de6b332cc056517ab824369c7a344972abfdf7a6f19",
+        "sha256": "5cf800fabd1d7da4a72d31b96f6440a90fa8ca9b582ec37d8b6bb61eb0a0363b",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-16T23:30:00Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f7fea96ca33b64d44dea7c909cc0329511a850a5ff987c52b31a712da412fd8c",
+        "sha256": "440405e250d9092dbbcf852c945cacbe76b4416b6f12290bffbb34e361d693f8",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -868,12 +868,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-16T23:30:00Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "85e56c24645acb4fc26f6aae0603c5b3e18866818ee06e79deafb1a2f6e76eec",
+        "sha256": "a7412f5e84bf15c1771cae0704ef57ec1252cfed9b04847a6a4232ba441690d0",
         "word_count": 2229,
         "verified_count": 1
       }
@@ -1618,12 +1618,12 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-13T16:10:00Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9b7396d9017ce9db0eb1e11b83d76d8f6c874e9858d151c9722f6c7f46cba611",
+        "sha256": "1ca5929cdfe875e6691820fec38ce762308399a67981ef9bff79db1f95aebea1",
         "word_count": 2218,
         "verified_count": 1
       }
@@ -1673,12 +1673,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-16T23:30:00Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0bfdd5fbb718ddbbe735d7335a746cae325e1f686bc77b396ab23d9ac3214c8a",
+        "sha256": "4f13580e8b2db7fb17c0b4dff909e15287fd860fe49a18557ee832fc1283145b",
         "word_count": 2913,
         "verified_count": 1
       }
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-15T17:05:00Z",
+      "timestamp": "2026-09-17T15:21:04Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9059dffd68c1a32f00d755fb8c8bbd6be2c0fb0f6d773c9bdb41c1c4394225c6",
+        "sha256": "e2c9b51f6cae5537e4306b3b621273d2dbbe1c1bcfb13619ddedf8b6750758d3",
         "word_count": 2547,
         "verified_count": 1
       }

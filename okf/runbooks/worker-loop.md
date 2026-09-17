@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-16T23:30:00Z"
+timestamp: "2026-09-17T15:21:04Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"

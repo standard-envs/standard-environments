@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-13T16:10:00Z"
+timestamp: "2026-09-17T15:21:04Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
