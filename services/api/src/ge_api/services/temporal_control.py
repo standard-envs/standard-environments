@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import NamedTuple
 from uuid import UUID
 
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from ge_core.config import TemporalSettings
@@ -20,6 +20,14 @@ class StartedImages(NamedTuple):
 
     workflow_id: str
     run_id: str | None
+
+
+class ImagesPublishStatus(NamedTuple):
+    """One non-blocking look at a started images publish (422)."""
+
+    done: bool
+    failed: bool
+    error: str | None
 
 
 class TemporalDatasetWorkflowClient:
@@ -115,9 +123,29 @@ class TemporalDatasetWorkflowClient:
         result = client.get_workflow_handle(workflow_id, run_id=run_id).result()
         await (asyncio.wait_for(result, timeout) if timeout is not None else result)
 
+    async def poll_images(
+        self, workflow_id: str, *, run_id: str | None = None
+    ) -> ImagesPublishStatus:
+        """One RPC, never a wait: a held job's worker tick polls this instead
+        of blocking a claim on `await_images` (422)."""
+        client = await self._client()
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
+        description = await handle.describe()
+        if description.status is WorkflowExecutionStatus.RUNNING:
+            return ImagesPublishStatus(done=False, failed=False, error=None)
+        try:
+            await handle.result()
+        except WorkflowFailureError as exc:
+            return ImagesPublishStatus(done=True, failed=True, error=str(exc.cause))
+        except Exception as exc:  # noqa: BLE001 -- any other terminal state fails closed
+            return ImagesPublishStatus(
+                done=True, failed=True, error=f"{type(exc).__name__}: {exc}"
+            )
+        return ImagesPublishStatus(done=True, failed=False, error=None)
+
     async def cancel(self, *, workflow_id: str) -> None:
         client = await self._client()
         await client.get_workflow_handle(workflow_id).cancel()
 
 
-__all__ = ["TemporalDatasetWorkflowClient"]
+__all__ = ["ImagesPublishStatus", "StartedImages", "TemporalDatasetWorkflowClient"]

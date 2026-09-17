@@ -254,33 +254,38 @@ async def test_heartbeating_shell_reports_while_a_command_runs() -> None:
 async def test_preflight_starts_the_publish_workflow_and_names_it() -> None:
     started: list[str] = []
 
-    async def start(dataset: str) -> str:
+    async def start(dataset: str) -> tuple[str, str | None]:
         started.append(dataset)
-        return f"dataset-images-{dataset}"
+        return f"dataset-images-{dataset}", "run-1"
 
-    reasons = await _unmapped_reasons(["ds-env:1", "ds-grader:1"], "ds", start)
+    reasons, workflow = await _unmapped_reasons(
+        ["ds-env:1", "ds-grader:1"], "ds", start
+    )
     assert started == ["ds"]
     assert reasons[0].startswith("image 'ds-env:1' is local-only")
     assert reasons[-1] == (
         "publishing 'ds' images now (workflow dataset-images-ds); "
         "resubmit when it completes"
     )
+    assert workflow == ("dataset-images-ds", "run-1")
 
 
 async def test_preflight_without_a_publisher_points_at_the_cli() -> None:
-    reasons = await _unmapped_reasons(["ds-env:1"], "ds", None)
+    reasons, workflow = await _unmapped_reasons(["ds-env:1"], "ds", None)
     assert reasons[-1] == "run `ge-ingest dataset-images publish ds`"
+    assert workflow is None
 
 
 async def test_preflight_survives_an_unreachable_publisher() -> None:
-    async def down(dataset: str) -> str:
+    async def down(dataset: str) -> tuple[str, str | None]:
         raise ConnectionError("temporal 7233 refused")
 
-    reasons = await _unmapped_reasons(["ds-env:1"], "ds", down)
+    reasons, workflow = await _unmapped_reasons(["ds-env:1"], "ds", down)
     assert (
         "auto-publish unavailable: ConnectionError: temporal 7233 refused"
         in reasons[-1]
     )
+    assert workflow is None
 
 
 # --- Devin pass 1 on #133 -----------------------------------------------------

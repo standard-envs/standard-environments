@@ -7,8 +7,8 @@ timestamp: "2026-09-11T20:37:00Z"
 tags: [user-flows, security, byok, identity]
 verified:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
-  method: "PR348 late security review dependency re-attestation: cache pricing, stale activation refusal, and canonical result identity changed behind existing flows. No proposed UX below changed."
+  at: "2026-09-17T00:55:09Z"
+  method: "422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: cache pricing, stale activation refusal, and canonical result identity changed behind existing flows. No proposed UX below changed."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"

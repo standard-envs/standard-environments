@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Dataset Image Readiness and Pre-Publish"
-description: "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial."
+description: "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422)."
 resource: "services/api/src/ge_api/services/dataset_images.py"
 tags:
   - runbook
@@ -26,8 +26,8 @@ sources:
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
   by: "controller"
-  at: "2026-09-11T17:38:19Z"
-  method: "Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
+  at: "2026-09-17T00:54:55Z"
+  method: "422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -104,8 +104,19 @@ image is refused **at submit**, before any VM, with:
 The check is **fail-open**: if the registry is unreachable from the API host it
 never refuses a valid submission (the mid-trial classifier remains the backstop),
 which is why the flag ships **off by default** -- turn it on only once the API
-host can reach the registry. It is not admin-gated: a stale image is caught for
-every submitter, not only admins.
+host can reach the registry. The liveness check is not admin-gated: a stale
+image is caught for every submitter. What differs by role is what happens next:
+a non-admin is refused at submit; an admin's job is held on the publish (below).
+
+Since 422 an admin submission whose *only* refusal is local-only images is not
+refused when the publish workflow starts: the job (or that task's children in a
+run group) is created `PENDING` with `pending_image_publish_*` set and
+`last_error = "waiting for image publish <workflow id>"`. The worker polls the
+workflow on each claim (`poll_images`, one RPC), remaps the bundle's images from
+`environment_images` once it completes and launches in the same claim, fails
+the job with the workflow's error if it fails, and fails it with the resubmit
+text after `IMAGE_PUBLISH_WAIT_CEILING` (45 minutes). Non-admins and any other
+refusal reason still get the submit-time refusal above.
 
 ## Tire-kick / functional test plan
 
@@ -115,7 +126,9 @@ every submitter, not only admins.
 3. `publish <ds> --wait` on (2)'s dataset -> completes, then `verify` is clean.
 4. Launch real batches on a ready dataset -> zero `environment_image_unavailable`.
 5. Gate (needs the API deployed with the flag on): submit against a dataset with a
-   stale row -> early refusal that names the publish command, not a mid-trial death.
+   stale row as a non-admin -> early refusal that names the publish command, not
+   a mid-trial death; as an admin -> a `PENDING` job whose `last_error` names
+   the publish workflow, which launches once the publish completes.
 
 ## Per-task source builds (GE-265)
 

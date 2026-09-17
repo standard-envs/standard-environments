@@ -1223,6 +1223,55 @@ async def test_automatic_retry_refuses_a_copied_image_the_registry_lost(
     assert (result.evaluated, result.created, result.refused) == (1, 0, 1)
 
 
+async def test_automatic_retry_of_a_child_that_died_while_held_keeps_the_hold(
+    client, session, users
+) -> None:
+    """Codex security r2, PR 425: the run-group replacement inherits the
+    publish hold like `/retry-agent` does, so the worker rechecks and remaps
+    before launch. Red before: the clone carried none of it."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-held-child")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 2, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source = await session.get(
+        JobSubmission, UUID(response.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.pending_image_publish_workflow_id = "dataset-images/plain/example"
+    source.pending_image_publish_run_id = "run-7"
+    source.pending_image_publish_dataset = "example"
+    source.pending_image_publish_deadline_at = datetime.now(UTC)
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (result.evaluated, result.created) == (1, 1)
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None and current.job_id != source.job_id
+    replacement = await session.get(JobSubmission, current.job_id)
+    assert replacement is not None
+    assert (
+        replacement.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    )
+    assert replacement.pending_image_publish_run_id == "run-7"
+    assert replacement.pending_image_publish_dataset == "example"
+    assert replacement.pending_image_publish_deadline_at is not None
+    assert replacement.pending_image_publish_deadline_at > datetime.now(UTC)
+    assert (
+        replacement.last_error
+        == "waiting for image publish dataset-images/plain/example"
+    )
+
+
 async def test_automatic_retry_replaces_each_current_failed_slot_once(
     client, session, users
 ) -> None:
@@ -7713,3 +7762,45 @@ def test_canonical_intent_drops_an_unset_disk_and_keeps_a_named_one() -> None:
         request({"provider": "gcpbatch", "disk_gb": 80})
     )
     assert sized["run"]["sandbox"]["disk_gb"] == 80
+
+
+async def test_a_task_whose_publish_started_is_held_while_its_siblings_launch(
+    client, session, users, monkeypatch
+) -> None:
+    """422 router wiring: one task's held entry never blocks the group, and
+    only that task's children carry the publish markers."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        assert len(tasks) == 2
+        return [
+            ("gcpbatch", {}),
+            ImagePublishPending(
+                dataset="example",
+                workflow_id="dataset-images/plain/example",
+                run_id="run-7",
+                environment_kwargs={},
+            ),
+        ]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-held-task")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    held: dict[UUID, bool] = {}
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        assert job.status is RunStatus.PENDING
+        assert job.environment == "gcpbatch"
+        held.setdefault(job.task_id, job.pending_image_publish_workflow_id is not None)
+        assert held[job.task_id] == (job.pending_image_publish_workflow_id is not None)
+    assert held == {tasks[0].task_id: False, tasks[1].task_id: True}

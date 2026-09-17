@@ -52,6 +52,7 @@ from ge_api.db.tables import (
     JobCredential,
     JobGatewayRoute,
     JobProviderPhase,
+    JobSandboxImage,
     JobSubmission,
     Trial,
     TrialReward,
@@ -92,7 +93,9 @@ from ge_api.services.jobs import (
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.sandbox import local_image_references, registry_image_map
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
     prepare_trial_analysis,
@@ -107,6 +110,7 @@ from ge_core.adapters.litellm_proxy import (
     validated_runtime_base_url,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
+from ge_core.bundle import digest_from_bundle_path, materialise_bundle
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
@@ -488,6 +492,8 @@ class JobService:
         self._last_reconcile_at: float | None = None
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
+        #: 422: built lazily, one client for every held job's poll.
+        self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -1320,6 +1326,13 @@ class JobService:
             )
             return job
 
+        # A job held on the image publish it started (422): recheck it before
+        # touching bundles or credentials, and never launch while it waits.
+        if job.pending_image_publish_workflow_id is not None and (
+            await self._recheck_image_publish(session, job)
+        ):
+            return job
+
         # Image composition shares the durable queue and lease protocol, but it
         # is platform build work, not a Harbor run. It therefore dispatches
         # before bundle materialisation, credentials, and runner submission.
@@ -1738,6 +1751,121 @@ class JobService:
             handle.output_dir,
         )
         return job
+
+    async def _recheck_image_publish(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> bool:
+        """One tick of 422's held-job wait. True when this claim is spent
+        (deferred or failed); False once images are mapped and the caller
+        should fall through to a normal launch in the same claim. A publish
+        failure is never retryable: a retry clone carries no publish state and
+        would launch unresolved tags (Codex security r1)."""
+        workflow_id = job.pending_image_publish_workflow_id
+        assert workflow_id is not None
+        dataset = job.pending_image_publish_dataset or "the dataset"
+        now = datetime.now(UTC)
+        if (
+            job.pending_image_publish_deadline_at is not None
+            and now >= job.pending_image_publish_deadline_at
+        ):
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=(
+                    f"publishing {dataset!r} images did not finish in time; "
+                    f"run `ge-ingest dataset-images publish {dataset}`"
+                ),
+                failure_reason="image_publish_timeout",
+                failure_retryable=False,
+            )
+            return True
+        if self._image_publish_client is None:
+            self._image_publish_client = TemporalDatasetWorkflowClient(
+                self._services.settings.temporal
+            )
+        try:
+            publish_status = await self._image_publish_client.poll_images(
+                workflow_id, run_id=job.pending_image_publish_run_id
+            )
+        except Exception as exc:  # noqa: BLE001 -- a Temporal outage must not strand the claim
+            # CodeRabbit r1: the poll escaping here left the job RUNNING with a
+            # spent attempt until the lease expired.
+            await store.defer_unstarted_launch(
+                session,
+                job,
+                error=(
+                    f"image publish {workflow_id} poll failed: "
+                    f"{type(exc).__name__}: {exc}"
+                ),
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return True
+        if not publish_status.done:
+            await store.defer_unstarted_launch(
+                session,
+                job,
+                error=f"waiting for image publish {workflow_id}",
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return True
+        if publish_status.failed:
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=f"image publish {workflow_id} failed: {publish_status.error}",
+                failure_reason="image_publish_failed",
+                failure_retryable=False,
+            )
+            return True
+        digest: str | None = None
+        for entry in job.harbor_job_config.get("tasks") or []:
+            raw = entry.get("path") if isinstance(entry, dict) else None
+            digest = digest_from_bundle_path(raw) if raw else None
+            if digest:
+                break
+        local_refs = (
+            local_image_references(
+                await materialise_bundle(
+                    self._services.storage,
+                    digest,
+                    self._services.settings.bundle_root,
+                )
+            )
+            if digest
+            else []
+        )
+        mapping, unmapped = (
+            await registry_image_map(session, local_refs) if local_refs else ({}, [])
+        )
+        if digest is None or unmapped:
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=(
+                    f"image publish {workflow_id} completed but "
+                    f"{', '.join(unmapped) or 'the task bundle'} is still "
+                    f"unresolved; run `ge-ingest dataset-images publish {dataset}`"
+                ),
+                failure_reason="image_publish_incomplete",
+                failure_retryable=False,
+            )
+            return True
+        for reference, registry in mapping.items():
+            session.add(
+                JobSandboxImage(
+                    job_id=job.job_id,
+                    reference=reference,
+                    registry_reference=registry,
+                )
+            )
+        job.pending_image_publish_workflow_id = None
+        job.pending_image_publish_run_id = None
+        job.pending_image_publish_dataset = None
+        job.pending_image_publish_deadline_at = None
+        job.last_error = None
+        await session.flush()
+        await session.refresh(job, attribute_names=["sandbox_images"])
+        return False
 
     @staticmethod
     async def _owner_suspended(session: AsyncSession, job: JobSubmission) -> bool:

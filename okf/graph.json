@@ -249,7 +249,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b78d0b3631a1a631689f614b9d019da17f802f83f749658f5e5654c60f228747",
+        "sha256": "65e2016ba37a4f577f0403b8454ac9de64d2dee8ae08ccb35edc398848fadf5b",
         "word_count": 1285,
         "verified_count": 1
       }
@@ -278,7 +278,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e8ef449abdd01bac3aa5410ddd3f02bc9c53f5592ccdc7248429918e86a44233",
+        "sha256": "508088318e534e57fea46a20b564bfe0a4b836c847dd0dfbf26df87a5f354fc8",
         "word_count": 884,
         "verified_count": 1
       }
@@ -304,7 +304,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "68df438712577c70c3ae6bcd7ec0db7f3874278ef8fe3f748433409db5c29a0c",
+        "sha256": "fb25881126ade391df39d6b70c1d21d67e76e7473cae2a93be53fbd11377cda7",
         "word_count": 942,
         "verified_count": 1
       }
@@ -394,7 +394,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d90854f162fce939624d6c586c2cb59334d52d002e0be8dc5cd46a6ee969b3c8",
+        "sha256": "c87bb3308acc279b4b8781d855870f8b644969cbf7d829ad476212610f5787f8",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -420,7 +420,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9e53dcfd27a16f066ee3885eea370bb3d1c4f6db8a95f1ccd35b59834e9464ed",
+        "sha256": "e935ac2afca5e598cd0eb4247b6ca8c9c65e7eee121fda1b02ac54fb2171b06a",
         "word_count": 762,
         "verified_count": 1
       }
@@ -446,7 +446,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8fdfc42ecb5df276f5c9ea5e12def7400207a75414e44769f5c0bfce9d8be1e6",
+        "sha256": "d1b6dbd3bd554b668037ab8ee7fe3dab20f3e628f4110c17e0f48d2971e370ac",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -620,7 +620,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "42a04916d04f963d0130d5a317cc498fd9f8b744d71eac349f93d49c79740ee2",
+        "sha256": "a220f4623bdcd8c1761f35f56ce803423e7db88c49f37939b533ccba42baa3f4",
         "word_count": 2713,
         "verified_count": 1
       }
@@ -1558,15 +1558,15 @@
         "pre-publish",
         "verification"
       ],
-      "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
+      "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
       "timestamp": "2026-09-15T17:10:42Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "efe1062a78daa8837c555c58bd454d8cf2954a8a213ba4c8e839a513525c67e3",
-        "word_count": 1726,
+        "sha256": "35b7b0c4028fb4b86990ecff66605b4ca393dc0969a3ef82b77a5deca93b78d5",
+        "word_count": 1873,
         "verified_count": 1
       }
     },
@@ -1730,7 +1730,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6c359dda2071f32911734a07131d43dc102a2ea2e4faa2df17eba813ce3970df",
+        "sha256": "660da503315e0c5e755c8c80b437bbb860ae69778aacf1ac70a74d86d033283a",
         "word_count": 913,
         "verified_count": 1
       }
@@ -17277,7 +17277,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 154,
+        "line_number": 167,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17291,7 +17291,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 178,
+        "line_number": 191,
         "raw_target": "../../docs/source-build-network.md"
       }
     },

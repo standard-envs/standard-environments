@@ -80,7 +80,7 @@ from ge_api.services.jobs import (
     retry_agent_job,
     submit_task_job,
 )
-from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
 from ge_api.services.visibility import visible_to
 from ge_core.live_trajectory import list_live_streams
 from ge_core.models.job_env import (
@@ -254,17 +254,26 @@ async def create_job(
             enabled=services.settings.secrets.live_probe,
         )
         await credential_preflight([body.credential_id, body.judge_credential_id])
-        environment, environment_kwargs = await resolve_sandbox(
-            body.sandbox,
-            settings=services.settings,
-            storage=services.storage,
-            task=subject,
-            bundle_root=services.settings.bundle_root,
-            session=session,
-            image_publisher=image_publisher if principal.is_admin else None,
-            image_liveness=image_liveness,
-            gateway=body.gateway,
-        )
+        pending: ImagePublishPending | None = None
+        try:
+            environment, environment_kwargs = await resolve_sandbox(
+                body.sandbox,
+                settings=services.settings,
+                storage=services.storage,
+                task=subject,
+                bundle_root=services.settings.bundle_root,
+                session=session,
+                image_publisher=image_publisher if principal.is_admin else None,
+                image_liveness=image_liveness,
+                gateway=body.gateway,
+            )
+        except ImagePublishPending as exc:
+            # Hold the job on the publish it started instead of failing the
+            # submission outright (422); the worker resubmits it once the
+            # publish completes.
+            pending = exc
+            environment = GCPBATCH
+            environment_kwargs = exc.environment_kwargs
         job = await submit_task_job(
             session,
             subject,
@@ -305,6 +314,15 @@ async def create_job(
             ),
             environment=environment,
             environment_kwargs=environment_kwargs,
+            pending_image_publish_workflow_id=(
+                pending.workflow_id if pending is not None else None
+            ),
+            pending_image_publish_run_id=(
+                pending.run_id if pending is not None else None
+            ),
+            pending_image_publish_dataset=(
+                pending.dataset if pending is not None else None
+            ),
         )
     except SpendRefused as exc:
         raise HTTPException(

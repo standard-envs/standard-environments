@@ -37,7 +37,7 @@ import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -192,6 +192,29 @@ class JobSubmissionRefused(RuntimeError):
     failed later: a job that can never launch should be refused while the
     caller is still there to be told.
     """
+
+
+#: How long a held job waits on the publish it started before failing outright,
+#: with the same "resubmit" text the refusal would have used (422).
+IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
+
+
+def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
+    """The `JobSubmission` fields a replacement inherits from a source that
+    died while held on its image publish (422, Codex security PR 425): the
+    worker rechecks and remaps before launch instead of running bare tags."""
+    workflow_id = source.pending_image_publish_workflow_id
+    if workflow_id is None:
+        return {}
+    return {
+        "pending_image_publish_workflow_id": workflow_id,
+        "pending_image_publish_run_id": source.pending_image_publish_run_id,
+        "pending_image_publish_dataset": source.pending_image_publish_dataset,
+        "pending_image_publish_deadline_at": (
+            datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
+        ),
+        "last_error": f"waiting for image publish {workflow_id}",
+    }
 
 
 class ActiveJobInvariantError(RuntimeError):
@@ -1061,6 +1084,7 @@ async def retry_agent_job(
             )
             for row in source.sandbox_images
         ],
+        **pending_publish_hold(source),
     )
     session.add(replacement)
     try:
@@ -2099,8 +2123,17 @@ async def submit_task_job(
     cheaperinference_byok_enabled: bool = False,
     model_effort: str | None = None,
     agent_options: Mapping[str, Any] | None = None,
+    pending_image_publish_workflow_id: str | None = None,
+    pending_image_publish_run_id: str | None = None,
+    pending_image_publish_dataset: str | None = None,
 ) -> JobSubmission:
-    """Queue one Harbor run against one stored task version."""
+    """Queue one Harbor run against one stored task version.
+
+    The three `pending_image_publish_*` arguments hold the job on a publish
+    `resolve_sandbox`/`resolve_run_group_sandboxes` already started (422)
+    instead of launching it; the worker clears them once the publish
+    completes and the images remap.
+    """
     normalized_targets = tuple(targets or ())
     if (
         environment == "awsbatch"
@@ -2593,6 +2626,19 @@ async def submit_task_job(
         litellm_key=litellm_key,
         max_attempts=max_attempts,
         runner_contract_digest=runner_contract_digest,
+        pending_image_publish_workflow_id=pending_image_publish_workflow_id,
+        pending_image_publish_run_id=pending_image_publish_run_id,
+        pending_image_publish_dataset=pending_image_publish_dataset,
+        pending_image_publish_deadline_at=(
+            datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
+            if pending_image_publish_workflow_id is not None
+            else None
+        ),
+        last_error=(
+            f"waiting for image publish {pending_image_publish_workflow_id}"
+            if pending_image_publish_workflow_id is not None
+            else None
+        ),
     )
     session.add(job)
     try:

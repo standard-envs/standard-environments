@@ -43,7 +43,11 @@ from ge_api.services.credentials import (
     reresolve_for_retry,
 )
 from ge_api.services.endpoints import self_hosted_route_refusal
-from ge_api.services.jobs import ImageLiveness, dead_sandbox_image_reason
+from ge_api.services.jobs import (
+    ImageLiveness,
+    dead_sandbox_image_reason,
+    pending_publish_hold,
+)
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -822,6 +826,7 @@ def _build_frozen_replacement(
             )
             for row in source.sandbox_images
         ],
+        **pending_publish_hold(source),
     )
 
 

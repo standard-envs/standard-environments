@@ -46,11 +46,33 @@ from ge_core.ports.storage import ObjectStorage
 logger = logging.getLogger(__name__)
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
-#: Starts the dataset image publish workflow for a task org; returns its id.
-ImagePublishStarter = Callable[[str], Awaitable[str | None]]
+#: Starts the dataset image publish workflow for a task org; returns
+#: `(workflow_id, run_id)` so a caller can bind an await to the exact run
+#: that started (422), or `None` when no publisher is configured.
+ImagePublishStarter = Callable[[str], Awaitable[tuple[str, str | None] | None]]
 #: Given registry refs (`repo@digest`), returns the subset no longer live in the
 #: registry -- a stale `environment_images` row whose image was deleted (179).
 ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
+
+
+class ImagePublishPending(JobSubmissionRefused):
+    """Raised instead of a plain refusal when the *only* reason is local-only
+    images and the publish workflow just started (422): the caller should hold
+    the job rather than fail the submission outright."""
+
+    def __init__(
+        self,
+        *,
+        dataset: str,
+        workflow_id: str,
+        run_id: str | None,
+        environment_kwargs: dict[str, Any],
+    ) -> None:
+        super().__init__(f"waiting for image publish {workflow_id}")
+        self.dataset = dataset
+        self.workflow_id = workflow_id
+        self.run_id = run_id
+        self.environment_kwargs = environment_kwargs
 
 
 async def _demote_stale(
@@ -286,9 +308,20 @@ async def resolve_sandbox(
             mapping, stale = await _demote_stale(mapping, image_liveness)
             unmapped = [*unmapped, *stale]
             if unmapped:
-                reasons.extend(
-                    await _unmapped_reasons(unmapped, task.org, image_publisher)
+                # A clean `reasons` here means images are the *only* refusal
+                # (422): hold the job for the publish instead of failing it.
+                only_images_refused = not reasons
+                unmapped_reasons, started = await _unmapped_reasons(
+                    unmapped, task.org, image_publisher
                 )
+                if only_images_refused and started is not None:
+                    raise ImagePublishPending(
+                        dataset=task.org,
+                        workflow_id=started[0],
+                        run_id=started[1],
+                        environment_kwargs=dict(kwargs),
+                    )
+                reasons.extend(unmapped_reasons)
             if mapping:
                 kwargs["images"] = {**kwargs.get("images", {}), **mapping}
     if reasons:
@@ -489,9 +522,13 @@ async def resolve_run_group_sandboxes(
     gateway: str | None = None,
     storage: ObjectStorage | None = None,
     bundle_root: Path | None = None,
-) -> list[tuple[str, dict[str, Any]]]:
+) -> list[tuple[str, dict[str, Any]] | ImagePublishPending]:
     """Resolve a group from indexed facts; a task never indexed is indexed now
-    from its stored bundle when `storage` is given, never admitted blind (166)."""
+    from its stored bundle when `storage` is given, never admitted blind (166).
+
+    A per-task `ImagePublishPending` entry (422) means that one task's only
+    refusal was local-only images and its publish started; the caller holds
+    that task's job instead of failing the whole group."""
     if selection.provider == "docker":
         return [
             (
@@ -602,14 +639,28 @@ async def resolve_run_group_sandboxes(
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     mapping, _unmapped = await registry_image_map(session, all_refs)
     mapping, _stale = await _demote_stale(mapping, image_liveness)
-    resolved: list[tuple[str, dict[str, Any]]] = []
+    resolved: list[tuple[str, dict[str, Any]] | ImagePublishPending] = []
     for task, refs in zip(tasks, task_refs, strict=True):
         unmapped = [ref for ref in refs if ref not in mapping]
         if unmapped:
-            refusal = await _unmapped_reasons(unmapped, task.org, image_publisher)
-            raise JobSubmissionRefused(
-                "gcpbatch refused at submit: " + "; ".join(refusal)
+            # Every other per-task and group-wide reason already raised above,
+            # so this task's only refusal is local-only images (422).
+            unmapped_reasons, started = await _unmapped_reasons(
+                unmapped, task.org, image_publisher
             )
+            if started is None:
+                raise JobSubmissionRefused(
+                    "gcpbatch refused at submit: " + "; ".join(unmapped_reasons)
+                )
+            resolved.append(
+                ImagePublishPending(
+                    dataset=task.org,
+                    workflow_id=started[0],
+                    run_id=started[1],
+                    environment_kwargs=dict(kwargs),
+                )
+            )
+            continue
         child_kwargs = dict(kwargs)
         child_images = dict(task_images.get(task.archive_digest or "", {}))
         child_images.update({ref: mapping[ref] for ref in refs})
@@ -621,13 +672,15 @@ async def resolve_run_group_sandboxes(
 
 async def _unmapped_reasons(
     unmapped: list[str], dataset: str, publisher: ImagePublishStarter | None
-) -> list[str]:
-    """Name each local-only image, and start publishing them when a publisher exists."""
-    workflow_id: str | None = None
+) -> tuple[list[str], tuple[str, str | None] | None]:
+    """Name each local-only image, and start publishing them when a publisher
+    exists. The second return is `(workflow_id, run_id)` when a publish
+    actually started, so a caller can hold the job on it (422)."""
+    started: tuple[str, str | None] | None = None
     failure: str | None = None
     if publisher is not None:
         try:
-            workflow_id = await publisher(dataset)
+            started = await publisher(dataset)
         except Exception as exc:  # noqa: BLE001 -- the refusal must still name the images
             failure = f"{type(exc).__name__}: {exc}"[:200]
     reasons = [
@@ -635,9 +688,9 @@ async def _unmapped_reasons(
         "cannot pull it"
         for ref in unmapped
     ]
-    if workflow_id:
+    if started is not None:
         reasons.append(
-            f"publishing {dataset!r} images now (workflow {workflow_id}); "
+            f"publishing {dataset!r} images now (workflow {started[0]}); "
             "resubmit when it completes"
         )
     else:
@@ -645,7 +698,7 @@ async def _unmapped_reasons(
             f"run `ge-ingest dataset-images publish {dataset}`"
             + (f" (auto-publish unavailable: {failure})" if failure else "")
         )
-    return reasons
+    return reasons, started
 
 
 async def _recorded_image_bytes(

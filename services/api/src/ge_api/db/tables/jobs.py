@@ -317,6 +317,14 @@ class JobSubmission(Base):
     gateway_launch_retries: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=0, server_default="0"
     )
+    #: 422: set only while a `resolve_sandbox` local-only-image refusal is held
+    #: on the publish it started; the worker clears all three once it launches.
+    pending_image_publish_workflow_id: Mapped[str | None] = mapped_column(sa.Text)
+    pending_image_publish_run_id: Mapped[str | None] = mapped_column(sa.Text)
+    pending_image_publish_dataset: Mapped[str | None] = mapped_column(sa.Text)
+    pending_image_publish_deadline_at: Mapped[datetime | None] = mapped_column(
+        Timestamp
+    )
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,

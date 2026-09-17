@@ -1640,6 +1640,49 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     assert source.last_error == "runner connection reset"
 
 
+async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex security, PR 425: a held job that died retryably (lease expiry,
+    transport) must hand its publish hold to the clone, so the worker rechecks
+    and remaps before launch. Red before: the clone launched unresolved."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.pending_image_publish_workflow_id = "dataset-images/plain/example"
+    source.pending_image_publish_run_id = "run-7"
+    source.pending_image_publish_dataset = "example"
+    source.pending_image_publish_deadline_at = datetime.now(UTC)
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.last_error = "lease expired while waiting for image publish"
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    workflow_id = "dataset-images/plain/example"
+    assert replacement.pending_image_publish_workflow_id == workflow_id
+    assert replacement.pending_image_publish_run_id == "run-7"
+    assert replacement.pending_image_publish_dataset == "example"
+    assert replacement.pending_image_publish_deadline_at is not None
+    assert replacement.pending_image_publish_deadline_at > datetime.now(UTC)
+    assert replacement.last_error == f"waiting for image publish {workflow_id}"
+
+
 async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -5858,6 +5901,66 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
         await submit_task_job(session, task, models=["openai/gpt-5.4"], **submit)
 
 
+async def test_submit_task_job_holds_a_pending_image_publish(
+    api_app, session, task, tmp_path
+) -> None:
+    """422: a held submission is queued (not failed), with the workflow id
+    and deadline recorded on the row and echoed in `last_error`."""
+    from datetime import UTC, datetime
+
+    from ge_api.services.jobs import IMAGE_PUBLISH_WAIT_CEILING
+    from ge_core.ports.runner import RunStatus
+
+    before = datetime.now(UTC)
+    job = await submit_task_job(
+        session,
+        task,
+        meter=api_app.state.services.meter,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "p", "region": "r"},
+        pending_image_publish_workflow_id="dataset-images/plain/example",
+        pending_image_publish_run_id="run-1",
+        pending_image_publish_dataset="example",
+    )
+
+    assert job.status is RunStatus.PENDING
+    assert job.last_error == "waiting for image publish dataset-images/plain/example"
+    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    assert job.pending_image_publish_run_id == "run-1"
+    assert job.pending_image_publish_dataset == "example"
+    assert job.pending_image_publish_deadline_at is not None
+    assert (
+        before + IMAGE_PUBLISH_WAIT_CEILING
+        <= job.pending_image_publish_deadline_at
+        <= datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
+    )
+
+
+async def test_submit_task_job_without_a_pending_publish_leaves_the_fields_unset(
+    api_app, session, task, tmp_path
+) -> None:
+    """An ordinary submission never sets 422's hold columns."""
+    job = await submit_task_job(
+        session,
+        task,
+        meter=api_app.state.services.meter,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+
+    assert job.pending_image_publish_workflow_id is None
+    assert job.pending_image_publish_run_id is None
+    assert job.pending_image_publish_dataset is None
+    assert job.pending_image_publish_deadline_at is None
+    assert job.last_error is None
+
+
 async def test_oauth_launch_beside_an_api_key_enumerates_with_the_api_key(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -6381,3 +6484,46 @@ async def test_an_oauth_launch_is_admitted_from_its_cli_list_when_the_key_is_rej
 
     assert response.status_code == 202, response.text
     assert seen == ["oauth_subscription"]
+
+
+async def test_a_job_whose_publish_started_is_held_not_refused(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """422 router wiring: `ImagePublishPending` from the pre-flight becomes a
+    held PENDING row. Red before: it subclasses the refusal and surfaced as 409."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def pending(*_a, **_k):
+        raise ImagePublishPending(
+            dataset="example",
+            workflow_id="dataset-images/plain/example",
+            run_id="run-7",
+            environment_kwargs={"project_id": "p", "region": "r"},
+        )
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", pending)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "sandbox": {"provider": "gcpbatch", "project_id": "p", "region": "r"},
+        },
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.status is RunStatus.PENDING
+    assert job.environment == "gcpbatch"
+    assert job.environment_kwargs == {"project_id": "p", "region": "r"}
+    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    assert job.pending_image_publish_run_id == "run-7"
+    assert job.pending_image_publish_dataset == "example"
+    assert job.pending_image_publish_deadline_at is not None
+    assert job.last_error == "waiting for image publish dataset-images/plain/example"
