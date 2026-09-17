@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T17:19:23.531671+00:00",
+    "extracted_at": "2026-09-17T17:24:25.880901+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-15T15:56:26Z",
+      "timestamp": "2026-09-17T15:15:03Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fb25881126ade391df39d6b70c1d21d67e76e7473cae2a93be53fbd11377cda7",
+        "sha256": "4efb48babaa20ec41386736ea2d8b3b9f0dc3b75a2d7abdc906a72f886bdfd02",
         "word_count": 942,
         "verified_count": 1
       }
@@ -473,7 +473,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0cff192ee314e188d44dcd5bcd75abc72451d610543e6d62781ef33afdd94e59",
+        "sha256": "34d1d3d671dce1495ffed8645f2d86125350d8adfb12617c50903b240a8e97ad",
         "word_count": 2526,
         "verified_count": 1
       }
@@ -673,7 +673,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "87cd659288b89f01e23ecd60a6de03611cce2f56a9a6dbe1b288f35ac1168a9e",
+        "sha256": "2680582194cb725afb7fc21b9e635da8686a4e0825bb1c1fbd27504040b0b603",
         "word_count": 448,
         "verified_count": 1
       }
@@ -873,7 +873,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "398c4770363afcb0b04a9b3f815fa391a77224921e130eb9fe8206a5263fb14a",
+        "sha256": "ac85764f587243772bf01d3c9ad9b506464c87dfee2499f15a1936a8e215f408",
         "word_count": 2229,
         "verified_count": 1
       }
@@ -1623,7 +1623,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c7210f2a0c3c399918236257a4c613b252579dd40f93164067c3f064ea90527a",
+        "sha256": "f2c723427c4bacfa0f2409256a05a7fb89abdf9241ec8b9c4307011abf31fb9e",
         "word_count": 2218,
         "verified_count": 1
       }
@@ -1704,7 +1704,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ece712a26bd5f134ad61c4ff339173241ef5d614a7e6593760da3784c2e8b591",
+        "sha256": "8242fb79ebed4131e20dce945ece699c199410e375d5de4da03f91755022c111",
         "word_count": 2547,
         "verified_count": 1
       }
