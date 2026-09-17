@@ -172,12 +172,8 @@ async def validate_credential_material(
 async def _reject_over_cap(
     session: AsyncSession, *, user_id: str, max_credentials: int
 ) -> None:
-    """Refuse a new credential once *user_id* already holds the cap.
-
-    Called after `lock_secret_registry`, whose advisory xact lock already
-    serializes every writer here -- so the count this reads cannot be stale
-    by the time the insert that follows it commits.
-    """
+    """Refuse a new credential once *user_id* holds the cap; runs under
+    `lock_secret_registry`, so the count is never stale at the insert."""
     count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(UserCredential)

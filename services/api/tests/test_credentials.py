@@ -799,14 +799,8 @@ async def test_revoking_a_credential_frees_a_cap_slot(
 async def test_concurrent_registrations_at_the_cap_yield_exactly_one_success(
     isolated_engine, tmp_path
 ) -> None:
-    """Two writers race `register_credential` at N-1.
-
-    `lock_secret_registry`'s advisory xact lock -- already the serialization
-    primitive for every other material-creation race in this module -- also
-    covers the count this cap reads, so a real Postgres lock (not a manual
-    synchronization point) is what forces the second writer to see the first
-    writer's committed row before it counts.
-    """
+    """Two writers race `register_credential` at N-1: the registry's advisory
+    lock makes the second count the first's committed row, so one is refused."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     store = LocalFileSecretStore(tmp_path / "cap-race-secrets")
     user_id = "cap-race-owner"
