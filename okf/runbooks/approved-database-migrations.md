@@ -10,7 +10,7 @@ tags:
   - cloud-sql
   - database
   - migration
-timestamp: "2026-09-10T23:44:40Z"
+timestamp: "2026-09-17T15:19:26Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/github_migrations.tf"
@@ -22,7 +22,7 @@ covers:
   - "infra/control-plane/dev/github_migrations.tf"
 verified:
   by: "terraform/1.16.0 and pytest"
-  at: "2026-09-17T15:12:20Z"
+  at: "2026-09-17T15:19:26Z"
   method: "PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"
@@ -40,10 +40,11 @@ supersedes: []
 ## Release sequence
 
 After `CI` succeeds on `main`, the `Migrate database` workflow runs on its own
-when the tested commit touched `services/api/migrations/versions/` or the
-schema revision (a `pending` job asks GitHub which files the commit changed and
-starts nothing otherwise); the repository owner can also dispatch it from
-`main` for a rerun. Either way the workflow and GCP trust policy bind the run
+when `services/api/migrations/versions/` or the schema revision changed since
+the last run whose migrate job succeeded (a `pending` job compares that range
+through the paginated compare API and starts nothing otherwise, so a merge that
+lands before an earlier migration's run carries it); the repository owner can
+also dispatch it from `main` for a rerun. Either way the workflow and GCP trust policy bind the run
 to immutable actor ID `130847618` (the merger, for the automatic path) and to
 the `workflow_dispatch` or `workflow_run` event. The job refuses any other
 actor, ref, or rerun. It rechecks that the commit is still current `main`, and
