@@ -514,6 +514,28 @@ async def defer_unstarted_launch(
     await session.flush()
 
 
+async def fail_studio_load(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    error: str,
+    failure_retryable: bool,
+) -> None:
+    """Fail a PENDING job studio_admission held on a Studio load that will
+    never complete (423): no lease exists yet, so unlike `nack` and
+    `fail_unstarted_launch` nothing here touches `attempts` or a lease."""
+    job.status = RunStatus.FAILED
+    job.last_error = error
+    job.failure_stage, job.failure_reason, job.failure_retryable = _failure_metadata(
+        job,
+        stage="agent",
+        reason="studio_load_failed",
+        retryable=failure_retryable,
+    )
+    job.finished_at = datetime.now(UTC)
+    await session.flush()
+
+
 async def fail_unstarted_launch(
     session: AsyncSession,
     job: JobSubmission,
