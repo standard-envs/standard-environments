@@ -182,7 +182,10 @@ from ge_worker.image_build import (
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.placement_observer import PlacementDecisionObserver
-from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
+from ge_worker.run_group_concurrency import (
+    RunGroupConcurrencyAdmission,
+    run_group_concurrency_for_tick,
+)
 from ge_worker.runner_image_builds import (
     advance_runner_image_builds,
     reconcile_runner_images,
@@ -194,7 +197,11 @@ from ge_worker.schema_gate import (
     is_schema_programming_error,
 )
 from ge_worker.settings import WorkerSettings
-from ge_worker.studio_admission import reserve_lanes, studio_admission_for_tick
+from ge_worker.studio_admission import (
+    StudioTickAdmission,
+    reserve_lanes,
+    studio_admission_for_tick,
+)
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
@@ -455,6 +462,11 @@ class PollOutcome:
     status: RunStatus
     ingested: IngestSummary | None = None
     error: str | None = None
+
+
+#: Joint Studio/group admission passes per tick; each pass blocks at least one
+#: more job, so a handful settles every realistic ordering (433).
+_JOINT_ADMISSION_PASSES = 3
 
 
 class JobService:
@@ -3491,6 +3503,37 @@ class JobService:
             if job_id not in wait_reasons:
                 del self._studio_wait_logged[job_id]
 
+    async def _joint_admission(
+        self, session: AsyncSession
+    ) -> tuple[StudioTickAdmission, RunGroupConcurrencyAdmission, list[UUID]]:
+        """Studio lanes and group caps allocated together (433): a job the group
+        blocks is left out of Studio's pass, so its lane goes to the next job."""
+        skipped: set[UUID] = set()
+        for _ in range(_JOINT_ADMISSION_PASSES):
+            studio = await studio_admission_for_tick(
+                session,
+                store=self._services.secrets,
+                settings=self._services.settings,
+                refresh_cache=self._studio_lane_refresh_at,
+                skip_job_ids=skipped,
+            )
+            group = await run_group_concurrency_for_tick(
+                session,
+                runner_cap=self._services.settings.runner.n_concurrent_trials,
+                studio=studio,
+            )
+            newly = {
+                job_id for job_id in group.blocked_job_ids if job_id not in skipped
+            }
+            if not newly:
+                break
+            skipped |= newly
+        return (
+            studio,
+            group,
+            list({*studio.blocked_job_ids, *group.blocked_job_ids, *skipped}),
+        )
+
     async def _aws_claimable_ids(self, session: AsyncSession) -> list[UUID]:
         from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
 
@@ -3946,26 +3989,14 @@ class JobService:
                     capacity=cap_local,
                     environments=[local],
                 )
-                # 415: one snapshot per tick; candidates on the same
-                # endpoint are still charged against each other in order,
-                # so this never over-admits within the snapshot either.
-                studio = await studio_admission_for_tick(
-                    session,
-                    store=self._services.secrets,
-                    settings=self._services.settings,
-                    refresh_cache=self._studio_lane_refresh_at,
-                )
+                # 415/433: one snapshot per tick, with Studio lanes and group
+                # caps allocated jointly so neither blocks the other's jobs.
+                (
+                    studio,
+                    group_concurrency,
+                    blocked_job_ids,
+                ) = await self._joint_admission(session)
                 self._log_studio_waits(studio.wait_reasons)
-                # 429: group caps are judged after Studio, so a Studio-blocked job
-                # never holds group budget; either block excludes the job.
-                group_concurrency = await run_group_concurrency_for_tick(
-                    session,
-                    runner_cap=self._services.settings.runner.n_concurrent_trials,
-                    studio=studio,
-                )
-                blocked_job_ids = list(
-                    {*studio.blocked_job_ids, *group_concurrency.blocked_job_ids}
-                )
 
                 def _reserve_admitted_trials(job: JobSubmission) -> None:
                     candidates = [

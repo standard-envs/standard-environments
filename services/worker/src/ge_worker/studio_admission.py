@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
@@ -221,6 +222,7 @@ async def studio_admission_for_tick(
     resolver: Resolver | None = None,
     transport: EndpointTransport | None = None,
     refresh_cache: dict[UUID, float] | None = None,
+    skip_job_ids: Collection[UUID] | None = None,
 ) -> StudioTickAdmission:
     """Blocked jobs and lane reservations, read fresh every call so a reload
     or an unload is live on the very next tick -- nothing here is cached.
@@ -231,6 +233,9 @@ async def studio_admission_for_tick(
 
     `store`/`settings` opt into the live refresh above (finding 1); omitted,
     admission reads only stored `endpoint_models` facts, as before.
+
+    `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
+    caller that blocks it for another reason frees its capacity (433).
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
@@ -261,6 +266,11 @@ async def studio_admission_for_tick(
             .where(
                 *claim_readiness_conditions(datetime.now(UTC)),
                 ModelEndpoint.server_kind.in_(LANE_BEARING_SERVER_KINDS),
+                *(
+                    [JobSubmission.job_id.notin_(list(skip_job_ids))]
+                    if skip_job_ids
+                    else []
+                ),
             )
             .order_by(
                 JobSubmission.available_at,

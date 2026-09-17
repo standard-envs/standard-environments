@@ -389,6 +389,52 @@ async def test_an_uncapped_group_is_never_managed_by_this_admission(
     assert admission.reservations == {}
 
 
+async def test_a_group_blocked_job_releases_its_studio_lane_to_a_younger_job(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Codex (PR 433): with the group at its cap, the lane must go to the next
+    job on that endpoint instead of both being blocked."""
+    from decimal import Decimal
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    alias = "sh-00000429-model"
+    await _endpoint(session, users, label="studio-cap", alias=alias, parallel_slots=1)
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    holder, capped = jobs
+    holder.status = RunStatus.RUNNING
+    holder.harbor_job_config = {**holder.harbor_job_config, "n_concurrent_trials": 1}
+    session.add(
+        JobGatewayRoute(
+            job_id=capped.job_id,
+            gateway_id=_GATEWAY_ID,
+            key_alias=f"ge-job-{capped.job_id}",
+            model=alias,
+            max_budget_usd=Decimal("1.0"),
+            secret_ref=f"secret://gateway/{capped.job_id}",
+        )
+    )
+    await session.flush()
+    free = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(free)
+    await session.flush()
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+
+    studio, group, blocked = await service._joint_admission(session)  # noqa: SLF001
+
+    assert capped.job_id in blocked
+    assert free.job_id not in blocked
+    assert free.job_id in studio.reservations
+    assert group.reservations == {}
+
+
 async def test_a_cap_of_two_never_lets_a_third_trial_claim(
     session, users, bundle_storage, tmp_path
 ) -> None:
