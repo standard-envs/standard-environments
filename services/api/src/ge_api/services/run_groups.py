@@ -59,7 +59,12 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
     RunGroupTargetRead,
 )
-from ge_api.services.sandbox_stage import SandboxStage, earliest_stage, sandbox_stage
+from ge_api.services.sandbox_stage import (
+    SandboxPhase,
+    SandboxStage,
+    earliest_phase_stage,
+    run_group_phase_stage,
+)
 from ge_api.services.visibility import visible_to
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
@@ -1401,7 +1406,9 @@ async def _run_group_reads(
         tuple[UUID, UUID],
         tuple[UUID, list[tuple[RunStatus, RunStatus | None, str | None]]],
     ] = {}
-    child_stages: dict[tuple[UUID, UUID], list[SandboxStage | None]] = {}
+    child_phase_stages: dict[
+        tuple[UUID, UUID], list[tuple[SandboxPhase, SandboxStage] | None]
+    ] = {}
     current_job_ids: dict[tuple[UUID, UUID], list[UUID]] = {}
     for (
         group_id,
@@ -1418,13 +1425,20 @@ async def _run_group_reads(
             (group_id, task_id), (representative_job_id, [])
         )
         statuses.append((status, terminal_status, last_error))
-        child_stages.setdefault((group_id, task_id), []).append(
-            sandbox_stage(environment, status, external_ref)
+        # 428: which VM (agent or grader) `stage` describes, so a run group's
+        # progress can tell "grader booting" from "agent booting" apart.
+        child_phase_stages.setdefault((group_id, task_id), []).append(
+            run_group_phase_stage(environment, status, external_ref)
         )
         current_job_ids.setdefault((group_id, task_id), []).append(current_job_id)
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
         child_status = _task_child_status([status for status, _, _ in statuses])
         current = current_job_ids[(group_id, task_id)]
+        phase_stage = (
+            earliest_phase_stage(child_phase_stages[(group_id, task_id)])
+            if child_status is RunStatus.RUNNING
+            else None
+        )
         by_group[group_id].append(
             ChildStateProjection(
                 read=RunGroupChildRead(
@@ -1433,11 +1447,8 @@ async def _run_group_reads(
                     # The drill-down opens the execution the status describes (166).
                     current_job_id=current[0] if len(current) == 1 else None,
                     status=child_status,
-                    stage=(
-                        earliest_stage(child_stages[(group_id, task_id)])
-                        if child_status is RunStatus.RUNNING
-                        else None
-                    ),
+                    stage=phase_stage[1] if phase_stage is not None else None,
+                    phase=phase_stage[0] if phase_stage is not None else None,
                     error=(
                         next(
                             (error for _, _, error in statuses if error is not None),
@@ -1639,7 +1650,10 @@ def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
     for child in children:
         counts[child.status] += 1
     terminal_count = sum(counts[status] for status in _TERMINAL)
-    stages = [child.stage for child in children if child.status is RunStatus.RUNNING]
+    live = [child for child in children if child.status is RunStatus.RUNNING]
+    stages = [child.stage for child in live]
+    agent_stages = [child.stage for child in live if child.phase == "agent"]
+    grader_stages = [child.stage for child in live if child.phase == "grader"]
     return RunGroupProgressRead(
         queued_count=counts[RunStatus.PENDING],
         running_count=counts[RunStatus.RUNNING],
@@ -1647,6 +1661,18 @@ def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
         acquiring_capacity_count=stages.count(SandboxStage.ACQUIRING_CAPACITY),
         booting_count=stages.count(SandboxStage.BOOTING),
         grading_count=stages.count(SandboxStage.GRADING),
+        # 428: the same partition, split by which VM is in that stage.
+        agent_placing_count=agent_stages.count(SandboxStage.PLACING),
+        agent_acquiring_capacity_count=agent_stages.count(
+            SandboxStage.ACQUIRING_CAPACITY
+        ),
+        agent_booting_count=agent_stages.count(SandboxStage.BOOTING),
+        agent_running_count=agent_stages.count(SandboxStage.RUNNING),
+        grader_placing_count=grader_stages.count(SandboxStage.PLACING),
+        grader_acquiring_capacity_count=grader_stages.count(
+            SandboxStage.ACQUIRING_CAPACITY
+        ),
+        grader_booting_count=grader_stages.count(SandboxStage.BOOTING),
         terminal_count=terminal_count,
         succeeded_count=counts[RunStatus.SUCCEEDED],
         failed_count=counts[RunStatus.FAILED],

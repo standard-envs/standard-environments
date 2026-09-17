@@ -11,6 +11,7 @@ import {
   cancelRunGroup,
   retryRunGroupFailures,
   type RunGroup,
+  type RunGroupProgress,
   type RetryRunGroupFailuresInput,
 } from "@/data/run-groups-client";
 import {
@@ -699,6 +700,11 @@ function GroupRow({
             <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
           ) : null}
         </div>
+        {phaseProgressLine(group.progress) ? (
+          <span className="mt-1 block font-mono text-[10.5px] text-faint">
+            {phaseProgressLine(group.progress)}
+          </span>
+        ) : null}
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
         {group.submittedBy}
@@ -738,6 +744,34 @@ function activeAgentCount(group: RunGroup): number {
     0,
     runningCount - placingCount - acquiringCapacityCount - bootingCount - gradingCount,
   );
+}
+
+/** 428: "agents: 7 running · graders: 2 booting, 5 waiting on quota" -- the
+ * phase-tagged breakdown a viewer needs to tell an agent VM's own placement
+ * journey apart from its trial's grader VM starting its own from scratch,
+ * instead of reading the pooled stage counts as the group looping backward. */
+function phaseProgressLine(progress: RunGroupProgress): string | null {
+  const agentParts = [
+    progress.agentPlacingCount > 0 ? `${progress.agentPlacingCount} placing` : null,
+    progress.agentBootingCount > 0 ? `${progress.agentBootingCount} booting` : null,
+    progress.agentAcquiringCapacityCount > 0
+      ? `${progress.agentAcquiringCapacityCount} waiting on quota`
+      : null,
+    progress.agentRunningCount > 0 ? `${progress.agentRunningCount} running` : null,
+  ].filter((part): part is string => part !== null);
+  const graderParts = [
+    progress.graderPlacingCount > 0 ? `${progress.graderPlacingCount} placing` : null,
+    progress.graderBootingCount > 0 ? `${progress.graderBootingCount} booting` : null,
+    progress.graderAcquiringCapacityCount > 0
+      ? `${progress.graderAcquiringCapacityCount} waiting on quota`
+      : null,
+    progress.gradingCount > 0 ? `${progress.gradingCount} grading` : null,
+  ].filter((part): part is string => part !== null);
+  const segments = [
+    agentParts.length > 0 ? `agents: ${agentParts.join(", ")}` : null,
+    graderParts.length > 0 ? `graders: ${graderParts.join(", ")}` : null,
+  ].filter((segment): segment is string => segment !== null);
+  return segments.length > 0 ? segments.join(" · ") : null;
 }
 
 const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
@@ -781,5 +815,12 @@ function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): strin
   if (!quotaPaced.metric || quotaPaced.metric === UNKNOWN_METRIC) {
     return quotaPaced.metric === UNKNOWN_METRIC ? `${base}; checking capacity)` : `${base})`;
   }
-  return `${base}; ${quotaPaced.metric} ${quotaPaced.limit})`;
+  // 428: name the metric, how much of it is in use, and how many VMs (agent
+  // or grader -- both draw on the same project quota) are still waiting.
+  const inUse = quotaPaced.limit - quotaPaced.headroom;
+  const waiting = Math.max(0, quotaPaced.groupSize - quotaPaced.waveSize);
+  return (
+    `quota-paced by ${quotaPaced.metric} ${inUse}/${quotaPaced.limit}; ` +
+    `${waiting} VM${waiting === 1 ? "" : "s"} waiting; raise the quota`
+  );
 }

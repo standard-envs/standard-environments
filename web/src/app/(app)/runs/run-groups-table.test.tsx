@@ -269,7 +269,9 @@ it("renders a retained originating failure for the group and failed child", asyn
   );
 });
 
-it("renders the quota-paced badge with a link to the console quota page", async () => {
+it("names the metric, in-use/limit, and waiting VMs, linked to the console quota page (428)", async () => {
+  // Production-shaped: the run-group c226903d scenario from ticket 428's
+  // context -- 4 vCPU per VM, project limit 32, 28 already in use.
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
@@ -277,10 +279,10 @@ it("renders the quota-paced badge with a link to the console quota page", async 
         groupWire({
           quota_paced: {
             metric: "CPUS_ALL_REGIONS",
-            headroom: 32,
+            headroom: 4,
             limit: 32,
-            wave_size: 8,
-            group_size: 50,
+            wave_size: 3,
+            group_size: 7,
             quota_console_url:
               "https://console.cloud.google.com/iam-admin/quotas?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS",
           },
@@ -291,13 +293,54 @@ it("renders the quota-paced badge with a link to the console quota page", async 
   renderTable();
 
   const badge = await screen.findByText(
-    "quota fits 8 of 50 (last snapshot; CPUS_ALL_REGIONS 32)",
+    "quota-paced by CPUS_ALL_REGIONS 28/32; 4 VMs waiting; raise the quota",
   );
   expect(badge).toBeInTheDocument();
   expect(badge.closest("a")).toHaveAttribute(
     "href",
     "https://console.cloud.google.com/iam-admin/quotas?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS",
   );
+});
+
+it("names the phase under the pooled stage chips instead of reading as the group looping (428)", async () => {
+  // Production-shaped: the ticket 428 scenario -- agent VMs reached running,
+  // and their trials' grader VMs are now placing, booting, and quota-paced.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          progress: {
+            queued_count: 0,
+            running_count: 7,
+            terminal_count: 0,
+            succeeded_count: 0,
+            failed_count: 0,
+            cancelled_count: 0,
+            booting_count: 2,
+            acquiring_capacity_count: 5,
+            agent_running_count: 7,
+            grader_booting_count: 2,
+            grader_acquiring_capacity_count: 5,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(
+    await screen.findByText("agents: 7 running · graders: 2 booting, 5 waiting on quota"),
+  ).toBeInTheDocument();
+});
+
+it("omits the phase line when the group carries no phase-tagged stage counts", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire())));
+  renderTable();
+
+  await screen.findByText("grok-build");
+  expect(screen.queryByText(/^agents:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/^graders:/)).not.toBeInTheDocument();
 });
 
 it("omits the quota-paced badge when the group has a full fit", async () => {

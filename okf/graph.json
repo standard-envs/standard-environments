@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T13:25:33.775423+00:00",
+    "extracted_at": "2026-09-17T15:44:37.425590+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -304,7 +304,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fb25881126ade391df39d6b70c1d21d67e76e7473cae2a93be53fbd11377cda7",
+        "sha256": "c239f747178b5f12677102f5a5f4912d6cf0671c0207bd814492c3fea7af34ad",
         "word_count": 942,
         "verified_count": 1
       }
@@ -729,7 +729,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1ed4d442f24d64dee8e1345cc89e4107a27932d2ce7fa5f0ac9dd20154fdcaa2",
+        "sha256": "4417263e61e86d7868c8e2eac0323c4c244c0529455ae7ffea3d197e7b9c2337",
         "word_count": 3945,
         "verified_count": 1
       }
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3ede8d454b62bd36f01bc785d0d98392cd50b0519fb90a19abe0cd0e4833e953",
+        "sha256": "024df2298f024ddb879c5b890ae8abf2d7d113b9d60a1e853db112f0698b4abc",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bc7695ded045dbf43ba244018352794221036a3f2a33f9f6b06c5d6e37d621ae",
+        "sha256": "81e5f23b63e6751264060fe41bf459835ac4fdc7625ce1d10f74cfb3f308b055",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1704,7 +1704,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ece712a26bd5f134ad61c4ff339173241ef5d614a7e6593760da3784c2e8b591",
+        "sha256": "09e3f39ebaf5d19631bf7f0aa3139d3e5d1fcdc3af3e8f8cd234d66ab4758433",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -1757,7 +1757,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "524b49657083bd162bb5b30e793192bc2b75bcfa27a6b780c06bda4a3304122d",
+        "sha256": "a794d185a2738274bb320dce3de254add37ba5c363544f39c2cb0bccd00192a5",
         "word_count": 1837,
         "verified_count": 1
       }
