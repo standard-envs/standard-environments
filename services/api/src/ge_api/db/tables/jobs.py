@@ -312,6 +312,11 @@ class JobSubmission(Base):
     #: 233c-2b: the wanted `runner_contract_digest` set only when the launch
     #: hook queued this job behind a rebuild; NULL leaves `claim()` unaffected.
     runner_contract_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: 422: transport launch retries spent so far, on the row so a worker
+    #: handoff or restart never restarts the budget (Codex security r2).
+    gateway_launch_retries: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default="0"
+    )
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,

@@ -488,9 +488,6 @@ class JobService:
         self._last_reconcile_at: float | None = None
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
-        #: 418 finding 3: gateway_transport launch retries as (count, last seen),
-        #: worker-local like `_gateway_release_backoff`; stale entries are pruned.
-        self._gateway_launch_retries: dict[UUID, tuple[int, float]] = {}
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -806,30 +803,6 @@ class JobService:
         for job_id, not_before in list(self._gateway_release_backoff.items()):
             if now >= not_before:
                 del self._gateway_release_backoff[job_id]
-        # A launch retry counter older than the whole budget is dropped unless
-        # its job is still live: scheduling delay must not reset the budget.
-        stale = [
-            job_id
-            for job_id, (_, seen) in self._gateway_launch_retries.items()
-            if now - seen >= self._GATEWAY_LAUNCH_RETRY_STALE_SECONDS
-        ]
-        if stale:
-            live = set(
-                await session.scalars(
-                    sa.select(JobSubmission.job_id).where(
-                        JobSubmission.job_id.in_(stale),
-                        JobSubmission.status.in_(
-                            (RunStatus.PENDING, RunStatus.RUNNING)
-                        ),
-                    )
-                )
-            )
-            for job_id in stale:
-                if job_id in live:
-                    count = self._gateway_launch_retries[job_id][0]
-                    self._gateway_launch_retries[job_id] = (count, now)
-                else:
-                    del self._gateway_launch_retries[job_id]
         query = (
             sa.select(JobSubmission)
             .join(JobGatewayRoute)
@@ -1565,7 +1538,8 @@ class JobService:
             environment_kwargs["dataset"] = await store.task_org(session, job)
         try:
             gateway_runtime = await self._gateway_runtime(session, job)
-            self._gateway_launch_retries.pop(job.job_id, None)
+            if job.gateway_launch_retries:
+                job.gateway_launch_retries = 0
         except store.StaleLease:
             raise
         except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
@@ -1576,11 +1550,10 @@ class JobService:
             if transient:
                 assert isinstance(exc, LiteLlmProxyError)
                 status_code = exc.status_code
-                if status_code == 429 or (
-                    status_code is not None and 400 <= status_code < 500
-                ):
-                    # A rate limit keeps its own reason; another client error
-                    # is not an outage and keeps the plain nack (Codex, PR 422 r2).
+                if status_code is not None and status_code < 500:
+                    # Only a status-less or 5xx failure is an outage; a rate
+                    # limit keeps its own reason, any other 3xx/4xx keeps the
+                    # plain nack (Codex, PR 422 r2/r3).
                     await self._nack(
                         session,
                         job,
@@ -1763,17 +1736,14 @@ class JobService:
         return owner is not None and not owner.is_active
 
     _GATEWAY_LAUNCH_RETRY_LIMIT = 5
-    #: Twice the summed backoff (60+120+240+300 s); older counters are stale.
-    _GATEWAY_LAUNCH_RETRY_STALE_SECONDS = 1440.0
 
     async def _retry_gateway_transport_launch(
         self, session: AsyncSession, job: JobSubmission, *, error: str
     ) -> None:
         """418 finding 3: bounded, backed-off launch retries for a transient
         gateway outage, so the trial (never started) waits instead of failing."""
-        attempt = self._gateway_launch_retries.get(job.job_id, (0, 0.0))[0] + 1
+        attempt = job.gateway_launch_retries + 1
         if attempt >= self._GATEWAY_LAUNCH_RETRY_LIMIT:
-            self._gateway_launch_retries.pop(job.job_id, None)
             logger.error(
                 "gateway transport retry budget exhausted for %s after %d attempts: %s",
                 job.job_id,
@@ -1792,7 +1762,9 @@ class JobService:
                 failure_stage=_retry_failure_stage(job),
             )
             return
-        self._gateway_launch_retries[job.job_id] = (attempt, time.monotonic())
+        # Written under the claim's lease and flushed with the deferral, so
+        # whichever worker claims next continues the same budget.
+        job.gateway_launch_retries = attempt
         backoff_seconds = min(60 * 2 ** (attempt - 1), 300)
         next_attempt_at = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
         logger.warning(

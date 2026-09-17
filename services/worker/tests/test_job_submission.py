@@ -1180,7 +1180,7 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
     assert job.status is RunStatus.PENDING
     assert job.failure_reason is None
     assert "LiteLlmProxyError" in (job.last_error or "")
-    assert job.job_id in service._gateway_launch_retries
+    assert job.gateway_launch_retries == 1
 
 
 async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
@@ -1239,7 +1239,7 @@ async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
     assert len(runner.submissions) == 1
     # The generic attempt budget was never charged by the three deferred retries.
     assert job.attempts == 1
-    assert job.job_id not in service._gateway_launch_retries
+    assert job.gateway_launch_retries == 0
 
 
 async def test_gateway_transport_fails_after_retry_budget_exhausted(
@@ -1299,7 +1299,8 @@ async def test_gateway_transport_fails_after_retry_budget_exhausted(
     assert len(errors) == 1
     assert "budget exhausted" in errors[0].getMessage()
     assert len(warnings) == service._GATEWAY_LAUNCH_RETRY_LIMIT - 1
-    assert job.job_id not in service._gateway_launch_retries
+    # The spent budget stays on the failed row; a retry is a new row (retry_agent_job).
+    assert job.gateway_launch_retries == service._GATEWAY_LAUNCH_RETRY_LIMIT - 1
 
 
 async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrapper(
@@ -1378,38 +1379,6 @@ async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrappe
     assert not wrapper.exists()
 
 
-async def test_a_stale_counter_for_a_live_pending_job_is_kept(
-    session, users, ingested_task, bundle_storage, tmp_path
-) -> None:
-    """Codex, PR 422 r2: a job that is still pending keeps its retry count
-    however long scheduling delayed it; only ended jobs are pruned."""
-    import time
-    from uuid import uuid4
-
-    service = make_service(
-        session, FakeRunner(), data_dir=tmp_path / "live-retry", storage=bundle_storage
-    )
-    job = await submit_task_job(
-        session,
-        ingested_task,
-        meter=service._services.meter,
-        bundle_root=service._services.settings.bundle_root,
-        model_catalogs=[],
-        agents=["nop"],
-        submitted_by="dev-contributor",
-    )
-    await session.commit()
-    stale = time.monotonic() - service._GATEWAY_LAUNCH_RETRY_STALE_SECONDS - 1
-    ended = uuid4()
-    service._gateway_launch_retries[job.job_id] = (3, stale)
-    service._gateway_launch_retries[ended] = (3, stale)
-
-    await service._sweep_terminal_gateway_routes(session)
-
-    assert service._gateway_launch_retries[job.job_id][0] == 3
-    assert ended not in service._gateway_launch_retries
-
-
 async def test_a_permanent_gateway_client_error_does_not_enter_the_transport_budget(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
@@ -1448,7 +1417,7 @@ async def test_a_permanent_gateway_client_error_does_not_enter_the_transport_bud
     for _ in range(job.max_attempts):
         await service.tick()
         await session.refresh(job)
-        assert job.job_id not in service._gateway_launch_retries
+        assert job.gateway_launch_retries == 0
         if job.status is RunStatus.PENDING:
             job.available_at = datetime.now(UTC) - timedelta(seconds=1)
             await session.commit()
@@ -1459,29 +1428,109 @@ async def test_a_permanent_gateway_client_error_does_not_enter_the_transport_bud
     assert "refused the key" in (job.last_error or "")
 
 
-async def test_a_stale_gateway_launch_retry_counter_is_pruned(
+async def test_gateway_transport_retry_budget_survives_a_worker_handoff(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """Codex, PR 422: a counter whose job ended elsewhere (cancelled, refused,
-    nacked by a 429) is dropped once it is older than the whole retry budget."""
-    import time
-    from uuid import uuid4
+    """Codex security r2, PR 422: the budget lives on the row. A fresh worker
+    claiming the deferred job continues the count instead of restarting it.
+    Red before: each new JobService started at attempt 1."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
 
+    class AlwaysUnavailableGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM identity token was unavailable")
+
+    lifecycle = AlwaysUnavailableGatewayRoutes()
+
+    def worker(name: str):
+        return make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / name,
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        )
+
+    first = worker("worker-a")
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=first._services.meter,
+        bundle_root=first._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+
+    # Every claim after the first comes from a brand-new worker process.
+    workers = [first] + [worker(f"worker-{n}") for n in range(1, 5)]
+    for n, service in enumerate(workers):
+        await service.tick()
+        await session.refresh(job)
+        if job.status is RunStatus.PENDING:
+            assert job.gateway_launch_retries == n + 1
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "gateway_transport"
+    assert len(lifecycle.prepared) == first._GATEWAY_LAUNCH_RETRY_LIMIT
+
+
+async def test_a_gateway_redirect_does_not_enter_the_transport_budget(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex, PR 422 r3: a 3xx from the origin is configuration, not an outage;
+    it keeps the plain nack like any other non-5xx status. Red before: the
+    budget admitted every status outside 4xx."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class RedirectingGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM redirected /key/generate", status_code=302)
+
+    lifecycle = RedirectingGatewayRoutes()
     service = make_service(
-        session, FakeRunner(), data_dir=tmp_path / "stale-retry", storage=bundle_storage
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-redirect",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
     )
-    gone = uuid4()
-    live = uuid4()
-    service._gateway_launch_retries[gone] = (
-        2,
-        time.monotonic() - service._GATEWAY_LAUNCH_RETRY_STALE_SECONDS - 1,
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
     )
-    service._gateway_launch_retries[live] = (1, time.monotonic())
+    await session.commit()
 
-    await service._sweep_terminal_gateway_routes(session)
+    for _ in range(job.max_attempts):
+        await service.tick()
+        await session.refresh(job)
+        assert job.gateway_launch_retries == 0
+        if job.status is RunStatus.PENDING:
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
 
-    assert gone not in service._gateway_launch_retries
-    assert live in service._gateway_launch_retries
+    assert job.status is RunStatus.FAILED
+    assert job.attempts == job.max_attempts
+    assert job.failure_reason == "gateway_transport"
+    assert "redirected" in (job.last_error or "")
 
 
 async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
