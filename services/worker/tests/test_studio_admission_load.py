@@ -37,6 +37,7 @@ class _StudioServer:
         self.parallel_slots = parallel_slots
         self.active_model: str | None = None
         self.fail_load = False
+        self.fail_message: str | None = None
         #: Set to block `/v1/load` forever, simulating a load that never
         #: returns -- the admission-level 15-minute backstop is what ends it,
         #: not the HTTP client's own timeout.
@@ -60,9 +61,9 @@ class _StudioServer:
             if self.hang_load is not None:
                 await self.hang_load.wait()
             if self.fail_load:
+                message = self.fail_message or "out of memory"
                 return HttpResponse(
-                    500,
-                    json.dumps({"error": {"message": "out of memory"}}).encode(),
+                    500, json.dumps({"error": {"message": message}}).encode()
                 )
             self.active_model = json_body["model_path"]
             body = {
@@ -744,3 +745,47 @@ async def test_worker_close_cancels_an_in_flight_studio_load(tmp_path) -> None:
 
     assert load.task is not None and load.task.cancelled()
     assert worker._studio_load_jobs == {}  # noqa: SLF001
+
+
+async def test_a_studio_load_error_echoing_a_key_is_scrubbed_before_it_is_stored(
+    session, users
+) -> None:
+    """Codex security: red before -- the endpoint controls the error text, and
+    an echoed key reached `last_error`, which /runs shows to non-owners."""
+    alias = "sh-00000114-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-m",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    leaked = "sk-proj-" + "Q7wXk2Lm9" * 6
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.fail_load = True
+    server.fail_message = f"bad Authorization: Bearer {leaked}"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    reason, _retryable = second.load_failures[job.job_id]
+    assert leaked not in reason
+    assert "redacted" in reason
+
+
+def test_a_studio_error_is_scrubbed_of_the_endpoint_key_it_was_sent() -> None:
+    from ge_api.services.studio_control import _truncate_error
+
+    key = "studio-endpoint-key-" + "a1B2c3D4" * 3
+    assert key not in _truncate_error(f"401 for {key}", (key,))

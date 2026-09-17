@@ -48,6 +48,7 @@ from ge_core.config import Settings
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
+from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +132,10 @@ def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
     return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
 
 
-def _truncate_error(message: str) -> str:
-    """Bound a Studio-supplied error to a fixed length before it is retained."""
+def _truncate_error(message: str, secrets: tuple[str, ...] = ()) -> str:
+    """Scrub, then bound, a Studio-supplied error before it is retained: the
+    endpoint controls the text and may echo the key it was sent (423 security)."""
+    message = scrub(message, secrets)
     if len(message) <= _MAX_ERROR_LENGTH:
         return message
     return message[: _MAX_ERROR_LENGTH - len(_TRUNCATION_SUFFIX)] + _TRUNCATION_SUFFIX
@@ -211,6 +214,8 @@ async def begin_load(
     endpoint_id = endpoint.endpoint_id
     model_id = model.model_id
 
+    sent_secrets = (target.api_key,) if getattr(target, "api_key", None) else ()
+
     async def run() -> None:
         try:
             await load_model(
@@ -218,13 +223,13 @@ async def begin_load(
             )
         except StudioControlError as exc:
             job.state = "failed"
-            job.error = _truncate_error(exc.message)
+            job.error = _truncate_error(exc.message, sent_secrets)
             return
         except Exception as exc:
             # A connect/read/TLS failure must not strand the job in
             # "loading" forever -- the next load would 409 until restart.
             job.state = "failed"
-            job.error = _truncate_error(str(exc))
+            job.error = _truncate_error(str(exc), sent_secrets)
             logger.exception(
                 "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
             )
@@ -270,7 +275,8 @@ async def begin_load(
                     job.state = "failed"
                     reason = probe.reason.value if probe.reason else "unknown"
                     job.error = _truncate_error(
-                        f"model loaded but the post-load probe failed: {reason}"
+                        f"model loaded but the post-load probe failed: {reason}",
+                        sent_secrets,
                     )
             except EditSuperseded:
                 # Closes the race between the check above and this refresh,
@@ -293,7 +299,8 @@ async def begin_load(
                     await fresh_session.rollback()
                     job.state = "failed"
                     job.error = _truncate_error(
-                        f"model loaded but the partial refresh commit failed: {exc}"
+                        f"model loaded but the partial refresh commit failed: {exc}",
+                        sent_secrets,
                     )
                     logger.exception(
                         "partial refresh commit failed for endpoint %s", endpoint_id
@@ -307,7 +314,8 @@ async def begin_load(
                 await fresh_session.rollback()
                 job.state = "failed"
                 job.error = _truncate_error(
-                    f"model loaded but the endpoint refresh failed: {exc}"
+                    f"model loaded but the endpoint refresh failed: {exc}",
+                    sent_secrets,
                 )
                 logger.exception(
                     "post-load refresh failed for endpoint %s", endpoint_id
