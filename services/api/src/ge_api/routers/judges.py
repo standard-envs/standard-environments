@@ -114,7 +114,10 @@ async def judge_model_catalogs(
                 credential_provider=provider.credential_provider.value,
                 access_mode=provider.access_mode,
                 judge_selector=provider.judge_selector,
-                credential_required=bool(provider.credential_kinds),
+                credential_required=(
+                    bool(provider.credential_kinds)
+                    and not provider.judge_via_platform_gateway
+                ),
                 judge_route_prefix=(
                     provider.judge_route_prefix
                     if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE

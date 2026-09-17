@@ -46,7 +46,9 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
         assert row["credential_provider"] == provider.credential_provider.value
         assert row["access_mode"] == provider.access_mode.value
         assert row["judge_selector"] == provider.judge_selector.value
-        assert row["credential_required"] is bool(provider.credential_kinds)
+        assert row["credential_required"] is (
+            bool(provider.credential_kinds) and not provider.judge_via_platform_gateway
+        )
         assert row["judge_route_prefix"] == (
             provider.judge_route_prefix
             if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
@@ -186,7 +188,9 @@ async def test_cheaperinference_judge_serves_the_same_priced_catalog_as_the_run_
     assert source["state"] == "live"
     assert source["judge_selector"] == JudgeSelector.PROVIDER_ROUTE.value
     assert source["judge_route_prefix"] == "openai/cheaperinference"
-    assert source["credential_required"] is True
+    # 425 layer B: the judge always rides the platform gateway route, never
+    # a per-user credential (own-key judging is a later layer).
+    assert source["credential_required"] is False
     assert len(_RECORDED_CATALOG["data"]) == 8
     assert [model["slug"] for model in source["models"]] == [
         "claude-fable-5.1",

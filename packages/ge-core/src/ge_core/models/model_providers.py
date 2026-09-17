@@ -133,6 +133,9 @@ class ModelProvider:
     #: The judge-route shape, when tighter than ``admits`` (425). ``None``
     #: reuses ``admits`` for both, as every prior row does.
     judge_admits: Callable[[str], bool] | None = field(default=None, compare=False)
+    #: This row's judge rides the job's platform gateway route and takes no
+    #: separate credential (425): self-hosted's prior behavior, generalized.
+    judge_via_platform_gateway: bool = False
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.isascii():
@@ -176,6 +179,11 @@ class ModelProvider:
             self.judge_route_wrapper is not None or self.judge_admits is not None
         ) and self.judge_selector is not JudgeSelector.PROVIDER_ROUTE:
             raise ValueError("a judge route wrapper needs a provider-route judge")
+        if (
+            self.judge_via_platform_gateway
+            and self.judge_selector is not JudgeSelector.PROVIDER_ROUTE
+        ):
+            raise ValueError("a platform-gateway judge needs a provider-route judge")
 
     @property
     def model_values(self) -> frozenset[str]:
@@ -307,6 +315,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 # gateway's OpenAI-compatible route under a slash-free alias.
                 harbor_model_prefix="openai",
                 admits=is_self_hosted_judge_route,
+                judge_via_platform_gateway=True,
             ),
             # 191: direct-API-key catalogs -- codex/claude-code already
             # enumerate live via a pinned CLI; these authenticate by key alone.
@@ -327,6 +336,9 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: proved live): the judge route wraps the gateway's own.
                 judge_route_wrapper="openai",
                 judge_admits=is_cheaperinference_judge_route,
+                #: Own-key judging is a later layer (425): for now the judge
+                #: always rides the job's platform gateway route.
+                judge_via_platform_gateway=True,
             ),
             ModelProvider(
                 id="openai",

@@ -429,6 +429,67 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
     )
 
 
+async def test_a_cheaperinference_judge_with_a_gateway_route_assigns_no_credential(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """425 layer B: a CheaperInference judge rides the run's own gateway
+    route and takes no judge credential, the way a self-hosted judge does."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.judge_model == "cheaperinference/glm-5.3-flash"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobCredential)
+            .where(JobCredential.job_id == route.job_id)
+        )
+        == 0
+    )
+
+
+async def test_a_cheaperinference_judge_without_the_gateway_is_refused(
+    client: httpx.AsyncClient, session, task
+) -> None:
+    """A CheaperInference judge grades through the platform gateway or not
+    at all -- mirrors test_a_self_hosted_judge_without_the_gateway_is_refused."""
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert (
+        "the CheaperInference judge rides the run's platform gateway route"
+        in refused.text
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
 async def test_gateway_launch_admits_a_live_model_absent_from_the_smoke_pin(
     client, api_app, session, task, tmp_path
 ) -> None:

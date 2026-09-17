@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T15:32:09.064192+00:00",
+    "extracted_at": "2026-09-17T15:50:59.333995+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-16T00:33:14Z",
+      "timestamp": "2026-09-17T15:50:35Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bc7695ded045dbf43ba244018352794221036a3f2a33f9f6b06c5d6e37d621ae",
+        "sha256": "beb7ae8abdd70cd69f350d5d19bbcb69626b8a882455ec004b07b71aa4b51cea",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1673,12 +1673,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-16T23:30:00Z",
+      "timestamp": "2026-09-17T15:50:35Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0d434320b4ec817f90cfe980e60500522b31d1db5435b55cc928ba9764fb7dc0",
+        "sha256": "498d6fe05eb4e62046940ca89a4daf2016c8cc5243cb18cbf2baff5165409b78",
         "word_count": 2913,
         "verified_count": 1
       }

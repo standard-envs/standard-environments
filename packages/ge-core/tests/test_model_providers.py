@@ -237,3 +237,15 @@ def test_a_provider_route_row_with_no_wrapper_keeps_its_own_prefix() -> None:
     assert MODEL_PROVIDERS["self-hosted"].judge_route_prefix == "openai"
     assert MODEL_PROVIDERS["openrouter"].judge_admits is None
     assert MODEL_PROVIDERS["self-hosted"].judge_admits is None
+
+
+def test_self_hosted_and_cheaperinference_judges_ride_the_platform_gateway() -> None:
+    """425 layer B: both take no separate judge credential (openrouter does)."""
+    assert MODEL_PROVIDERS["self-hosted"].judge_via_platform_gateway is True
+    assert MODEL_PROVIDERS["cheaperinference"].judge_via_platform_gateway is True
+    assert MODEL_PROVIDERS["openrouter"].judge_via_platform_gateway is False
+
+
+def test_a_platform_gateway_judge_needs_a_provider_route_judge() -> None:
+    with pytest.raises(ValueError, match="provider-route judge"):
+        _row(judge_via_platform_gateway=True)

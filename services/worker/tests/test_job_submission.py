@@ -3345,6 +3345,50 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
     assert lifecycle.prepared[1].extra_models == ()
 
 
+async def test_gateway_activation_asks_the_key_for_a_cheaperinference_judge_too(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """425 layer B: the same key-widening mechanism the self-hosted judge test
+    above proves also carries a CheaperInference judge -- one virtual key, one
+    gateway usage row, the same meter the openrouter judge lands in."""
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "gateway-ci-judge-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+
+    judged = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    # What the API writes when a CheaperInference judge is selected (425).
+    judged.gateway_route.judge_model = "cheaperinference/glm-5.3-flash"
+    await session.commit()
+    await service.tick()
+
+    assert [request.job_id for request in lifecycle.prepared] == [judged.job_id]
+    assert lifecycle.prepared[0].model == "openrouter/openai/gpt-4.1"
+    assert lifecycle.prepared[0].extra_models == ("cheaperinference/glm-5.3-flash",)
+
+
 def _with_meter(service: JobService, **meter) -> JobService:
     from ge_core.config import MeterSettings
 

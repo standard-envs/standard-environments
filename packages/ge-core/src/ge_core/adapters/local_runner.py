@@ -72,7 +72,11 @@ from ge_core.harbor_runtime import (
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
-from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
+from ge_core.models.model_shapes import (
+    is_cheaperinference_judge_route,
+    is_self_hosted_alias,
+    is_self_hosted_judge_route,
+)
 from ge_core.models.platform_gateway_providers import is_platform_gateway_model
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -755,8 +759,10 @@ class LocalHarborRunner:
             agent_platform_env = platform_env
         agent_env = dict(agent_platform_env)
         verifier_env = dict(platform_env)
-        if spec.gateway_runtime is not None and is_self_hosted_judge_route(
-            spec.extra_env.get("REWARDKIT_JUDGE", "")
+        _judge_route = spec.extra_env.get("REWARDKIT_JUDGE", "")
+        if spec.gateway_runtime is not None and (
+            is_self_hosted_judge_route(_judge_route)
+            or is_cheaperinference_judge_route(_judge_route)
         ):
             # RewardKit's judge is LiteLLM-based and reaches the gateway alias
             # through OPENAI_BASE_URL, even when the agent speaks Anthropic.
