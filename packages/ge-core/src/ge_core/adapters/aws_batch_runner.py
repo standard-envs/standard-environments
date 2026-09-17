@@ -67,9 +67,9 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
 from ge_core.runner_contract import (
     READINESS_CACHE_TTL_SECONDS,
-    RUNNER_CONTRACT_LABEL,
     contract_mismatch_reason,
     contract_unknown_side,
+    image_contract_digest,
     worker_runner_contract_digest,
 )
 
@@ -345,7 +345,7 @@ class AwsBatchRunner:
         if warning is not None and digest not in self._provenance_warned:
             self._provenance_warned.add(digest)
             logger.warning("%s: %s", image, warning)
-        image_contract = labels.get(RUNNER_CONTRACT_LABEL)
+        image_contract = image_contract_digest(labels)
         side = contract_unknown_side(
             image_contract=image_contract, worker_contract=worker_contract
         )
@@ -420,7 +420,7 @@ class AwsBatchRunner:
                         f"{schema} differs from worker {manifest_schema_hash()}"
                     )
                     continue
-                image_contract = labels.get(RUNNER_CONTRACT_LABEL)
+                image_contract = image_contract_digest(labels)
                 side = contract_unknown_side(
                     image_contract=image_contract, worker_contract=worker_contract
                 )

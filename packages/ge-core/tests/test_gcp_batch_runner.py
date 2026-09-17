@@ -51,6 +51,7 @@ from ge_core.gcp_batch.client import (
 from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
+    MANIFEST_SCHEMA_LABEL,
     SECRET_ENV_NAME,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
@@ -82,11 +83,28 @@ from ge_core.ports.runner import (
     RuntimeState,
     SettledPlacement,
 )
-from ge_core.runner_contract import RUNNER_CONTRACT_LABEL
+from ge_core.runner_contract import HARBOR_COMMIT_LABEL, contract_digest
 
 PROJECT = "proj"
 REGION = "us-east1"
 DIGEST = "sha256:" + "a" * 64
+
+#: 426: fake images carry the two ingredient labels the Dockerfile bakes; a
+#: distinct Harbor commit per fixture gives each image its own contract.
+IMAGE_PIN, WORKER_PIN, SAME_PIN, EAST_PIN = "1" * 40, "2" * 40, "3" * 40, "4" * 40
+
+
+def _image_labels(harbor_commit: str) -> dict[str, str]:
+    return {
+        MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
+        HARBOR_COMMIT_LABEL: harbor_commit,
+    }
+
+
+def _contract_for(harbor_commit: str) -> str:
+    return contract_digest(
+        manifest_schema=manifest_schema_hash(), harbor_commit=harbor_commit
+    )
 
 
 class FakeBatch:
@@ -5072,22 +5090,22 @@ async def test_contract_reason_surfaces_a_behind_contract_mismatch(
     `contract_reason()`, never a launch refusal."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
         schema_hash=manifest_schema_hash(),
-        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+        labels=_image_labels(IMAGE_PIN),
     )
 
     reason = await h.runner.contract_reason()
 
     assert reason is not None
     assert "runner_image_behind_contract" in reason
-    assert "image-contract" in reason
-    assert "worker-contract" in reason
+    assert _contract_for(IMAGE_PIN) in reason
+    assert _contract_for(WORKER_PIN) in reason
 
 
 async def test_contract_reason_is_none_on_a_matching_contract(
@@ -5095,14 +5113,14 @@ async def test_contract_reason_is_none_on_a_matching_contract(
 ) -> None:
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: "same-contract",
+        lambda: _contract_for(SAME_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
         schema_hash=manifest_schema_hash(),
-        labels={RUNNER_CONTRACT_LABEL: "same-contract"},
+        labels=_image_labels(SAME_PIN),
     )
 
     assert await h.runner.contract_reason() is None
@@ -5114,7 +5132,7 @@ async def test_schema_mismatch_requests_a_rebuild_before_launch(
     """An incompatible manifest must enter the same rebuild gate as runtime drift."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
@@ -5140,7 +5158,7 @@ async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
     )
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
@@ -5157,7 +5175,7 @@ async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
     h.images = CountingImages(
         "sha256:" + "e" * 64,
         schema_hash=manifest_schema_hash(),
-        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+        labels=_image_labels(IMAGE_PIN),
     )
 
     for _ in range(3):
@@ -5178,21 +5196,21 @@ async def test_contract_reason_resets_on_a_new_digest(
     a resolved digest change must not carry a stale reason forward."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "a" * 64,
         schema_hash=manifest_schema_hash(),
-        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+        labels=_image_labels(IMAGE_PIN),
     )
     reason = await h.runner.contract_reason()
     assert reason is not None
 
     h.runner._contract_reason_cache = None  # force a fresh resolve
     h.images.digest = "sha256:" + "b" * 64
-    h.images.labels = {RUNNER_CONTRACT_LABEL: "worker-contract"}
+    h.images.labels = _image_labels(WORKER_PIN)
 
     reason = await h.runner.contract_reason()
     assert reason is None
@@ -5207,19 +5225,19 @@ async def test_reset_contract_cache_forces_a_fresh_registry_read(
     worker restart -- `reset_contract_cache()` is what the build poller calls."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "a" * 64,
         schema_hash=manifest_schema_hash(),
-        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+        labels=_image_labels(IMAGE_PIN),
     )
     assert await h.runner.contract_reason() is not None
     reads_before = len(h.images.asked)
 
-    h.images.labels = {RUNNER_CONTRACT_LABEL: "worker-contract"}
+    h.images.labels = _image_labels(WORKER_PIN)
     assert await h.runner.contract_reason() is not None  # still cached, stale
 
     h.runner.reset_contract_cache()
@@ -5241,7 +5259,7 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     h.images = FakeImages(
         "sha256:" + "e" * 64,
         schema_hash=manifest_schema_hash(),
-        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+        labels=_image_labels(IMAGE_PIN),
     )
 
     with caplog.at_level("INFO"):
@@ -5267,7 +5285,7 @@ async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_rea
 
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: "worker-contract",
+        lambda: _contract_for(WORKER_PIN),
     )
 
     class FlakyImages(FakeImages):
@@ -5285,7 +5303,7 @@ async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_rea
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FlakyImages("sha256:" + "e" * 64)
     h.images.schema_hash = manifest_schema_hash()
-    h.images.labels = {RUNNER_CONTRACT_LABEL: "image-contract"}
+    h.images.labels = _image_labels(IMAGE_PIN)
 
     first = await h.runner.contract_reason()
     assert first is not None  # a real mismatch was recorded

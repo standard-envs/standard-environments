@@ -8,6 +8,11 @@ import pytest
 
 from ge_core import runner_image_build as builds
 from ge_core.gcp_batch.manifest import manifest_schema_hash
+from ge_core.runner_contract import (
+    HARBOR_COMMIT_LABEL,
+    harbor_commit_ingredient,
+    runner_contract_digest,
+)
 
 
 @pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
@@ -16,8 +21,9 @@ async def test_published_image_must_match_contract_schema_and_provider(
 ):
     config = {
         "Labels": {
-            "ge.runner_contract": "contract",
+            "ge.runner_contract": runner_contract_digest(),
             "ge.manifest_schema": manifest_schema_hash(),
+            HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
         },
         "Entrypoint": ["python", "-m", builds._RUNNER_ENTRYPOINTS[provider]],
     }
@@ -27,11 +33,20 @@ async def test_published_image_must_match_contract_schema_and_provider(
         return 0, json.dumps(config), ""
 
     monkeypatch.setattr(builds, "_run_subprocess", inspect)
-    args = ("registry/ge/runner@sha256:" + "a" * 64, "contract", provider, {}, "/tmp")
+    args = (
+        "registry/ge/runner@sha256:" + "a" * 64,
+        runner_contract_digest(),
+        provider,
+        {},
+        "/tmp",
+    )
     assert await builds._verify_pushed_image(*args) is None
     config["Labels"]["ge.manifest_schema"] = "old"
-    assert "contract/schema" in await builds._verify_pushed_image(*args)
+    assert "requested contract" in await builds._verify_pushed_image(*args)
     config["Labels"]["ge.manifest_schema"] = manifest_schema_hash()
+    config["Labels"][HARBOR_COMMIT_LABEL] = "f" * 40
+    assert "requested contract" in await builds._verify_pushed_image(*args)
+    config["Labels"][HARBOR_COMMIT_LABEL] = harbor_commit_ingredient()
     config["Entrypoint"] = ["python", "-m", "wrong.provider"]
     assert "provider entrypoint" in await builds._verify_pushed_image(*args)
 
@@ -78,7 +93,6 @@ async def test_snapshot_excludes_uncommitted_and_untracked_files(tmp_path):
 async def test_aws_build_selects_aws_target_and_pinned_repository(
     monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(builds, "runner_contract_digest", lambda root: "contract")
     reference = "registry/ge/aws-batch-runner@sha256:" + "a" * 64
     settings = SimpleNamespace(
         awsbatch=SimpleNamespace(
@@ -88,8 +102,10 @@ async def test_aws_build_selects_aws_target_and_pinned_repository(
     seen = []
 
     async def run(argv, env, cwd):
-        seen.append(argv)
         assert env["DOCKER_HOST"] == "ssh://beast"
+        if argv[:4] == ["uv", "run", "python", "-c"]:
+            return 0, "c0ffeec0ffeec0ff\n", ""
+        seen.append(argv)
         return 0, "pushed registry/ge/aws-batch-runner@sha256:" + "b" * 64, ""
 
     async def verify(reference, digest, provider, env, cwd):
@@ -99,7 +115,7 @@ async def test_aws_build_selects_aws_target_and_pinned_repository(
     monkeypatch.setattr(builds, "_run_subprocess", run)
     monkeypatch.setattr(builds, "_verify_pushed_image", verify)
     result = await builds._build_beast_snapshot(
-        "contract", settings, "awsbatch", tmp_path
+        "c0ffeec0ffeec0ff", settings, "awsbatch", tmp_path
     )
     assert result.error is None
     assert seen[0][seen[0].index("--provider") + 1] == "awsbatch"

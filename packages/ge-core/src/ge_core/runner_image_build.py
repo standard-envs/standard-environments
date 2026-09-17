@@ -15,8 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ge_core.config import Settings
-from ge_core.gcp_batch.manifest import manifest_schema_hash
-from ge_core.runner_contract import repo_root, runner_contract_digest
+from ge_core.runner_contract import image_contract_digest, repo_root
 
 _BUILD_SCRIPT = "scripts/build_batch_runner_image.py"
 _BUILD_TIMEOUT_SECONDS = 1800.0
@@ -156,16 +155,19 @@ async def _verify_pushed_image(
     try:
         config = json.loads(out)
         labels = config.get("Labels", {})
-        if (
-            labels.get("ge.runner_contract") != digest
-            or labels.get("ge.manifest_schema") != manifest_schema_hash()
-        ):
-            return "published runner image does not match the requested contract/schema"
+        if image_contract_digest(labels) != digest:
+            return "published runner image does not match the requested contract"
         if config.get("Entrypoint") != ["python", "-m", _RUNNER_ENTRYPOINTS[provider]]:
             return "published runner image has the wrong provider entrypoint"
     except (ValueError, AttributeError, TypeError):
         return "published runner image inspection returned invalid configuration"
     return None
+
+
+#: Printed by the snapshot's own interpreter, so the digest is the snapshot's.
+_CONTRACT_PROBE = (
+    "from ge_core.runner_contract import runner_contract_digest as d; print(d())"
+)
 
 
 _RUNNER_ENTRYPOINTS = {
@@ -218,13 +220,6 @@ async def _beast_ssh_build(
         return RunnerImageBuildOutcome(
             argv=[], env_keys=[], error="no checkout available to build from"
         )
-    current_digest = runner_contract_digest(root)
-    if current_digest != digest:
-        return RunnerImageBuildOutcome(
-            argv=[],
-            env_keys=[],
-            error=f"checkout contract {current_digest} != requested {digest}",
-        )
     try:
         async with _build_checkout(root) as checkout:
             return await _build_beast_snapshot(digest, settings, provider, checkout)
@@ -237,22 +232,6 @@ async def _beast_ssh_build(
 async def _build_beast_snapshot(
     digest: str, settings: Settings, provider: str, root: Path
 ) -> RunnerImageBuildOutcome:
-    # Finding 3: this checkout must produce the row's requested digest,
-    # never silently bake whatever the checkout happens to be.
-    try:
-        checkout_digest = runner_contract_digest(root)
-    except OSError as exc:
-        return RunnerImageBuildOutcome(
-            argv=[],
-            env_keys=[],
-            error=f"cannot verify checkout contract: {exc}",
-        )
-    if checkout_digest != digest:
-        return RunnerImageBuildOutcome(
-            argv=[],
-            env_keys=[],
-            error=f"checkout contract {checkout_digest} != requested {digest}",
-        )
     try:
         reference = runner_image_reference(settings, provider)
     except ValueError as exc:
@@ -268,6 +247,28 @@ async def _build_beast_snapshot(
             ),
         )
     registry, repository = parsed
+    # Codex r1 on PR 424: the snapshot's own process reports its contract; a
+    # checkout whose boundary moved past the requester never overwrites the tag.
+    build_env = {**os.environ, "DOCKER_HOST": "ssh://beast"}
+    code, out, err = await _run_subprocess(
+        ["uv", "run", "python", "-c", _CONTRACT_PROBE], build_env, str(root)
+    )
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    checkout_digest = lines[-1] if lines else ""
+    if code != 0 or not re.fullmatch(r"[0-9a-f]{16}", checkout_digest):
+        tail = err.strip().splitlines()
+        return RunnerImageBuildOutcome(
+            argv=[],
+            env_keys=[],
+            error="cannot read the snapshot's contract: "
+            + (tail[-1][:200] if tail else "no digest printed"),
+        )
+    if checkout_digest != digest:
+        return RunnerImageBuildOutcome(
+            argv=[],
+            env_keys=[],
+            error=f"checkout contract {checkout_digest} != requested {digest}",
+        )
     argv = [
         "uv",
         "run",
@@ -282,7 +283,6 @@ async def _build_beast_snapshot(
     tag = _parse_tag(reference)
     if tag is not None:  # round 4: publish the configured tag, not the script default
         argv += ["--image-version", tag]
-    build_env = {**os.environ, "DOCKER_HOST": "ssh://beast"}
     try:
         code, out, err = await _run_subprocess(argv, build_env, str(root))
     except (OSError, TimeoutError) as exc:
@@ -317,12 +317,6 @@ async def _build_beast_snapshot(
     if verification_error:
         return RunnerImageBuildOutcome(
             argv=argv, env_keys=["DOCKER_HOST"], error=verification_error
-        )
-    if runner_contract_digest(root) != digest:
-        return RunnerImageBuildOutcome(
-            argv=argv,
-            env_keys=["DOCKER_HOST"],
-            error="checkout contract changed during build",
         )
     return RunnerImageBuildOutcome(
         argv=argv, env_keys=["DOCKER_HOST"], pushed_digest=pushed

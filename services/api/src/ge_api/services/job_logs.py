@@ -26,7 +26,7 @@ from ge_core.adapters.s3_storage import S3Storage
 from ge_core.aws_batch.client import AwsClients
 from ge_core.config import Settings
 from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
-from ge_core.live_relay import LOG_TAIL_NAME, complete_lines
+from ge_core.live_relay import LOG_TAIL_BYTES, LOG_TAIL_NAME, complete_lines
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
@@ -278,9 +278,10 @@ def relayed_log_tail(
         return JobLogRead(phase="agent", status="unavailable")
     if len(data) > MAX_SOURCE_BYTES:
         return JobLogRead(phase="agent", status="too_large")
-    return log_tail(complete_lines(data), "agent", scrub_log).model_copy(
-        update={"streaming": True}
-    )
+    # A full window may start mid-file (a VM image predating 414 layer 3 does
+    # not drop the cut line itself): its first line could be half a credential.
+    whole = complete_lines(data, drop_first=len(data) >= LOG_TAIL_BYTES)
+    return log_tail(whole, "agent", scrub_log).model_copy(update={"streaming": True})
 
 
 def local_log(
