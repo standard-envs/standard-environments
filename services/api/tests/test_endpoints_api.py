@@ -2444,6 +2444,7 @@ async def test_a_run_surface_read_reprobes_a_public_endpoint_past_the_fresh_wind
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     before = _probes(api_app)
+    started = datetime.now(UTC)
 
     roster = await client.get("/agents", headers=as_user(users["contributor"]))
 
@@ -2454,7 +2455,9 @@ async def test_a_run_surface_read_reprobes_a_public_endpoint_past_the_fresh_wind
         session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
     )
     assert held.last_probe_at is not None
-    assert datetime.now(UTC) - held.last_probe_at < timedelta(seconds=5)
+    # Stamped during this request, not within a wall-clock window a loaded
+    # runner can miss (CI flake, PR 431).
+    assert started <= held.last_probe_at <= datetime.now(UTC)
 
     # Fresh again: the next read costs no probe.
     again = await client.get("/agents", headers=as_user(users["contributor"]))
