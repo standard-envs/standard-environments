@@ -17,6 +17,7 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/tickets/functional/137-streaming-everywhere.md"
   - ".notes/acceptance/p1-118-ticket113/README.md"
+  - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
   by: "controller"
   at: "2026-09-17T00:30:00Z"
