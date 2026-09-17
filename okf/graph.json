@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T15:28:59.325208+00:00",
+    "extracted_at": "2026-09-17T15:32:09.064192+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -215,12 +215,12 @@
       ],
       "description": "Architectural Decision Record: a user's own model server (LM Studio, Ollama, vLLM, LiteLLM) is reached through a platform-owned frp relay with allocated ports, or a public-HTTPS-only pasted URL, and every harness reaches it through the platform LiteLLM gateway under a slash-free alias.",
       "resource": "packages/ge-core/src/ge_core/models/self_hosted.py",
-      "timestamp": "2026-09-15T12:52:57Z",
+      "timestamp": "2026-09-17T15:32:02Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1bcb24b539329e18e4b99bc058a3cf1f3dd7bda6711918319feddde3335ba6ec",
+        "sha256": "4c388a40f95999e7cabc4cd7454ebf8eb98e0d75117c4a2622ccc623b923aa3b",
         "word_count": 1001,
         "verified_count": 1
       }
@@ -615,12 +615,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-16T00:33:14Z",
+      "timestamp": "2026-09-17T15:32:02Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "de375987f7a34cbfaf460ec0ee0599330729e0473b860f740870eed0cf55d75d",
+        "sha256": "e1be7af3e7f9ed1c2865327a7b027ce035a89a36bd7d7c7ffd961c261c454a28",
         "word_count": 2713,
         "verified_count": 1
       }
@@ -697,12 +697,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-15T22:00:52Z",
+      "timestamp": "2026-09-17T15:32:02Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c871779a3a5ba6e7f2e690c13752f7c82bec88a997cc31f0893abb55b23c8c1b",
+        "sha256": "e3bc6815ca9f30f728080d1267ff1598a4e5bf684d09ac42178ce0305b2db06c",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-16T23:30:00Z",
+      "timestamp": "2026-09-17T15:32:02Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d19b7885c4fb28e7b689b096cdfeb17e3594253b9ab3bc78c6de4b0fe5940bc3",
+        "sha256": "0bf819ecb916d1e239215fbba5d711449df7bcf54dafbee05575f0d993af4d7e",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -1725,12 +1725,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-11T20:25:00Z",
+      "timestamp": "2026-09-17T15:32:02Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "14da839535e9c92053af8760faae092c3ef456f397e935e712c2c284215f675e",
+        "sha256": "2a95bc9936e6399ac4cfa6bc8de7d390cf603766fccb187561551b064c2a67a7",
         "word_count": 913,
         "verified_count": 1
       }

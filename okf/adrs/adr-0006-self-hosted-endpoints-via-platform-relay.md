@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - ssrf
   - litellm
-timestamp: "2026-09-15T12:52:57Z"
+timestamp: "2026-09-17T15:32:02Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/models/self_hosted.py"
