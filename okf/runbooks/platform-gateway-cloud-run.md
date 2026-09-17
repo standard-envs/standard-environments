@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-13T16:10:00Z"
-  method: "PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
+  at: "2026-09-17T15:14:30Z"
+  method: "426: touched only because config.py (runner_image_beast_build_enabled) is a shared source this runbook requires; platform gateway on Cloud Run is unchanged; PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"

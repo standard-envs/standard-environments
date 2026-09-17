@@ -101,3 +101,35 @@ variable "datasets" {
   }))
   default = {}
 }
+
+# 426: identifies the repository the runner-image publish workflow's OIDC
+# token is scoped to (github_runner_image_publish.tf).
+variable "github_repository" {
+  description = "Repository allowed to publish the runner image via CI."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must be an owner/repository slug."
+  }
+}
+
+variable "github_repository_id" {
+  description = "Immutable GitHub repository ID allowed to publish the runner image."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github_repository_id))
+    error_message = "github_repository_id must be numeric."
+  }
+}
+
+variable "github_repository_owner_id" {
+  description = "Immutable GitHub repository owner ID allowed to publish the runner image."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github_repository_owner_id))
+    error_message = "github_repository_owner_id must be numeric."
+  }
+}

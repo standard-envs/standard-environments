@@ -15,11 +15,6 @@ variable "aws_registry" {
   }
 }
 
-resource "google_project_service" "registry_identity" {
-  for_each           = var.aws_registry == null ? toset([]) : toset(["sts.googleapis.com", "iamcredentials.googleapis.com"])
-  service            = each.value
-  disable_on_destroy = false
-}
 resource "google_service_account" "registry_puller" {
   count        = var.aws_registry == null ? 0 : 1
   account_id   = "ge-registry-puller"
@@ -46,7 +41,9 @@ resource "google_iam_workload_identity_pool_provider" "aws_registry" {
     "attribute.aws_role" = "assertion.arn.contains('assumed-role') ? assertion.arn.extract('{account_arn}assumed-role/') + 'assumed-role/' + assertion.arn.extract('assumed-role/{role_name}/') : assertion.arn"
   }
   attribute_condition = "attribute.aws_role in ${jsonencode([for arn in sort(tolist(var.aws_registry.phase_role_arns)) : replace(replace(arn, ":iam:", ":sts:"), ":role/", ":assumed-role/")])}"
-  depends_on          = [google_project_service.registry_identity]
+  # 426: sts/iamcredentials are enabled unconditionally by the GitHub runner-
+  # image publisher WIF now, so this pool depends on that shared enablement.
+  depends_on = [google_project_service.workload_identity_apis]
 }
 resource "google_service_account_iam_member" "aws_registry" {
   for_each           = var.aws_registry == null ? toset([]) : var.aws_registry.phase_role_arns

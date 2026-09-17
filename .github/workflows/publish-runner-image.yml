@@ -1,0 +1,125 @@
+name: Publish runner image
+
+# 426: the batch-runner image (gcpbatch and awsbatch targets, one shared
+# Artifact Registry repository -- infra/gcpbatch/aws_registry.tf federates
+# AWS Batch's pull) is published here on every main merge that changes one
+# of its build inputs. No worker-initiated build, no beast box, in this path
+# at all; the worker and the VM only ever pull `:main`.
+#
+# The path filter below is every input `scripts/build_batch_runner_image.py`
+# stages into the build context: the Dockerfile itself, the build script,
+# ge-core (the runner entrypoints, adapters, harness projections, the
+# manifest schema and runner-contract digest, and the harbor pin it reads
+# from ge-core's pyproject.toml), the one workspace package ge-core depends
+# on today (`export_workspace_members()` in the build script is the source
+# of truth if that ever grows), and the shared lock/dependency files the
+# `uv export` step reads. When in doubt, widen this list -- a stale
+# published image is the exact bug this workflow exists to remove.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "images/batch-runner/Dockerfile"
+      - "scripts/build_batch_runner_image.py"
+      - "packages/ge-core/**"
+      - "packages/ge-cloud-run-identity/**"
+      - "pyproject.toml"
+      - "uv.lock"
+  workflow_dispatch:
+
+concurrency:
+  group: publish-runner-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: github.repository == 'davidbzyk/general-environments'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [gcpbatch, awsbatch]
+    env:
+      GE_RUNNER_IMAGE_REGISTRY: ${{ vars.GE_RUNNER_IMAGE_REGISTRY }}
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_RUNNER_IMAGE_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_RUNNER_IMAGE_PUBLISHER_SERVICE_ACCOUNT: ${{ vars.GCP_RUNNER_IMAGE_PUBLISHER_SERVICE_ACCOUNT }}
+    steps:
+      - name: Require the publish federation to be configured
+        run: |
+          set -euo pipefail
+          test -n "$GE_RUNNER_IMAGE_REGISTRY"
+          test -n "$GCP_WORKLOAD_IDENTITY_PROVIDER"
+          test -n "$GCP_RUNNER_IMAGE_PUBLISHER_SERVICE_ACCOUNT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
+        with:
+          enable-cache: true
+          version: "0.11.32"
+
+      # Same deploy key and pattern as ci.yml: the harbor extra is pinned to
+      # a commit in a private repo the runner otherwise has no git identity for.
+      - name: Authenticate to the private Harbor fork
+        env:
+          HARBOR_PATCHES_DEPLOY_KEY: ${{ secrets.HARBOR_PATCHES_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HARBOR_PATCHES_DEPLOY_KEY}" ]; then
+            echo "::error::HARBOR_PATCHES_DEPLOY_KEY is unset; the harbor pin cannot resolve" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          printf '%s\n' "${HARBOR_PATCHES_DEPLOY_KEY}" | ssh-add - >/dev/null 2>&1
+          git config --global \
+            url."ssh://git@github.com/davidbzyk/harbor-patches".insteadOf \
+            "https://github.com/davidbzyk/harbor-patches"
+          {
+            echo "SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
+            echo "SSH_AGENT_PID=${SSH_AGENT_PID}"
+          } >> "$GITHUB_ENV"
+
+      - run: uv sync --locked --all-packages
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_RUNNER_IMAGE_PUBLISHER_SERVICE_ACCOUNT }}
+
+      - name: Configure Docker for Artifact Registry
+        run: |
+          set -euo pipefail
+          registry_host="${GE_RUNNER_IMAGE_REGISTRY%%/*}"
+          gcloud auth configure-docker "$registry_host" --quiet
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push the ${{ matrix.provider }} runner image
+        id: build
+        run: |
+          set -euo pipefail
+          uv run python scripts/build_batch_runner_image.py \
+            --registry "$GE_RUNNER_IMAGE_REGISTRY" \
+            --repository batch-runner \
+            --provider ${{ matrix.provider }} \
+            | tee "$RUNNER_TEMP/build-${{ matrix.provider }}.log"
+          pushed="$(grep -m1 '^pushed ' "$RUNNER_TEMP/build-${{ matrix.provider }}.log" | cut -d' ' -f2-)"
+          test -n "$pushed"
+          {
+            echo "### Published ${{ matrix.provider }} runner image"
+            echo '```text'
+            echo "$pushed"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

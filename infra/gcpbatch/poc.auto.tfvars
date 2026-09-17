@@ -4,6 +4,12 @@ environment_name = "poc"
 machine_type     = "e2-standard-4"
 boot_disk_gb     = 100
 
+# 426: same GitHub identity control-plane/dev already federates for database
+# migrations -- scoped here to the runner-image publish workflow only.
+github_repository          = "davidbzyk/general-environments"
+github_repository_id       = "1338716389"
+github_repository_owner_id = "130847618"
+
 datasets = {
   apex-agents = { boot_image_family = "ge-batch-apex-agents" }
   agencybench = { boot_image_family = "ge-batch-agencybench" }
