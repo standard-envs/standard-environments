@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
@@ -258,6 +259,19 @@ async def _load_endpoint_for_load(
     )
 
 
+def _load_expired(job: StudioLoadJob) -> bool:
+    elapsed = (datetime.now(UTC) - job.started_at).total_seconds()
+    return job.state == "loading" and elapsed > STUDIO_LOAD_HOLD_TIMEOUT_SECONDS
+
+
+def sweep_expired_loads(jobs: dict[UUID, StudioLoadJob], keep: set[UUID]) -> None:
+    """Cancel hung loads no candidate reached this tick (423 security review):
+    a cancelled owner must not leave its load running past the backstop."""
+    for endpoint_id, job in list(jobs.items()):
+        if endpoint_id not in keep and _load_expired(job):
+            evict_job(jobs, endpoint_id)
+
+
 async def _alias_loaded_now(
     session: AsyncSession, endpoint_id: UUID, gateway_alias: str
 ) -> bool:
@@ -290,15 +304,17 @@ async def _studio_load_outcome(
     """Start or join one load per endpoint for an unloaded target (423); an
     endpoint serving a running or admitted job is never evicted."""
     job = jobs.get(endpoint_id)
+    if job is not None and _load_expired(job):
+        # The backstop applies whichever alias waits on the hung load.
+        evict_job(jobs, endpoint_id)
+        if job.gateway_alias == gateway_alias:
+            return _LoadOutcome(
+                f"loading {model_name} on {label} did not finish within 15 minutes",
+                failed=True,
+            )
+        job = None
     if job is not None and job.gateway_alias == gateway_alias:
         if job.state == "loading":
-            elapsed = (datetime.now(UTC) - job.started_at).total_seconds()
-            if elapsed > STUDIO_LOAD_HOLD_TIMEOUT_SECONDS:
-                evict_job(jobs, endpoint_id)
-                return _LoadOutcome(
-                    f"loading {model_name} on {label} did not finish within 15 minutes",
-                    failed=True,
-                )
             return _LoadOutcome(f"loading {model_name} on {label}")
         if job.state == "failed":
             reason = job.error or "the load failed"
@@ -364,6 +380,7 @@ async def studio_admission_for_tick(
     proxy: LiteLlmProxyClient | None = None,
     sessionmaker: async_sessionmaker[AsyncSession] | None = None,
     load_jobs: dict[UUID, StudioLoadJob] | None = None,
+    claim_kinds: Collection[str] | None = None,
 ) -> StudioTickAdmission:
     """Blocked jobs and lane reservations, read fresh every call so a reload
     or an unload is live on the very next tick -- nothing here is cached.
@@ -376,7 +393,7 @@ async def studio_admission_for_tick(
     admission reads only stored `endpoint_models` facts, as before.
 
     `sessionmaker`/`load_jobs` opt an unloaded Studio target into loading
-    itself (423); omitted, or for llama.cpp, it only waits.
+    itself (423), only for `claim_kinds` this worker claims; llama.cpp only waits.
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
@@ -411,6 +428,7 @@ async def studio_admission_for_tick(
             sa.select(
                 JobSubmission.job_id,
                 JobSubmission.harbor_job_config,
+                JobSubmission.kind,
                 EndpointModel.endpoint_id,
                 EndpointModel.parallel_slots,
                 EndpointModel.loaded,
@@ -437,19 +455,41 @@ async def studio_admission_for_tick(
 
     by_job: dict[UUID, list[tuple]] = defaultdict(list)
     configs: dict[UUID, dict] = {}
+    job_kinds: dict[UUID, str] = {}
     for row in candidate_rows:
         job_id = row[0]
-        by_job[job_id].append(row[2:])
+        by_job[job_id].append(row[3:])
         configs.setdefault(job_id, row[1])
+        job_kinds.setdefault(job_id, row[2])
 
     result = StudioTickAdmission()
     reserved_this_call: dict[UUID, int] = defaultdict(int)
+    reached: set[UUID] = set()
     for job_id, endpoints in by_job.items():
         # `parallel_slots` alone is stale after an unload or a model switch
         # (refresh_endpoint's merge carries it forward); `loaded` is not.
         remaining: int | None = None
         wait_reason: str | None = None
         load_failure: tuple[str, bool] | None = None
+        job_loads = load_triggering and (
+            claim_kinds is None or job_kinds[job_id] in claim_kinds
+        )
+        studio_aliases: dict[UUID, set[str]] = defaultdict(set)
+        for endpoint_id, _slots, _loaded, alias, _name, _label, kind in endpoints:
+            if kind is ServerKind.UNSLOTH_STUDIO:
+                studio_aliases[endpoint_id].add(alias)
+                reached.add(endpoint_id)
+        two_models = next(
+            (row[5] for row in endpoints if len(studio_aliases.get(row[0], ())) > 1),
+            None,
+        )
+        if job_loads and two_models is not None:
+            # Studio serves one model at a time: loading either evicts the other.
+            result.load_failures[job_id] = (
+                f"this run needs two models loaded on {two_models} at once",
+                False,
+            )
+            continue
         for (
             endpoint_id,
             parallel_slots,
@@ -459,8 +499,20 @@ async def studio_admission_for_tick(
             label,
             server_kind,
         ) in endpoints:
+            in_flight = load_jobs.get(endpoint_id) if load_jobs is not None else None
+            if (
+                loaded
+                and parallel_slots
+                and in_flight is not None
+                and in_flight.state == "loading"
+                and in_flight.gateway_alias != gateway_alias
+            ):
+                # A load of another model will evict this one: never admit onto it.
+                wait_reason = f"waiting for the load on {label} to finish"
+                remaining = None
+                break
             if not (loaded and parallel_slots):
-                if load_triggering and server_kind is ServerKind.UNSLOTH_STUDIO:
+                if job_loads and server_kind is ServerKind.UNSLOTH_STUDIO:
                     endpoint_in_use = (
                         used.get(endpoint_id, 0) + reserved_this_call[endpoint_id] > 0
                     )
@@ -515,6 +567,8 @@ async def studio_admission_for_tick(
         result.reservations[job_id] = reservation
         for endpoint_id, *_rest in endpoints:
             reserved_this_call[endpoint_id] += reservation
+    if load_jobs is not None:
+        sweep_expired_loads(load_jobs, reached)
     return result
 
 

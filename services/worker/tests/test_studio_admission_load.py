@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_studio_lane_admission import _endpoint, _job
@@ -133,6 +133,7 @@ async def _tick(
     load_jobs: dict[UUID, StudioLoadJob],
     transport: _StudioServer,
     settings: Settings | None = None,
+    claim_kinds: list[str] | None = None,
 ):
     return await studio_admission_for_tick(
         session,
@@ -144,6 +145,7 @@ async def _tick(
         proxy=None,
         sessionmaker=sessionmaker,
         load_jobs=load_jobs,
+        claim_kinds=claim_kinds,
     )
 
 
@@ -525,3 +527,220 @@ async def test_a_load_committed_after_the_candidate_read_is_not_loaded_twice(
     assert not outcome.failed
     assert load_jobs[endpoint.endpoint_id].load_request_id == "req-committed"
     assert all(call != ("POST", "/v1/load") for call in server.calls)
+
+
+async def _second_model(session, endpoint, alias: str, *, loaded: bool, slots):
+    from ge_api.db.tables import EndpointModel
+
+    row = EndpointModel(
+        endpoint_id=endpoint.endpoint_id,
+        model_id=f"unsloth/{alias}",
+        display_name=alias,
+        gateway_alias=alias,
+        parallel_slots=slots,
+        loaded=loaded,
+        seen_at=datetime.now(UTC),
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+def _hung(alias: str, *, minutes: int = 0) -> StudioLoadJob:
+    job = StudioLoadJob(
+        load_request_id=f"req-{alias}",
+        gateway_alias=alias,
+        started_at=datetime.now(UTC) - timedelta(minutes=minutes),
+    )
+    job.task = asyncio.ensure_future(asyncio.Event().wait())
+    return job
+
+
+async def _settle(job: StudioLoadJob) -> None:
+    assert job.task is not None
+    job.task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await job.task
+
+
+async def test_a_loaded_alias_is_held_while_another_model_loads_on_its_endpoint(
+    session, users
+) -> None:
+    """Codex P1: red before -- a job for the loaded model was admitted while a
+    load of another model on the same box was about to evict it."""
+    endpoint, _loaded = await _endpoint(
+        session, users, label="studio-load-h", alias="sh-00000108-a", parallel_slots=2
+    )
+    await _second_model(session, endpoint, "sh-00000108-b", loaded=False, slots=None)
+    job_a = _job(status=RunStatus.PENDING, alias="sh-00000108-a")
+    session.add(job_a)
+    await session.flush()
+    load_jobs = {endpoint.endpoint_id: _hung("sh-00000108-b")}
+    server = _StudioServer("unsloth/sh-00000108-a", "sh-00000108-a")
+    server.active_model = "unsloth/sh-00000108-a"
+
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+
+    assert job_a.job_id not in admission.reservations
+    assert admission.wait_reasons[job_a.job_id] == (
+        "waiting for the load on studio-load-h to finish"
+    )
+    await _settle(load_jobs[endpoint.endpoint_id])
+
+
+async def test_a_run_needing_two_models_on_one_studio_endpoint_fails(
+    session, users
+) -> None:
+    """Codex P2: red before -- the worker swapped the agent and judge models
+    in and out forever; one Studio endpoint serves one model at a time."""
+    endpoint, _agent = await _endpoint(
+        session,
+        users,
+        label="studio-load-i",
+        alias="sh-00000109-a",
+        parallel_slots=None,
+        loaded=False,
+    )
+    await _second_model(session, endpoint, "sh-00000109-j", loaded=False, slots=None)
+    job = _job(
+        status=RunStatus.PENDING, alias="sh-00000109-a", judge_alias="sh-00000109-j"
+    )
+    session.add(job)
+    await session.flush()
+    server = _StudioServer("unsloth/sh-00000109-a", "sh-00000109-a")
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+
+    assert admission.load_failures[job.job_id] == (
+        "this run needs two models loaded on studio-load-i at once",
+        False,
+    )
+    assert load_jobs == {}
+    assert all(call != ("POST", "/v1/load") for call in server.calls)
+
+
+async def test_a_worker_never_loads_for_a_kind_it_does_not_claim(
+    session, users
+) -> None:
+    """Codex P1: red before -- every worker pool started loads for jobs it
+    could never claim, outside the registry of the pool that would."""
+    alias = "sh-00000110-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-j",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+        claim_kinds=["validity_gate"],
+    )
+
+    assert admission.wait_reasons[job.job_id] == "model not loaded on studio-load-j"
+    assert endpoint.endpoint_id not in load_jobs
+
+
+async def test_a_hung_load_of_another_alias_is_evicted_for_the_waiting_job(
+    session, users
+) -> None:
+    """Codex P2: red before -- the 15-minute backstop only ran for the same
+    alias, so a job for another model waited on a hung load forever."""
+    alias = "sh-00000111-wanted"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-k",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    hung = _hung("sh-00000111-abandoned", minutes=16)
+    load_jobs = {endpoint.endpoint_id: hung}
+    server = _StudioServer(f"unsloth/{alias}", alias)
+
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+
+    await asyncio.sleep(0)
+    assert hung.task is not None and hung.task.cancelled()
+    assert admission.wait_reasons[job.job_id] == f"loading {alias} on studio-load-k"
+    assert load_jobs[endpoint.endpoint_id].gateway_alias == alias
+    await load_jobs[endpoint.endpoint_id].task
+
+
+async def test_an_abandoned_hung_load_is_swept_without_any_candidate(
+    session, users
+) -> None:
+    """Codex security: red before -- cancelling the owning job removed the only
+    path to the backstop, so the load ran on unbounded."""
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-l",
+        alias="sh-00000112-model",
+        parallel_slots=None,
+        loaded=False,
+    )
+    hung = _hung("sh-00000112-model", minutes=16)
+    load_jobs = {endpoint.endpoint_id: hung}
+
+    await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=_StudioServer("unsloth/sh-00000112-model", "sh-00000112-model"),
+    )
+
+    await asyncio.sleep(0)
+    assert load_jobs == {}
+    assert hung.task is not None and hung.task.cancelled()
+
+
+async def test_worker_close_cancels_an_in_flight_studio_load(tmp_path) -> None:
+    """Codex P2: red before -- close() left the load task to be cut off by
+    engine disposal mid-refresh."""
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from ge_core.adapters.factory import build_services
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    services = build_services(Settings(_env_file=None, data_dir=tmp_path))
+    worker = JobService(Mock(), replace(services), WorkerSettings(_env_file=None))
+    load = _hung("sh-00000113-model")
+    worker._studio_load_jobs[uuid4()] = load  # noqa: SLF001
+
+    await worker.close()
+
+    assert load.task is not None and load.task.cancelled()
+    assert worker._studio_load_jobs == {}  # noqa: SLF001

@@ -3974,6 +3974,7 @@ class JobService:
                     proxy=self._services.litellm_proxy,
                     sessionmaker=self._sessionmaker,
                     load_jobs=self._studio_load_jobs,
+                    claim_kinds=self._settings.kinds,
                 )
                 self._log_studio_waits(studio.wait_reasons)
                 await self._fail_studio_load_losses(session, studio.load_failures)
@@ -4178,6 +4179,13 @@ class JobService:
         if self._runner_image_build_task is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._runner_image_build_task
+        # 423: a load cut off here reads as unloaded, so the next start reloads.
+        for load in list(self._studio_load_jobs.values()):
+            if load.task is not None and not load.task.done():
+                load.task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await load.task
+        self._studio_load_jobs.clear()
         runners = {id(self._services.runner): self._services.runner}
         runners.update(
             {id(runner): runner for runner in self._services.runners.values()}
