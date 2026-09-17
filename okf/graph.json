@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T02:55:17.554094+00:00",
+    "extracted_at": "2026-09-17T03:19:39.639559+00:00",
     "root_path": ".",
     "node_count": 361,
     "edge_count": 887,
@@ -1678,8 +1678,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1604adabaf868897aa40a8a60ddfb9954f5b19c24fd51af49ce430ee915e5fe5",
-        "word_count": 2853,
+        "sha256": "970a591aec5739a8a92f61c2513cc21b273351c6c2c429e517ac5bd98160bac2",
+        "word_count": 2913,
         "verified_count": 1
       }
     },
@@ -17578,7 +17578,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 122,
+        "line_number": 128,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -17592,7 +17592,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 221,
+        "line_number": 227,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17606,7 +17606,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 284,
+        "line_number": 290,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
