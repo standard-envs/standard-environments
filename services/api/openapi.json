@@ -2778,6 +2778,84 @@
         "title": "CredentialKind",
         "type": "string"
       },
+      "CredentialModelsRead": {
+        "description": "One credential's own priced account catalog (ticket 424), fetched\nonce per credential rather than embedded per agent in the roster.",
+        "properties": {
+          "fresh_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fresh Until"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogFreshness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCatalogModelRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Until"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "CredentialModelsRead",
+        "type": "object"
+      },
       "CredentialOptionRead": {
         "properties": {
           "delivery": {
@@ -18631,6 +18709,50 @@
           }
         },
         "summary": "Make a credential the default for its provider path",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/credentials/{credential_id}/models": {
+      "get": {
+        "description": "The BYOK picker's per-credential listing (424): fetched once per\ncredential instead of embedded per agent in the roster.",
+        "operationId": "getCredentialModels",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialModelsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List one of your own credentials' priced account catalog",
         "tags": [
           "settings"
         ]
