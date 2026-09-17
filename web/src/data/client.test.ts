@@ -2552,10 +2552,13 @@ describe("credentials", () => {
     // analysis-readiness reader (`trial-stream.ts`), which needs the same
     // wire-to-`Credential` mapping this module already had -- neither carries
     // a secret field, so reusing them here is the whole guarantee, not a gap.
+    // `fetchCredentialModels` (ticket 424) returns priced catalog rows, the
+    // same shape `fetchOpenRouterModelSearch` already returns -- no secret field.
     expect(names.sort()).toEqual([
       "addCredential",
       "credentialFromWire",
       "credentialWireSchema",
+      "fetchCredentialModels",
       "fetchCredentialOptions",
       "fetchCredentials",
       "revokeCredential",

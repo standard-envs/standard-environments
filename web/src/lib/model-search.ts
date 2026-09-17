@@ -197,6 +197,30 @@ export function byokModelOptions(
   });
 }
 
+/** Overlays a live per-credential listing onto the roster's id-only BYOK
+ *  choices (ticket 424): a credential with no loaded listing yet, or a model
+ *  the listing does not name, keeps its id-only fallback. */
+export function byokModelOptionsWithListings(
+  agent: AgentRosterEntry,
+  listings: ReadonlyMap<string, readonly AgentCatalogModel[]>,
+): readonly OpenRouterModelOption[] {
+  return byokModelOptions(agent).map((option) => {
+    if (!option.credentialId) return option;
+    const priced = listings
+      .get(option.credentialId)
+      ?.find((model) => model.providerModelId === option.providerModelId);
+    if (!priced) return option;
+    return {
+      ...catalogModelToOption(priced, "byo_api_key", option.sourceFreshness),
+      credentialId: option.credentialId,
+      ...(option.credentialProvider
+        ? { credentialProvider: option.credentialProvider }
+        : {}),
+      ...(option.credentialLabel ? { credentialLabel: option.credentialLabel } : {}),
+    };
+  });
+}
+
 /** Whether an option carries real metadata, not just its id echoed back as
  *  a display name (`idOnlyOption`'s shape). */
 function hasMetadata(option: OpenRouterModelOption): boolean {

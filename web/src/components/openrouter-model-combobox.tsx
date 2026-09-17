@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { AgentCatalogModel, AgentRosterEntry, ModelEndpoint } from "@/contracts";
 import {
+  fetchCredentialModels,
   fetchOpenRouterModelSearch,
+  type CredentialModelListing,
   type OpenRouterModelSearchResult,
 } from "@/data/client";
 import { providerLabel } from "@/lib/credential-catalog";
@@ -17,7 +19,7 @@ import {
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import {
   catalogModelToOption,
-  byokModelOptions,
+  byokModelOptionsWithListings,
   directModelOptions,
   idOnlyOption,
   mergeModelOptions,
@@ -40,6 +42,13 @@ export type SearchOpenRouterModels = (
   },
   signal?: AbortSignal,
 ) => Promise<OpenRouterModelSearchResult>;
+
+/** Overridable in tests, like `searchModels` -- the real transport fetches
+ *  one credential's own account catalog (ticket 424). */
+export type LoadCredentialModels = (
+  credentialId: string,
+  signal?: AbortSignal,
+) => Promise<CredentialModelListing>;
 
 /** Routes read as provider and key ("OpenRouter · platform key"), never as
  *  the LiteLLM orchestration behind them (principal, 2026-09-16). */
@@ -152,6 +161,9 @@ export interface OpenRouterModelComboboxProps {
   readonly devUserId?: string;
   /** Overrides the search transport -- tests inject a controlled fake here. */
   readonly searchModels?: SearchOpenRouterModels;
+  /** Overrides the per-credential listing transport (ticket 424) -- tests
+   *  inject a controlled fake here, like `searchModels`. */
+  readonly loadCredentialModels?: LoadCredentialModels;
   readonly debounceMs?: number;
 }
 
@@ -184,6 +196,7 @@ export function OpenRouterModelCombobox({
   onSelect,
   devUserId,
   searchModels,
+  loadCredentialModels,
   debounceMs = 250,
 }: OpenRouterModelComboboxProps) {
   const listboxId = `${id}-listbox`;
@@ -195,6 +208,47 @@ export function OpenRouterModelCombobox({
         : undefined),
     [searchModels, devUserId],
   );
+  const credentialFetcher = useMemo<LoadCredentialModels | undefined>(
+    () =>
+      loadCredentialModels ??
+      (devUserId ? (credentialId, signal) => fetchCredentialModels(credentialId, signal) : undefined),
+    [loadCredentialModels, devUserId],
+  );
+  // Every distinct BYOK credential this agent offers (ticket 424) -- each is
+  // fetched once, independent of how many equal-id rows it shares platform.
+  const byokCredentialIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (agent.modelRoutes ?? [])
+            .filter((route) => route.fundingRoute === "byo_api_key" && route.credentialId)
+            .map((route) => route.credentialId as string),
+        ),
+      ),
+    [agent.modelRoutes],
+  );
+  const [byokListings, setByokListings] = useState<
+    ReadonlyMap<string, readonly AgentCatalogModel[]>
+  >(new Map());
+  useEffect(() => {
+    if (!credentialFetcher || byokCredentialIds.length === 0) return undefined;
+    const controller = new AbortController();
+    Promise.all(
+      byokCredentialIds.map((credentialId) =>
+        credentialFetcher(credentialId, controller.signal)
+          .then((listing) => [credentialId, listing.items] as const)
+          .catch(() => [credentialId, undefined] as const),
+      ),
+    ).then((entries) => {
+      if (controller.signal.aborted) return;
+      const loaded = entries.filter(
+        (entry): entry is readonly [string, readonly AgentCatalogModel[]] =>
+          entry[1] !== undefined,
+      );
+      if (loaded.length > 0) setByokListings(new Map(loaded));
+    });
+    return () => controller.abort();
+  }, [credentialFetcher, byokCredentialIds]);
 
   // A fully local, always-browsable filter: never mirrors `value`, so it
   // never starts pre-filtered to just the selected row (ticket 169 §5).
@@ -359,7 +413,7 @@ export function OpenRouterModelCombobox({
     const base = mergeModelOptions(
       directOptions,
       platformModelOptions(agent),
-      byokModelOptions(agent),
+      byokModelOptionsWithListings(agent, byokListings),
     );
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
       return base;
@@ -391,6 +445,7 @@ export function OpenRouterModelCombobox({
   }, [
     directOptions,
     agent,
+    byokListings,
     independentPlatformRegistrations,
     liveResult,
     liveRoute,
@@ -599,13 +654,29 @@ export function OpenRouterModelCombobox({
     return option.selfHosted ? selfHostedFresh && option.available : option.available;
   }
 
+  // A BYOK source's freshness note is its own route's, never the platform
+  // catalog's (ticket 424 finding 2): an equal model id can be fresh on one
+  // and expired on the other.
+  const activeByokRoute = activeSource?.startsWith("byok:")
+    ? (agent.modelRoutes ?? []).find(
+        (route) =>
+          route.fundingRoute === "byo_api_key" &&
+          `byok:${route.credentialId}` === activeSource,
+      )
+    : undefined;
   // A live result speaks for itself once it exists: its own freshness and
   // reason, not the roster snapshot from before the search (ticket 169 §4).
   const haveLiveResult = Boolean(fetcher && liveResult && !liveError);
-  const effectiveFreshness = haveLiveResult
-    ? liveResult!.freshness
-    : agent.modelCatalog.freshness;
-  const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
+  const effectiveFreshness = activeByokRoute
+    ? activeByokRoute.catalog.freshness
+    : haveLiveResult
+      ? liveResult!.freshness
+      : agent.modelCatalog.freshness;
+  const effectiveReason = activeByokRoute
+    ? activeByokRoute.catalog.reason
+    : haveLiveResult
+      ? liveResult!.reason
+      : agent.modelCatalog.reason;
   // The group the catalog total speaks for: a live transport always searches
   // OpenRouter; without one it is the agent's own embedded catalog (Codex, PR 413 r12).
   const catalogGroupKey = `provider:${fetcher ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
@@ -614,13 +685,19 @@ export function OpenRouterModelCombobox({
     activeSource === catalogGroupKey ||
     (activeSource === DIRECT_SOURCE &&
       (!fetcher || agent.credentialProvider === PLATFORM_KEY_PROVIDER));
-  // An OpenRouter outage only speaks for the OpenRouter source (Codex P2, PR 413 r3).
+  // An OpenRouter outage only speaks for the OpenRouter source (Codex P2, PR 413 r3);
+  // a BYOK source's own unavailable verdict speaks only for itself.
   const liveUnavailable =
-    haveLiveResult && effectiveFreshness === "unavailable" && catalogSourceActive;
+    (haveLiveResult && effectiveFreshness === "unavailable" && catalogSourceActive) ||
+    (Boolean(activeByokRoute) && effectiveFreshness === "unavailable");
   const effectiveReasonLabel =
     catalogUnavailableReasonLabel(
       effectiveReason,
-      haveLiveResult ? "openrouter" : agent.credentialProvider,
+      activeByokRoute
+        ? activeByokRoute.provider
+        : haveLiveResult
+          ? "openrouter"
+          : agent.credentialProvider,
     ) ??
     effectiveReason;
 
@@ -720,7 +797,9 @@ export function OpenRouterModelCombobox({
         {activeGroup
           ? `showing ${rows.filter((option) => !pinnedOnly.has(option)).length} in ${displayLabel(activeGroup)}`
           : `showing ${ranked.length} of ${matchTotal ?? ranked.length}`}
-        {effectiveFreshness === "stale" && catalogSourceActive ? " · stale catalog" : ""}
+        {effectiveFreshness === "stale" && (catalogSourceActive || Boolean(activeByokRoute))
+          ? " · stale catalog"
+          : ""}
       </p>
       <div
         id={listboxId}

@@ -109,6 +109,76 @@ describe("OpenRouterModelCombobox", () => {
     );
   });
 
+  it("renders a price on a BYOK row once its credential's listing resolves (ticket 424)", async () => {
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const priced = model("acme/model", {
+      displayName: "Acme Model",
+      isFree: false,
+      price: {
+        inputUsdPerToken: "0.00000125",
+        outputUsdPerToken: "0.00001",
+        requestUsd: null,
+        imageUsd: null,
+        webSearchUsd: null,
+        internalReasoningUsd: null,
+        inputCacheReadUsdPerToken: null,
+        inputCacheWriteUsdPerToken: null,
+        currency: "USD" as const,
+        tokenUnit: "token" as const,
+        requestUnit: "request" as const,
+        imageUnit: "image" as const,
+        observedAt: "2026-09-16T12:00:00Z",
+      },
+    });
+    const loadCredentialModels = vi.fn().mockResolvedValue({
+      items: [priced],
+      total: 1,
+      freshness: "fresh",
+    });
+
+    render(
+      <OpenRouterModelCombobox
+        id="funding"
+        label="funding model"
+        value=""
+        onSelect={vi.fn()}
+        loadCredentialModels={loadCredentialModels}
+        agent={agent({
+          credentialProvider: undefined,
+          modelRoutes: [
+            {
+              fundingRoute: "byo_api_key",
+              provider: "cheaperinference",
+              credentialId,
+              credentialLabel: "Personal CI",
+              gateway: "litellm",
+              catalog: {
+                state: "gateway_proven",
+                choices: ["acme/model"],
+                freshness: "fresh",
+              },
+            },
+          ],
+        })}
+      />,
+    );
+
+    // Before the listing resolves: the roster's id-only row, no price yet.
+    expect(
+      screen.getByRole("option", { name: /acme\/model.*Personal CI/ }),
+    ).toHaveTextContent("pricing unavailable");
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("option", { name: /Acme Model.*Personal CI/ }),
+      ).toBeInTheDocument(),
+    );
+    const pricedRow = screen.getByRole("option", { name: /Acme Model.*Personal CI/ });
+    expect(pricedRow).toHaveTextContent("$1.25 input · $10 output / 1M tokens");
+    expect(pricedRow).not.toHaveTextContent("pricing unavailable");
+    expect(loadCredentialModels).toHaveBeenCalledWith(credentialId, expect.anything());
+  });
+
   it("falls back to the generic BYOK route label for an unlabeled credential", () => {
     const shared = model("cheaperinference/acme/model", {
       displayName: "Acme Model",
