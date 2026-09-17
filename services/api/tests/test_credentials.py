@@ -857,6 +857,29 @@ async def test_concurrent_registrations_at_the_cap_yield_exactly_one_success(
         assert active == cap
 
 
+async def test_a_full_vault_still_reports_a_duplicate_not_the_cap(
+    session: AsyncSession, secret_store, users: dict[str, str]
+) -> None:
+    """Codex (PR 427): re-registering a stored credential at the cap must be
+    the conflict `import_credentials` handles, not a limit error."""
+    from ge_api.services.credentials import CredentialConflict
+
+    kwargs = {
+        "user_id": users["contributor"],
+        "provider": CredentialProvider.ANTHROPIC,
+        "kind": CredentialKind.OAUTH_SUBSCRIPTION,
+        "salt": SALT,
+        "max_credentials": 1,
+    }
+    await register_credential(
+        session, secret_store, secret=FAKE_ANTHROPIC_OAUTH, label="only", **kwargs
+    )
+    with pytest.raises(CredentialConflict):
+        await register_credential(
+            session, secret_store, secret=FAKE_ANTHROPIC_OAUTH, label="again", **kwargs
+        )
+
+
 # ── scoping: admin is deliberately not an exception ────────────────────────
 
 
@@ -1919,10 +1942,9 @@ async def test_a_losing_duplicate_registration_leaves_no_material(
 
     async def _blind_duplicate_check(*args, **kwargs_):
         seen["n"] += 1
-        # Call 1 is the 424 cap count; call 2 is the duplicate check this test
-        # targets -- blinded so it misses, as a racing writer's does.
-        if seen["n"] == 2:
-            return None
+        # The duplicate check is the first read; the 424 cap count follows it.
+        if seen["n"] == 1:
+            return None  # the duplicate check misses, as a racing writer's does
         return await original(*args, **kwargs_)
 
     monkeypatch.setattr(session, "scalar", _blind_duplicate_check)

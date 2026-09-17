@@ -644,8 +644,10 @@ class Settings(BaseSettings):
     #: activation while existing route cleanup remains available.
     cheaperinference_byok_enabled: bool = False
     #: Ticket 424 follow-up: caps unrevoked credentials per user at
-    #: registration, so the vault cannot grow without bound.
-    max_credentials_per_user: int = DEFAULT_MAX_CREDENTIALS_PER_USER
+    #: registration (0 refuses every registration; negative is a config error).
+    max_credentials_per_user: int = Field(
+        default=DEFAULT_MAX_CREDENTIALS_PER_USER, ge=0
+    )
 
     @field_validator("awsbatch", mode="wrap")
     @classmethod

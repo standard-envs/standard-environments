@@ -1184,7 +1184,6 @@ async def register_credential(
         reject_wrong_antigravity_token(secret)
 
     await lock_secret_registry(session)
-    await _reject_over_cap(session, user_id=user_id, max_credentials=max_credentials)
     printed = await reject_duplicate_credential(
         session,
         user_id=user_id,
@@ -1192,6 +1191,8 @@ async def register_credential(
         secret=secret,
         salt=salt,
     )
+    # After the duplicate check (Codex): a full vault still reports a duplicate.
+    await _reject_over_cap(session, user_id=user_id, max_credentials=max_credentials)
 
     ref = await store.put(secret)
     credential = UserCredential(
