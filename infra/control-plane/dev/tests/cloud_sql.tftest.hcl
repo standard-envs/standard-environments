@@ -47,7 +47,7 @@ run "dev_database_contract" {
       "assertion.repository_id == '1338716389'",
       "assertion.repository_owner_id == '130847618'",
       "assertion.actor_id == '130847618'",
-      "assertion.event_name == 'workflow_dispatch'",
+      "assertion.event_name in ['workflow_dispatch', 'workflow_run']",
       "assertion.ref == 'refs/heads/main'",
       "assertion.sub == 'repo:davidbzyk@130847618/general-environments@1338716389:environment:database-migration-dev'",
       "assertion.workflow_ref == 'davidbzyk/general-environments/.github/workflows/migrate-database.yml@refs/heads/main'",
