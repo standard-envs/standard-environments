@@ -45,6 +45,7 @@ from ge_api.schemas import (
 from ge_api.services.credentials import (
     CredentialConflict,
     CredentialForbidden,
+    CredentialLimitExceeded,
     CredentialNotFound,
     CredentialUnusable,
     CredentialValidationUnavailable,
@@ -331,6 +332,7 @@ async def create_user_credential(
             secret=body.secret,
             salt=salt,
             expires_at=body.expires_at,
+            max_credentials=services.settings.max_credentials_per_user,
         )
     except CredentialTooShort as exc:
         raise HTTPException(
@@ -352,6 +354,10 @@ async def create_user_credential(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
     except CredentialConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except CredentialLimitExceeded as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
