@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T18:12:08.894560+00:00",
+    "extracted_at": "2026-09-17T18:57:03.896009+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -1618,13 +1618,13 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-17T18:12:08Z",
+      "timestamp": "2026-09-17T18:56:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fe135c3146ce975c22db578655bd852e23f77e8c8da72edc3099a6369ab2629b",
-        "word_count": 2202,
+        "sha256": "18061680f16ebc0ed8ee4f0c403d0ca799686c591386da06be910ddd55656ad9",
+        "word_count": 2269,
         "verified_count": 1
       }
     },
@@ -17475,7 +17475,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 254,
+        "line_number": 263,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },

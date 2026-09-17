@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-17T18:12:08Z"
+timestamp: "2026-09-17T18:56:49Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-17T18:12:08Z"
-  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
+  at: "2026-09-17T18:56:49Z"
+  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -79,11 +79,20 @@ That is four normal attempts before the platform marks a registration stale at
 scheduled owner can undo the worker's writes during a roster change; the Cloud
 Run job stays for manual runs. Trigger and inspect it with:
 
+A manual run is a recovery act: stop the worker first, because the CLI cannot
+take the worker's advisory lock and two passes can undo each other's writes. The
+job refuses without the acknowledgement variable.
+
 ```bash
 JOB=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw catalog_sync_job)
-gcloud run jobs execute "$JOB" --region us-east1 --wait
+gcloud run jobs execute "$JOB" --region us-east1 --wait \
+  --update-env-vars GE_CATALOG_SYNC_WORKER_STOPPED=1
 gcloud run jobs executions list --job "$JOB" --region us-east1 --limit 5
 ```
+
+Every worker carries `CI_API_KEY` from the provider secret
+(`terraform -chdir=infra/litellm/gcp output -raw cheaperinference_api_key_secret`);
+a worker without it logs that the sync is disabled and prices lapse at 24 hours.
 
 Successful execution logs contain a JSON result with the current provider model
 count, never either credential. Re-running is idempotent. The sync retires only

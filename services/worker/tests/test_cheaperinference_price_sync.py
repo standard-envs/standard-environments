@@ -163,6 +163,62 @@ async def test_worker_start_syncs_when_recorded_prices_are_not_admissible(
         assert calls == [(proxy, "ci-secret")]
 
 
+async def test_the_startup_delay_leaves_room_before_the_admission_cutoff(
+    tmp_path, engine, monkeypatch
+) -> None:
+    """Codex (PR 428): with a 12-hour cadence and prices almost 12 hours old,
+    waiting a whole interval would start the next attempt past the cutoff."""
+    from ge_core.adapters.cheaperinference_catalog import PRICE_MAX_AGE
+
+    monkeypatch.setenv("CI_API_KEY", "ci-secret")
+    age = timedelta(hours=11, minutes=54)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_platform_info_rows([_registered_row(age=age)]))
+    ) as http:
+        worker = _make_worker(
+            tmp_path, engine, _proxy(http), interval_seconds=12 * 3600
+        )
+        touched = await _run(worker)
+        delay = worker._cheaperinference_sync_next_at - time.monotonic()  # noqa: SLF001
+
+    assert touched == 0
+    room = PRICE_MAX_AGE.total_seconds() - age.total_seconds() - delay
+    assert room >= 25 * 60, "an attempt and one retry must fit before the cutoff"
+    assert delay > 0
+
+
+async def test_every_due_attempt_rechecks_the_shared_recorded_freshness(
+    tmp_path, engine, monkeypatch
+) -> None:
+    """Codex (PR 428): another worker's completed pass must stand down this
+    one, not only on its first attempt."""
+    monkeypatch.setenv("CI_API_KEY", "ci-secret")
+    calls = 0
+
+    async def counting_sync(*, proxy, api_key):
+        nonlocal calls
+        calls += 1
+        raise AssertionError("a fresh catalog needs no sync")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            _platform_info_rows([_registered_row(age=timedelta(minutes=5))])
+        )
+    ) as http:
+        worker = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
+        monkeypatch.setattr(
+            service_module, "sync_cheaperinference_catalog", counting_sync
+        )
+        first = await _run(worker)
+        # A later due turn: the cadence has elapsed for this process.
+        worker._cheaperinference_sync_next_at = time.monotonic() - 1  # noqa: SLF001
+        second = await _run(worker)
+
+    assert (first, second) == (0, 0)
+    assert calls == 0
+
+
 async def test_a_failed_sync_retries_within_fifteen_minutes_and_never_raises(
     tmp_path, engine, monkeypatch, caplog
 ) -> None:

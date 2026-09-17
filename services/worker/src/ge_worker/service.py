@@ -103,7 +103,10 @@ from ge_api.services.trial_analysis import (
     record_trial_analysis,
 )
 from ge_api.settings import get_api_settings
-from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.cheaperinference_catalog import (
+    PRICE_MAX_AGE,
+    cheaperinference_price_is_fresh,
+)
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import (
@@ -819,24 +822,41 @@ class JobService:
             )
         return sweep.refreshed
 
-    async def _cheaperinference_prices_are_stale(
-        self, proxy: LiteLlmProxyClient, *, interval_seconds: int
-    ) -> bool:
-        """True when a restart should sync now rather than wait a full cadence
-        (420): no rows, any row without an admissible price, or the oldest
-        price older than the cadence (Codex r1)."""
+    async def _cheaperinference_price_age(
+        self, proxy: LiteLlmProxyClient
+    ) -> timedelta | None:
+        """Age of the oldest recorded price, or None when a sync is due now
+        (420): no rows, an inadmissible price, or unreadable gateway state."""
         try:
             models = await proxy.platform_models(
                 PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
             )
         except Exception:  # noqa: BLE001 -- unreadable state means sync to find out
-            return True
+            return None
         if not models or any(
             m.price is None or m.availability_reason is not None for m in models
         ):
-            return True
+            return None
         oldest = min(m.price.observed_at for m in models if m.price is not None)
-        return datetime.now(UTC) - oldest >= timedelta(seconds=interval_seconds)
+        return datetime.now(UTC) - oldest
+
+    async def _cheaperinference_prices_are_stale(
+        self, proxy: LiteLlmProxyClient, *, interval_seconds: int
+    ) -> bool:
+        """True when this turn should sync rather than stand down (420)."""
+        age = await self._cheaperinference_price_age(proxy)
+        return age is None or age >= timedelta(seconds=interval_seconds)
+
+    @staticmethod
+    def _cheaperinference_sync_delay(age: timedelta, interval: int) -> float:
+        """Wake within the cadence, and early enough that one attempt and one
+        retry still finish before prices stop being admissible (428)."""
+        margin = (
+            _CHEAPERINFERENCE_SYNC_TIMEOUT_SECONDS
+            + _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
+        )
+        remaining = PRICE_MAX_AGE.total_seconds() - age.total_seconds() - margin
+        return max(60.0, min(float(interval), remaining))
 
     def _cheaperinference_sync_disabled_reason(self) -> str | None:
         provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
@@ -893,12 +913,14 @@ class JobService:
                     )
                     logger.info("cheaperinference price sync: another worker holds it")
                     return 0
-                if self._cheaperinference_sync_next_at is None and not (
-                    await self._cheaperinference_prices_are_stale(
-                        proxy, interval_seconds=interval
+                # Every due turn re-reads the shared record, so a pass another
+                # worker finished stands this one down too (428).
+                age = await self._cheaperinference_price_age(proxy)
+                if age is not None and age < timedelta(seconds=interval):
+                    self._cheaperinference_sync_next_at = (
+                        time.monotonic()
+                        + self._cheaperinference_sync_delay(age, interval)
                     )
-                ):
-                    self._cheaperinference_sync_next_at = time.monotonic() + interval
                     return 0
                 self._cheaperinference_sync_next_at = time.monotonic() + interval
                 try:
