@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from uuid import UUID
 from weakref import WeakValueDictionary
 
@@ -85,6 +85,40 @@ _VALIDATION_CACHE: OrderedDict[str, tuple[float, type[Exception] | None, str]] =
     OrderedDict()
 )
 _VALIDATION_CACHE_LOCK = asyncio.Lock()
+
+#: 424, Codex security: one in-flight account listing per principal, four per
+#: process, and a per-principal window so credential churn cannot turn the
+#: endpoint into sustained outbound provider traffic.
+_LISTING_PROCESS_SLOTS = asyncio.Semaphore(4)
+_LISTING_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
+    WeakValueDictionary()
+)
+_LISTING_WINDOW_SECONDS = 60.0
+_LISTING_WINDOW_LIMIT = 30
+_LISTING_RECENT: OrderedDict[str, deque[float]] = OrderedDict()
+_LISTING_RECENT_USERS = 1024
+
+
+def _admit_listing(user_id: str) -> None:
+    """Sliding-window admission; a full window is a 429 with `Retry-After`."""
+    now = time.monotonic()
+    recent = _LISTING_RECENT.setdefault(user_id, deque())
+    _LISTING_RECENT.move_to_end(user_id)
+    while recent and now - recent[0] >= _LISTING_WINDOW_SECONDS:
+        recent.popleft()
+    if len(recent) >= _LISTING_WINDOW_LIMIT:
+        retry_after = max(1, int(_LISTING_WINDOW_SECONDS - (now - recent[0])) + 1)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"at most {_LISTING_WINDOW_LIMIT} credential listings per "
+                f"{int(_LISTING_WINDOW_SECONDS)} s; retry in {retry_after} s"
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+    recent.append(now)
+    while len(_LISTING_RECENT) > _LISTING_RECENT_USERS:
+        _LISTING_RECENT.popitem(last=False)
 
 
 async def _validate_registration_material(
@@ -395,7 +429,12 @@ async def get_credential_models(
                 "not imply access to it"
             ),
         ) from exc
-    catalog = await credential_models_catalog(session, catalogs, credential)
+    _admit_listing(principal.user_id)
+    tenant_slot = _LISTING_TENANT_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    async with tenant_slot, _LISTING_PROCESS_SLOTS:
+        catalog = await credential_models_catalog(session, catalogs, credential)
     return CredentialModelsRead(
         items=[
             AgentCatalogModelRead.model_validate(model, from_attributes=True)
