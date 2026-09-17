@@ -23,9 +23,7 @@ class SandboxStage(StrEnum):
     GRADING = "grading"
 
 
-#: Which VM a stage was observed on (428): a plain run collapses the grader
-#: phase to `GRADING` regardless of its own placement; a run group's progress
-#: needs to tell "grader booting" from "grader waiting on quota" apart.
+#: Which VM a stage was observed on (428); run-group progress splits by it.
 SandboxPhase = Literal["agent", "grader"]
 
 #: Earliest first: a task with several live jobs reports the least advanced one.
@@ -62,13 +60,8 @@ def _record_stage(record: PhaseRecord | AwsPhaseRecord) -> SandboxStage:
 def sandbox_stage(
     environment: str, status: RunStatus, external_ref: str | None
 ) -> SandboxStage | None:
-    """None unless the job is live; docker jobs are running the moment they are live.
-
-    The grader phase reports `GRADING` regardless of its own VM state -- a
-    plain run has no "graders: booting, waiting on quota" breakdown to show,
-    so the coarse bucket is the honest answer here. `run_group_phase_stage`
-    is the phase-aware sibling a run group's progress needs (428).
-    """
+    """None unless the job is live; the grader phase is always `GRADING` here,
+    and `run_group_phase_stage` is the phase-aware sibling (428)."""
     if status is not RunStatus.RUNNING:
         return None
     if (
@@ -93,10 +86,8 @@ def sandbox_stage(
 def run_group_phase_stage(
     environment: str, status: RunStatus, external_ref: str | None
 ) -> tuple[SandboxPhase, SandboxStage] | None:
-    """The phase-tagged sibling of `sandbox_stage` (428): a grader VM reports
-    its own placing/acquiring-capacity/booting journey instead of a blanket
-    `GRADING` the moment the phase flips, so quota pacing on the grader VM --
-    which competes for the same project quota as the agent VM -- is visible."""
+    """`sandbox_stage` tagged by VM (428): a grader reports its own placement
+    journey, so grader quota pacing is visible, and `GRADING` once it runs."""
     if status is not RunStatus.RUNNING:
         return None
     if (

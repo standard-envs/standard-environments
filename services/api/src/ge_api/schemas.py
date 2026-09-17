@@ -852,9 +852,7 @@ class RunGroupProgressRead(BaseModel):
     booting_count: int = Field(default=0, ge=0)
     #: The grader VM is up and running the verifier; phase-unambiguous already.
     grading_count: int = Field(default=0, ge=0)
-    #: 428: `placing_count`/`acquiring_capacity_count`/`booting_count`, each
-    #: split by which VM is in that stage. The grader's own equivalent of
-    #: `agent_running_count` is `grading_count` above, not a fourth field here.
+    #: 428: the stage counts split by VM; a running grader is `grading_count`.
     agent_placing_count: int = Field(default=0, ge=0)
     agent_acquiring_capacity_count: int = Field(default=0, ge=0)
     agent_booting_count: int = Field(default=0, ge=0)

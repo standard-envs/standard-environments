@@ -746,10 +746,8 @@ function activeAgentCount(group: RunGroup): number {
   );
 }
 
-/** 428: "agents: 7 running · graders: 2 booting, 5 waiting on quota" -- the
- * phase-tagged breakdown a viewer needs to tell an agent VM's own placement
- * journey apart from its trial's grader VM starting its own from scratch,
- * instead of reading the pooled stage counts as the group looping backward. */
+/** 428: "agents: 7 running · graders: 2 booting, 5 waiting on quota", so a
+ *  grader VM's own placement never reads as the group looping backward. */
 function phaseProgressLine(progress: RunGroupProgress): string | null {
   const agentParts = [
     progress.agentPlacingCount > 0 ? `${progress.agentPlacingCount} placing` : null,
