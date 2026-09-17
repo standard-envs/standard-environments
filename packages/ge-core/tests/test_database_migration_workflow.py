@@ -10,15 +10,42 @@ def workflow() -> dict[str, object]:
     return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
 
 
-def test_migration_requires_owner_dispatch_from_main() -> None:
+def test_migration_runs_on_owner_dispatch_or_green_main_ci() -> None:
+    """PR 426: CI completion on main triggers it too; the guards move to a
+    `pending` job that starts the approval-gated migrate job only when a
+    migration is pending since the last applied run."""
     config = workflow()
-    assert config["on"] == {"workflow_dispatch": ""}
-    job = config["jobs"]["migrate"]
-    assert job["environment"] == "database-migration-dev"
-    assert job["if"] == (
+    assert config["on"] == {
+        "workflow_dispatch": "",
+        "workflow_run": {
+            "workflows": ["CI"],
+            "types": ["completed"],
+            "branches": ["main"],
+        },
+    }
+    pending = config["jobs"]["pending"]
+    assert pending["if"] == (
         "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
-        "&& github.run_attempt == 1"
+        "&& github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' "
+        "|| github.event.workflow_run.conclusion == 'success')"
     )
+    assert "environment" not in pending
+    check = pending["steps"][-1]["run"]
+    assert 'if [ "$EVENT" = workflow_dispatch ]' in check
+    # Codex r2: scan deployment records, never one jobs request per no-op run.
+    assert (
+        'gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment='
+        "database-migration-dev" in check
+    )
+    assert '"$state" = success' in check
+    assert "actions/runs/" not in check
+    assert config["permissions"]["deployments"] == "read"
+    assert 'git diff --name-only "${applied}...${TESTED_SHA}"' in check
+    assert "services/api/migrations/versions" in check
+    job = config["jobs"]["migrate"]
+    assert job["needs"] == "pending"
+    assert job["if"] == "needs.pending.outputs.migrate == 'true'"
+    assert job["environment"] == "database-migration-dev"
     assert job["env"]["MIGRATION_SHA"] == "${{ github.sha }}"
     assert job["timeout-minutes"] == "60"
     first = job["steps"][0]
@@ -37,6 +64,7 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     assert config["permissions"] == {
         "actions": "read",
         "contents": "read",
+        "deployments": "read",
         "id-token": "write",
     }
     job = config["jobs"]["migrate"]
