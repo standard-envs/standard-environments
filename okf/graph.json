@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T13:07:04.973647+00:00",
+    "extracted_at": "2026-09-17T13:25:33.775423+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -164,7 +164,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f705cc69d227efd5198bd8c16057823f73e99785dddfd84721438eb733f4c8a6",
+        "sha256": "ed83576ea363082d6e1872f49d68a57c210f0b14f285bc8ebaf2455b45d4f2e1",
         "word_count": 389,
         "verified_count": 1
       }
@@ -473,7 +473,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ed7c849357cd03b1111001296b54689de6f5daded431d5f4335a1ba19ab1a564",
+        "sha256": "0cff192ee314e188d44dcd5bcd75abc72451d610543e6d62781ef33afdd94e59",
         "word_count": 2526,
         "verified_count": 1
       }
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-17T00:54:55Z",
+      "timestamp": "2026-09-17T11:35:55Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "68435c7b6afba3a864b0c56e4b15939dd2166fbdee22699c69e34f401978fbb7",
+        "sha256": "8de2e56bbb48ddc36e2cd089decef60e5d815583e10b48eefa54f366cbf0066f",
         "word_count": 6251,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-17T00:54:55Z",
+          "at": "2026-09-17T11:35:55Z",
           "tool": null,
           "metadata": {}
         }
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5656bab2a3ab098fb82bd9405aa4b562b2c66d05ba5c50a91c11e50f550e93b3",
+        "sha256": "3ede8d454b62bd36f01bc785d0d98392cd50b0519fb90a19abe0cd0e4833e953",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -873,7 +873,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7c19ed2380564f85dc58e11230e1a52655bdeed1c441c739f4bd4b5a9249a863",
+        "sha256": "398c4770363afcb0b04a9b3f815fa391a77224921e130eb9fe8206a5263fb14a",
         "word_count": 2229,
         "verified_count": 1
       }

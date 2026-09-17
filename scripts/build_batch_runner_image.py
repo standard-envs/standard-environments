@@ -280,7 +280,7 @@ def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInp
             source_commit=_current_source_commit(),
             source_branch=_current_source_branch(),
             built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            runner_contract=runner_contract_digest(REPO_ROOT),
+            runner_contract=runner_contract_digest(),
             tag="",
             workspace_wheels=workspace_wheels,
         )

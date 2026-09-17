@@ -595,6 +595,35 @@ async def test_running_batch_job_streams_the_relayed_log_tail(tmp_path):
     assert "vm boot" in (logs[0].content or "")
 
 
+async def test_a_full_relayed_window_drops_its_cut_first_line(tmp_path):
+    """Codex security (PR 424): a VM image from before 414 layer 3 pushes the
+    raw last 256 KiB, so the window can open mid-credential; the API drops
+    that cut line itself. Red before: the key's tail reached the response."""
+    from ge_api.services import job_logs
+    from ge_core.live_relay import LOG_TAIL_BYTES, LOG_TAIL_NAME
+
+    output = tmp_path / "grader" / "jobs" / "job"
+    output.mkdir(parents=True)
+    # "key sk-test-" fell before the window; only the key's tail is in it.
+    head = b"1234567890abcdef\n"
+    padding = b"x" * 63 + b"\n"
+    body = head + padding * ((LOG_TAIL_BYTES - len(head)) // len(padding))
+    body = body + b"y" * (LOG_TAIL_BYTES - len(body) - 1) + b"\n"
+    assert len(body) == LOG_TAIL_BYTES
+    (output / LOG_TAIL_NAME).write_bytes(body)
+    job = SimpleNamespace(
+        environment="gcpbatch",
+        status="running",
+        output_dir=str(output),
+        job_id=uuid4(),
+        external_ref=None,
+    )
+    logs = await job_logs.read_job_logs(job, [], None, None, scrub)
+    assert logs[0].status == "available"
+    assert "1234567890abcdef" not in (logs[0].content or "")
+    assert (logs[0].content or "").startswith("x")
+
+
 async def test_running_batch_job_without_a_pulled_tail_is_pending(tmp_path):
     from ge_api.services import job_logs
 

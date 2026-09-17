@@ -158,13 +158,15 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
   --repository aws-batch-runner --image-version awsbatch-<sha>
 ```
 
-233c: the image's `ge.runner_contract` label is compared to the worker's own
-`runner_contract_digest()` at readiness (`GcpBatchRunner.contract_reason()`,
-`AwsBatchRunner.contract_reasons()`), never at launch. TODO: a checkout-less
-worker's own digest via `GE_RUNNER_CONTRACT` is unwired -- no deploy sets it
-yet, so that worker skips the comparison entirely; a deploy that ships no
-`.git` must set this env var itself from the commit it packaged, the same way
-it already sets other baked-in facts, before the worker starts.
+426 (was 233c): the runner contract is the manifest schema plus the Harbor
+commit. Readiness derives the image's contract from its `ge.manifest_schema` and
+`ge.harbor.commit` labels (`image_contract_digest`) and compares it with the
+worker's `runner_contract_digest()` (`GcpBatchRunner.contract_reason()`,
+`AwsBatchRunner.contract_reasons()`), never at launch. Source edits that leave
+the boundary alone never flip a lane to `rebuild_required`. The digest needs no
+checkout: a deployed wheel computes it from its own process. `GE_RUNNER_CONTRACT`
+remains only as an override and must carry a digest in this derived format;
+setting it to a commit or an old-format digest forces false mismatches.
 
 2026-09-10: the current recovery flow supersedes the launch-only trigger below.
 The worker detects incompatible images automatically, builds the provider's target
