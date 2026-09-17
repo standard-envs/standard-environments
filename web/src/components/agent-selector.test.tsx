@@ -7,7 +7,7 @@ vi.mock("@/data/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/data/client")>();
   return { ...actual, fetchOpenRouterModelSearch: vi.fn(actual.fetchOpenRouterModelSearch) };
 });
-import { fetchOpenRouterModelSearch } from "@/data/client";
+import { ApiRequestError, fetchOpenRouterModelSearch } from "@/data/client";
 
 
 afterEach(() => {
@@ -629,6 +629,181 @@ describe("AgentSelector", () => {
     await screen.findByRole("option", { name: /Acme Model.*Personal CI/ });
     // The slow request is still in flight, not restarted by the first result.
     expect(loadCredentialModels).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks the selected target's own credential first, then the agent's others (Codex r8)", async () => {
+    const providerModelId = "cheaperinference/acme-model";
+    const route = {
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference",
+      gateway: "litellm" as const,
+      catalog: { state: "gateway_proven" as const, choices: [providerModelId], freshness: "fresh" as const },
+    };
+    // OTHER_CREDENTIAL_ID sorts first; the target routes through CREDENTIAL_ID.
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+      modelRoutes: [
+        { ...route, credentialId: OTHER_CREDENTIAL_ID, credentialLabel: "Personal CI" },
+        { ...route, credentialId: CREDENTIAL_ID, credentialLabel: "Work CI" },
+      ],
+    };
+    const byokTarget: RunTargetSelection = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm",
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const loadCredentialModels = vi.fn().mockResolvedValue({ items: [], total: 0, freshness: "fresh" });
+
+    render(
+      <AgentSelector
+        agents={[routed]}
+        targets={[byokTarget]}
+        onTargetsChange={vi.fn()}
+        loadCredentialModels={loadCredentialModels}
+      />,
+    );
+
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
+    expect(loadCredentialModels.mock.calls.map((call) => call[0])).toEqual([
+      CREDENTIAL_ID,
+      OTHER_CREDENTIAL_ID,
+    ]);
+  });
+
+  it("waits the API's Retry-After after a refused listing instead of the default window (Codex r8)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const providerModelId = "cheaperinference/acme-model";
+      const routed: AgentRosterEntry = {
+        ...openRouterAgent("goose", []),
+        credentialProvider: undefined,
+        satisfyingCredentialId: undefined,
+        satisfyingCredentialSource: undefined,
+        modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+        modelRoutes: [
+          {
+            fundingRoute: "byo_api_key",
+            provider: "cheaperinference",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialLabel: "Personal CI",
+            gateway: "litellm",
+            catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+          },
+        ],
+      };
+      const byokTarget: RunTargetSelection = {
+        harness: "goose",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      };
+      // What `fetchCredentialModels` throws for the router's 429 (`_admit_listing`).
+      const loadCredentialModels = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new ApiRequestError("at most 30 credential listings per 60 s; retry in 40 s", 429, 40_000),
+        )
+        .mockResolvedValue({ items: [], total: 0, freshness: "fresh" });
+
+      render(
+        <AgentSelector
+          agents={[routed]}
+          targets={[byokTarget]}
+          onTargetsChange={vi.fn()}
+          loadCredentialModels={loadCredentialModels}
+        />,
+      );
+
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(loadCredentialModels).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(11_000);
+      });
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("publishes a fresh listing as stale once its price ages out, while the refresh is in flight (Codex r8)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const providerModelId = "cheaperinference/acme-model";
+      const routed: AgentRosterEntry = {
+        ...openRouterAgent("goose", []),
+        credentialProvider: undefined,
+        satisfyingCredentialId: undefined,
+        satisfyingCredentialSource: undefined,
+        modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+        modelRoutes: [
+          {
+            fundingRoute: "byo_api_key",
+            provider: "cheaperinference",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialLabel: "Personal CI",
+            gateway: "litellm",
+            catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+          },
+        ],
+      };
+      const byokTarget: RunTargetSelection = {
+        harness: "goose",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      };
+      const base = { ...model("acme-model"), harborModelName: providerModelId, provider: "cheaperinference" };
+      const aging = {
+        ...base,
+        price: { ...base.price, observedAt: new Date(Date.now() - (24 * 60 - 1) * 60_000).toISOString() },
+      };
+      const fresh = {
+        items: [aging],
+        total: 1,
+        freshness: "fresh" as const,
+        freshUntil: new Date(Date.now() + 3_600_000).toISOString(),
+      };
+      // The refresh never settles within the test.
+      const loadCredentialModels = vi
+        .fn()
+        .mockResolvedValueOnce(fresh)
+        .mockReturnValue(new Promise<never>(() => {}));
+      const onCredentialListingsChange = vi.fn();
+
+      render(
+        <AgentSelector
+          agents={[routed]}
+          targets={[byokTarget]}
+          onTargetsChange={vi.fn()}
+          loadCredentialModels={loadCredentialModels}
+          onCredentialListingsChange={onCredentialListingsChange}
+        />,
+      );
+
+      const reported = () =>
+        (onCredentialListingsChange.mock.calls.at(-1)?.[0] as Map<string, { freshness: string; reason?: string }>).get(
+          OTHER_CREDENTIAL_ID,
+        );
+      await waitFor(() => expect(reported()?.freshness).toBe("fresh"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(61_000);
+      });
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
+      expect(reported()).toMatchObject({ freshness: "stale", reason: "cache_expired" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks again after a rejected listing request instead of keeping the fallback for the session (Codex r3)", async () => {

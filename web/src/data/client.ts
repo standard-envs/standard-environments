@@ -122,6 +122,8 @@ export class ApiRequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The API's `Retry-After`, in milliseconds, when it sent one (424, Codex r8). */
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiRequestError";
@@ -1206,7 +1208,14 @@ export async function fetchCredentialModels(
     { method: "GET", signal },
   );
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  if (!response.ok) {
+    const retryAfter = Number(response.headers.get("Retry-After"));
+    throw new ApiRequestError(
+      jobErrorDetail(payload, response.status),
+      response.status,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
+    );
+  }
   const wire = credentialModelsWireSchema.parse(payload);
   return {
     items: wire.items.map(catalogModelFromWire),

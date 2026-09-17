@@ -36,7 +36,11 @@ import {
   OpenRouterModelCombobox,
   type LoadCredentialModels,
 } from "@/components/openrouter-model-combobox";
-import { fetchCredentialModels, type CredentialModelListing } from "@/data/client";
+import {
+  ApiRequestError,
+  fetchCredentialModels,
+  type CredentialModelListing,
+} from "@/data/client";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
@@ -609,12 +613,29 @@ function transientListing(listing: CredentialModelListing): boolean {
 /** When a record must be asked again: a rejected request, a transient
  *  unavailable verdict or a stale listing after the API's failure window; a
  *  fresh listing when its `freshUntil` passes (Codex r4); never otherwise. */
-function listingExpiresAt(record: {
-  listing?: CredentialModelListing;
-  loadedAt: number;
-}): number | undefined {
+interface ListingRecord {
+  readonly listing?: CredentialModelListing;
+  readonly loadedAt: number;
+  /** The API's `Retry-After` on a refused request; the window otherwise. */
+  readonly retryAfterMs?: number;
+}
+
+function retryAfterOf(error: unknown): number | undefined {
+  return error instanceof ApiRequestError ? error.retryAfterMs : undefined;
+}
+
+/** A fresh record past its expiry reads as stale until the refresh lands. */
+function publishedListing(record: ListingRecord, now: number): CredentialModelListing {
+  const listing = record.listing as CredentialModelListing;
+  if (listing.freshness !== "fresh") return listing;
+  const expiresAt = listingExpiresAt(record);
+  if (expiresAt === undefined || expiresAt > now) return listing;
+  return { ...listing, freshness: "stale", reason: "cache_expired" };
+}
+
+function listingExpiresAt(record: ListingRecord): number | undefined {
   const { listing, loadedAt } = record;
-  const window = loadedAt + LISTING_RETRY_MS;
+  const window = loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
   if (!listing || transientListing(listing) || listing.freshness === "stale") return window;
   if (listing.freshness !== "fresh") return undefined;
   const deadlines = [
@@ -698,9 +719,14 @@ export function AgentSelector({
       (devUserId ? (credentialId, signal) => fetchCredentialModels(credentialId, signal) : undefined),
     [loadCredentialModels, devUserId],
   );
+  // The selected targets' own credentials lead, so they are asked first (r8).
   const targetCredentialIds = useMemo(() => {
+    const active = new Set<string>();
     const ids = new Set<string>();
     for (const target of targets) {
+      if (target.credentialSource === "byo_api_key" && target.credentialId) {
+        active.add(target.credentialId);
+      }
       const agent = agents.find((candidate) => candidate.name === target.harness);
       for (const route of agent?.modelRoutes ?? []) {
         if (route.fundingRoute === "byo_api_key" && route.credentialId) {
@@ -708,14 +734,16 @@ export function AgentSelector({
         }
       }
     }
-    return Array.from(ids).sort().join(",");
+    const rest = Array.from(ids).filter((id) => !active.has(id)).sort();
+    return [...Array.from(active).sort(), ...rest].join(",");
   }, [agents, targets]);
   // `listing` is absent for a rejected request (network, non-2xx, bad
   // payload): the id-only fallback stays and the request is retried (r3).
-  const [listingRecords, setListingRecords] = useState<
-    ReadonlyMap<string, { listing?: CredentialModelListing; loadedAt: number }>
-  >(new Map());
-  const [retryTick, setRetryTick] = useState(0);
+  const [listingRecords, setListingRecords] = useState<ReadonlyMap<string, ListingRecord>>(
+    new Map(),
+  );
+  // Advanced by the expiry timer: the clock the published listings are read at.
+  const [clock, setClock] = useState(() => Date.now());
   const inFlightRef = useRef<Map<string, AbortController>>(new Map());
   useEffect(() => {
     const inFlight = inFlightRef.current;
@@ -724,14 +752,16 @@ export function AgentSelector({
       inFlight.clear();
     };
   }, []);
+  // The clock advances at a record's expiry, so a fresh listing whose prices
+  // aged out is published stale while its refresh is in flight (Codex r8).
   const credentialListings = useMemo(
     () =>
       new Map(
         Array.from(listingRecords).flatMap(([id, record]) =>
-          record.listing ? [[id, record.listing] as const] : [],
+          record.listing ? [[id, publishedListing(record, clock)] as const] : [],
         ),
       ),
-    [listingRecords],
+    [listingRecords, clock],
   );
   useEffect(() => {
     onCredentialListingsChange?.(credentialListings);
@@ -757,7 +787,10 @@ export function AgentSelector({
     });
     const timer =
       nextRetryIn < Infinity
-        ? setTimeout(() => setRetryTick((tick) => tick + 1), nextRetryIn)
+        ? setTimeout(
+            () => setClock((previous) => Math.max(previous + 1, Date.now())),
+            nextRetryIn,
+          )
         : undefined;
     // Each listing is stored as its own request settles (Codex r7): the API
     // serialises a principal's listings, so a fast one is not held behind a slow one.
@@ -766,8 +799,8 @@ export function AgentSelector({
       inFlight.set(credentialId, controller);
       credentialFetcher(credentialId, controller.signal)
         .then(
-          (listing): { listing?: CredentialModelListing } => ({ listing }),
-          () => ({}),
+          (listing): Omit<ListingRecord, "loadedAt"> => ({ listing }),
+          (error: unknown) => ({ retryAfterMs: retryAfterOf(error) }),
         )
         .then((result) => {
           if (inFlight.get(credentialId) !== controller) return;
@@ -781,7 +814,7 @@ export function AgentSelector({
     return () => {
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [credentialFetcher, targetCredentialIds, listingRecords, retryTick]);
+  }, [credentialFetcher, targetCredentialIds, listingRecords, clock]);
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
