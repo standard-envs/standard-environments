@@ -136,6 +136,46 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   );
 });
 
+it("shows a metadata line under a target for whatever the launch snapshot resolved (430)", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          targets: [
+            {
+              harness: "grok-build",
+              model_name: "openrouter/acme/model",
+              reasoning_effort: "high",
+              model_provider: "openrouter",
+              credential_source: "byo_api_key",
+              judge: { backend: "codex", model: "gpt-5.4", effort: null },
+            },
+            {
+              harness: "deerflow",
+              model_name: "openrouter/acme/other",
+              reasoning_effort: null,
+              model_provider: null,
+              credential_source: null,
+              judge: null,
+            },
+          ],
+        }),
+        1,
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(await screen.findByText("grok-build")).toBeInTheDocument();
+  expect(
+    screen.getByText("effort high · API key · judge codex · gpt-5.4"),
+  ).toBeInTheDocument();
+  // The unlaunched target names only its harness and model -- no line invented.
+  expect(screen.getByText("deerflow")).toBeInTheDocument();
+  expect(screen.getByText("openrouter/acme/other")).toBeInTheDocument();
+});
+
 it("presents receipt-eligible cohort counts with the exact visible comparison inputs", async () => {
   const taskSetDigest = `sha256:${"b".repeat(64)}`;
   const fingerprintDigest = `sha256:${"c".repeat(64)}`;

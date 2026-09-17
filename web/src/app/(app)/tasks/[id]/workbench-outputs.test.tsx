@@ -71,6 +71,8 @@ const TRANSCRIPT: Transcript = {
   agent: "codex",
   model: "gpt-5.4",
   modelProvider: "openai",
+  credentialSource: "byo_api_key",
+  judge: null,
   status: "complete",
   startedAt: "2026-09-15T10:00:00Z",
   durationMs: 1000,

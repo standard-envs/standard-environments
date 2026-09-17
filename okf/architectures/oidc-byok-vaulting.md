@@ -19,8 +19,8 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
   by: "controller"
-  at: "2026-09-13T15:15:18Z"
-  method: "settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
+  at: "2026-09-17T15:26:03Z"
+  method: "ticket 430: web credential-catalog.ts gains CREDENTIAL_SOURCE_LABEL for the launch-snapshot billing tier already in CredentialSource; vaulting behavior unchanged; then as before: settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
   status: pass
 stale_after: "2027-08-29"
 related:

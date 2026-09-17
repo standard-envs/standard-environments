@@ -1471,6 +1471,7 @@ function apiTrialWire(overrides: Record<string, unknown> = {}) {
       agent_version: "1.2.3",
       model_name: "gpt-5.2",
       model_provider: "openai",
+      credential_source: "byo_api_key",
       verifier_environment_mode: "separate",
       exception_type: null,
       started_at: "2026-08-19T10:00:00Z",
@@ -2577,9 +2578,12 @@ describe("credentials", () => {
     // a secret field, so reusing them here is the whole guarantee, not a gap.
     // `fetchCredentialModels` (ticket 424) returns priced catalog rows, the
     // same shape `fetchOpenRouterModelSearch` already returns -- no secret field.
+    // `credentialSourceWireSchema` (430) validates the four-value billing-tier
+    // enum other wire schemas share -- a closed string enum, never a secret.
     expect(names.sort()).toEqual([
       "addCredential",
       "credentialFromWire",
+      "credentialSourceWireSchema",
       "credentialWireSchema",
       "fetchCredentialModels",
       "fetchCredentialOptions",

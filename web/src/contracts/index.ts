@@ -869,6 +869,14 @@ export interface TranscriptStep {
 
 export type TrialStatus = "queued" | "running" | "complete" | "error";
 
+/** One job's reviewed judge selectors (430); `model`/`effort` are absent when
+ *  the judge backend takes none (most judges take no explicit model). */
+export interface JudgeSelectors {
+  readonly backend: string;
+  readonly model: string | null;
+  readonly effort: string | null;
+}
+
 export interface Transcript {
   readonly trialId: string;
   readonly agent: string;
@@ -876,6 +884,10 @@ export interface Transcript {
   /** The model the CLI actually ran, from its trajectory (191); null when unattested. */
   readonly resolvedModel?: string | null;
   readonly modelProvider: string | null;
+  /** The launch snapshot's credential tier (430); `unknown` when unrecorded. */
+  readonly credentialSource: CredentialSource;
+  /** This trial's own job judge selectors (430); null when it ran no judge. */
+  readonly judge: JudgeSelectors | null;
   readonly status: TrialStatus;
   /** False for a redacted public benchmark trial that this viewer does not own. */
   readonly canAnalyze?: boolean;

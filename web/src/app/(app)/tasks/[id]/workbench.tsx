@@ -228,7 +228,13 @@ export function Workbench({
             {chosenTargets[0].providerModelId ? (
               <EntityChip kind="model" value={chosenTargets[0].providerModelId} />
             ) : null}
-            <Chip>{judgeCredentialId ? "judged" : "unjudged"}</Chip>
+            <Chip title="judge backend, model, and effort">
+              {judgeCredentialId
+                ? `judge: ${judgeBackend}${judgeModel ? ` · ${judgeModel}` : ""}${
+                    judgeEffort ? ` · ${judgeEffort}` : ""
+                  }`
+                : "unjudged"}
+            </Chip>
             <Chip title="execution lane">
               {laneLabel(lanes, run.job?.environment ?? sandboxProvider)}
             </Chip>

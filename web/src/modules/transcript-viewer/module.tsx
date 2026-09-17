@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
 import { groupRows, outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
+import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -263,12 +264,36 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         ) : null}
         <Sep />
         <span>{transcript.model}</span>
+        {transcript.resolvedModel && transcript.resolvedModel !== transcript.model ? (
+          <>
+            <Sep />
+            <span title="The model the CLI actually ran, from its trajectory.">
+              → {transcript.resolvedModel}
+            </span>
+          </>
+        ) : null}
         <Sep />
         <span>{transcript.agent}</span>
         {transcript.modelProvider ? (
           <>
             <Sep />
             <span>{transcript.modelProvider}</span>
+          </>
+        ) : null}
+        {transcript.credentialSource !== "unknown" ? (
+          <>
+            <Sep />
+            <span>{CREDENTIAL_SOURCE_LABEL[transcript.credentialSource]}</span>
+          </>
+        ) : null}
+        {transcript.judge ? (
+          <>
+            <Sep />
+            <span title="Judge backend, model, and effort">
+              judge: {transcript.judge.backend}
+              {transcript.judge.model ? ` · ${transcript.judge.model}` : ""}
+              {transcript.judge.effort ? ` · ${transcript.judge.effort}` : ""}
+            </span>
           </>
         ) : null}
         {config.showTimings ? (

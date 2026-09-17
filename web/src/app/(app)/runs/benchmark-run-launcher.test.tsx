@@ -50,7 +50,7 @@ function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
     submittedBy: "dev-contributor",
     createdAt: "2026-08-31T15:00:00Z",
     environment: "docker",
-    targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+    targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
     children: [],
     progress: {
       queuedCount: 1,
@@ -716,7 +716,7 @@ describe("BenchmarkRunLauncher", () => {
       submittedBy: "dev-contributor",
       createdAt: "2026-08-31T15:00:00Z",
       environment: "docker",
-      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
       children: [],
       progress: {
         queuedCount: 3,
@@ -1102,7 +1102,7 @@ describe("BenchmarkRunLauncher", () => {
       submittedBy: "dev-contributor",
       createdAt: "2026-08-31T15:00:00Z",
       environment: "docker",
-      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
       children: [],
       progress: {
         queuedCount: 1,
@@ -1612,7 +1612,7 @@ describe("BenchmarkRunLauncher", () => {
       submittedBy: "dev-contributor",
       createdAt: "2026-08-31T15:00:00Z",
       environment: "docker",
-      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
       children: [],
       progress: {
         queuedCount: 1,
@@ -1687,7 +1687,7 @@ describe("BenchmarkRunLauncher", () => {
       submittedBy: "dev-contributor",
       createdAt: "2026-08-31T15:00:00Z",
       environment: "docker",
-      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
       children: [],
       progress: {
         queuedCount: 1,
@@ -1838,7 +1838,7 @@ describe("BenchmarkRunLauncher", () => {
         submittedBy: "other-contributor",
         createdAt: "2026-08-31T16:00:00Z",
         environment: "docker",
-        targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+        targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
         children: [],
         progress: {
           queuedCount: 1,
@@ -1981,7 +1981,7 @@ describe("BenchmarkRunLauncher", () => {
       submittedBy: "dev-contributor",
       createdAt: "2026-08-31T15:00:00Z",
       environment: "docker",
-      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
       children: [],
       progress: {
         queuedCount: 1,
@@ -2034,7 +2034,7 @@ describe("BenchmarkRunLauncher", () => {
       submittedBy: "dev-contributor",
       createdAt: "2026-08-31T15:00:00Z",
       environment: "docker",
-      targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+      targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
       children: [],
       progress: {
         queuedCount: 1,
@@ -2136,7 +2136,7 @@ describe("BenchmarkRunLauncher", () => {
         submittedBy: "dev-contributor",
         createdAt: "2026-08-31T15:00:00Z",
         environment: "docker",
-        targets: [{ harness: "aider", modelName: "openrouter/vendor/model" }],
+        targets: [{ harness: "aider", modelName: "openrouter/vendor/model", reasoningEffort: null, modelProvider: null, credentialSource: null, judge: null }],
         children: [],
         progress: {
           queuedCount: 3,
