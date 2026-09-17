@@ -416,8 +416,10 @@ describe("AgentSelector", () => {
         }),
       ).toBeDisabled(),
     );
-    const reported = onCredentialListingsChange.mock.calls.at(-1)?.[0] as Map<string, unknown>;
-    expect(reported.get(OTHER_CREDENTIAL_ID)).toEqual(unavailable);
+    await waitFor(() => {
+      const reported = onCredentialListingsChange.mock.calls.at(-1)?.[0] as Map<string, unknown>;
+      expect(reported.get(OTHER_CREDENTIAL_ID)).toEqual(unavailable);
+    });
   });
 
   it("asks again for a transient unavailable listing after the API's failure window (Codex r2)", async () => {
@@ -706,11 +708,14 @@ describe("AgentSelector", () => {
         credentialId: OTHER_CREDENTIAL_ID,
         credentialSource: "byo_api_key",
       };
+      const priced = model("acme-model");
+      // A fresh listing's prices are current (the API downgrades expired ones to stale).
       const item = {
-        ...model("acme-model"),
+        ...priced,
         harborModelName: providerModelId,
         provider: "cheaperinference",
         displayName: "Acme Model",
+        price: { ...priced.price, observedAt: new Date().toISOString() },
       };
       const loadCredentialModels = vi
         .fn()
@@ -747,6 +752,73 @@ describe("AgentSelector", () => {
         await vi.advanceTimersByTimeAsync(31_000);
       });
       await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(3));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks a fresh listing again once its earliest price is a day old (Codex r6)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const providerModelId = "cheaperinference/acme-model";
+      const routed: AgentRosterEntry = {
+        ...openRouterAgent("goose", []),
+        credentialProvider: undefined,
+        satisfyingCredentialId: undefined,
+        satisfyingCredentialSource: undefined,
+        modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+        modelRoutes: [
+          {
+            fundingRoute: "byo_api_key",
+            provider: "cheaperinference",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialLabel: "Personal CI",
+            gateway: "litellm",
+            catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+          },
+        ],
+      };
+      const byokTarget: RunTargetSelection = {
+        harness: "goose",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      };
+      const base = { ...model("acme-model"), harborModelName: providerModelId, provider: "cheaperinference" };
+      // Observed 23 h 59 min ago: the price ages out in one minute, well inside freshUntil.
+      const aging = {
+        ...base,
+        price: { ...base.price, observedAt: new Date(Date.now() - (24 * 60 - 1) * 60_000).toISOString() },
+      };
+      const loadCredentialModels = vi
+        .fn()
+        .mockResolvedValueOnce({
+          items: [aging],
+          total: 1,
+          freshness: "fresh",
+          freshUntil: new Date(Date.now() + 3_600_000).toISOString(),
+        })
+        .mockResolvedValue({ items: [base], total: 1, freshness: "fresh" });
+
+      render(
+        <AgentSelector
+          agents={[routed]}
+          targets={[byokTarget]}
+          onTargetsChange={vi.fn()}
+          loadCredentialModels={loadCredentialModels}
+        />,
+      );
+
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(loadCredentialModels).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
     } finally {
       vi.useRealTimers();
     }

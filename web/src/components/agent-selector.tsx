@@ -587,6 +587,9 @@ function byokRouteRefusal(
 
 //: The API caches a transient listing failure for 15 s (`_FAILURE_TTL_SECONDS`).
 const LISTING_RETRY_MS = 15_000;
+//: A price is admissible for 24 h (`PRICE_MAX_AGE` in ge-core's CheaperInference
+//: catalog); a fresh listing is asked again once its earliest price ages out.
+const PRICE_TTL_MS = 24 * 60 * 60 * 1000;
 const TRANSIENT_LISTING_REASONS = new Set([
   "provider_timeout",
   "provider_rate_limited",
@@ -612,11 +615,15 @@ function listingExpiresAt(record: {
   const { listing, loadedAt } = record;
   const window = loadedAt + LISTING_RETRY_MS;
   if (!listing || transientListing(listing) || listing.freshness === "stale") return window;
-  if (listing.freshness === "fresh" && listing.freshUntil) {
-    const until = Date.parse(listing.freshUntil);
-    return Number.isNaN(until) ? undefined : Math.max(until, window);
-  }
-  return undefined;
+  if (listing.freshness !== "fresh") return undefined;
+  const deadlines = [
+    listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN,
+    ...listing.items.map((model) =>
+      model.price ? Date.parse(model.price.observedAt) + PRICE_TTL_MS : Number.NaN,
+    ),
+  ].filter((value) => !Number.isNaN(value));
+  if (deadlines.length === 0) return undefined;
+  return Math.max(Math.min(...deadlines), window);
 }
 
 function credentialRouteLabel(credential: Credential): string {

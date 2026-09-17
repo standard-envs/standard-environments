@@ -55,6 +55,59 @@ const STUDIO_LOAD_BLOCKED_MESSAGE: Record<"inline" | "settings", string> = {
  *  `endpoints` undefined means the list has not resolved yet -- distinct
  *  from a resolved empty list -- and blocks any self-hosted target rather
  *  than assuming it needs no load (PR 409 finding 3). */
+/** The roster with each BYOK route's catalog replaced by its credential's
+ *  live listing (ticket 424, Codex r6): a fresh listing is the account's
+ *  whole catalog and an unavailable one its verdict, so every route check,
+ *  target validation and default sees them; a stale listing leaves the
+ *  roster snapshot in place. */
+export function rosterWithListings(
+  roster: readonly AgentRosterEntry[],
+  listings: ReadonlyMap<string, CredentialModelListing>,
+): readonly AgentRosterEntry[] {
+  if (listings.size === 0) return roster;
+  return roster.map((agent) => {
+    if (!agent.modelRoutes) return agent;
+    let changed = false;
+    const modelRoutes = agent.modelRoutes.map((route) => {
+      if (route.fundingRoute !== "byo_api_key" || !route.credentialId) return route;
+      const listing = listings.get(route.credentialId);
+      if (!listing || listing.freshness === "stale") return route;
+      changed = true;
+      if (listing.freshness === "unavailable") {
+        return {
+          ...route,
+          catalog: {
+            ...route.catalog,
+            freshness: "unavailable" as const,
+            ...(listing.reason ? { reason: listing.reason } : {}),
+            choices: [],
+            models: [],
+          },
+        };
+      }
+      // The submitted id is the Harbor name; the picker matches on it too.
+      const models = listing.items.map((model) => ({
+        ...model,
+        providerModelId: model.harborModelName,
+      }));
+      return {
+        ...route,
+        catalog: {
+          ...route.catalog,
+          reason: undefined,
+          freshness: "fresh" as const,
+          choices: models.filter((model) => model.available).map((model) => model.providerModelId),
+          models,
+          ...(listing.observedAt ? { observedAt: listing.observedAt } : {}),
+          ...(listing.freshUntil ? { freshUntil: listing.freshUntil } : {}),
+          ...(listing.staleUntil ? { staleUntil: listing.staleUntil } : {}),
+        },
+      };
+    });
+    return changed ? { ...agent, modelRoutes } : agent;
+  });
+}
+
 /** A selected BYOK target whose credential's own listing came back
  *  unavailable cannot launch (ticket 424, Codex r2): the listing is the
  *  live verdict, the roster only a snapshot. */

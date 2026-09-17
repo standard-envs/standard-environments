@@ -15,7 +15,11 @@ import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
-import { credentialListingRefusal, studioLoadRefusal } from "@/lib/harness-routing";
+import {
+  credentialListingRefusal,
+  rosterWithListings,
+  studioLoadRefusal,
+} from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
   submitRunGroup,
@@ -91,7 +95,6 @@ function BenchmarkRunLauncherIntent({
   // Shares the query cache with `useJudgeSetup`'s own vault call; this one
   // reads the endpoint list the studio load form and launch gate both need.
   const vault = useVault(devUserId);
-  const roster = agents.data ?? [];
   const endpoints = vault.resources.endpoints ?? [];
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
@@ -100,6 +103,8 @@ function BenchmarkRunLauncherIntent({
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
   >(new Map());
+  // The picker's live listings ride the roster (424, Codex r6).
+  const roster = rosterWithListings(agents.data ?? [], credentialListings);
   const [rounds, setRounds] = useState(1);
   const [parallelism, setParallelism] = useState("");
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(

@@ -304,6 +304,34 @@ describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
     ]);
   });
 
+  it("lists the same model once per credential, not once overall (Codex r6)", () => {
+    const secondCredential = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+    const twoRoutes = {
+      ...routed,
+      modelRoutes: [
+        ...routed.modelRoutes,
+        {
+          ...routed.modelRoutes[0],
+          credentialId: secondCredential,
+          catalog: { ...routed.modelRoutes[0].catalog, choices: [] },
+        },
+      ],
+    };
+    const options = byokModelOptionsWithListings(
+      twoRoutes,
+      new Map([
+        [credentialId, { items: [listed], total: 1, freshness: "fresh" as const }],
+        [secondCredential, { items: [listed], total: 1, freshness: "fresh" as const }],
+      ]),
+    );
+    expect(
+      options.map((option) => [option.credentialId, option.providerModelId]),
+    ).toEqual([
+      [credentialId, "cheaperinference/claude-fable-5.1"],
+      [secondCredential, "cheaperinference/claude-fable-5.1"],
+    ]);
+  });
+
   it("does not add listing-only models from a stale listing", () => {
     const other = { ...listed, harborModelName: "cheaperinference/other-model" };
     const options = byokModelOptionsWithListings(

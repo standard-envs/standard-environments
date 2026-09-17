@@ -237,13 +237,18 @@ export function byokModelOptionsWithListings(
   });
   // A fresh listing is the whole account (Codex r4): models it names that the
   // roster snapshot never carried are selectable too.
-  const named = new Set(fromRoster.map((option) => option.providerModelId));
+  // Deduplicated per credential (Codex r6): credential B's newly listed
+  // model is a row even when credential A's roster already names it.
+  const named = new Set(
+    fromRoster.map((option) => `${option.credentialId}\u0000${option.providerModelId}`),
+  );
   const fromListings = (agent.modelRoutes ?? []).flatMap((route) => {
     if (route.fundingRoute !== "byo_api_key" || !route.credentialId) return [];
     const listing = listings.get(route.credentialId);
     if (listing?.freshness !== "fresh") return [];
+    const credentialId = route.credentialId;
     return listing.items
-      .filter((model) => !named.has(model.harborModelName))
+      .filter((model) => !named.has(`${credentialId}\u0000${model.harborModelName}`))
       .map((model) => ({
         ...catalogModelToOption(model, "byo_api_key", listing.freshness),
         providerModelId: model.harborModelName,

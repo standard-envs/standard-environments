@@ -41,6 +41,7 @@ import {
   gatewayModelId,
   agentForCredential,
   credentialListingRefusal,
+  rosterWithListings,
   studioLoadRefusal,
 } from "@/lib/harness-routing";
 import { launchOptionRefusal } from "@/lib/launch-options";
@@ -508,7 +509,12 @@ export function useRunSetupController(
   const credentialSnapshot = vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
   const agents = useAgentRoster(devUserId);
-  const roster = useMemo(() => agents.data ?? [], [agents.data]);
+  // The picker's live listings ride the roster (424, Codex r6), so route
+  // recognition, target validation and defaults all see the same catalog.
+  const roster = useMemo(
+    () => rosterWithListings(agents.data ?? [], credentialListings),
+    [agents.data, credentialListings],
+  );
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
     roster,
