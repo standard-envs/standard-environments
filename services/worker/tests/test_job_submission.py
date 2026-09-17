@@ -1378,6 +1378,87 @@ async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrappe
     assert not wrapper.exists()
 
 
+async def test_a_stale_counter_for_a_live_pending_job_is_kept(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex, PR 422 r2: a job that is still pending keeps its retry count
+    however long scheduling delayed it; only ended jobs are pruned."""
+    import time
+    from uuid import uuid4
+
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "live-retry", storage=bundle_storage
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    await session.commit()
+    stale = time.monotonic() - service._GATEWAY_LAUNCH_RETRY_STALE_SECONDS - 1
+    ended = uuid4()
+    service._gateway_launch_retries[job.job_id] = (3, stale)
+    service._gateway_launch_retries[ended] = (3, stale)
+
+    await service._sweep_terminal_gateway_routes(session)
+
+    assert service._gateway_launch_retries[job.job_id][0] == 3
+    assert ended not in service._gateway_launch_retries
+
+
+async def test_a_permanent_gateway_client_error_does_not_enter_the_transport_budget(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex, PR 422 r2: a 401/403/400 from the gateway keeps today's single
+    nack-and-fail classification; only status-less or 5xx failures get the budget."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class UnauthorizedGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM refused the key", status_code=401)
+
+    lifecycle = UnauthorizedGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-unauthorized",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+
+    for _ in range(job.max_attempts):
+        await service.tick()
+        await session.refresh(job)
+        assert job.job_id not in service._gateway_launch_retries
+        if job.status is RunStatus.PENDING:
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+
+    assert job.status is RunStatus.FAILED
+    assert job.attempts == job.max_attempts
+    assert job.failure_reason == "gateway_transport"
+    assert "refused the key" in (job.last_error or "")
+
+
 async def test_a_stale_gateway_launch_retry_counter_is_pruned(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

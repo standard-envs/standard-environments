@@ -806,11 +806,30 @@ class JobService:
         for job_id, not_before in list(self._gateway_release_backoff.items()):
             if now >= not_before:
                 del self._gateway_release_backoff[job_id]
-        # A launch retry counter older than the whole budget belongs to a job
-        # that ended elsewhere (cancel, 429, contract refusal); drop it.
-        for job_id, (_, seen) in list(self._gateway_launch_retries.items()):
-            if now - seen >= self._GATEWAY_LAUNCH_RETRY_STALE_SECONDS:
-                del self._gateway_launch_retries[job_id]
+        # A launch retry counter older than the whole budget is dropped unless
+        # its job is still live: scheduling delay must not reset the budget.
+        stale = [
+            job_id
+            for job_id, (_, seen) in self._gateway_launch_retries.items()
+            if now - seen >= self._GATEWAY_LAUNCH_RETRY_STALE_SECONDS
+        ]
+        if stale:
+            live = set(
+                await session.scalars(
+                    sa.select(JobSubmission.job_id).where(
+                        JobSubmission.job_id.in_(stale),
+                        JobSubmission.status.in_(
+                            (RunStatus.PENDING, RunStatus.RUNNING)
+                        ),
+                    )
+                )
+            )
+            for job_id in stale:
+                if job_id in live:
+                    count = self._gateway_launch_retries[job_id][0]
+                    self._gateway_launch_retries[job_id] = (count, now)
+                else:
+                    del self._gateway_launch_retries[job_id]
         query = (
             sa.select(JobSubmission)
             .join(JobGatewayRoute)
@@ -1556,12 +1575,19 @@ class JobService:
             error = f"gateway route unusable: {type(exc).__name__}: {exc}"
             if transient:
                 assert isinstance(exc, LiteLlmProxyError)
-                if exc.status_code == 429:
+                status_code = exc.status_code
+                if status_code == 429 or (
+                    status_code is not None and 400 <= status_code < 500
+                ):
+                    # A rate limit keeps its own reason; another client error
+                    # is not an outage and keeps the plain nack (Codex, PR 422 r2).
                     await self._nack(
                         session,
                         job,
                         error=error,
-                        failure_reason="rate_limit",
+                        failure_reason=(
+                            "rate_limit" if status_code == 429 else "gateway_transport"
+                        ),
                         failure_retryable=True,
                     )
                 else:
