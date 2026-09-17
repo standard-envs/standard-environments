@@ -8,7 +8,7 @@ tags: [security, byok, specification, review]
 verified:
   by: "controller"
   at: "2026-09-17T15:30:26Z"
-  method: "423: re-attested with auth-byok-run-security-spec (that doc's only touch was a note re-attestation for an unrelated service.py change); no BYOK boundary decision affected.; then as before: 422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: the BYOK boundary preserves optional cache prices and refuses stale queued snapshots without widening plaintext custody. No open decision below changed."
+  method: "423: re-attested with auth-byok-run-security-spec (that doc's only touch was a note re-attestation for an unrelated service.py change); no BYOK boundary decision affected.; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: the BYOK boundary preserves optional cache prices and refuses stale queued snapshots without widening plaintext custody. No open decision below changed."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
