@@ -184,7 +184,8 @@ async def test_the_startup_delay_leaves_room_before_the_admission_cutoff(
 
     assert touched == 0
     room = PRICE_MAX_AGE.total_seconds() - age.total_seconds() - delay
-    assert room >= 25 * 60, "an attempt and one retry must fit before the cutoff"
+    # Codex (PR 428 r2): both attempts and the backoff between them.
+    assert room >= 35 * 60, "two attempts and the backoff must fit before the cutoff"
     assert delay > 0
 
 

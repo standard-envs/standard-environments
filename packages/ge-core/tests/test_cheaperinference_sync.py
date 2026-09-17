@@ -514,3 +514,16 @@ async def test_the_sync_cli_refuses_while_the_worker_owns_the_cadence(
 
     assert "GE_CATALOG_SYNC_WORKER_STOPPED" in str(refused.value)
     assert called is False
+
+
+def test_a_zero_tariff_is_refused_before_any_gateway_write() -> None:
+    """Codex security (PR 428): a compromised provider could bill runs as free."""
+    from ge_core.adapters.cheaperinference_catalog import (
+        normalize_cheaperinference_catalog,
+    )
+
+    page = _catalog_page(["gpt-4.1-nano"])
+    page["data"][0]["pricing"]["input_per_million"] = "0"
+
+    with pytest.raises(ValueError, match="price is invalid"):
+        normalize_cheaperinference_catalog(page, secret="ci-secret")

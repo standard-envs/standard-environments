@@ -806,8 +806,11 @@ async def test_an_interrupted_rotation_finishes_without_recreating_the_row() -> 
         )
 
     assert outcome == "rotated"
-    assert [path for path, _body in seen] == ["/model/delete"]
-    assert seen[0][1] == {"id": "cheaperinference/gpt-4.1-nano"}
+    # Codex (PR 428 r2): the retained row is updated, never recreated, so a
+    # metadata change outside the pricing stamp still lands.
+    assert [path for path, _body in seen] == ["/model/update", "/model/delete"]
+    assert seen[0][1]["model_info"]["id"] == target
+    assert seen[1][1] == {"id": "cheaperinference/gpt-4.1-nano"}
 
 
 async def test_an_applied_update_also_deletes_leftover_duplicate_rows() -> None:

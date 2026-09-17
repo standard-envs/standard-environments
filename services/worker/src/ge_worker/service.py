@@ -851,8 +851,9 @@ class JobService:
     def _cheaperinference_sync_delay(age: timedelta, interval: int) -> float:
         """Wake within the cadence, and early enough that one attempt and one
         retry still finish before prices stop being admissible (428)."""
+        # Two attempts and the backoff between them (428 r2).
         margin = (
-            _CHEAPERINFERENCE_SYNC_TIMEOUT_SECONDS
+            2 * _CHEAPERINFERENCE_SYNC_TIMEOUT_SECONDS
             + _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
         )
         remaining = PRICE_MAX_AGE.total_seconds() - age.total_seconds() - margin
