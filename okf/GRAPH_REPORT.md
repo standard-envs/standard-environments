@@ -1,10 +1,14 @@
 # OKF Structural Knowledge Graph Report
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 **Extracted At:** `2026-09-17T01:13:31.822991+00:00`
 =======
 **Extracted At:** `2026-09-17T00:19:05.560934+00:00`
 >>>>>>> a7ceb334 (okf: attest notes for PR 422 r1)
+=======
+**Extracted At:** `2026-09-17T00:30:25.793417+00:00`
+>>>>>>> 8e4abf63 (okf: attest notes for PR 422 r2)
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
