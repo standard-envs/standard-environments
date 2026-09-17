@@ -877,49 +877,64 @@ class JobService:
         assert proxy is not None and api_key
         # A transaction-scoped lock: the session's rollback on exit (or the
         # pool's reset if this task dies) releases it, so it can never leak.
-        async with self._sessionmaker() as session:
-            locked = await session.scalar(
-                sa.text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
-                {"key": _CHEAPERINFERENCE_SYNC_LOCK_KEY},
-            )
-            if not locked:
-                # Another worker holds the lock: it will sync; ask again later.
-                self._cheaperinference_sync_next_at = (
-                    time.monotonic() + _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
+        # Taking it is inside the boundary: a pool outage backs off (428).
+        try:
+            async with self._sessionmaker() as session:
+                locked = await session.scalar(
+                    sa.text(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"
+                    ),
+                    {"key": _CHEAPERINFERENCE_SYNC_LOCK_KEY},
                 )
-                logger.info("cheaperinference price sync: another worker holds it")
-                return 0
-            if self._cheaperinference_sync_next_at is None and not (
-                await self._cheaperinference_prices_are_stale(
-                    proxy, interval_seconds=interval
-                )
-            ):
+                if not locked:
+                    # Another worker holds the lock: it will sync; ask again later.
+                    self._cheaperinference_sync_next_at = (
+                        time.monotonic() + _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
+                    )
+                    logger.info("cheaperinference price sync: another worker holds it")
+                    return 0
+                if self._cheaperinference_sync_next_at is None and not (
+                    await self._cheaperinference_prices_are_stale(
+                        proxy, interval_seconds=interval
+                    )
+                ):
+                    self._cheaperinference_sync_next_at = time.monotonic() + interval
+                    return 0
                 self._cheaperinference_sync_next_at = time.monotonic() + interval
-                return 0
-            self._cheaperinference_sync_next_at = time.monotonic() + interval
-            try:
-                result = await asyncio.wait_for(
-                    sync_cheaperinference_catalog(proxy=proxy, api_key=api_key),
-                    timeout=_CHEAPERINFERENCE_SYNC_TIMEOUT_SECONDS,
+                try:
+                    result = await asyncio.wait_for(
+                        sync_cheaperinference_catalog(proxy=proxy, api_key=api_key),
+                        timeout=_CHEAPERINFERENCE_SYNC_TIMEOUT_SECONDS,
+                    )
+                except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
+                    self._cheaperinference_sync_last_error = (
+                        str(exc) or type(exc).__name__
+                    )
+                    self._cheaperinference_sync_next_at = time.monotonic() + min(
+                        interval, _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
+                    )
+                    logger.warning("cheaperinference price sync failed: %s", exc)
+                    return 0
+                self._cheaperinference_sync_last_error = None
+                self._cheaperinference_sync_last_ok_at = datetime.now(UTC)
+                logger.info(
+                    "cheaperinference price sync: models=%s upserted=%s "
+                    "rotated=%s retired=%s",
+                    result.provider_models,
+                    result.upserted,
+                    result.rotated,
+                    result.retired,
                 )
-            except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
-                self._cheaperinference_sync_last_error = str(exc) or type(exc).__name__
-                self._cheaperinference_sync_next_at = time.monotonic() + min(
-                    interval, _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
-                )
-                logger.warning("cheaperinference price sync failed: %s", exc)
-                return 0
-            self._cheaperinference_sync_last_error = None
-            self._cheaperinference_sync_last_ok_at = datetime.now(UTC)
-            logger.info(
-                "cheaperinference price sync: models=%s upserted=%s "
-                "rotated=%s retired=%s",
-                result.provider_models,
-                result.upserted,
-                result.rotated,
-                result.retired,
+                return result.upserted
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
+            self._cheaperinference_sync_last_error = str(exc) or type(exc).__name__
+            self._cheaperinference_sync_next_at = time.monotonic() + min(
+                interval, _CHEAPERINFERENCE_SYNC_RETRY_SECONDS
             )
-            return result.upserted
+            logger.warning("cheaperinference price sync failed: %s", exc)
+            return 0
 
     async def _sweep_terminal_gateway_routes(self, session: AsyncSession) -> int:
         # Backed-off routes leave the query, not the page, so they never hold

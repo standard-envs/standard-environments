@@ -198,6 +198,32 @@ async def test_a_failed_sync_retries_within_fifteen_minutes_and_never_raises(
     assert "cheaperinference price sync failed" in caplog.text
 
 
+async def test_a_database_failure_while_taking_the_lock_is_recorded_not_raised(
+    tmp_path, engine, monkeypatch, caplog
+) -> None:
+    """Codex (PR 428): the lock acquisition is inside the failure boundary, so
+    a pool outage backs off instead of escaping the background task."""
+    monkeypatch.setenv("CI_API_KEY", "ci-secret")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_platform_info_rows([]))
+    ) as http:
+        worker = _make_worker(tmp_path, engine, _proxy(http), interval_seconds=21600)
+
+        def broken_sessionmaker():
+            raise RuntimeError("pool exhausted")
+
+        worker._sessionmaker = broken_sessionmaker  # noqa: SLF001
+        with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+            touched = await _run(worker)
+        retry_in = worker._cheaperinference_sync_next_at - time.monotonic()  # noqa: SLF001
+
+    assert touched == 0
+    assert 0 < retry_in <= 15 * 60
+    assert worker._cheaperinference_sync_last_error == "pool exhausted"  # noqa: SLF001
+    assert "cheaperinference price sync failed" in caplog.text
+
+
 async def test_the_tick_schedules_the_sync_off_the_loop_without_overlap(
     tmp_path, engine, monkeypatch
 ) -> None:

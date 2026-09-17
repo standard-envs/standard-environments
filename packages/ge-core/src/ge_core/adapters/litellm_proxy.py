@@ -311,6 +311,12 @@ class LiteLlmProxyClient:
         if not existing_ids:
             await self._request("POST", "/model/new", json=requested)
             return "created"
+        target = rotated_model_id(info)
+        if target in existing_ids:
+            # An interrupted rotation already created the row; finish its
+            # cleanup instead of recreating it, which the gateway rejects.
+            await self._delete_others(existing_ids, keep=target)
+            return "rotated"
         # The live gateway's /model/update answers 200 and keeps the old
         # model_info (prices, pricing_checked_at): apply it under the row's id
         # and, when the answer still carries the old values, rotate the row.
@@ -322,12 +328,18 @@ class LiteLlmProxyClient:
             await self._request("POST", "/model/new", json=payload)
             return "created"
         if self._model_info_applied(response, info):
+            await self._delete_others(existing_ids, keep=existing_ids[0])
             return "updated"
-        rotated = {**payload, "model_info": {**info, "id": rotated_model_id(info)}}
+        rotated = {**payload, "model_info": {**info, "id": target}}
         await self._request("POST", "/model/new", json=rotated)
-        for stale_id in existing_ids:
-            await self.delete_model(stale_id)
+        await self._delete_others(existing_ids, keep=target)
         return "rotated"
+
+    async def _delete_others(self, ids: Sequence[str], *, keep: str) -> None:
+        """Leave one row for the alias; a duplicate is an interrupted rotation."""
+        for row_id in ids:
+            if row_id != keep:
+                await self.delete_model(row_id)
 
     @staticmethod
     def _model_info_applied(response: httpx.Response, info: Mapping[str, Any]) -> bool:
