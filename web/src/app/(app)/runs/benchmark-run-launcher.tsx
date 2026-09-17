@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import {
@@ -103,8 +103,12 @@ function BenchmarkRunLauncherIntent({
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
   >(new Map());
-  // The picker's live listings ride the roster (424, Codex r6).
-  const roster = rosterWithListings(agents.data ?? [], credentialListings);
+  // The picker's live listings ride the roster (424, Codex r6); memoised so
+  // the delisted-target lookup sees one roster per refresh (Codex r7).
+  const roster = useMemo(
+    () => rosterWithListings(agents.data ?? [], credentialListings),
+    [agents.data, credentialListings],
+  );
   const [rounds, setRounds] = useState(1);
   const [parallelism, setParallelism] = useState("");
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(

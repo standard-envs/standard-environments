@@ -385,6 +385,82 @@ describe("BenchmarkRunLauncher", () => {
     ]);
   });
 
+  it("looks a delisted target up once per roster refresh, not once per render, after a listing loads (Codex r7)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          modelRoutes: [
+            {
+              fundingRoute: "byo_api_key",
+              provider: "cheaperinference",
+              credentialId: CREDENTIAL_ID,
+              credentialLabel: "Personal CI",
+              gateway: "litellm",
+              catalog: {
+                state: "gateway_proven",
+                choices: ["cheaperinference/acme-model"],
+                freshness: "fresh",
+              },
+            },
+          ],
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const liveOnly = {
+      providerModelId: "vendor/live-only",
+      harborModelName: "openrouter/vendor/live-only",
+      displayName: "Vendor live-only model",
+      contextLength: 16_000,
+      efforts: [],
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      supportedParameters: [],
+      price: null,
+      isFree: false,
+      available: true,
+    };
+    const listing = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
+      items: [{ ...liveOnly, providerModelId: "acme-model", harborModelName: "cheaperinference/acme-model", displayName: "Acme Model" }],
+      total: 1,
+      freshness: "fresh",
+    });
+    const search = vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [liveOnly],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+      freshness: "fresh",
+    });
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await waitFor(() => expect(listing).toHaveBeenCalledTimes(1));
+    await user.type(screen.getByRole("combobox", { name: "aider model" }), "live-only");
+    await user.click(await screen.findByRole("option", { name: /Vendor live-only model/ }));
+
+    const lookups = () => search.mock.calls.filter(([params]) => params?.limit === 1).length;
+    await waitFor(() => expect(lookups()).toBe(1));
+    // An unrelated intent edit re-renders the launcher but is not a roster refresh.
+    await user.selectOptions(screen.getByRole("combobox", { name: "Rounds" }), "2");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(lookups()).toBe(1);
+  });
+
   it("stacks the launcher from Harness through Launch with one model option and an explicit selection", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

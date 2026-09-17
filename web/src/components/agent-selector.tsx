@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   AgentCatalogModel,
@@ -590,18 +590,19 @@ const LISTING_RETRY_MS = 15_000;
 //: A price is admissible for 24 h (`PRICE_MAX_AGE` in ge-core's CheaperInference
 //: catalog); a fresh listing is asked again once its earliest price ages out.
 const PRICE_TTL_MS = 24 * 60 * 60 * 1000;
-const TRANSIENT_LISTING_REASONS = new Set([
-  "provider_timeout",
-  "provider_rate_limited",
-  "provider_unavailable",
-  "harbor_unavailable",
+//: The API caches every unavailable verdict for the failure window only; these
+//: name a broken credential or platform setup that stays until someone fixes it.
+const TERMINAL_LISTING_REASONS = new Set<string>([
+  "credential_unusable",
+  "platform_key_missing",
+  "platform_key_unusable",
+  "connector_replaced",
 ]);
 
 function transientListing(listing: CredentialModelListing): boolean {
   return (
     listing.freshness === "unavailable" &&
-    listing.reason !== undefined &&
-    TRANSIENT_LISTING_REASONS.has(listing.reason)
+    (listing.reason === undefined || !TERMINAL_LISTING_REASONS.has(listing.reason))
   );
 }
 
@@ -715,6 +716,14 @@ export function AgentSelector({
     ReadonlyMap<string, { listing?: CredentialModelListing; loadedAt: number }>
   >(new Map());
   const [retryTick, setRetryTick] = useState(0);
+  const inFlightRef = useRef<Map<string, AbortController>>(new Map());
+  useEffect(() => {
+    const inFlight = inFlightRef.current;
+    return () => {
+      for (const controller of inFlight.values()) controller.abort();
+      inFlight.clear();
+    };
+  }, []);
   const credentialListings = useMemo(
     () =>
       new Map(
@@ -734,7 +743,9 @@ export function AgentSelector({
     if (!credentialFetcher || targetCredentialIds === "") return undefined;
     const now = Date.now();
     let nextRetryIn = Infinity;
+    const inFlight = inFlightRef.current;
     const missing = targetCredentialIds.split(",").filter((id) => {
+      if (inFlight.has(id)) return false;
       const record = listingRecords.get(id);
       if (!record) return true;
       const expiresAt = listingExpiresAt(record);
@@ -748,31 +759,26 @@ export function AgentSelector({
       nextRetryIn < Infinity
         ? setTimeout(() => setRetryTick((tick) => tick + 1), nextRetryIn)
         : undefined;
-    if (missing.length === 0) {
-      return () => {
-        if (timer !== undefined) clearTimeout(timer);
-      };
+    // Each listing is stored as its own request settles (Codex r7): the API
+    // serialises a principal's listings, so a fast one is not held behind a slow one.
+    for (const credentialId of missing) {
+      const controller = new AbortController();
+      inFlight.set(credentialId, controller);
+      credentialFetcher(credentialId, controller.signal)
+        .then(
+          (listing): { listing?: CredentialModelListing } => ({ listing }),
+          () => ({}),
+        )
+        .then((result) => {
+          if (inFlight.get(credentialId) !== controller) return;
+          inFlight.delete(credentialId);
+          const loadedAt = Date.now();
+          setListingRecords((current) =>
+            new Map(current).set(credentialId, { ...result, loadedAt }),
+          );
+        });
     }
-    const controller = new AbortController();
-    Promise.all(
-      missing.map((credentialId) =>
-        credentialFetcher(credentialId, controller.signal)
-          .then((listing) => [credentialId, listing] as const)
-          .catch(() => [credentialId, undefined] as const),
-      ),
-    ).then((entries) => {
-      if (controller.signal.aborted) return;
-      const loadedAt = Date.now();
-      setListingRecords((current) => {
-        const next = new Map(current);
-        for (const [credentialId, listing] of entries) {
-          next.set(credentialId, listing ? { listing, loadedAt } : { loadedAt });
-        }
-        return next;
-      });
-    });
     return () => {
-      controller.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [credentialFetcher, targetCredentialIds, listingRecords, retryTick]);
