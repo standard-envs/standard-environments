@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Approved Cloud SQL Migrations"
-description: "Migrate the GE development database after green main CI and an explicit owner dispatch."
+description: "Migrate the GE development database after green main CI, on the merge that adds a migration or an explicit owner dispatch."
 resource: ".github/workflows/migrate-database.yml"
 tags:
   - runbook
@@ -22,8 +22,8 @@ covers:
   - "infra/control-plane/dev/github_migrations.tf"
 verified:
   by: "terraform/1.16.0 and pytest"
-  at: "2026-09-10T23:44:40Z"
-  method: "Terraform validation and mock plan plus workflow security-contract tests"
+  at: "2026-09-17T15:12:20Z"
+  method: "PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"
 related:
@@ -39,13 +39,18 @@ supersedes: []
 
 ## Release sequence
 
-After `CI` succeeds on `main`, the repository owner approves the migration by
-manually dispatching the `Migrate database` workflow from `main`. The workflow
-and GCP trust policy both bind that approval to immutable actor ID `130847618`.
-The job refuses any other actor, ref, or rerun. It rechecks that the dispatched
-commit is still current `main`, and requires a successful push-triggered CI run
-for the exact SHA before loading the private dependency credential or installing
-dependencies, then repeats the gate immediately before authenticating to GCP.
+After `CI` succeeds on `main`, the `Migrate database` workflow runs on its own
+when the tested commit touched `services/api/migrations/versions/` or the
+schema revision (a `pending` job asks GitHub which files the commit changed and
+starts nothing otherwise); the repository owner can also dispatch it from
+`main` for a rerun. Either way the workflow and GCP trust policy bind the run
+to immutable actor ID `130847618` (the merger, for the automatic path) and to
+the `workflow_dispatch` or `workflow_run` event. The job refuses any other
+actor, ref, or rerun. It rechecks that the commit is still current `main`, and
+requires a successful push-triggered CI run for the exact SHA before loading
+the private dependency credential or installing dependencies, then repeats the
+gate immediately before authenticating to GCP. The protected environment's
+approval prompt therefore appears exactly when a migration merged.
 
 After approval, GitHub exchanges its OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
@@ -56,9 +61,10 @@ never cancelled. Alembic also holds a PostgreSQL session advisory lock, so
 operator and workflow invocations cannot migrate the database concurrently.
 
 The trust policy binds the immutable actor, repository, and owner IDs and the
-repository's immutable OIDC subject prefix. It also requires a manual dispatch,
-the direct workflow's `workflow_ref` from `main`, and the exact environment, so
-a repository rename or recycled name does not transfer migration authority.
+repository's immutable OIDC subject prefix. It also requires the dispatch or
+CI-completion event, the direct workflow's `workflow_ref` from `main`, and the
+exact environment, so a repository rename or recycled name does not transfer
+migration authority.
 
 ## One-time setup
 
@@ -100,10 +106,12 @@ a repository rename or recycled name does not transfer migration authority.
 
 ## Approval and verification
 
-Wait for `CI` on the current `main` commit to pass. Open **Actions → Migrate
-database → Run workflow**, select `main`, inspect that commit's migrations, and
-dispatch it. The job summary records the ordered migration chain and must end
-with the repository head and `0 pending`.
+Wait for `CI` on the current `main` commit to pass. When that commit added a
+migration, the run appears under **Actions → Migrate database** by itself and
+waits on the environment approval; otherwise open **Run workflow**, select
+`main`, inspect that commit's migrations, and dispatch it. The job summary
+records the ordered migration chain and must end with the repository head and
+`0 pending`.
 
 If `main` moved before dispatch execution, the job fails before GCP
 authentication. Wait for CI on the newer commit and dispatch a new run. Do not
