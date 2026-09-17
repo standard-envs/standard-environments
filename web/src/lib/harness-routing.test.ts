@@ -686,6 +686,12 @@ describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
       new Map([[credentialId, { items: [], total: 0, freshness: "stale" as const }]]),
     );
     expect(stale[0]).toBe(roster[0]);
+    // A listing without a verdict is not a fresh one (CodeRabbit r9).
+    const unmarked = rosterWithListings(
+      roster,
+      new Map([[credentialId, { items: [], total: 0 }]]),
+    );
+    expect(unmarked[0]).toBe(roster[0]);
     expect(rosterWithListings(roster, new Map())).toBe(roster);
   });
 

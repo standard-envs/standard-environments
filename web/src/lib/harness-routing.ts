@@ -71,7 +71,7 @@ export function rosterWithListings(
     const modelRoutes = agent.modelRoutes.map((route) => {
       if (route.fundingRoute !== "byo_api_key" || !route.credentialId) return route;
       const listing = listings.get(route.credentialId);
-      if (!listing || listing.freshness === "stale") return route;
+      if (listing?.freshness !== "fresh" && listing?.freshness !== "unavailable") return route;
       changed = true;
       if (listing.freshness === "unavailable") {
         return {

@@ -140,6 +140,10 @@ class _CachedHttpCatalog:
         """The supplied credential's own account, never the platform key
         (424, Codex r2): what a per-credential picker must show. A refresh
         whose prices are already expired reads stale, never fresh (r3)."""
+        if credential.kind not in self._provider.catalog_credential_kinds:
+            return self._unavailable(
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential.credential_id
+            )
         catalog = await self._list(credential, freshness, prefer_credential=True)
         if (
             catalog.freshness is CatalogFreshness.FRESH

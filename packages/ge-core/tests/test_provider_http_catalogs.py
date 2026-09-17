@@ -1053,6 +1053,38 @@ async def test_list_account_models_prefers_the_supplied_key_over_platform() -> N
     assert own.credential_id == credential.credential_id
 
 
+async def test_list_account_models_never_falls_back_to_the_platform_key() -> None:
+    """CodeRabbit (PR 423 r9): a credential kind the provider's catalog cannot
+    use is unusable for an account listing, not the platform account. Red
+    before: the platform key enumerated an account the credential cannot use."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["authorization"])
+        return httpx.Response(
+            200, content=json.dumps({"object": "list", "data": []}).encode()
+        )
+
+    catalog = OpenAIModelsCatalog(
+        MODEL_PROVIDERS["openai"],
+        _SecretStore("sk-oai-user"),
+        transport=_client(handler),
+        platform_key="sk-oai-platform",
+    )
+    credential = _credential(
+        CredentialProvider.OPENAI, kind=CredentialKind.OAUTH_SUBSCRIPTION
+    )
+
+    own = await catalog.list_account_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert seen == []
+    assert own.freshness is CatalogFreshness.UNAVAILABLE
+    assert own.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert own.credential_id == credential.credential_id
+
+
 async def test_list_account_models_marks_a_refresh_with_expired_prices_stale() -> None:
     """424, Codex r3: CheaperInference can answer with prices it last checked
     over 24 h ago; that refresh is stale, never fresh. Red before: FRESH."""

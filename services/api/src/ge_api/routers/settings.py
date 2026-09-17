@@ -117,7 +117,12 @@ def _admit_listing(user_id: str) -> None:
             headers={"Retry-After": str(retry_after)},
         )
     recent.append(now)
+    # Only expired windows are evicted (CodeRabbit r9): the least-recent entry
+    # is the oldest, so once it is still live every later one is too.
     while len(_LISTING_RECENT) > _LISTING_RECENT_USERS:
+        _oldest, window = next(iter(_LISTING_RECENT.items()))
+        if window and now - window[-1] < _LISTING_WINDOW_SECONDS:
+            break
         _LISTING_RECENT.popitem(last=False)
 
 

@@ -604,6 +604,36 @@ async def test_credential_models_uses_the_users_key_not_the_platform_key(
     assert [item["provider_model_id"] for item in items] == ["gpt-5.4"]
 
 
+def test_admit_listing_keeps_a_live_window_when_the_principal_table_is_full() -> None:
+    """CodeRabbit (PR 423 r9): a principal past the retained-user cap must not
+    get a fresh window by being evicted. Red before: the oldest entry was
+    dropped live, and its next request started at zero."""
+    from fastapi import HTTPException
+
+    from ge_api.routers import settings as settings_router
+
+    settings_router._LISTING_RECENT.clear()
+    original = (
+        settings_router._LISTING_RECENT_USERS,
+        settings_router._LISTING_WINDOW_LIMIT,
+    )
+    settings_router._LISTING_RECENT_USERS = 1
+    settings_router._LISTING_WINDOW_LIMIT = 2
+    try:
+        settings_router._admit_listing("user-a")
+        settings_router._admit_listing("user-a")
+        settings_router._admit_listing("user-b")  # a second live principal
+        with pytest.raises(HTTPException) as refused:
+            settings_router._admit_listing("user-a")
+        assert refused.value.status_code == 429
+        assert "user-a" in settings_router._LISTING_RECENT
+    finally:
+        settings_router._LISTING_RECENT_USERS, settings_router._LISTING_WINDOW_LIMIT = (
+            original
+        )
+        settings_router._LISTING_RECENT.clear()
+
+
 async def test_credential_models_queues_before_touching_the_database(
     client: httpx.AsyncClient,
     api_app,
