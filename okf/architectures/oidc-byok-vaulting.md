@@ -20,7 +20,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-17T15:26:03Z"
-  method: "ticket 430: web credential-catalog.ts gains CREDENTIAL_SOURCE_LABEL for the launch-snapshot billing tier already in CredentialSource; vaulting behavior unchanged; then as before: settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
+  method: "ticket 430: web credential-catalog.ts gains CREDENTIAL_SOURCE_LABEL for the launch-snapshot billing tier already in CredentialSource; vaulting behavior unchanged; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
   status: pass
 stale_after: "2027-08-29"
 related:
