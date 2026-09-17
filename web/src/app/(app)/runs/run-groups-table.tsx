@@ -740,20 +740,22 @@ function formatElapsed(seconds: number): string {
 function activeAgentCount(group: RunGroup): number {
   const { runningCount, placingCount, acquiringCapacityCount, bootingCount, gradingCount } =
     group.progress;
+  // Per-execution agent count when the API sends phase counts (428).
+  if (phaseProgressLine(group.progress) !== null) return group.progress.agentRunningCount;
   return Math.max(
     0,
     runningCount - placingCount - acquiringCapacityCount - bootingCount - gradingCount,
   );
 }
 
-/** 428: "agents: 7 running · graders: 2 booting, 5 waiting on quota", so a
+/** 428: "agents: 7 running · graders: 2 booting, 5 acquiring capacity", so a
  *  grader VM's own placement never reads as the group looping backward. */
 function phaseProgressLine(progress: RunGroupProgress): string | null {
   const agentParts = [
     progress.agentPlacingCount > 0 ? `${progress.agentPlacingCount} placing` : null,
     progress.agentBootingCount > 0 ? `${progress.agentBootingCount} booting` : null,
     progress.agentAcquiringCapacityCount > 0
-      ? `${progress.agentAcquiringCapacityCount} waiting on quota`
+      ? `${progress.agentAcquiringCapacityCount} acquiring capacity`
       : null,
     progress.agentRunningCount > 0 ? `${progress.agentRunningCount} running` : null,
   ].filter((part): part is string => part !== null);
@@ -761,7 +763,7 @@ function phaseProgressLine(progress: RunGroupProgress): string | null {
     progress.graderPlacingCount > 0 ? `${progress.graderPlacingCount} placing` : null,
     progress.graderBootingCount > 0 ? `${progress.graderBootingCount} booting` : null,
     progress.graderAcquiringCapacityCount > 0
-      ? `${progress.graderAcquiringCapacityCount} waiting on quota`
+      ? `${progress.graderAcquiringCapacityCount} acquiring capacity`
       : null,
     progress.graderRunningCount > 0 ? `${progress.graderRunningCount} grading` : null,
   ].filter((part): part is string => part !== null);

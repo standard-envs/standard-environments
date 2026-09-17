@@ -44,6 +44,9 @@ def _record_stage(record: PhaseRecord | AwsPhaseRecord) -> SandboxStage:
     """One VM's own placement journey: placing, waiting on quota, booting, or
     running. Never `GRADING` -- callers map a grader's own `RUNNING` to that."""
     if record.job_name is None:
+        # AWS grants the host before the Batch job exists (Codex, PR 435).
+        if record.capacity_acquired_at is not None:
+            return SandboxStage.BOOTING
         # frvNx: a quota wait with no Batch job is capacity acquisition, not placing.
         if record.quota_held_at is not None:
             return SandboxStage.ACQUIRING_CAPACITY

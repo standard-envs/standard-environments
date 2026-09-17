@@ -162,6 +162,32 @@ class TestRunGroupPhaseStage:
             SandboxStage.BOOTING,
         )
 
+    def test_a_granted_aws_grader_with_no_batch_job_yet_is_booting(self) -> None:
+        """Codex (PR 435): AWS grants the host before the grader's Batch job exists."""
+        from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
+        from ge_core.aws_batch.models import Resources
+
+        def record(**kwargs) -> AwsPhaseRecord:
+            return AwsPhaseRecord(
+                region="us-east-1",
+                instance_id="i-0abc",
+                allocation_id=uuid4(),
+                bucket="b",
+                **kwargs,
+            )
+
+        ref = AwsBatchHandle(
+            job_id=uuid4(),
+            resources=Resources(vcpus=4, memory_mib=8192, disk_gib=100),
+            phase=BatchPhase.GRADER,
+            agent=record(job_name="ge-x-agent", state="SUCCEEDED"),
+            grader=record(granted_at=datetime(2026, 9, 17, tzinfo=UTC)),
+        ).model_dump_json()
+        assert run_group_phase_stage("awsbatch", RunStatus.RUNNING, ref) == (
+            "grader",
+            SandboxStage.BOOTING,
+        )
+
     def test_a_running_grader_vm_is_phase_grader_grading(self) -> None:
         ref = _handle(
             phase=BatchPhase.GRADER,

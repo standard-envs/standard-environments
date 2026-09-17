@@ -330,8 +330,10 @@ it("names the phase under the pooled stage chips instead of reading as the group
   renderTable();
 
   expect(
-    await screen.findByText("agents: 7 running · graders: 2 booting, 5 waiting on quota"),
+    await screen.findByText("agents: 7 running · graders: 2 booting, 5 acquiring capacity"),
   ).toBeInTheDocument();
+  // Codex (PR 435): the primary chip counts running agent VMs, not pooled grader stages.
+  expect(screen.getByText("7 running")).toBeInTheDocument();
 });
 
 it("counts graders per execution, not the pooled per-task grading count (Codex, PR 435)", async () => {
