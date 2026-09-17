@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T15:21:23.646040+00:00",
+    "extracted_at": "2026-09-17T16:19:54.937206+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-17T15:21:04Z",
+      "timestamp": "2026-09-17T16:19:54Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4f13580e8b2db7fb17c0b4dff909e15287fd860fe49a18557ee832fc1283145b",
-        "word_count": 2913,
+        "sha256": "8ff2a1330b7486c0410ffc73117cd663ede63ca541538112e8a9c6d990074785",
+        "word_count": 2956,
         "verified_count": 1
       }
     },

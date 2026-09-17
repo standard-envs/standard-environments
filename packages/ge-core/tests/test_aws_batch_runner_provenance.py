@@ -941,3 +941,55 @@ def test_aws_adoption_repoints_every_enabled_region_and_invalidates_checks(tmp_p
     assert runner.home.runner_image == new_image
     assert runner._schema_checked is False
     assert runner._contract_reasons_cache is None
+
+
+async def test_verified_contract_images_requires_a_positive_label_match(
+    tmp_path, monkeypatch
+) -> None:
+    """426 (Codex r2): a matching label verifies; another contract, an
+    unreadable registry, or no registry verifies nothing."""
+    runner = _ensure_ready_runner(tmp_path)
+
+    async def matching(url):
+        return json.dumps({"config": {"Labels": _image_labels(SAME_PIN)}}).encode()
+
+    _install_resolver(monkeypatch, _resolver(matching))
+    assert await runner.verified_contract_images(_contract_for(SAME_PIN)) == [IMAGE]
+    assert await runner.verified_contract_images(_contract_for(WORKER_PIN)) == []
+
+    async def unreadable(url):
+        raise RuntimeError("registry down")
+
+    _install_resolver(monkeypatch, _resolver(unreadable))
+    assert await runner.verified_contract_images(_contract_for(SAME_PIN)) == []
+
+
+async def test_verified_contract_images_prefers_the_ci_published_main_tag(
+    tmp_path, monkeypatch
+) -> None:
+    """426 (Codex r2): CI pushes `<repository>:main`; AWS pins a digest, so the
+    verified tag digest is offered first for the worker to record and adopt."""
+    runner = _ensure_ready_runner(tmp_path)
+    repository = IMAGE.partition("@")[0]
+    published = f"{repository}@sha256:" + "c" * 64
+
+    async def respond(request):
+        if request.method == "HEAD":
+            assert request.url.path.endswith("/manifests/main")
+            return httpx.Response(
+                200, headers={"Docker-Content-Digest": "sha256:" + "c" * 64}
+            )
+        if "/blobs/" in request.url.path:
+            labels = _image_labels(SAME_PIN)
+            return httpx.Response(200, json={"config": {"Labels": labels}})
+        return httpx.Response(200, json={"config": {"digest": "sha256:" + "b" * 64}})
+
+    resolver = RegistryImageResolver(
+        token=AsyncMock(return_value="puller"),
+        http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    _install_resolver(monkeypatch, resolver)
+
+    verified = await runner.verified_contract_images(_contract_for(SAME_PIN))
+
+    assert verified == [published, IMAGE]

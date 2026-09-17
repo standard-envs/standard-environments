@@ -513,6 +513,23 @@ class GcpBatchRunner:
         self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
 
+    async def verified_contract_images(self, contract: str) -> list[str]:
+        """The resolved runner image when its labels positively carry
+        `contract` (426); unreadable or unlabeled images are never verified."""
+        reference = self._settings.runner_image
+        if not reference:
+            return []
+        clients = await self._c()
+        if clients.images is None:
+            return []
+        try:
+            digest = await clients.images.digest_for(reference)
+            labels = await clients.images.labels_for(digest)
+        except (ImageResolveError, ValueError) as exc:
+            logger.warning("runner image contract not verified: %s", exc)
+            return []
+        return [digest] if image_contract_digest(labels) == contract else []
+
     def adopt_runner_image(self, reference: str) -> None:
         self._settings = self._settings.model_copy(update={"runner_image": reference})
         self.reset_contract_cache()

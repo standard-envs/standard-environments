@@ -5590,3 +5590,27 @@ async def test_a_failed_materialisation_restores_the_pulled_live_state(
     assert typed.materialised
     assert (handle.output_dir / "result.json").is_file()
     assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 3}'
+
+
+@pytest.mark.parametrize(
+    ("labels", "verified"),
+    [
+        pytest.param(_image_labels(SAME_PIN), True, id="matching-contract"),
+        pytest.param(_image_labels(IMAGE_PIN), False, id="other-contract"),
+        pytest.param({}, False, id="unlabeled"),
+    ],
+)
+async def test_verified_contract_images_requires_a_positive_label_match(
+    tmp_path: Path, labels: dict[str, str], verified: bool
+) -> None:
+    """426 (Codex r2): only labels that carry the contract verify an image."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "e" * 64, schema_hash=manifest_schema_hash(), labels=labels
+    )
+
+    result = await h.runner.verified_contract_images(_contract_for(SAME_PIN))
+
+    expected = ["us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64]
+    assert result == (expected if verified else [])

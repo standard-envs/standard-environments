@@ -348,3 +348,44 @@ async def test_reset_if_rebuilt_leaves_the_configured_tag_when_ci_managed(
         services=_gcp_services(runner, beast_build_enabled=False),  # type: ignore[arg-type]
     )
     assert runner.resets == 0
+
+
+async def test_reset_if_rebuilt_still_adopts_a_ci_published_aws_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """426 (Codex r2): red before -- the CI-managed early return also skipped
+    AWS, whose pinned region image only moves by adopting a recorded build."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import run_group_lanes as lanes
+
+    published = "us-east1-docker.pkg.dev/proj/ge/aws-batch-runner@sha256:" + "c" * 64
+    finished = datetime.now(UTC)
+
+    class _Runner:
+        contract_cache_marker = None
+        adopted: list[str] = []
+
+        def adopt_runner_image(self, reference: str) -> None:
+            self.adopted.append(reference)
+
+    async def latest(session, digest, provider="gcpbatch"):  # noqa: ANN001
+        return SimpleNamespace(pushed_digest=published, finished_at=finished)
+
+    async def latest_at(session, digest, provider="gcpbatch"):  # noqa: ANN001
+        return finished
+
+    runner = _Runner()
+    monkeypatch.setattr(lanes, "worker_runner_contract_digest", lambda: "d1")
+    monkeypatch.setattr(lanes, "latest_succeeded_build", latest)
+    monkeypatch.setattr(lanes, "latest_succeeded_finished_at", latest_at)
+    monkeypatch.setattr(
+        lanes, "runner_image_reference", lambda settings, provider: published
+    )
+    await lanes._reset_if_rebuilt(
+        runner,  # type: ignore[arg-type]
+        session=_FAKE_SESSION,  # type: ignore[arg-type]
+        services=_gcp_services(runner, beast_build_enabled=False),  # type: ignore[arg-type]
+        provider="awsbatch",
+    )
+    assert runner.adopted == [published]

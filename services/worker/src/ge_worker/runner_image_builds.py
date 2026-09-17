@@ -12,11 +12,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import RunnerImageBuild
-from ge_api.services.run_group_lanes import (
-    CONTRACT_REASON_PREFIX,
-    lane_readiness,
-    requires_runner_rebuild,
-)
+from ge_api.services.run_group_lanes import lane_readiness, requires_runner_rebuild
 from ge_api.services.runner_image_builds import (
     claim_next_pending_build,
     ensure_detected_runner_build,
@@ -84,43 +80,39 @@ async def reconcile_runner_images(session: AsyncSession, services: Services) -> 
 _IMAGE_LANES = ("gcpbatch", "awsbatch")
 
 
-def _live_image_references(runner: object) -> list[str]:
-    """The image reference(s) a runner last resolved: one for GCP; for AWS,
-    whose readiness probe records none, each region's digest-pinned image."""
-    info = getattr(runner, "runner_image_info", None)
-    if isinstance(info, dict) and isinstance(info.get("digest"), str):
-        return [info["digest"]]
+def _adopt_pinned_image(runner: object, verified: list[str]) -> None:
+    """AWS pins a digest per region, so a verified CI image is adopted here;
+    GCP's configured tag already follows the publish."""
     regions = getattr(runner, "regions", None)
-    if isinstance(regions, dict):
-        return sorted(
-            {
-                image
-                for region in regions.values()
-                if isinstance(image := getattr(region, "runner_image", None), str)
-            }
-        )
-    return []
+    adopt = getattr(runner, "adopt_runner_image", None)
+    if not verified or not isinstance(regions, dict) or adopt is None:
+        return
+    if any(region.runner_image != verified[0] for region in regions.values()):
+        adopt(verified[0])
 
 
 async def _record_ci_published_images(
     session: AsyncSession, services: Services, digest: str
 ) -> int:
+    """Record only images whose labels positively carry this worker's
+    contract; a missing mismatch reason is never proof (426 Codex r2)."""
     touched = 0
-    for status in await lane_readiness(services, session):
-        if status.lane.provider not in _IMAGE_LANES or any(
-            reason.startswith(CONTRACT_REASON_PREFIX) for reason in status.reasons
-        ):
+    runner_for = getattr(services, "runner_for", None)
+    for provider in _IMAGE_LANES:
+        runner = runner_for(provider) if runner_for is not None else None
+        verify = getattr(runner, "verified_contract_images", None)
+        if verify is None:
             continue
-        runner_for = getattr(services, "runner_for", None)
-        runner = runner_for(status.lane.provider) if runner_for is not None else None
-        for reference in _live_image_references(runner):
+        verified = await verify(digest)
+        for reference in verified:
             if await record_published_image(
                 session,
                 contract_digest=digest,
-                provider=status.lane.provider,
+                provider=provider,
                 pushed_digest=reference,
             ):
                 touched += 1
+        _adopt_pinned_image(runner, verified)
     if touched:
         await session.commit()
     return touched

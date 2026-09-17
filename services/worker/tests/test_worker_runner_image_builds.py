@@ -592,28 +592,33 @@ async def test_reconcile_never_queues_a_beast_build_when_ci_managed(
             await _delete(engine, row.id)
 
 
-async def test_reconcile_records_the_live_ci_image_so_stamped_jobs_can_claim(
+class _VerifyingRunner:
+    def __init__(self, verified: list[str]) -> None:
+        self.verified = verified
+        self.asked: list[str] = []
+
+    async def verified_contract_images(self, contract: str) -> list[str]:
+        self.asked.append(contract)
+        return self.verified
+
+
+async def test_reconcile_records_only_a_positively_verified_ci_image(
     engine, monkeypatch
 ):
-    """426 (Codex): red before -- a compatible CI-published image was never
-    recorded as a SUCCEEDED build, so stamped jobs waited forever."""
-    from ge_api.services.run_group_lanes import LaneStatus, lane_for
-
+    """426 (Codex r1, r2): red before -- a CI image was never recorded, then
+    was recorded on a mere absence of mismatch; only a verified one counts."""
     factory = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(poller_module, "worker_runner_contract_digest", lambda: DIGEST)
-    reference = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "d" * 64
-
-    async def compatible(services, session):
-        return [LaneStatus(lane_for("gcpbatch"), [])]
-
-    monkeypatch.setattr(poller_module, "lane_readiness", compatible)
-    runner = SimpleNamespace(runner_image_info={"digest": reference})
+    gcp_ref = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "d" * 64
+    gcp = _VerifyingRunner([gcp_ref])
+    aws = _VerifyingRunner([])  # labels unreadable or another contract
+    runners = {"gcpbatch": gcp, "awsbatch": aws}
     services = SimpleNamespace(
         settings=SimpleNamespace(
             runner_image_build_executor="beast_ssh",
             runner_image_beast_build_enabled=False,
         ),
-        runner_for=lambda env: runner if env == "gcpbatch" else None,
+        runner_for=lambda env: runners.get(env),
     )
     rows: list[RunnerImageBuild] = []
     try:
@@ -630,8 +635,9 @@ async def test_reconcile_records_the_live_ci_image_so_stamped_jobs_can_claim(
                 )
             )
         assert (touched, touched_again) == (1, 0)
-        assert [(r.status, r.executor, r.pushed_digest) for r in rows] == [
-            (RunStatus.SUCCEEDED, "ci_published", reference)
+        assert gcp.asked == aws.asked == [DIGEST, DIGEST]
+        assert [(r.provider, r.status, r.executor, r.pushed_digest) for r in rows] == [
+            ("gcpbatch", RunStatus.SUCCEEDED, "ci_published", gcp_ref)
         ]
     finally:
         for row in rows:
@@ -670,16 +676,19 @@ async def test_advance_never_claims_a_pending_build_when_ci_managed(
         await _delete(engine, build.id)
 
 
-def test_live_image_references_read_aws_regions_the_probe_never_records() -> None:
-    """426 (self-review): red before -- AWS readiness leaves runner_image_info
-    empty, so a CI-managed AWS lane never recorded its image."""
-    image = "us-east1-docker.pkg.dev/proj/ge/aws-batch-runner@sha256:" + "a" * 64
-    aws = SimpleNamespace(
-        runner_image_info={},
-        regions={
-            "us-east-1": SimpleNamespace(runner_image=image),
-            "us-west-2": SimpleNamespace(runner_image=image),
-        },
+def test_a_verified_aws_image_is_adopted_over_the_pinned_region_image() -> None:
+    """426 (Codex r2): red before -- AWS kept launching its pinned digest after
+    a CI publish because nothing adopted the verified image."""
+    pinned = "us-east1-docker.pkg.dev/proj/ge/aws-batch-runner@sha256:" + "a" * 64
+    published = "us-east1-docker.pkg.dev/proj/ge/aws-batch-runner@sha256:" + "c" * 64
+    adopted: list[str] = []
+    runner = SimpleNamespace(
+        regions={"us-east-2": SimpleNamespace(runner_image=pinned)},
+        adopt_runner_image=adopted.append,
     )
-    assert poller_module._live_image_references(aws) == [image]
-    assert poller_module._live_image_references(None) == []
+    poller_module._adopt_pinned_image(runner, [published, pinned])
+    poller_module._adopt_pinned_image(runner, [])
+    assert adopted == [published]
+    runner.regions["us-east-2"].runner_image = published
+    poller_module._adopt_pinned_image(runner, [published])
+    assert adopted == [published]

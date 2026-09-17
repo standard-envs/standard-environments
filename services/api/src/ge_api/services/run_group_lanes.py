@@ -144,8 +144,12 @@ async def _reset_if_rebuilt(
 ) -> None:
     """The API process never sees the worker's cache bust: when the newest
     succeeded build differs from the one last applied here, reset (round 3/4)."""
-    if services is not None and not services.settings.runner_image_beast_build_enabled:
-        return  # 426: the configured tag is authoritative; CI publishes to it
+    if (
+        provider == "gcpbatch"
+        and services is not None
+        and not services.settings.runner_image_beast_build_enabled
+    ):
+        return  # 426: GCP's configured tag is authoritative; AWS still adopts
     try:
         digest = await asyncio.to_thread(worker_runner_contract_digest)
         if digest is None:

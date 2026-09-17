@@ -58,7 +58,7 @@ from ge_core.gcp_batch.manifest import (
     manifest_schema_hash,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
-from ge_core.gcp_batch.registry import RegistryImageResolver
+from ge_core.gcp_batch.registry import ImageResolveError, RegistryImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.live_relay import LiveRelayPull, stash_live_state
 from ge_core.models.sandbox_images import require_registry_digest
@@ -378,6 +378,36 @@ class AwsBatchRunner:
         reasons = await self._probe_contract_reasons()
         self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
         return reasons
+
+    async def verified_contract_images(self, contract: str) -> list[str]:
+        """Each distinct regional runner image whose labels positively carry
+        `contract` (426); an unreadable registry verifies nothing."""
+        if self.settings.registry is None or self._token_source is None:
+            return []
+        source = self._token_source
+
+        async def token() -> str:
+            return (await source()).value
+
+        images = RegistryImageResolver(token=token)
+        configured = [image for _, image, _ in _unique_runner_images(self.regions)]
+        verified: list[str] = []
+        try:
+            # CI publishes `<repository>:main`; the pinned region image is the fallback.
+            candidates: list[str] = []
+            for repository in sorted({image.partition("@")[0] for image in configured}):
+                try:
+                    candidates.append(await images.digest_for(f"{repository}:main"))
+                except (ImageResolveError, ValueError):
+                    continue
+            for image in dict.fromkeys([*candidates, *configured]):
+                labels = await read_runner_image_labels(images, image)
+                if labels is not None and image_contract_digest(labels) == contract:
+                    verified.append(image)
+        except Exception as exc:  # noqa: BLE001 -- verification fails closed
+            logger.warning("aws runner image contract not verified: %s", exc)
+            return []
+        return verified
 
     def adopt_runner_image(self, reference: str) -> None:
         self.regions = {
