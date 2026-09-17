@@ -32,11 +32,11 @@ def test_migration_runs_on_owner_dispatch_or_green_main_ci() -> None:
     assert "environment" not in pending
     check = pending["steps"][-1]["run"]
     assert 'if [ "$EVENT" = workflow_dispatch ]' in check
-    assert (
-        "gh api --paginate" in check
-        and "actions/workflows/migrate-database.yml/runs" in check
-    )
-    assert 'select(.name == "migrate" and .conclusion == "success")' in check
+    # Codex r2: scan deployment records, never one jobs request per no-op run.
+    assert "deployments?environment=database-migration-dev" in check
+    assert '"$state" = success' in check
+    assert "actions/runs/" not in check
+    assert config["permissions"]["deployments"] == "read"
     assert 'git diff --name-only "${applied}...${TESTED_SHA}"' in check
     assert "services/api/migrations/versions" in check
     job = config["jobs"]["migrate"]
@@ -61,6 +61,7 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     assert config["permissions"] == {
         "actions": "read",
         "contents": "read",
+        "deployments": "read",
         "id-token": "write",
     }
     job = config["jobs"]["migrate"]
