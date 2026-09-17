@@ -637,8 +637,10 @@ async def test_claim_submits_a_job_once_its_image_publish_completes_and_remaps(
 
 
 async def _submit_pending_sandbox_preflight_job(
-    session, service, ingested_task, data_dir
+    session, service, ingested_task, data_dir, *, digest: str = "sha256:" + "d" * 64
 ):
+    """Shaped like `resolve_run_group_sandboxes`' held task: images frozen at submit."""
+    images = {"python:3.12-slim": f"us-east1-docker.pkg.dev/p/ge/python@{digest}"}
     return await submit_task_job(
         session,
         ingested_task,
@@ -649,7 +651,7 @@ async def _submit_pending_sandbox_preflight_job(
         submitted_by="dev-contributor",
         estimated_usd=0.0,
         environment="gcpbatch",
-        environment_kwargs={"project_id": "p", "region": "r"},
+        environment_kwargs={"project_id": "p", "region": "r", "images": images},
         sandbox_preflight_pending=True,
     )
 
@@ -708,6 +710,52 @@ async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
     assert [spec.job_id for spec in runner.submissions] == [job.job_id]
     assert runner.submissions[0].environment_kwargs["images"] == {
         "python:3.12-slim": f"us-east1-docker.pkg.dev/p/ge/python@{digest}"
+    }
+
+
+async def test_a_held_job_launches_the_image_frozen_at_submit_not_a_remap(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """427 Codex P1 and security: red before -- the worker re-resolved the
+    mapping at claim, so a remap after submit ran an unfingerprinted digest."""
+    from ge_api.db.tables import EnvironmentImage
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    frozen = "sha256:" + "d" * 64
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    await _submit_pending_sandbox_preflight_job(
+        session, service, ingested_task, data_dir, digest=frozen
+    )
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest="sha256:" + "f" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+    probed: list[set[str]] = []
+
+    async def live(refs: set[str]) -> set[str]:
+        probed.append(refs)
+        return set()
+
+    monkeypatch.setattr(
+        "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: live
+    )
+    await service.tick()
+
+    frozen_ref = f"us-east1-docker.pkg.dev/p/ge/python@{frozen}"
+    assert probed == [{frozen_ref}]
+    assert runner.submissions[0].environment_kwargs["images"] == {
+        "python:3.12-slim": frozen_ref
     }
 
 
@@ -784,7 +832,7 @@ async def test_claim_fails_a_deferred_sandbox_preflight_when_the_image_is_dead(
     service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
     service._services = replace(service._services, runners={"gcpbatch": runner})
     job = await _submit_pending_sandbox_preflight_job(
-        session, service, ingested_task, data_dir
+        session, service, ingested_task, data_dir, digest=digest
     )
 
     async def dead(refs: set[str]) -> set[str]:

@@ -146,3 +146,15 @@ def test_a_task_with_several_live_jobs_reports_the_least_advanced() -> None:
         is SandboxStage.ACQUIRING_CAPACITY
     )
     assert earliest_stage([None]) is None
+
+
+def test_a_claimed_job_still_probing_its_images_reports_checking_images() -> None:
+    """427 Codex P2: red before -- the claim commits RUNNING before the probe,
+    so the stage read `running` for the whole image check."""
+    from ge_api.services.sandbox_stage import SandboxStage, sandbox_stage
+    from ge_core.ports.runner import RunStatus
+
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.RUNNING, None, preflight_pending=True)
+        is SandboxStage.CHECKING_IMAGES
+    )

@@ -96,11 +96,8 @@ class ImagePublishPending(JobSubmissionRefused):
 
 
 class SandboxPreflightPending(JobSubmissionRefused):
-    """Raised instead of running the gcpbatch registry liveness probe inline
-    (427): every ref this task needs is already registry-mapped, but nothing
-    has confirmed the digests are still live. The worker verifies liveness
-    and writes the resolved images at its next claim tick instead of the
-    submit request blocking on `_SUBMIT_PROBES` (up to 30s per call)."""
+    """A gcpbatch task whose images are mapped and frozen at submit but not yet
+    probed for liveness (427); the worker probes those exact digests at claim."""
 
     def __init__(self, *, environment_kwargs: dict[str, Any]) -> None:
         super().__init__("gcpbatch image liveness deferred to worker preflight")
@@ -570,9 +567,8 @@ async def resolve_run_group_sandboxes(
     A per-task `ImagePublishPending` entry (422) means that one task's only
     refusal was local-only images and its publish started; the caller holds
     that task's job instead of failing the whole group. A per-task
-    `SandboxPreflightPending` entry (427) means every ref that task needs is
-    registry-mapped but liveness-unverified; the worker probes and writes the
-    images at its next claim tick instead of this call blocking on it."""
+    `SandboxPreflightPending` entry (427) carries that task's frozen images,
+    whose liveness the worker probes at claim instead of this call."""
     if selection.provider == "docker":
         return [
             (
@@ -633,8 +629,9 @@ async def resolve_run_group_sandboxes(
             )
             sources = _admission_sources(root, GCPBATCH)
             if sources is not None:
-                task_images[task.archive_digest] = await _live_source_images(
-                    _approved_sources(root, sources, task, GCPBATCH), image_liveness
+                # 427: frozen now; their liveness is probed at claim, not here.
+                task_images[task.archive_digest] = _approved_sources(
+                    root, sources, task, GCPBATCH
                 )
                 _require_source_build_bootstrap(settings)
         elif getattr(task, "runtime_image_policy", None) == "on_demand":
@@ -683,10 +680,8 @@ async def resolve_run_group_sandboxes(
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     with _timed_stage("image_map", context=f"{len(tasks)} tasks, {len(all_refs)} refs"):
         mapping, _unmapped = await registry_image_map(session, all_refs)
-    # The registry liveness probe (`_SUBMIT_PROBES`, up to 30s/call) is the
-    # dominant cost of a gcpbatch group submit (427); every ref found here is
-    # DB-mapped but not yet liveness-checked, so a task that needs one goes
-    # to the worker's claim tick instead of blocking this request on it.
+    # 427: the mapping is frozen on the job here; only its liveness probe
+    # (up to 30 s a call) moves to the worker's claim.
     resolved: list[
         tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending
     ] = []
@@ -713,9 +708,9 @@ async def resolve_run_group_sandboxes(
             continue
         child_kwargs = dict(kwargs)
         child_images = dict(task_images.get(task.archive_digest or "", {}))
+        child_images.update({ref: mapping[ref] for ref in refs})
         if child_images:
             child_kwargs["images"] = child_images
-        if refs:
             resolved.append(SandboxPreflightPending(environment_kwargs=child_kwargs))
         else:
             resolved.append((GCPBATCH, child_kwargs))

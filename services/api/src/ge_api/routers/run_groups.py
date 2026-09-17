@@ -299,12 +299,13 @@ async def create_run_group(
                 ]
         for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
             pending: ImagePublishPending | None = None
-            preflight_pending = isinstance(resolved, SandboxPreflightPending)
+            preflight_pending = False
             if isinstance(resolved, ImagePublishPending):
                 pending = resolved
                 child_environment = RunnerEnvironment.GCPBATCH.value
                 child_kwargs = resolved.environment_kwargs
-            elif preflight_pending:
+            elif isinstance(resolved, SandboxPreflightPending):
+                preflight_pending = True
                 child_environment = RunnerEnvironment.GCPBATCH.value
                 child_kwargs = resolved.environment_kwargs
             else:

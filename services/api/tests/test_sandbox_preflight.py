@@ -204,9 +204,18 @@ async def test_run_group_resolves_indexed_images_in_one_query(monkeypatch) -> No
     from ge_api.services.sandbox import SandboxPreflightPending
 
     assert all(isinstance(entry, SandboxPreflightPending) for entry in resolved)
+    # 427 Codex: the mapping is frozen on each held task; only liveness waits.
+    digest = "@sha256:" + "a" * 64
     assert [entry.environment_kwargs for entry in resolved] == [
-        {"project_id": "p", "region": "r"},
-        {"project_id": "p", "region": "r"},
+        {
+            "project_id": "p",
+            "region": "r",
+            "images": {
+                f"image-{n}:latest": f"registry.example/image-{n}:latest{digest}",
+                "shared:latest": f"registry.example/shared:latest{digest}",
+            },
+        }
+        for n in range(2)
     ]
 
 
@@ -251,7 +260,7 @@ async def test_run_group_defers_a_prebuilt_verifier_images_liveness_probe(
     from ge_api.services.sandbox import SandboxPreflightPending
 
     assert isinstance(resolved[0], SandboxPreflightPending)
-    assert "images" not in resolved[0].environment_kwargs
+    assert resolved[0].environment_kwargs["images"]  # frozen at submit (427 Codex)
 
 
 async def test_run_group_accepts_unindexed_runtime_by_default_without_storage_reads(
@@ -467,7 +476,7 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
     # The image is DB-mapped from the just-indexed bundle facts, but 427
     # defers its liveness probe to the worker rather than resolving it here.
     assert isinstance(resolved[0], SandboxPreflightPending)
-    assert "images" not in resolved[0].environment_kwargs
+    assert resolved[0].environment_kwargs["images"]  # frozen at submit (427 Codex)
     assert task.runtime_image_references == ["apex-accounting-env:0.1.0"]
     assert task.runtime_verifier_environment_mode == "separate"
 
@@ -549,7 +558,7 @@ async def test_run_group_defers_a_mapped_images_liveness_probe_to_the_worker(
         assert len(resolved) == 1
         [entry] = resolved
         assert isinstance(entry, SandboxPreflightPending)
-        assert "images" not in entry.environment_kwargs
+        assert entry.environment_kwargs["images"]  # frozen at submit (427 Codex)
 
 
 async def test_docker_lane_freezes_the_bundle_platform_image_from_the_registry(

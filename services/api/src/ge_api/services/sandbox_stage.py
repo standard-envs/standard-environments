@@ -52,9 +52,9 @@ def sandbox_stage(
 ) -> SandboxStage | None:
     """None unless the job is live or held on a submit pre-flight stage (427,
     422); docker jobs are running the moment they are live."""
+    if preflight_pending and status in (RunStatus.PENDING, RunStatus.RUNNING):
+        return SandboxStage.CHECKING_IMAGES  # claimed, still probing (Codex)
     if status is RunStatus.PENDING:
-        if preflight_pending:
-            return SandboxStage.CHECKING_IMAGES
         if publish_pending:
             return SandboxStage.PUBLISHING
         return None

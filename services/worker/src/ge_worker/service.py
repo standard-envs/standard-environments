@@ -1768,64 +1768,34 @@ class JobService:
     async def _resolve_sandbox_preflight(
         self, session: AsyncSession, job: JobSubmission
     ) -> bool:
-        """427's deferred liveness probe at claim; it fails open within 30 s, so
-        no wall-clock deadline applies. True when the job failed (a dead image)."""
-        digest: str | None = None
-        for entry in job.harbor_job_config.get("tasks") or []:
-            raw = entry.get("path") if isinstance(entry, dict) else None
-            digest = digest_from_bundle_path(raw) if raw else None
-            if digest:
-                break
-        local_refs = (
-            local_image_references(
-                await materialise_bundle(
-                    self._services.storage,
-                    digest,
-                    self._services.settings.bundle_root,
-                )
-            )
-            if digest
-            else []
-        )
+        """427: probe the images frozen at submit (never re-resolve a mapping);
+        the probe fails open within 30 s. True when a dead image failed the job."""
         started = time.monotonic()
-        mapping, unmapped = (
-            await registry_image_map(session, local_refs) if local_refs else ({}, [])
+        frozen = {row.reference: row.registry_reference for row in job.sandbox_images}
+        _live, stale = await demote_stale_images(
+            frozen,
+            image_liveness_from_settings(get_api_settings(), self._services.settings),
         )
-        if mapping:
-            liveness = image_liveness_from_settings(
-                get_api_settings(), self._services.settings
-            )
-            mapping, stale = await demote_stale_images(mapping, liveness)
-            unmapped = [*unmapped, *stale]
         logger.info(
             "run-group preflight stage=liveness_probe context=%s elapsed_ms=%d",
             job.job_id,
             round((time.monotonic() - started) * 1000),
         )
-        if local_refs and (digest is None or unmapped):
+        if stale:
             await store.fail_unstarted_launch(
                 session,
                 job,
                 error=(
-                    f"sandbox image(s) {', '.join(unmapped) or 'for this task'} are "
-                    "no longer live in the registry; resubmit"
+                    f"sandbox image(s) {', '.join(stale)} are no longer live in "
+                    "the registry; resubmit"
                 ),
                 failure_reason="sandbox_preflight_failed",
                 failure_retryable=False,
             )
             return True
-        for reference, registry in mapping.items():
-            session.add(
-                JobSandboxImage(
-                    job_id=job.job_id,
-                    reference=reference,
-                    registry_reference=registry,
-                )
-            )
         job.sandbox_preflight_pending_at = None
         job.last_error = None
         await session.flush()
-        await session.refresh(job, attribute_names=["sandbox_images"])
         return False
 
     async def _recheck_image_publish(
