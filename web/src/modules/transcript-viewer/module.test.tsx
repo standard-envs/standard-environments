@@ -490,6 +490,67 @@ describe("turn-by-turn registers", () => {
     expect(screen.queryByText("hmm")).not.toBeInTheDocument();
   });
 
+  it("lets adjacent raw chunks read as one text, cut mid-word or not (Codex, PR 420 r3)", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "output", name: "pi", detail: "hel", payload: "hel" }),
+        step({ id: "2", kind: "output", name: "pi", detail: "lo\n", payload: "lo\n" }),
+      ]),
+    );
+
+    const panes = screen.getAllByLabelText("raw agent output");
+    expect(panes).toHaveLength(2);
+    expect(panes[0]?.parentElement).toBe(panes[1]?.parentElement);
+    expect(panes[0]?.parentElement?.textContent).toBe("hello\n");
+    expect(panes[0]).toHaveClass("inline");
+  });
+
+  it("shows timings on raw output like every other row (Codex, PR 420 r3)", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "output", name: "pi", detail: "x\n", payload: "x\n", durationMs: 2400 }),
+      ]),
+    );
+
+    expect(screen.getByText("2.4s")).toBeInTheDocument();
+  });
+
+  it("keeps following when the terminal trajectory lands with more rows (Codex, PR 420 r3)", () => {
+    const rows = (n: number, status: Transcript["status"]) =>
+      transcriptWith(
+        Array.from({ length: n }, (_, i) =>
+          step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" }),
+        ),
+        { status },
+      );
+    const view = (t: Transcript) => (
+      <TranscriptViewer instanceId="tv" config={config()} data={{ transcript: t }} actions={{}} capabilities={CAPS} />
+    );
+    const { rerender } = render(view(rows(1, "running")));
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+
+    rerender(view(rows(3, "complete")));
+
+    expect(screen.getByText(/2 new steps/)).toBeInTheDocument();
+  });
+
+  it("notices a redelivered step whose content changed but not its length (Codex, PR 420 r3)", () => {
+    const call = (result: string) =>
+      transcriptWith(
+        [step({ id: "c", kind: "tool", name: "run", detail: "make", input: "make", result })],
+        { status: "running" },
+      );
+    const view = (t: Transcript) => (
+      <TranscriptViewer instanceId="tv" config={config()} data={{ transcript: t }} actions={{}} capabilities={CAPS} />
+    );
+    const { rerender } = render(view(call("ok!")));
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+
+    rerender(view(call("err")));
+
+    expect(screen.getByText(/1 new step/)).toBeInTheDocument();
+  });
+
   it("marks thinking with the brain and opens it on its line", async () => {
     renderViewer(
       transcriptWith([

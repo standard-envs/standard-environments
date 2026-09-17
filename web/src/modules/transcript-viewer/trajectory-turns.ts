@@ -32,6 +32,27 @@ export interface TrajectoryOutline {
   readonly multiTurn: boolean;
 }
 
+/** A run of raw output rows renders as one continuous text; every other row alone. */
+export type RowGroup =
+  | { readonly kind: "row"; readonly step: TranscriptStep }
+  | { readonly kind: "output"; readonly steps: readonly TranscriptStep[] };
+
+/** Adjacent raw chunks belong together: a poll boundary is not a line break. */
+export function groupRows(rows: readonly TranscriptStep[]): RowGroup[] {
+  const groups: RowGroup[] = [];
+  for (const step of rows) {
+    const last = groups[groups.length - 1];
+    if (step.kind === "output" && last?.kind === "output") {
+      groups[groups.length - 1] = { kind: "output", steps: [...last.steps, step] };
+    } else if (step.kind === "output") {
+      groups.push({ kind: "output", steps: [step] });
+    } else {
+      groups.push({ kind: "row", step });
+    }
+  }
+  return groups;
+}
+
 /** Group a projected timeline into turns; rows keep their order inside each. */
 export function outlineTrajectory(
   steps: readonly TranscriptStep[],

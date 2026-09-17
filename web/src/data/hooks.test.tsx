@@ -25,6 +25,7 @@ import {
   transcriptFromAtif,
   useAgentRoster,
   useForkComparison,
+  MAX_CALL_ROWS,
   useLiveTranscript,
   usePlatformRun,
   useTaskList,
@@ -2426,6 +2427,129 @@ describe("useWorkspace with a live trial", () => {
 
     await waitFor(() => expect(mounted.result.current.transcript?.steps).toHaveLength(2));
     expect(mounted.result.current.transcript?.phase).toBe("verifier");
+    mounted.unmount();
+  });
+
+  it("expands at most MAX_CALL_ROWS calls of one step and says how many it left out (Codex, PR 420 r3)", () => {
+    const n = MAX_CALL_ROWS + 40;
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            tool_calls: Array.from({ length: n }, (_, i) => ({
+              tool_call_id: `c${i}`,
+              function_name: "read",
+              arguments: { path: `/${i}` },
+            })),
+            observation: {
+              results: Array.from({ length: n }, (_, i) => ({ source_call_id: `c${i}`, content: `r${i}` })),
+            },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    const tools = transcript.steps.filter((s) => s.kind === "tool");
+    expect(tools).toHaveLength(MAX_CALL_ROWS);
+    expect(tools[MAX_CALL_ROWS - 1]?.result).toContain(`r${MAX_CALL_ROWS - 1}`);
+    expect(transcript.steps.at(-1)?.detail).toContain("40 more tool calls");
+  });
+
+  it("streams verifier stdout inline as output, its phase announcement as context (Codex, PR 420 r3)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "claude-code" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            message: "done",
+            tool_calls: [{ tool_call_id: "a", function_name: "bash", arguments: { command: "ls" } }],
+            observation: { results: [{ source_call_id: "a", content: "x" }] },
+          },
+          {
+            step_id: 2,
+            source: "system",
+            message: "Verifier started.",
+            extra: { phase: "verifier", status: "running", kind: "phase" },
+          },
+          {
+            step_id: 3,
+            source: "system",
+            message: "PASSED 3 tests\n",
+            extra: { phase: "verifier", status: "running", channel: "stdout" },
+          },
+        ],
+      },
+      "running",
+    );
+
+    expect(transcript.steps.map((s) => [s.kind, s.name])).toEqual([
+      ["think", "Agent"],
+      ["tool", "bash"],
+      ["setup", "System context"],
+      ["output", "verifier"],
+    ]);
+    expect(transcript.steps[3]).toMatchObject({ detail: "PASSED 3 tests\n", payload: "PASSED 3 tests\n" });
+  });
+
+  it("keeps the tail's arrival times on the terminal trajectory's unstamped steps (Codex, PR 420 r3)", async () => {
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "state",
+        data: {
+          stream_ref: liveRef,
+          trial_name: "pi-0",
+          agent_name: "pi",
+          model_name: "m",
+          state: "running",
+          last_step_id: 0,
+          live_tier: "incremental",
+        },
+      });
+      await onEvent({
+        type: "step",
+        id: 1,
+        data: { step_id: 1, source: "agent", message: "one", timestamp: "2026-09-17T10:00:00Z" },
+      });
+      await onEvent({
+        type: "step",
+        id: 2,
+        data: { step_id: 2, source: "agent", message: "two", timestamp: "2026-09-17T10:00:02Z" },
+      });
+      await onEvent({
+        type: "complete",
+        data: {
+          state: "complete",
+          trial_id: INGESTED_TRIAL,
+          trajectory: {
+            schema_version: "ATIF-v1.7",
+            agent: { name: "pi" },
+            steps: [
+              { step_id: 1, source: "agent", message: "one" },
+              { step_id: 2, source: "agent", message: "two" },
+            ],
+          },
+        },
+      });
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.transcript?.status).toBe("complete"));
+    expect(mounted.result.current.transcript?.steps.map((s) => s.durationMs)).toEqual([2000, 0]);
+    expect(mounted.result.current.transcript?.durationMs).toBe(2000);
     mounted.unmount();
   });
 

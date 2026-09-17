@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
-import { outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
+import { groupRows, outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -106,6 +106,17 @@ function SpeechIcon() {
   );
 }
 
+/** A content key for the visible rows: a redelivered step that changed without
+ * changing length (an empty result becoming `ok`) still counts as an update. */
+function fingerprint(steps: readonly TranscriptStep[]): number {
+  let hash = 5381;
+  for (const step of steps) {
+    const text = `${step.id}\u0000${step.detail}\u0000${step.result ?? ""}\u0000${step.payload ?? ""}\u0000${step.failed ? 1 : 0}`;
+    for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
 /**
  * The nearest ancestor that can scroll, or the document; the module owns none.
  * Picked by overflow style alone: a panel that fits at mount overflows later.
@@ -161,17 +172,11 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const follow = useRef(true);
   // A live step can come back under the same id with a longer result; the
   // row count alone would miss it, so the follow logic also watches this.
-  const revision = useMemo(
-    () =>
-      steps.reduce(
-        (sum, s) => sum + s.detail.length + (s.result?.length ?? 0) + (s.payload?.length ?? 0),
-        0,
-      ),
-    [steps],
-  );
+  const revision = useMemo(() => fingerprint(steps), [steps]);
   const seen = useRef(steps.length);
   const revised = useRef(revision);
   const mounted = useRef(false);
+  const wasRunning = useRef(running);
   const [unseen, setUnseen] = useState(0);
 
   useEffect(() => {
@@ -198,7 +203,11 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
       return;
     }
-    if (!running || (added <= 0 && !changed)) return;
+    // The terminal trajectory lands in the render that ends `running`; the
+    // reader who was following still wants to see what it added.
+    const live = running || wasRunning.current;
+    wasRunning.current = running;
+    if (!live || (added <= 0 && !changed)) return;
     const scroller = scrollParent(root.current);
     if (follow.current && scroller) scroller.scrollTop = scroller.scrollHeight;
     else setUnseen((count) => count + Math.max(added, 1));
@@ -381,9 +390,18 @@ function Turn({
       {turn.prelude.map((step) => (
         <SetupRow key={step.id} instanceId={instanceId} step={step} config={config} />
       ))}
-      {turn.rows.map((step) => (
-        <Row key={step.id} instanceId={instanceId} step={step} config={config} />
-      ))}
+      {groupRows(turn.rows).map((group) =>
+        group.kind === "output" ? (
+          <OutputBlock
+            key={group.steps[0]!.id}
+            instanceId={instanceId}
+            steps={group.steps}
+            config={config}
+          />
+        ) : (
+          <Row key={group.step.id} instanceId={instanceId} step={group.step} config={config} />
+        ),
+      )}
     </section>
   );
 }
@@ -405,7 +423,7 @@ function Row({
     case "reasoning":
       return <ReasoningRow instanceId={instanceId} step={step} config={config} />;
     case "output":
-      return <OutputRow instanceId={instanceId} step={step} />;
+      return <OutputBlock instanceId={instanceId} steps={[step]} config={config} />;
     default:
       return <Prose instanceId={instanceId} step={step} config={config} />;
   }
@@ -648,18 +666,35 @@ function ToolRow({
  * heuristic lift folded from a log nobody wrote a row for; they read as the
  * agent's own words, in the order they were written, never as a pane apart.
  */
-function OutputRow({ instanceId, step }: { instanceId: string; step: TranscriptStep }) {
+function OutputBlock({
+  instanceId,
+  steps,
+  config,
+}: {
+  instanceId: string;
+  steps: readonly TranscriptStep[];
+  config: TranscriptViewerConfig;
+}) {
+  const last = steps[steps.length - 1]!;
+  const durationMs = steps.reduce((sum, step) => sum + step.durationMs, 0);
   return (
     <div className="border-b border-border-soft px-3 py-1.5">
       <div className="flex gap-2.5">
         <span className="w-[13px] shrink-0 text-center font-mono text-faint">›</span>
-        <pre
-          id={`${instanceId}-${step.id}-output`}
-          aria-label="raw agent output"
-          className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.55] text-muted"
-        >
-          {step.payload ?? step.detail}
-        </pre>
+        <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.55] text-muted">
+          {steps.map((step) => (
+            // Inline, so a chunk cut mid-word by a poll continues on the same line.
+            <pre
+              key={step.id}
+              id={`${instanceId}-${step.id}-output`}
+              aria-label="raw agent output"
+              className="inline whitespace-pre-wrap break-words font-mono"
+            >
+              {step.payload ?? step.detail}
+            </pre>
+          ))}
+        </div>
+        <Meta step={{ ...last, durationMs }} config={config} />
       </div>
     </div>
   );

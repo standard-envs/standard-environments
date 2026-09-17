@@ -1194,7 +1194,7 @@ export function useLiveTranscript(
           withAttemptFailure(
             transcriptFromAtif(
               event.data.trial_id ?? trialId,
-              event.data.trajectory,
+              withLiveTimestamps(event.data.trajectory, steps),
               event.type === "complete" ? "complete" : "error",
             ),
             event,
@@ -1418,6 +1418,25 @@ function livePhase(steps: readonly AtifStep[], status: string): string | null {
   return "agent";
 }
 
+/** The tail's arrival stamps outlive the terminal re-fold, whose steps carry
+ * no timestamps for most CLI logs (414): each unstamped step keeps its live one. */
+function withLiveTimestamps(
+  trajectory: AtifTrajectory,
+  live: readonly AtifStep[],
+): AtifTrajectory {
+  const stamped = new Map<number, string>();
+  for (const step of live) if (step.timestamp) stamped.set(step.step_id, step.timestamp);
+  if (stamped.size === 0) return trajectory;
+  return {
+    ...trajectory,
+    steps: trajectory.steps.map((step) =>
+      step.timestamp || !stamped.has(step.step_id)
+        ? step
+        : { ...step, timestamp: stamped.get(step.step_id) },
+    ),
+  };
+}
+
 /** 166: the terminal `failed` frame names the attempt's failure; keep it on the transcript. */
 function withAttemptFailure(transcript: Transcript, event: TrialStreamEvent): Transcript {
   if (event.type !== "failed" || !event.data.attempt_failure) return transcript;
@@ -1478,6 +1497,9 @@ export function withTranscriptContext(
 /** Cap on one step's text before redaction and render. A goose run recorded a
  * single 21.7-million-character step (2026-09-03) and froze the tab. */
 export const MAX_STEP_CHARS = 200_000;
+
+/** Tool calls of one ATIF step that expand into rows; the rest are counted. */
+export const MAX_CALL_ROWS = 512;
 
 export function boundedStepText(text: string): string {
   if (text.length <= MAX_STEP_CHARS) return text;
@@ -1551,6 +1573,22 @@ function transcriptFromAtifView(
       stepId: step.step_id,
       ...(step.timestamp ? { timestamp: step.timestamp } : {}),
     };
+    if (step.source === "system" && step.extra?.channel === "stdout") {
+      // The verifier's own output streams inline (the tail marks it so);
+      // only its phase announcement is context.
+      const text = step.message ? redactSecrets(boundedStepText(step.message)) : "";
+      const preview = visibleText(text, "Verifier output");
+      converted.push({
+        id,
+        kind: "output",
+        name: "verifier",
+        detail: preview,
+        durationMs,
+        ...base,
+        ...(preview ? { payload: preview } : {}),
+      });
+      return;
+    }
     if (step.source === "system" || step.source === "user") {
       converted.push({
         id,
@@ -1626,15 +1664,23 @@ function transcriptFromAtifView(
     const observations = parseObservation(step.observation);
     const used = new Set<number>();
     const calls = step.tool_calls ?? [];
-    calls.forEach((call, callIndex) => {
-      let pick = observations.findIndex(
-        (result, i) => !used.has(i) && result.source_call_id === call.tool_call_id,
-      );
+    // Results indexed once per step: matching stays linear in a call-heavy
+    // step, and only the first MAX_CALL_ROWS calls expand into rows.
+    const keyed = new Map<string, number[]>();
+    const unkeyed: number[] = [];
+    observations.forEach((result, i) => {
+      if (result.source_call_id) {
+        const queue = keyed.get(result.source_call_id) ?? [];
+        queue.push(i);
+        keyed.set(result.source_call_id, queue);
+      } else unkeyed.push(i);
+    });
+    const omitted = new Set(calls.slice(MAX_CALL_ROWS).map((call) => call.tool_call_id));
+    calls.slice(0, MAX_CALL_ROWS).forEach((call, callIndex) => {
+      let pick = keyed.get(call.tool_call_id)?.shift() ?? -1;
       // A lone call may claim an unkeyed result; one keyed to another call is
       // evidence of its own and stays a separate row.
-      if (pick < 0 && calls.length === 1) {
-        pick = observations.findIndex((result, i) => !used.has(i) && !result.source_call_id);
-      }
+      if (pick < 0 && calls.length === 1) pick = unkeyed.shift() ?? -1;
       if (pick >= 0) used.add(pick);
       const result = pick >= 0 ? observations[pick] : undefined;
       const argumentsRedacted = redactArtifact(call.arguments ?? {});
@@ -1660,8 +1706,18 @@ function transcriptFromAtifView(
         ...claim(),
       });
     });
+    if (omitted.size > 0) {
+      converted.push({
+        id: `${id}:calls-omitted`,
+        kind: "think",
+        name: "Agent",
+        detail: `… ${omitted.size.toLocaleString()} more tool calls in this step are not shown; download the trace for the rest.`,
+        durationMs: 0,
+        ...base,
+      });
+    }
     observations.forEach((result, i) => {
-      if (used.has(i)) return;
+      if (used.has(i) || omitted.has(result.source_call_id)) return;
       const text = visibleText(
         redactSecrets(boundedStepText(result.content)),
         "Tool result",
