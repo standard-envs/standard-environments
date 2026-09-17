@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T03:19:40.318590+00:00",
+    "extracted_at": "2026-09-17T03:37:54.262935+00:00",
     "root_path": ".",
-    "node_count": 361,
-    "edge_count": 887,
-    "density": 0.006825,
+    "node_count": 366,
+    "edge_count": 895,
+    "density": 0.0067,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -473,7 +473,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "baaef8719db4c2605fd8c09a42bc4f03dd283a5fec8e9510e50097599d443ad2",
+        "sha256": "ed7c849357cd03b1111001296b54689de6f5daded431d5f4335a1ba19ab1a564",
         "word_count": 2526,
         "verified_count": 1
       }
@@ -873,7 +873,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2a77e4bf9e240ccbdaefa95fb74808cad48a2d6c6c1931a1076b184fdef22e3d",
+        "sha256": "7c19ed2380564f85dc58e11230e1a52655bdeed1c441c739f4bd4b5a9249a863",
         "word_count": 2229,
         "verified_count": 1
       }
@@ -901,7 +901,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d05e5faf720572b77c8a78df65eaab5e942b8e9c52d841e7cb381bf64133d0ac",
+        "sha256": "24dd25cc057456d18caf4191ab4110de72443899720be598e4f786d7659352de",
         "word_count": 821,
         "verified_count": 1
       }
@@ -1678,7 +1678,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "970a591aec5739a8a92f61c2513cc21b273351c6c2c429e517ac5bd98160bac2",
+        "sha256": "0d434320b4ec817f90cfe980e60500522b31d1db5435b55cc928ba9764fb7dc0",
         "word_count": 2913,
         "verified_count": 1
       }
@@ -3195,6 +3195,63 @@
         "codebase"
       ],
       "description": "Referenced target: infra/awsbatch/region/main.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/live_relay.py",
+      "label": "Live Relay",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/live_relay.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/live_relay.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/live/vm.py",
+      "label": "Vm",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/live/vm.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/live/vm.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/aws_batch/objects.py",
+      "label": "Objects",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/aws_batch/objects.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/aws_batch/objects.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -4723,6 +4780,25 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/gcp_batch/objects.py",
+      "label": "Objects",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/gcp_batch/objects.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/objects.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": ".notes/planning/131-authoring-ui-spec.md",
       "label": "131 Authoring Ui Spec",
       "concept_type": "LegacyDoc",
@@ -4753,6 +4829,25 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/tickets/functional/137-streaming-everywhere.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "label": "Live Trajectory",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/live_trajectory.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -10793,6 +10888,42 @@
     },
     {
       "source": "okf/architectures/aws-batch.md",
+      "target": "packages/ge-core/src/ge_core/live_relay.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live_relay.py"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "packages/ge-core/src/ge_core/live/vm.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live/vm.py"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "packages/ge-core/src/ge_core/aws_batch/objects.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/aws_batch/objects.py"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
       "target": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -10861,7 +10992,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 225,
+        "line_number": 228,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -10875,7 +11006,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 239,
+        "line_number": 242,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -10889,7 +11020,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 282,
+        "line_number": 285,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -10903,7 +11034,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 300,
+        "line_number": 303,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
@@ -13870,6 +14001,42 @@
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "packages/ge-core/src/ge_core/live_relay.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live_relay.py"
+      }
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "packages/ge-core/src/ge_core/live/vm.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live/vm.py"
+      }
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "packages/ge-core/src/ge_core/gcp_batch/objects.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/gcp_batch/objects.py"
+      }
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
       "target": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -13926,7 +14093,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 206,
+        "line_number": 209,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -13940,7 +14107,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 213,
+        "line_number": 216,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13954,7 +14121,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 245,
+        "line_number": 248,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
@@ -14053,6 +14220,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": ".notes/acceptance/p1-118-ticket113/README.md"
+      }
+    },
+    {
+      "source": "okf/architectures/ui-lab-consoles.md",
+      "target": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live_trajectory.py"
       }
     },
     {
@@ -17506,6 +17685,18 @@
     },
     {
       "source": "okf/runbooks/worker-loop.md",
+      "target": "packages/ge-core/src/ge_core/live_relay.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live_relay.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/worker-loop.md",
       "target": "services/worker/src/ge_worker/main.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -17550,7 +17741,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 56,
+        "line_number": 57,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -17564,7 +17755,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "direct harness qualification record",
-        "line_number": 79,
+        "line_number": 80,
         "raw_target": "../agents/qualification-2026-09-10.md"
       }
     },
@@ -17578,7 +17769,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 128,
+        "line_number": 129,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -17592,7 +17783,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 227,
+        "line_number": 228,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17606,7 +17797,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 290,
+        "line_number": 291,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
