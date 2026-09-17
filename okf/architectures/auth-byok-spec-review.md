@@ -3,12 +3,12 @@ type: research
 title: "Identity and BYOK Specification Review Ledger"
 description: "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification."
 status: draft
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-17T15:15:26Z"
 tags: [security, byok, specification, review]
 verified:
   by: "controller"
-  at: "2026-09-17T00:55:09Z"
-  method: "422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: the BYOK boundary preserves optional cache prices and refuses stale queued snapshots without widening plaintext custody. No open decision below changed."
+  at: "2026-09-17T15:08:15Z"
+  method: "420: re-attested with auth-byok-run-security-spec; the CheaperInference sync cadence change carries no credential material and does not widen plaintext custody or touch these pages' subject matter; then as before: 422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: the BYOK boundary preserves optional cache prices and refuses stale queued snapshots without widening plaintext custody. No open decision below changed."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"

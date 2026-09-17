@@ -31,6 +31,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import os
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -103,8 +104,10 @@ from ge_api.services.trial_analysis import (
 )
 from ge_api.settings import get_api_settings
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import (
+    LiteLlmProxyClient,
     LiteLlmProxyContractError,
     LiteLlmProxyError,
     validated_runtime_base_url,
@@ -509,6 +512,13 @@ class JobService:
         #: 415 finding 1: last live Studio status refresh per endpoint
         #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
         self._studio_lane_refresh_at: dict[UUID, float] = {}
+        #: 420: worker-local CheaperInference sync schedule, never persisted.
+        self._cheaperinference_sync_next_at: float | None = None
+        self._cheaperinference_sync_lock = asyncio.Lock()
+        self._cheaperinference_sync_disabled_reason_logged = False
+        #: 420: last attempt's outcome, for operators reading worker state.
+        self._cheaperinference_sync_last_ok_at: datetime | None = None
+        self._cheaperinference_sync_last_error: str | None = None
 
     # -- submit ----------------------------------------------------------
 
@@ -801,6 +811,75 @@ class JobService:
                 sweep.unavailable,
             )
         return sweep.refreshed
+
+    async def _cheaperinference_prices_are_stale(
+        self, proxy: LiteLlmProxyClient, *, interval_seconds: int
+    ) -> bool:
+        """True when a restart should sync now rather than wait a full cadence (420)."""
+        try:
+            models = await proxy.platform_models(
+                PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+            )
+        except Exception:  # noqa: BLE001 -- unreadable state means sync to find out
+            return True
+        observed = [m.price.observed_at for m in models if m.price is not None]
+        if not observed:
+            return True
+        return datetime.now(UTC) - min(observed) >= timedelta(seconds=interval_seconds)
+
+    async def _sync_cheaperinference_catalog(self) -> int:
+        """Resync CheaperInference prices before the 24 h admission window lapses
+        (420). Never overlaps; a failure backs off to the next cadence."""
+        provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+        proxy = self._services.litellm_proxy
+        interval = self._settings.cheaperinference_sync_interval_seconds
+        api_key = os.environ.get(provider.api_key_env)
+        if interval <= 0 or proxy is None or not api_key:
+            if not self._cheaperinference_sync_disabled_reason_logged:
+                self._cheaperinference_sync_disabled_reason_logged = True
+                reason = (
+                    "GE_WORKER_CHEAPERINFERENCE_SYNC_INTERVAL_SECONDS is 0"
+                    if interval <= 0
+                    else "no LiteLLM gateway is configured"
+                    if proxy is None
+                    else f"{provider.api_key_env} is not set"
+                )
+                logger.info("cheaperinference price sync disabled: %s", reason)
+            return 0
+        if self._cheaperinference_sync_lock.locked():
+            return 0
+        async with self._cheaperinference_sync_lock:
+            # Re-check due-ness inside the lock: two callers can both pass the
+            # `locked()` fast path before either sets the next-due time.
+            now = time.monotonic()
+            if self._cheaperinference_sync_next_at is None:
+                self._cheaperinference_sync_next_at = (
+                    now
+                    if await self._cheaperinference_prices_are_stale(
+                        proxy, interval_seconds=interval
+                    )
+                    else now + interval
+                )
+            if now < self._cheaperinference_sync_next_at:
+                return 0
+            self._cheaperinference_sync_next_at = time.monotonic() + interval
+            try:
+                result = await sync_cheaperinference_catalog(
+                    proxy=proxy, api_key=api_key
+                )
+            except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
+                self._cheaperinference_sync_last_error = str(exc)
+                logger.warning("cheaperinference price sync failed: %s", exc)
+                return 0
+            self._cheaperinference_sync_last_error = None
+            self._cheaperinference_sync_last_ok_at = datetime.now(UTC)
+            logger.info(
+                "cheaperinference price sync: models=%s upserted=%s retired=%s",
+                result.provider_models,
+                result.upserted,
+                result.retired,
+            )
+            return result.upserted
 
     async def _sweep_terminal_gateway_routes(self, session: AsyncSession) -> int:
         # Backed-off routes leave the query, not the page, so they never hold
@@ -3729,6 +3808,7 @@ class JobService:
             if indexed:
                 await session.commit()
                 touched += indexed
+            touched += await self._sync_cheaperinference_catalog()
             if time.monotonic() >= getattr(self, "_runner_image_reconcile_after", 0.0):
                 self._runner_image_reconcile_after = time.monotonic() + 30.0
                 try:

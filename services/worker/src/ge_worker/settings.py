@@ -97,6 +97,10 @@ class WorkerSettings(BaseSettings):
     #: Tasks whose runtime facts are indexed per reconcile pass; 0 disables (166).
     runtime_index_batch: int = Field(default=64, ge=0, le=1000)
 
+    #: How often the CheaperInference platform catalog resyncs so its 24 h
+    #: admission freshness window never lapses (420); `0` disables it.
+    cheaperinference_sync_interval_seconds: int = Field(default=6 * 3600, ge=0)
+
     #: 233c-2 review finding 6: which `RUNNER_IMAGE_BUILD_EXECUTORS` rows this
     #: pool can run -- a worker with no SSH path to beast never claims one.
     runner_image_build_executors: list[str] = ["beast_ssh"]
