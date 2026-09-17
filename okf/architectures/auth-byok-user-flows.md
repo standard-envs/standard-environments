@@ -3,7 +3,7 @@ type: architecture
 title: "Draft User Flows: Sign-in, Credentials, and Runs"
 description: "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation."
 status: draft
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-17T15:35:33Z"
 tags: [user-flows, security, byok, identity]
 verified:
   by: "controller"

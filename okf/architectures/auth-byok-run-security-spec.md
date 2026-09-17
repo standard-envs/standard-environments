@@ -3,7 +3,7 @@ type: architecture
 title: "Draft Specification: Identity, BYOK, and Run Credential Security"
 description: "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation."
 status: draft
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-17T15:35:33Z"
 tags:
   - specification
   - security

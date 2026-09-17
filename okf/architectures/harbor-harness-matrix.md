@@ -11,7 +11,7 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-16T00:33:14Z"
+timestamp: "2026-09-17T15:35:33Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
