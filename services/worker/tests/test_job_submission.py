@@ -1302,6 +1302,107 @@ async def test_gateway_transport_fails_after_retry_budget_exhausted(
     assert job.job_id not in service._gateway_launch_retries
 
 
+async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrapper(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Codex, PR 422: a regrade that exhausts the gateway retry budget is a
+    grader-stage failure and its regrade-sources wrapper is discarded."""
+    import ge_worker.service as service_module
+    from ge_api.db.tables import Job
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.models.market import CredentialSource as _CredentialSource
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class AlwaysUnavailableGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM identity token was unavailable")
+
+    lifecycle = AlwaysUnavailableGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-regrade-exhausted",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    trial_id = uuid4()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=job.job_id,
+            trial_name="t0",
+            task_name="acme/widget",
+            agent_name="goose",
+            credential_source=_CredentialSource.UNKNOWN,
+            harbor_payload=JUDGE_FAILURE,
+        )
+    )
+    await session.flush()
+    job.retry_of_trial_id = trial_id
+    await session.commit()
+    wrapper = (
+        service._services.settings.bundle_root.parent
+        / "regrade-sources"
+        / str(job.job_id)
+    )
+
+    async def exposed_source(_session, _job, *, bundle_root) -> None:
+        wrapper.mkdir(parents=True, exist_ok=True)  # what the real one leaves behind
+
+    monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)
+
+    for _ in range(service._GATEWAY_LAUNCH_RETRY_LIMIT):
+        await service.tick()
+        await session.refresh(job)
+        if job.status is RunStatus.PENDING:
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "gateway_transport"
+    assert job.failure_stage == "grader"
+    assert not wrapper.exists()
+
+
+async def test_a_stale_gateway_launch_retry_counter_is_pruned(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex, PR 422: a counter whose job ended elsewhere (cancelled, refused,
+    nacked by a 429) is dropped once it is older than the whole retry budget."""
+    import time
+    from uuid import uuid4
+
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "stale-retry", storage=bundle_storage
+    )
+    gone = uuid4()
+    live = uuid4()
+    service._gateway_launch_retries[gone] = (
+        2,
+        time.monotonic() - service._GATEWAY_LAUNCH_RETRY_STALE_SECONDS - 1,
+    )
+    service._gateway_launch_retries[live] = (1, time.monotonic())
+
+    await service._sweep_terminal_gateway_routes(session)
+
+    assert gone not in service._gateway_launch_retries
+    assert live in service._gateway_launch_retries
+
+
 async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

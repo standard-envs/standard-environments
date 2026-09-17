@@ -488,9 +488,9 @@ class JobService:
         self._last_reconcile_at: float | None = None
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
-        #: 418 finding 3: launch-side retry count for gateway_transport, worker-local;
-        #: a restart resets it, same limitation as `_gateway_release_backoff`.
-        self._gateway_launch_retries: dict[UUID, int] = {}
+        #: 418 finding 3: gateway_transport launch retries as (count, last seen),
+        #: worker-local like `_gateway_release_backoff`; stale entries are pruned.
+        self._gateway_launch_retries: dict[UUID, tuple[int, float]] = {}
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -806,6 +806,11 @@ class JobService:
         for job_id, not_before in list(self._gateway_release_backoff.items()):
             if now >= not_before:
                 del self._gateway_release_backoff[job_id]
+        # A launch retry counter older than the whole budget belongs to a job
+        # that ended elsewhere (cancel, 429, contract refusal); drop it.
+        for job_id, (_, seen) in list(self._gateway_launch_retries.items()):
+            if now - seen >= self._GATEWAY_LAUNCH_RETRY_STALE_SECONDS:
+                del self._gateway_launch_retries[job_id]
         query = (
             sa.select(JobSubmission)
             .join(JobGatewayRoute)
@@ -1732,13 +1737,15 @@ class JobService:
         return owner is not None and not owner.is_active
 
     _GATEWAY_LAUNCH_RETRY_LIMIT = 5
+    #: Twice the summed backoff (60+120+240+300 s); older counters are stale.
+    _GATEWAY_LAUNCH_RETRY_STALE_SECONDS = 1440.0
 
     async def _retry_gateway_transport_launch(
         self, session: AsyncSession, job: JobSubmission, *, error: str
     ) -> None:
         """418 finding 3: bounded, backed-off launch retries for a transient
         gateway outage, so the trial (never started) waits instead of failing."""
-        attempt = self._gateway_launch_retries.get(job.job_id, 0) + 1
+        attempt = self._gateway_launch_retries.get(job.job_id, (0, 0.0))[0] + 1
         if attempt >= self._GATEWAY_LAUNCH_RETRY_LIMIT:
             self._gateway_launch_retries.pop(job.job_id, None)
             logger.error(
@@ -1747,15 +1754,19 @@ class JobService:
                 attempt,
                 error,
             )
+            # A regrade that dies here is a grader-stage failure and must not
+            # leave its regrade wrapper behind (Codex, PR 422).
+            await self._discard_grading_retry_wrapper(job)
             await store.fail_unstarted_launch(
                 session,
                 job,
                 error=error,
                 failure_reason="gateway_transport",
                 failure_retryable=True,
+                failure_stage=_retry_failure_stage(job),
             )
             return
-        self._gateway_launch_retries[job.job_id] = attempt
+        self._gateway_launch_retries[job.job_id] = (attempt, time.monotonic())
         backoff_seconds = min(60 * 2 ** (attempt - 1), 300)
         next_attempt_at = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
         logger.warning(
