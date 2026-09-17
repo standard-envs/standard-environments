@@ -44,8 +44,10 @@ class PhaseObjects:
     async def exists(self, name: str) -> bool:
         return await self.output.exists(name)
 
-    def names(self, prefix: str, *, after: str = "") -> AsyncIterator[str]:
-        return self.output.names(prefix, after=after)
+    def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
+        return self.output.names(prefix, after=after, limit=limit)
 
     async def delete_prefix(self, prefix: str) -> int:
         raise PermissionError("runtime cannot delete execution evidence")

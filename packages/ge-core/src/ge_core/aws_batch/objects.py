@@ -141,19 +141,27 @@ class S3NamedObjectStore:
             if etag is None or exc.response["Error"]["Code"] != "PreconditionFailed":
                 raise
 
-    async def names(self, prefix: str, *, after: str = "") -> AsyncIterator[str]:
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
         token = None
+        yielded = 0
         while True:
-            args = {"Bucket": self.bucket, "Prefix": self.key(prefix)}
+            args: dict[str, Any] = {"Bucket": self.bucket, "Prefix": self.key(prefix)}
             if after:
                 args["StartAfter"] = self.key(after)
+            if limit is not None:
+                args["MaxKeys"] = max(1, min(1000, limit - yielded))
             if token:
                 args["ContinuationToken"] = token
             page = await asyncio.to_thread(self.client.list_objects_v2, **args)
             for obj in page.get("Contents", []):
+                if limit is not None and yielded >= limit:
+                    return
+                yielded += 1
                 yield obj["Key"].removeprefix(self.prefix + "/" if self.prefix else "")
             token = page.get("NextContinuationToken")
-            if not token:
+            if not token or (limit is not None and yielded >= limit):
                 return
 
     async def delete_prefix(self, prefix: str) -> int:

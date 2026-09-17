@@ -12,6 +12,7 @@ from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import (
     LOG_TAIL_BYTES,
     LOG_TAIL_NAME,
+    MAX_BATCHES_PER_PULL,
     LiveRelayPull,
     LiveRelayPush,
     live_prefix,
@@ -412,9 +413,11 @@ class _ListingStore(LocalNamedObjectStore):
         self.bounded_reads: list[tuple[str, int]] = []
         self.reads: list[str] = []
 
-    async def names(self, prefix: str, *, after: str = "") -> AsyncIterator[str]:
-        self.listings.append((prefix, after))
-        async for name in super().names(prefix, after=after):
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
+        self.listings.append((prefix, after, limit))
+        async for name in super().names(prefix, after=after, limit=limit):
             yield name
 
     async def read(self, name: str) -> bytes:
@@ -469,7 +472,11 @@ async def test_pull_lists_only_the_objects_after_its_cursor(tmp_path: Path) -> N
 
     prefix = live_prefix(JOB_ID, PHASE)
     assert store.listings == [
-        (f"{prefix}task__trial/batches/", f"{prefix}task__trial/batches/00000002.jsonl")
+        (
+            f"{prefix}task__trial/batches/",
+            f"{prefix}task__trial/batches/00000002.jsonl",
+            MAX_BATCHES_PER_PULL,
+        )
     ]
     assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2, 3]
 
@@ -531,3 +538,37 @@ def test_restore_keeps_the_archives_newer_live_state(tmp_path: Path) -> None:
     meta = read_meta(trial)
     assert meta is not None and meta.state is LiveStreamState.COMPLETE
     assert read_relay_cursor(trial) == 2  # the stash's cursor survives
+
+
+async def test_pull_takes_a_capped_page_of_unseen_batches_and_keeps_its_place(
+    tmp_path: Path,
+) -> None:
+    """A VM that mints keys without end must not make the worker buffer them
+    all: one pull lists and applies a bounded page, persists the cursor, and
+    the next pull continues from there (Codex P1, 418 r3)."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    total = MAX_BATCHES_PER_PULL + 5
+    for step in range(1, total + 1):
+        _publish_step(trial, step)
+    store = _ListingStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    store.listings.clear()
+
+    first = await pull.pull(worker_out)
+
+    assert first.batches_applied == MAX_BATCHES_PER_PULL
+    assert all(limit == MAX_BATCHES_PER_PULL for _, _, limit in store.listings)
+    mirrored = worker_out / "task__trial"
+    assert read_relay_cursor(mirrored) == MAX_BATCHES_PER_PULL
+    assert read_meta(mirrored) is None  # meta waits until the page is drained
+
+    second = await pull.pull(worker_out)
+
+    assert second.batches_applied == 5
+    assert [s["step_id"] for s in read_steps(mirrored)] == list(range(1, total + 1))
+    meta = read_meta(mirrored)
+    assert meta is not None and meta.last_step_id == total

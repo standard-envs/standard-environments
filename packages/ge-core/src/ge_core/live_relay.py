@@ -43,6 +43,9 @@ _BATCH_NAME = re.compile(r"batches/(\d{8})\.jsonl$")
 _MAX_BATCH_OBJECT_BYTES = 8 * 1024 * 1024
 _MAX_META_OBJECT_BYTES = 64 * 1024
 _MAX_INDEX_OBJECT_BYTES = 64 * 1024
+#: Unseen batch objects one pull lists and applies; the rest wait for the next
+#: poll, so a VM minting keys without end never fills the worker's memory.
+MAX_BATCHES_PER_PULL = 64
 TRIAL_INDEX_NAME = "trials.json"
 
 
@@ -239,12 +242,18 @@ class LiveRelayPull:
         cursor = read_relay_cursor(trial_dir)
         batch_prefix = f"{self._prefix}{trial}/batches/"
         ordered: list[tuple[int, str]] = []
+        listed = 0
         async for name in self._store.names(
-            batch_prefix, after=f"{batch_prefix}{cursor:08d}.jsonl"
+            batch_prefix,
+            after=f"{batch_prefix}{cursor:08d}.jsonl",
+            limit=MAX_BATCHES_PER_PULL,
         ):
+            listed += 1
             match = _BATCH_NAME.fullmatch(name[len(f"{self._prefix}{trial}/") :])
             if match is not None:
                 ordered.append((int(match.group(1)), name))
+        # A full page may hide more: meta waits until a later pull drains it.
+        page_drained = listed < MAX_BATCHES_PER_PULL
         applied = 0
         for sequence, name in sorted(ordered):
             if sequence <= cursor:
@@ -282,7 +291,7 @@ class LiveRelayPull:
                 applied += 1
             cursor = sequence
             write_relay_cursor(trial_dir, cursor)
-        return applied, True
+        return applied, page_drained
 
     async def _apply_meta(self, trial_dir: Path, name: str) -> None:
         try:

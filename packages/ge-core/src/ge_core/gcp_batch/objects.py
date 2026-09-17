@@ -33,8 +33,11 @@ class NamedObjectStore(Protocol):
 
     async def exists(self, name: str) -> bool: ...
 
-    def names(self, prefix: str, *, after: str = "") -> AsyncIterator[str]:
-        """Object names under `prefix` sorting after `after`, in name order."""
+    def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
+        """Object names under `prefix` sorting after `after`, in name order; at
+        most `limit` of them, so a caller never buffers an unbounded listing."""
         ...
 
     async def delete_prefix(self, prefix: str) -> int:
@@ -75,13 +78,19 @@ class LocalNamedObjectStore:
     async def exists(self, name: str) -> bool:
         return self._path(name).is_file()
 
-    async def names(self, prefix: str, *, after: str = "") -> AsyncIterator[str]:
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
         root = self._path(prefix)
         if not root.is_dir():
             return
+        yielded = 0
         for file in sorted(p for p in root.rglob("*") if p.is_file()):
+            if limit is not None and yielded >= limit:
+                return
             name = file.relative_to(self._root).as_posix()
             if name > after:
+                yielded += 1
                 yield name
 
     async def delete_prefix(self, prefix: str) -> int:
@@ -135,13 +144,20 @@ class GcsNamedObjectStore:
     async def exists(self, name: str) -> bool:
         return bool(await asyncio.to_thread(self._bucket.blob(name).exists))
 
-    async def names(self, prefix: str, *, after: str = "") -> AsyncIterator[str]:
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
         def _list() -> list[str]:
-            # `start_offset` is inclusive; the caller has already seen `after`.
+            # `start_offset` is inclusive, so one extra result covers `after`
+            # itself; the bucket never hands back more than that page.
             blobs = self._client.list_blobs(
-                self._bucket, prefix=prefix, start_offset=after or None
+                self._bucket,
+                prefix=prefix,
+                start_offset=after or None,
+                max_results=None if limit is None else limit + 1,
             )
-            return sorted(blob.name for blob in blobs if blob.name > after)
+            names = sorted(blob.name for blob in blobs if blob.name > after)
+            return names if limit is None else names[:limit]
 
         for name in await asyncio.to_thread(_list):
             yield name
