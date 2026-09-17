@@ -1140,13 +1140,16 @@ async def test_gateway_activation_keeps_integrity_error_when_compensation_fails(
 async def test_transient_gateway_control_plane_failure_remains_retryable(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
+    """418 finding 3: a single `LiteLLM identity token was unavailable`-style
+    failure must not fail the job, even though `job.max_attempts` is 1 -- the
+    dedicated retry budget, not the generic attempt count, governs this path."""
     from ge_core.adapters.litellm_proxy import LiteLlmProxyError
     from ge_core.ports.model_gateway import ModelTarget
 
     class UnavailableGatewayRoutes(RecordingGatewayRoutes):
         async def prepare(self, request):
             self.prepared.append(request)
-            raise LiteLlmProxyError("LiteLLM /key/generate returned HTTP 503")
+            raise LiteLlmProxyError("LiteLLM identity token was unavailable")
 
     lifecycle = UnavailableGatewayRoutes()
     service = make_service(
@@ -1174,10 +1177,360 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
     await service.tick()
     await session.refresh(job)
 
+    assert job.status is RunStatus.PENDING
+    assert job.failure_reason is None
+    assert "LiteLlmProxyError" in (job.last_error or "")
+    assert job.gateway_launch_retries == 1
+
+
+async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A job whose gateway raises the transport error 3 times then succeeds
+    launches on the 4th tick, with the expected backoff between attempts."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class FlakyThenRecoveringGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            if len(self.prepared) < 3:
+                self.prepared.append(request)
+                raise LiteLlmProxyError("LiteLLM identity token was unavailable")
+            return await super().prepare(request)
+
+    lifecycle = FlakyThenRecoveringGatewayRoutes()
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "gateway-flaky-recovering-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+
+    expected_backoffs = [60, 120, 240]
+    for expected_backoff in expected_backoffs:
+        before = datetime.now(UTC)
+        await service.tick()
+        await session.refresh(job)
+        assert job.status is RunStatus.PENDING
+        elapsed = (job.available_at - before).total_seconds()
+        assert expected_backoff - 2 <= elapsed <= expected_backoff + 2
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status in (RunStatus.RUNNING, RunStatus.SUCCEEDED)
+    assert len(runner.submissions) == 1
+    # The generic attempt budget was never charged by the three deferred retries.
+    assert job.attempts == 1
+    assert job.gateway_launch_retries == 0
+
+
+async def test_gateway_transport_fails_after_retry_budget_exhausted(
+    session, users, ingested_task, bundle_storage, tmp_path, caplog
+) -> None:
+    """A job whose gateway keeps failing fails after the retry budget, with
+    the real exception class in `last_error`, one ERROR, and bounded WARNINGs."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class AlwaysUnavailableGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM identity token was unavailable")
+
+    lifecycle = AlwaysUnavailableGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-always-unavailable-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+
+    caplog.set_level(logging.WARNING, logger="ge_worker.service")
+    for _ in range(service._GATEWAY_LAUNCH_RETRY_LIMIT):
+        await service.tick()
+        await session.refresh(job)
+        if job.status is RunStatus.PENDING:
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+
     assert job.status is RunStatus.FAILED
     assert job.failure_stage == "agent"
     assert job.failure_reason == "gateway_transport"
     assert job.failure_retryable is True
+    assert "LiteLlmProxyError" in (job.last_error or "")
+    assert "LiteLLM identity token was unavailable" in (job.last_error or "")
+    gateway_records = [
+        r for r in caplog.records if "gateway transport retry" in r.getMessage()
+    ]
+    errors = [r for r in gateway_records if r.levelname == "ERROR"]
+    warnings = [r for r in gateway_records if r.levelname == "WARNING"]
+    assert len(errors) == 1
+    assert "budget exhausted" in errors[0].getMessage()
+    assert len(warnings) == service._GATEWAY_LAUNCH_RETRY_LIMIT - 1
+    # The spent budget stays on the failed row; a retry is a new row (retry_agent_job).
+    assert job.gateway_launch_retries == service._GATEWAY_LAUNCH_RETRY_LIMIT - 1
+
+
+async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrapper(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Codex, PR 422: a regrade that exhausts the gateway retry budget is a
+    grader-stage failure and its regrade-sources wrapper is discarded."""
+    import ge_worker.service as service_module
+    from ge_api.db.tables import Job
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.models.market import CredentialSource as _CredentialSource
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class AlwaysUnavailableGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM identity token was unavailable")
+
+    lifecycle = AlwaysUnavailableGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-regrade-exhausted",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    trial_id = uuid4()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=job.job_id,
+            trial_name="t0",
+            task_name="acme/widget",
+            agent_name="goose",
+            credential_source=_CredentialSource.UNKNOWN,
+            harbor_payload=JUDGE_FAILURE,
+        )
+    )
+    await session.flush()
+    job.retry_of_trial_id = trial_id
+    await session.commit()
+    wrapper = (
+        service._services.settings.bundle_root.parent
+        / "regrade-sources"
+        / str(job.job_id)
+    )
+
+    async def exposed_source(_session, _job, *, bundle_root) -> None:
+        wrapper.mkdir(parents=True, exist_ok=True)  # what the real one leaves behind
+
+    monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)
+
+    for _ in range(service._GATEWAY_LAUNCH_RETRY_LIMIT):
+        await service.tick()
+        await session.refresh(job)
+        if job.status is RunStatus.PENDING:
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "gateway_transport"
+    assert job.failure_stage == "grader"
+    assert not wrapper.exists()
+
+
+async def test_a_permanent_gateway_client_error_does_not_enter_the_transport_budget(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex, PR 422 r2: a 401/403/400 from the gateway keeps today's single
+    nack-and-fail classification; only status-less or 5xx failures get the budget."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class UnauthorizedGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM refused the key", status_code=401)
+
+    lifecycle = UnauthorizedGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-unauthorized",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+
+    for _ in range(job.max_attempts):
+        await service.tick()
+        await session.refresh(job)
+        assert job.gateway_launch_retries == 0
+        if job.status is RunStatus.PENDING:
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+
+    assert job.status is RunStatus.FAILED
+    assert job.attempts == job.max_attempts
+    assert job.failure_reason == "gateway_transport"
+    assert "refused the key" in (job.last_error or "")
+
+
+async def test_gateway_transport_retry_budget_survives_a_worker_handoff(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex security r2, PR 422: the budget lives on the row. A fresh worker
+    claiming the deferred job continues the count instead of restarting it.
+    Red before: each new JobService started at attempt 1."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class AlwaysUnavailableGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM identity token was unavailable")
+
+    lifecycle = AlwaysUnavailableGatewayRoutes()
+
+    def worker(name: str):
+        return make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / name,
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        )
+
+    first = worker("worker-a")
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=first._services.meter,
+        bundle_root=first._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+
+    # Every claim after the first comes from a brand-new worker process.
+    workers = [first] + [worker(f"worker-{n}") for n in range(1, 5)]
+    for n, service in enumerate(workers):
+        await service.tick()
+        await session.refresh(job)
+        if job.status is RunStatus.PENDING:
+            assert job.gateway_launch_retries == n + 1
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "gateway_transport"
+    assert len(lifecycle.prepared) == first._GATEWAY_LAUNCH_RETRY_LIMIT
+
+
+async def test_a_gateway_redirect_does_not_enter_the_transport_budget(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex, PR 422 r3: a 3xx from the origin is configuration, not an outage;
+    it keeps the plain nack like any other non-5xx status. Red before: the
+    budget admitted every status outside 4xx."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class RedirectingGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            self.prepared.append(request)
+            raise LiteLlmProxyError("LiteLLM redirected /key/generate", status_code=302)
+
+    lifecycle = RedirectingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-redirect",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+
+    for _ in range(job.max_attempts):
+        await service.tick()
+        await session.refresh(job)
+        assert job.gateway_launch_retries == 0
+        if job.status is RunStatus.PENDING:
+            job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+            await session.commit()
+
+    assert job.status is RunStatus.FAILED
+    assert job.attempts == job.max_attempts
+    assert job.failure_reason == "gateway_transport"
+    assert "redirected" in (job.last_error or "")
 
 
 async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
@@ -1233,7 +1586,9 @@ async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
     await service.tick()
     await session.refresh(job)
 
-    assert job.attempts == 2
+    # 418 finding 3: a gateway_transport retry is deferred, not charged, so
+    # the generic attempt count reflects only this one successful claim.
+    assert job.attempts == 1
     assert len(runner.submissions) == 1
     runtime = runner.submissions[0].gateway_runtime
     assert runtime is not None

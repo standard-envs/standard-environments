@@ -702,7 +702,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "abb19270903b99e201f7f1723c709b6cb44254aadaa2e981a9c291a2fafd502b",
+        "sha256": "58dd94dd2a525588f6d4db24c7f84139b0ff4c63d92c876712d8a5c5ed399387",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -1678,7 +1678,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b2c9f3d6bf691627f78ddbf8fa40798f06bec94f4cf4039e1480c145e18fc02b",
+        "sha256": "35323dcb558ed68bafbbaa60531b5dc925f60fb2a0bb25ac92817fa739ab192c",
         "word_count": 2745,
         "verified_count": 1
       }

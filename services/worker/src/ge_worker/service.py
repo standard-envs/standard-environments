@@ -1538,6 +1538,8 @@ class JobService:
             environment_kwargs["dataset"] = await store.task_org(session, job)
         try:
             gateway_runtime = await self._gateway_runtime(session, job)
+            if job.gateway_launch_retries:
+                job.gateway_launch_retries = 0
         except store.StaleLease:
             raise
         except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
@@ -1547,15 +1549,24 @@ class JobService:
             error = f"gateway route unusable: {type(exc).__name__}: {exc}"
             if transient:
                 assert isinstance(exc, LiteLlmProxyError)
-                await self._nack(
-                    session,
-                    job,
-                    error=error,
-                    failure_reason=(
-                        "rate_limit" if exc.status_code == 429 else "gateway_transport"
-                    ),
-                    failure_retryable=True,
-                )
+                status_code = exc.status_code
+                if status_code is not None and status_code < 500:
+                    # Only a status-less or 5xx failure is an outage; a rate
+                    # limit keeps its own reason, any other 3xx/4xx keeps the
+                    # plain nack (Codex, PR 422 r2/r3).
+                    await self._nack(
+                        session,
+                        job,
+                        error=error,
+                        failure_reason=(
+                            "rate_limit" if status_code == 429 else "gateway_transport"
+                        ),
+                        failure_retryable=True,
+                    )
+                else:
+                    await self._retry_gateway_transport_launch(
+                        session, job, error=error
+                    )
             else:
                 await store.fail_unstarted_launch(
                     session,
@@ -1723,6 +1734,53 @@ class JobService:
             return False
         owner = await session.get(User, job.submitted_by, populate_existing=True)
         return owner is not None and not owner.is_active
+
+    _GATEWAY_LAUNCH_RETRY_LIMIT = 5
+
+    async def _retry_gateway_transport_launch(
+        self, session: AsyncSession, job: JobSubmission, *, error: str
+    ) -> None:
+        """418 finding 3: bounded, backed-off launch retries for a transient
+        gateway outage, so the trial (never started) waits instead of failing."""
+        attempt = job.gateway_launch_retries + 1
+        if attempt >= self._GATEWAY_LAUNCH_RETRY_LIMIT:
+            logger.error(
+                "gateway transport retry budget exhausted for %s after %d attempts: %s",
+                job.job_id,
+                attempt,
+                error,
+            )
+            # A regrade that dies here is a grader-stage failure and must not
+            # leave its regrade wrapper behind (Codex, PR 422).
+            await self._discard_grading_retry_wrapper(job)
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=error,
+                failure_reason="gateway_transport",
+                failure_retryable=True,
+                failure_stage=_retry_failure_stage(job),
+            )
+            return
+        # Written under the claim's lease and flushed with the deferral, so
+        # whichever worker claims next continues the same budget.
+        job.gateway_launch_retries = attempt
+        backoff_seconds = min(60 * 2 ** (attempt - 1), 300)
+        next_attempt_at = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
+        logger.warning(
+            "gateway transport retry %d/%d for %s, next attempt at %s: %s",
+            attempt,
+            self._GATEWAY_LAUNCH_RETRY_LIMIT - 1,
+            job.job_id,
+            next_attempt_at.isoformat(),
+            error,
+        )
+        await store.defer_unstarted_launch(
+            session,
+            job,
+            error=f"{error}; retrying at {next_attempt_at.isoformat()}",
+            retry_in_seconds=backoff_seconds,
+        )
 
     async def _nack(
         self,
