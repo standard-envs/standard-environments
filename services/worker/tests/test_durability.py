@@ -5077,3 +5077,43 @@ async def test_a_poll_waits_for_the_in_flight_relay_pull_before_asking_the_runne
         "pull finished",
         "status succeeded",
     ]
+
+
+class SlowRelayCancelRunner(SlowRelayRunner):
+    async def runtime_state(self, job_id: UUID) -> RuntimeState:
+        return RuntimeState.ACTIVE
+
+    async def cancel(self, handle: RunHandle) -> RunHandle:
+        self.events.append("cancel")
+        return await super().cancel(handle)
+
+
+async def test_a_cancel_waits_for_the_in_flight_relay_pull_before_asking_the_runner(
+    session, users, worker_settings
+) -> None:
+    """The runner's cancel can find the provider already terminal and
+    materialise `job.output_dir` too, so it waits for the pull like a status
+    does (CodeRabbit, 418 r4)."""
+    runner = SlowRelayCancelRunner(result=job_result([trial_result()]))
+    service = make_service(
+        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
+    )
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    await service.poll(session, job)
+    await asyncio.wait_for(runner.pull.started.wait(), 5)
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+    asyncio.get_running_loop().call_later(0.05, runner.pull.release.set)
+
+    outcome = await asyncio.wait_for(service.poll(session, job), 10)
+    await _drain_live_previews(service)
+
+    assert outcome.status is RunStatus.CANCELLED
+    assert runner.events[:4] == [
+        "status running",
+        "pull started",
+        "pull finished",
+        "cancel",
+    ]
