@@ -52,9 +52,6 @@ class JobLogRead(BaseModel):
     streaming: bool = False  # read while the job runs; it will grow (414)
 
 
-_TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
-
-
 class LogPreviewWithheld(Exception):
     pass
 
@@ -367,7 +364,11 @@ async def read_job_logs(
     cache_scope: tuple[str, str] | None = None,
 ) -> list[JobLogRead]:
     status = getattr(job, "status", None)
-    running = status is not None and status not in _TERMINAL
+    # Only an active execution streams: not a pending job, not one whose
+    # terminal checkpoint is already durable (CodeRabbit, 418).
+    running = (
+        status == RunStatus.RUNNING and getattr(job, "terminal_status", None) is None
+    )
     if job.environment not in {"gcpbatch", "awsbatch"}:
         try:
             log = await asyncio.to_thread(

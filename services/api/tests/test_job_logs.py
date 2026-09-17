@@ -924,3 +924,28 @@ async def test_running_batch_job_lists_the_agent_phase_once_while_its_digest_is_
     phases = [SimpleNamespace(phase="agent", output_digest=None)]
     logs = await job_logs.read_job_logs(job, phases, None, None, scrub)
     assert [(log.phase, log.status) for log in logs] == [("agent", "pending")]
+
+
+async def test_only_an_active_run_streams_its_log(tmp_path):
+    """A pending job, or a running one whose terminal checkpoint is durable,
+    is not producing logs: its read is a plain read (CodeRabbit, 418)."""
+    from ge_api.services import job_logs
+
+    job_id = uuid4()
+    output = tmp_path / "jobs" / str(job_id)
+    output.mkdir(parents=True)
+    (tmp_path / "harbor.log").write_text("boot\n")
+    pending = SimpleNamespace(
+        environment="docker", status="pending", output_dir=str(output), job_id=job_id
+    )
+    checkpointed = SimpleNamespace(
+        environment="docker",
+        status="running",
+        terminal_status="succeeded",
+        output_dir=str(output),
+        job_id=job_id,
+    )
+    for job in (pending, checkpointed):
+        logs = await job_logs.read_job_logs(job, [], None, None, scrub)
+        assert logs[0].status == "available"
+        assert logs[0].streaming is False
