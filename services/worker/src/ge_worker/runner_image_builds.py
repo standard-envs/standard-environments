@@ -81,8 +81,8 @@ _IMAGE_LANES = ("gcpbatch", "awsbatch")
 
 
 def _adopt_pinned_image(runner: object, verified: list[str]) -> None:
-    """AWS pins a digest per region, so a verified CI image is adopted here;
-    GCP's configured tag already follows the publish."""
+    """AWS adopts the image its job definitions run, so provenance matches
+    execution (429); GCP's configured tag already follows the publish."""
     regions = getattr(runner, "regions", None)
     adopt = getattr(runner, "adopt_runner_image", None)
     if not verified or not isinstance(regions, dict) or adopt is None:

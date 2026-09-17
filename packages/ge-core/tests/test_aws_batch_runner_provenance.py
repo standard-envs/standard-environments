@@ -949,6 +949,9 @@ async def test_verified_contract_images_requires_a_positive_label_match(
     """426 (Codex r2): a matching label verifies; another contract, an
     unreadable registry, or no registry verifies nothing."""
     runner = _ensure_ready_runner(tmp_path)
+    runner.clients.call = AsyncMock(
+        return_value={"jobDefinitions": [{"containerProperties": {"image": IMAGE}}]}
+    )
 
     async def matching(url):
         return json.dumps({"config": {"Labels": _image_labels(SAME_PIN)}}).encode()
@@ -964,32 +967,47 @@ async def test_verified_contract_images_requires_a_positive_label_match(
     assert await runner.verified_contract_images(_contract_for(SAME_PIN)) == []
 
 
-async def test_verified_contract_images_prefers_the_ci_published_main_tag(
+async def test_verified_contract_images_read_the_job_definition_images(
     tmp_path, monkeypatch
 ) -> None:
-    """426 (Codex r2): CI pushes `<repository>:main`; AWS pins a digest, so the
-    verified tag digest is offered first for the worker to record and adopt."""
+    """Codex (PR 429): AWS Batch runs the job definition's image, so a CI tag
+    the definitions do not name yet verifies nothing."""
     runner = _ensure_ready_runner(tmp_path)
     repository = IMAGE.partition("@")[0]
     published = f"{repository}@sha256:" + "c" * 64
-
-    async def respond(request):
-        if request.method == "HEAD":
-            assert request.url.path.endswith("/manifests/main")
-            return httpx.Response(
-                200, headers={"Docker-Content-Digest": "sha256:" + "c" * 64}
-            )
-        if "/blobs/" in request.url.path:
-            labels = _image_labels(SAME_PIN)
-            return httpx.Response(200, json={"config": {"Labels": labels}})
-        return httpx.Response(200, json={"config": {"digest": "sha256:" + "b" * 64}})
-
-    resolver = RegistryImageResolver(
-        token=AsyncMock(return_value="puller"),
-        http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    runner.clients.call = AsyncMock(
+        return_value={
+            "jobDefinitions": [
+                {"containerProperties": {"image": IMAGE}},
+                {"containerProperties": {"image": IMAGE}},
+            ]
+        }
     )
-    _install_resolver(monkeypatch, resolver)
+
+    async def matching(url):
+        return json.dumps({"config": {"Labels": _image_labels(SAME_PIN)}}).encode()
+
+    _install_resolver(monkeypatch, _resolver(matching))
 
     verified = await runner.verified_contract_images(_contract_for(SAME_PIN))
 
-    assert verified == [published, IMAGE]
+    assert verified == [IMAGE], "only what the job definitions run is verified"
+    assert published not in verified
+    assert runner.clients.call.await_args.kwargs["jobDefinitions"] == ["ad", "gd"]
+
+
+async def test_verified_contract_images_skip_a_definition_image_off_contract(
+    tmp_path, monkeypatch
+) -> None:
+    runner = _ensure_ready_runner(tmp_path)
+    stale = IMAGE.replace("a" * 64, "d" * 64)
+    runner.clients.call = AsyncMock(
+        return_value={"jobDefinitions": [{"containerProperties": {"image": stale}}]}
+    )
+
+    async def matching(url):
+        return json.dumps({"config": {"Labels": _image_labels(WORKER_PIN)}}).encode()
+
+    _install_resolver(monkeypatch, _resolver(matching))
+
+    assert await runner.verified_contract_images(_contract_for(SAME_PIN)) == []
