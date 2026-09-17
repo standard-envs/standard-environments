@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T00:15:32.698301+00:00",
+    "extracted_at": "2026-09-17T02:55:18.223529+00:00",
     "root_path": ".",
     "node_count": 361,
     "edge_count": 887,
@@ -620,7 +620,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "080ad7703d7d54e69aa2ed021f347d64c56a9ea6a99e2468c06ba7b1574d1196",
+        "sha256": "ddd67afbbcc6ff680216667f0faeb858bc63501d83b8da866e7d57cf5034baf7",
         "word_count": 2713,
         "verified_count": 1
       }
@@ -702,7 +702,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "abb19270903b99e201f7f1723c709b6cb44254aadaa2e981a9c291a2fafd502b",
+        "sha256": "58dd94dd2a525588f6d4db24c7f84139b0ff4c63d92c876712d8a5c5ed399387",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -729,8 +729,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2cf0f1efd82dc4c3ce22aa7cccbb2ad03d462be46d1707d0783d074d5472ebc0",
-        "word_count": 4016,
+        "sha256": "7a1c7d473054d50671fdc3e1c95598f4f890f681185350eb361460976013c153",
+        "word_count": 3945,
         "verified_count": 1
       }
     },
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e1aad87bde8db493b1f4ad51a05122baab02d656abc9d01190c4d4cff35047f3",
+        "sha256": "0fc1dccaa2e1de50bb94b11d651b3e20507271b6a8cf005be76593e22309490e",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -1678,7 +1678,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9bde3959bb371e82fbacf66545b052f36656f1cf6ef60f5040d9f27a85e6fcc1",
+        "sha256": "1604adabaf868897aa40a8a60ddfb9954f5b19c24fd51af49ce430ee915e5fe5",
         "word_count": 2853,
         "verified_count": 1
       }
