@@ -182,6 +182,7 @@ from ge_worker.image_build import (
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.placement_observer import PlacementDecisionObserver
+from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
 from ge_worker.runner_image_builds import (
     advance_runner_image_builds,
     reconcile_runner_images,
@@ -3955,6 +3956,27 @@ class JobService:
                     refresh_cache=self._studio_lane_refresh_at,
                 )
                 self._log_studio_waits(studio.wait_reasons)
+                # 429: a run-group's own max_concurrency is independent of
+                # (and stacks with) Studio's lane admission; a job either
+                # mechanism blocks is excluded everywhere studio.blocked_job_ids
+                # was, and a job both admit is reserved the smaller count.
+                group_concurrency = await run_group_concurrency_for_tick(session)
+                blocked_job_ids = list(
+                    {*studio.blocked_job_ids, *group_concurrency.blocked_job_ids}
+                )
+
+                def _reserve_admitted_trials(job: JobSubmission) -> None:
+                    candidates = [
+                        value
+                        for value in (
+                            studio.reservations.get(job.job_id),
+                            group_concurrency.reservations.get(job.job_id),
+                        )
+                        if value is not None
+                    ]
+                    if candidates:
+                        reserve_lanes(job, min(candidates))
+
                 for _ in range(self._settings.max_launches_per_tick):
                     claimed = None
                     if cap_local > 0 and local_kinds:
@@ -3963,7 +3985,7 @@ class JobService:
                             kinds=local_kinds,
                             environments=[local],
                             lease_seconds=self._settings.lease_seconds,
-                            exclude_job_ids=studio.blocked_job_ids,
+                            exclude_job_ids=blocked_job_ids,
                         )
                         if claimed is not None:
                             cap_local -= 1
@@ -3973,14 +3995,13 @@ class JobService:
                             kinds=claim_kinds,
                             environments=remote,
                             lease_seconds=self._settings.lease_seconds,
-                            exclude_job_ids=studio.blocked_job_ids,
+                            exclude_job_ids=blocked_job_ids,
                         )
                         if claimed is not None:
                             cap_remote -= 1
                     if claimed is None:
                         break
-                    if claimed.job_id in studio.reservations:
-                        reserve_lanes(claimed, studio.reservations[claimed.job_id])
+                    _reserve_admitted_trials(claimed)
                     reservations.append(claimed)
                     touched += 1
 
@@ -3999,7 +4020,7 @@ class JobService:
                     eligible_aws = [
                         job_id
                         for job_id in await self._aws_claimable_ids(session)
-                        if job_id not in studio.blocked_job_ids
+                        if job_id not in blocked_job_ids
                     ][:cap_aws]
                     await self._start_aws_admission(session, eligible_aws)
                     for _ in range(len(eligible_aws)):
@@ -4012,8 +4033,7 @@ class JobService:
                         )
                         if claimed is None:
                             break
-                        if claimed.job_id in studio.reservations:
-                            reserve_lanes(claimed, studio.reservations[claimed.job_id])
+                        _reserve_admitted_trials(claimed)
                         reservations.append(claimed)
                         touched += 1
 

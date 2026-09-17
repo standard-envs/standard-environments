@@ -111,6 +111,7 @@ function BenchmarkRunLauncherIntent({
   );
   const [rounds, setRounds] = useState(1);
   const [parallelism, setParallelism] = useState("");
+  const [maxConcurrency, setMaxConcurrency] = useState("");
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -190,6 +191,32 @@ function BenchmarkRunLauncherIntent({
     (!Number.isSafeInteger(Number(parallelism)) || Number(parallelism) < 1)
       ? "Enter a positive whole number for simultaneous executions."
       : null;
+  // 429: a subscription CLI's own rate limiter caps how many trials can run
+  // against it at once; the control appears only when an ordered target
+  // actually rides one, detected from the picked credential's source.
+  const subscriptionTargets = targets.filter(
+    (target) => target.credentialSource === "byo_oauth",
+  );
+  const hasSubscriptionTarget = subscriptionTargets.length > 0;
+  const subscriptionCredentialIdsKey = subscriptionTargets
+    .map((target) => target.credentialId)
+    .join(",");
+  const subscriptionDefaultMaxConcurrency = useMemo(() => {
+    for (const target of subscriptionTargets) {
+      const agent = roster.find((entry) => entry.name === target.harness);
+      const choice = agent?.credentialChoices?.find(
+        (candidate) => candidate.credentialId === target.credentialId,
+      );
+      if (choice?.defaultMaxConcurrency) return choice.defaultMaxConcurrency;
+    }
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subscriptionCredentialIdsKey, roster]);
+  const maxConcurrencyRefusal =
+    hasSubscriptionTarget && maxConcurrency &&
+    (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
+      ? "Enter a positive whole number for the concurrency cap."
+      : null;
   const laneRefusal =
     laneReadiness.error && lanes.length === 0
       ? laneReadiness.error.message
@@ -227,6 +254,23 @@ function BenchmarkRunLauncherIntent({
     setLaunchNotice(null);
   }, [controlledSelectionKey]);
 
+  // 429: pre-fill the concurrency cap from the credential's registry default
+  // the first time a subscription target is picked; never overwrites a value
+  // the contributor already typed, and never re-fills once offered even if
+  // they clear it back to blank (blank stays a deliberate "uncapped").
+  const maxConcurrencyAutoFilled = useRef(false);
+  useEffect(() => {
+    if (
+      hasSubscriptionTarget &&
+      subscriptionDefaultMaxConcurrency &&
+      maxConcurrency === "" &&
+      !maxConcurrencyAutoFilled.current
+    ) {
+      maxConcurrencyAutoFilled.current = true;
+      setMaxConcurrency(String(subscriptionDefaultMaxConcurrency));
+    }
+  }, [hasSubscriptionTarget, subscriptionDefaultMaxConcurrency, maxConcurrency]);
+
   function changeIntent(change: () => void) {
     idempotencyKey.current = null;
     setError(null);
@@ -252,7 +296,7 @@ function BenchmarkRunLauncherIntent({
   }
 
   async function launch() {
-    if (!runLane || laneRefusal || parallelismRefusal) return;
+    if (!runLane || laneRefusal || parallelismRefusal || maxConcurrencyRefusal) return;
     const configured = configuredRunRequest({
       roster,
       selectedTargets: targets,
@@ -293,6 +337,9 @@ function BenchmarkRunLauncherIntent({
       nAttempts: rounds,
       ...(selectedLaneStatus?.supportsParallelism && parallelism
         ? { parallelism: Number(parallelism) }
+        : {}),
+      ...(hasSubscriptionTarget && maxConcurrency
+        ? { maxConcurrency: Number(maxConcurrency) }
         : {}),
       automaticRetryMaxRetries: automaticRetries,
       sandbox: runLane,
@@ -544,6 +591,31 @@ function BenchmarkRunLauncherIntent({
             <span>Leave blank for all executions. A lower limit runs them in waves.</span>
           </label>
         ) : null}
+        {hasSubscriptionTarget ? (
+          <label className="grid gap-1 font-mono text-[11px] text-faint">
+            Max concurrent trials
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={maxConcurrency}
+              placeholder="Uncapped"
+              disabled={isSubmitting}
+              className="input w-56"
+              aria-label="Max concurrent trials"
+              onChange={(event) =>
+                changeIntent(() => setMaxConcurrency(event.target.value))
+              }
+            />
+            {maxConcurrencyRefusal ? (
+              <span role="alert">{maxConcurrencyRefusal}</span>
+            ) : null}
+            <span>
+              A subscription credential shares one account&apos;s rate limit across
+              every concurrent trial; cap it to avoid self-inflicted 429s.
+            </span>
+          </label>
+        ) : null}
         <div
           data-launch-step="automatic-retries"
           className="grid justify-items-start gap-1"
@@ -619,6 +691,7 @@ function BenchmarkRunLauncherIntent({
               Boolean(refusal) ||
               Boolean(laneRefusal) ||
               Boolean(parallelismRefusal) ||
+              Boolean(maxConcurrencyRefusal) ||
               selectedCount === 0
             }
           >

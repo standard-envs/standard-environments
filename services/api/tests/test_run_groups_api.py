@@ -7804,3 +7804,58 @@ async def test_a_task_whose_publish_started_is_held_while_its_siblings_launch(
         held.setdefault(job.task_id, job.pending_image_publish_workflow_id is not None)
         assert held[job.task_id] == (job.pending_image_publish_workflow_id is not None)
     assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
+
+
+# --- 429: user-set max concurrency for a subscription-routed run -----------
+
+
+async def test_run_group_stores_and_returns_its_max_concurrency(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="subscription-cap")
+    request["run"]["max_concurrency"] = 3
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    group = response.json()
+    assert group["max_concurrency"] == 3
+
+    stored = await session.get(RunGroup, UUID(group["group_id"]))
+    assert stored is not None
+    assert stored.max_concurrency == 3
+
+    read = await client.get(f"/run-groups/{group['group_id']}", headers=as_user(USER))
+    assert read.status_code == 200
+    assert read.json()["max_concurrency"] == 3
+
+
+async def test_run_group_omits_max_concurrency_by_default(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="no-cap"),
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["max_concurrency"] is None
+    stored = await session.get(RunGroup, UUID(response.json()["group_id"]))
+    assert stored is not None
+    assert stored.max_concurrency is None
+
+
+async def test_run_group_refuses_a_non_positive_max_concurrency(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="bad-cap")
+    request["run"]["max_concurrency"] = 0
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 422, response.text

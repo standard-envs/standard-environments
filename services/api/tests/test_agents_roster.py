@@ -2823,6 +2823,10 @@ async def test_mixed_kind_credentials_are_offered_as_distinct_choices(
     assert by_kind["oauth_subscription"]["label"] == "Main Sub"
     assert by_kind["oauth_subscription"]["source"] == "byo_oauth"
     assert by_kind["api_key"]["source"] == "byo_api_key"
+    # 429: the subscription choice carries the launcher's "max concurrent
+    # trials" default; the API-key choice never does (no rate limiter to cap).
+    assert by_kind["oauth_subscription"]["default_max_concurrency"] == 2
+    assert by_kind["api_key"]["default_max_concurrency"] is None
     # Each choice carries its own catalog object; whether it is populated depends
     # on the catalog service, which the unit test below pins per credential.
     assert all("model_catalog" in c for c in codex["credential_choices"])

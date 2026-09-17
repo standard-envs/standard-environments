@@ -29,6 +29,10 @@ class RunGroup(Base):
         sa.CheckConstraint(
             "parallelism IS NULL OR parallelism >= 1", name="parallelism_positive"
         ),
+        sa.CheckConstraint(
+            "max_concurrency IS NULL OR max_concurrency >= 1",
+            name="max_concurrency_positive",
+        ),
         sa.CheckConstraint("selected_task_count >= 1", name="tasks_positive"),
         sa.CheckConstraint(
             "total_task_count IS NULL OR total_task_count >= selected_task_count",
@@ -82,6 +86,9 @@ class RunGroup(Base):
     comparison_fingerprint_digest: Mapped[str | None] = mapped_column(sa.Text)
     n_attempts: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     parallelism: Mapped[int | None] = mapped_column(sa.Integer)
+    #: User-set cap on concurrent trials for a run riding a subscription CLI's
+    #: rate limiter (429); lane-agnostic, unlike AWS-only `parallelism`.
+    max_concurrency: Mapped[int | None] = mapped_column(sa.Integer)
     aws_admission_deadline: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )

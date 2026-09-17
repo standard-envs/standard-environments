@@ -51,9 +51,11 @@ from ge_core.models.market import CredentialSource
 
 __all__ = [
     "ANTIGRAVITY_REQUIRED_SCOPES",
+    "DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY",
     "EXPIRY_WARNING_WINDOW",
     "PROVIDER_CREDENTIAL_ENV_NAMES",
     "PROVIDER_ENV_SURFACE",
+    "SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS",
     "CredentialHealth",
     "CredentialKind",
     "CredentialMaterial",
@@ -68,6 +70,7 @@ __all__ = [
     "provider_display_name",
     "reject_kind_without_a_path",
     "reject_wrong_antigravity_token",
+    "subscription_max_concurrency_default",
     "usable_kinds_for",
 ]
 
@@ -315,6 +318,33 @@ def credential_source_for(kind: CredentialKind) -> CredentialSource:
         CredentialSource.BYO_OAUTH
         if kind is CredentialKind.OAUTH_SUBSCRIPTION
         else CredentialSource.BYO_API_KEY
+    )
+
+
+#: A subscription's own rate limiter caps how many trials can run against it
+#: at once before the run's retry budget starts absorbing self-inflicted 429s
+#: (ticket 429). One declarative row per (provider, kind) a new subscription
+#: adds a line to, rather than a CLI-name special case; a pair absent here
+#: falls back to `DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY`.
+SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS: dict[
+    tuple[CredentialProvider, CredentialKind], int
+] = {}
+
+#: The default for any (provider, kind) pair not named above -- every
+#: OAuth-subscription pair registered today (ANTHROPIC, OPENAI, ANTIGRAVITY x
+#: OAUTH_SUBSCRIPTION) uses it.
+DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY = 2
+
+
+def subscription_max_concurrency_default(
+    provider: CredentialProvider, kind: CredentialKind
+) -> int:
+    """The launcher's pre-filled "max concurrent trials" suggestion for a
+    subscription-routed credential; callers gate on `kind is
+    CredentialKind.OAUTH_SUBSCRIPTION` (or `credential_source_for(kind) is
+    CredentialSource.BYO_OAUTH`) before reading this."""
+    return SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS.get(
+        (provider, kind), DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY
     )
 
 

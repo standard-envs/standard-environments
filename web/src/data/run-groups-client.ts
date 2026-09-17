@@ -77,6 +77,7 @@ const groupWireSchema = z.object({
   environment: z.string(),
   root_error: z.string().nullable().default(null),
   notice: z.string().nullable().optional().default(null),
+  max_concurrency: z.number().int().positive().nullable().optional().default(null),
   targets: z.array(
     z.object({ harness: z.string(), model_name: z.string().nullable() }),
   ),
@@ -252,6 +253,9 @@ export interface RunGroup {
   readonly environment: string;
   readonly rootError?: string | null;
   readonly notice?: string | null;
+  /** A user-set cap on concurrent trials for a subscription-routed run
+   *  (429); pair with `progress.runningCount` for "N of M running". */
+  readonly maxConcurrency?: number | null;
   readonly targets: readonly {
     readonly harness: string;
     readonly modelName: string | null;
@@ -401,6 +405,9 @@ export interface SubmitRunGroupInput {
     readonly gateway?: "litellm";
     readonly nAttempts: number;
     readonly parallelism?: number;
+    /** User-set cap on concurrent trials for a run riding a subscription
+     *  CLI's own rate limiter (429); lane-agnostic, unlike `parallelism`. */
+    readonly maxConcurrency?: number;
     /** 194: sent explicitly; server default is 1 when this is omitted. */
     readonly automaticRetryMaxRetries?: number;
     readonly credentialId?: string;
@@ -430,6 +437,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     environment: wire.environment,
     rootError: wire.root_error,
     notice: wire.notice,
+    maxConcurrency: wire.max_concurrency,
     targets: wire.targets.map((target) => ({
       harness: target.harness,
       modelName: target.model_name,
@@ -683,6 +691,9 @@ export async function submitRunGroup(
         ...(input.run.gateway ? { gateway: input.run.gateway } : {}),
         n_attempts: input.run.nAttempts,
         ...(input.run.parallelism !== undefined ? { parallelism: input.run.parallelism } : {}),
+        ...(input.run.maxConcurrency !== undefined
+          ? { max_concurrency: input.run.maxConcurrency }
+          : {}),
         automatic_retry: {
           max_retries: input.run.automaticRetryMaxRetries ?? 1,
         },

@@ -699,6 +699,12 @@ function GroupRow({
             <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
           ) : null}
         </div>
+        {group.maxConcurrency ? (
+          <span className="block pt-1 text-[10.5px] text-faint">
+            {group.progress.runningCount} of {group.plannedTrialCount} running &middot;
+            capped at {group.maxConcurrency} by your subscription setting
+          </span>
+        ) : null}
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
         {group.submittedBy}

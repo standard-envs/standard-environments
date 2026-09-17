@@ -644,6 +644,7 @@ async def finalize_run_group(
         comparison_fingerprint_digest=fingerprint.digest,
         n_attempts=snapshot.n_attempts,
         parallelism=body.run.parallelism,
+        max_concurrency=body.run.max_concurrency,
         selected_task_count=len(prepared.tasks),
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),
@@ -1502,6 +1503,7 @@ async def _run_group_reads(
             created_at=group.created_at,
             environment=group.environment,
             parallelism=group.parallelism,
+            max_concurrency=group.max_concurrency,
             root_error=next(
                 (
                     child.read.error
