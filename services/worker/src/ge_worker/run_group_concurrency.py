@@ -18,7 +18,7 @@ from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.ports.runner import RunStatus
 from ge_worker.store import claim_readiness_conditions
-from ge_worker.studio_admission import _is_quota_waiting, _trial_count
+from ge_worker.studio_admission import _trial_count
 
 __all__ = [
     "RunGroupConcurrencyAdmission",
@@ -37,14 +37,8 @@ class RunGroupConcurrencyAdmission:
 
 
 async def _running_trials_by_group(session: AsyncSession) -> dict[UUID, int]:
-    """Trials charged against a capped group's running budget right now.
-
-    A missing `n_concurrent_trials` stamp (a legacy row, or a launch that
-    raced this feature) is charged the reconstructed trial count rather than
-    zero, so a launch never over-admits against a cap it should respect. A
-    row with no execution slot -- ingestion-retry `terminal_status`, or a
-    GCP Batch quota-wait with no Batch job yet -- is charged zero, mirroring
-    `studio_admission._used_lanes_by_endpoint`."""
+    """Trials charged against a capped group right now; an unstamped row is
+    charged its full count, and a quota-waiting row counts because it starts later."""
     rows = (
         await session.execute(
             sa.select(
@@ -66,9 +60,9 @@ async def _running_trials_by_group(session: AsyncSession) -> dict[UUID, int]:
         )
     ).tuples()
     used: dict[UUID, int] = defaultdict(int)
-    for config, terminal_status, external_ref, group_id in rows:
-        if terminal_status is not None or _is_quota_waiting(external_ref):
-            continue
+    for config, terminal_status, _external_ref, group_id in rows:
+        if terminal_status is not None:
+            continue  # ingestion retry: its trials already finished
         stamped = config.get(LANE_RESERVATION_KEY)
         used[group_id] += int(stamped) if stamped is not None else _trial_count(config)
     return dict(used)

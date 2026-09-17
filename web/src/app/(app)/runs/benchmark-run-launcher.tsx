@@ -191,27 +191,22 @@ function BenchmarkRunLauncherIntent({
     (!Number.isSafeInteger(Number(parallelism)) || Number(parallelism) < 1)
       ? "Enter a positive whole number for simultaneous executions."
       : null;
-  // 429: a subscription CLI's own rate limiter caps how many trials can run
-  // against it at once; the control appears only when an ordered target
-  // actually rides one, detected from the picked credential's source.
+  // 429: the cap appears only when an ordered target rides a subscription.
   const subscriptionTargets = targets.filter(
     (target) => target.credentialSource === "byo_oauth",
   );
   const hasSubscriptionTarget = subscriptionTargets.length > 0;
-  const subscriptionCredentialIdsKey = subscriptionTargets
-    .map((target) => target.credentialId)
-    .join(",");
-  const subscriptionDefaultMaxConcurrency = useMemo(() => {
-    for (const target of subscriptionTargets) {
-      const agent = roster.find((entry) => entry.name === target.harness);
-      const choice = agent?.credentialChoices?.find(
-        (candidate) => candidate.credentialId === target.credentialId,
-      );
-      if (choice?.defaultMaxConcurrency) return choice.defaultMaxConcurrency;
+  let subscriptionDefaultMaxConcurrency: number | null = null;
+  for (const target of subscriptionTargets) {
+    const agent = roster.find((entry) => entry.name === target.harness);
+    const choice = agent?.credentialChoices?.find(
+      (candidate) => candidate.credentialId === target.credentialId,
+    );
+    if (choice?.defaultMaxConcurrency) {
+      subscriptionDefaultMaxConcurrency = choice.defaultMaxConcurrency;
+      break;
     }
-    return null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subscriptionCredentialIdsKey, roster]);
+  }
   const maxConcurrencyRefusal =
     hasSubscriptionTarget && maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
@@ -254,10 +249,7 @@ function BenchmarkRunLauncherIntent({
     setLaunchNotice(null);
   }, [controlledSelectionKey]);
 
-  // 429: pre-fill the concurrency cap from the credential's registry default
-  // the first time a subscription target is picked; never overwrites a value
-  // the contributor already typed, and never re-fills once offered even if
-  // they clear it back to blank (blank stays a deliberate "uncapped").
+  // 429: pre-fill once from the registry default; a cleared field stays uncapped.
   const maxConcurrencyAutoFilled = useRef(false);
   useEffect(() => {
     if (

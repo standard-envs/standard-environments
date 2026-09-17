@@ -230,6 +230,33 @@ async def test_a_running_trial_blocks_a_pending_one_at_the_cap(session, users) -
     assert admission.reservations == {}
 
 
+async def test_a_quota_waiting_trial_still_counts_against_the_cap(
+    session, users
+) -> None:
+    """429 controller review: red before -- a job waiting on GCP quota was
+    charged zero, so more jobs were admitted and all ran once quota freed."""
+    import json
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    waiting, pending = jobs
+    waiting.status = RunStatus.RUNNING
+    waiting.harbor_job_config = {**waiting.harbor_job_config, "n_concurrent_trials": 1}
+    waiting.external_ref = json.dumps(
+        {
+            "phase": "agent",
+            "agent": {"job_name": None, "quota_held_at": "2026-09-17T12:00:00Z"},
+        }
+    )
+    await session.flush()
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.blocked_job_ids == [pending.job_id]
+    assert admission.reservations == {}
+
+
 async def test_an_uncapped_group_is_never_managed_by_this_admission(
     session, users
 ) -> None:

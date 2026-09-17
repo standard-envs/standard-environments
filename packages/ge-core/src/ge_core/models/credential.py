@@ -321,28 +321,21 @@ def credential_source_for(kind: CredentialKind) -> CredentialSource:
     )
 
 
-#: A subscription's own rate limiter caps how many trials can run against it
-#: at once before the run's retry budget starts absorbing self-inflicted 429s
-#: (ticket 429). One declarative row per (provider, kind) a new subscription
-#: adds a line to, rather than a CLI-name special case; a pair absent here
-#: falls back to `DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY`.
+#: Suggested concurrent-trial cap per subscription (provider, kind) (429);
+#: an absent pair uses `DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY`.
 SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS: dict[
     tuple[CredentialProvider, CredentialKind], int
 ] = {}
 
-#: The default for any (provider, kind) pair not named above -- every
-#: OAuth-subscription pair registered today (ANTHROPIC, OPENAI, ANTIGRAVITY x
-#: OAUTH_SUBSCRIPTION) uses it.
+#: The default for every subscription pair not named above.
 DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY = 2
 
 
 def subscription_max_concurrency_default(
     provider: CredentialProvider, kind: CredentialKind
 ) -> int:
-    """The launcher's pre-filled "max concurrent trials" suggestion for a
-    subscription-routed credential; callers gate on `kind is
-    CredentialKind.OAUTH_SUBSCRIPTION` (or `credential_source_for(kind) is
-    CredentialSource.BYO_OAUTH`) before reading this."""
+    """The launcher's pre-filled cap for a subscription credential; callers
+    check `kind is CredentialKind.OAUTH_SUBSCRIPTION` first."""
     return SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS.get(
         (provider, kind), DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY
     )
