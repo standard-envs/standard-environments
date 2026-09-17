@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T15:13:28.001472+00:00",
+    "extracted_at": "2026-09-17T15:15:04.010427+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -273,12 +273,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-11T20:37:00Z",
+      "timestamp": "2026-09-17T15:15:03Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "347432604dc29943dfe5bb2992a14e21b0b7cd5902e16e26f2c4034f464c183f",
+        "sha256": "38d4a9173f9856d385243a85d57d548a41ea5bf041cf3f4dc26bd9b236ac88ef",
         "word_count": 884,
         "verified_count": 1
       }
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-15T15:56:26Z",
+      "timestamp": "2026-09-17T15:15:03Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "544eeb99a6dbd768c17735a91b893c15bf5180d00ba4ffa2c0fbd3ff5b202f16",
+        "sha256": "4efb48babaa20ec41386736ea2d8b3b9f0dc3b75a2d7abdc906a72f886bdfd02",
         "word_count": 942,
         "verified_count": 1
       }
@@ -697,12 +697,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-15T22:00:52Z",
+      "timestamp": "2026-09-17T15:15:03Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ec39ab706e1aa89196a075f944cd9d180c0ab11243a5369e01415c42d1cff503",
+        "sha256": "919ba1c540f0a7c90df0f8dfc5da0dbb50a4eb58bcdabeb2f0a4e5f29072bb73",
         "word_count": 2485,
         "verified_count": 1
       }

@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-15T22:00:52Z"
+timestamp: "2026-09-17T15:15:03Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
