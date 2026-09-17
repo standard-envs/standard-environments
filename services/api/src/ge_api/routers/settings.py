@@ -34,7 +34,9 @@ from fastapi import APIRouter, HTTPException, Query, status
 from ge_api.db.tables import UserCredential
 from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.schemas import (
+    AgentCatalogModelRead,
     CatalogRefreshRead,
+    CredentialModelsRead,
     CredentialOptionRead,
     UserCredentialCreate,
     UserCredentialRead,
@@ -57,6 +59,7 @@ from ge_api.services.credentials import (
     unusable_reason,
     validate_credential_material,
 )
+from ge_api.services.model_catalogs import credential_models_catalog
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -363,6 +366,48 @@ async def get_user_credential(
             ),
         ) from exc
     return _read(credential)
+
+
+@router.get(
+    "/credentials/{credential_id}/models",
+    response_model=CredentialModelsRead,
+    summary="List one of your own credentials' priced account catalog",
+)
+async def get_credential_models(
+    principal: CurrentUser,
+    session: DbSession,
+    catalogs: ModelCatalogs,
+    credential_id: UUID,
+) -> CredentialModelsRead:
+    """The BYOK picker's per-credential listing (424): fetched once per
+    credential instead of embedded per agent in the roster."""
+    try:
+        credential = await read_credential(
+            session, credential_id=credential_id, user_id=principal.user_id
+        )
+    except CredentialNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
+    except CredentialForbidden as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "a credential belongs to the user who registered it; admin does "
+                "not imply access to it"
+            ),
+        ) from exc
+    catalog = await credential_models_catalog(session, catalogs, credential)
+    return CredentialModelsRead(
+        items=[
+            AgentCatalogModelRead.model_validate(model, from_attributes=True)
+            for model in catalog.models
+        ],
+        total=len(catalog.models),
+        freshness=catalog.freshness,
+        reason=catalog.reason,
+        observed_at=catalog.observed_at,
+        fresh_until=catalog.fresh_until,
+        stale_until=catalog.stale_until,
+    )
 
 
 @router.patch(

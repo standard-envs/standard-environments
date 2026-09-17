@@ -2240,6 +2240,19 @@ class OpenRouterModelSearchRead(BaseModel):
         return self.offset + len(self.items) < self.total
 
 
+class CredentialModelsRead(BaseModel):
+    """One credential's own priced account catalog (ticket 424), fetched
+    once per credential rather than embedded per agent in the roster."""
+
+    items: list[AgentCatalogModelRead]
+    total: int
+    freshness: CatalogFreshness | None = None
+    reason: CatalogUnavailableReason | None = None
+    observed_at: datetime | None = None
+    fresh_until: datetime | None = None
+    stale_until: datetime | None = None
+
+
 class HarnessRoutingRead(BaseModel):
     """Retained pinned-Harbor route facts, never frontend inference."""
 
