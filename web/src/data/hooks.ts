@@ -1815,11 +1815,15 @@ function transcriptFromAtifView(
  * ordinary output is not a verdict. */
 const FAILURE_MARKS = ["[error]", "[tool error]"];
 function resultFailed(content: string): boolean {
-  const lines = content.trimEnd().split("\n");
-  const first = lines[0] ?? "";
-  const last = lines[lines.length - 1] ?? "";
-  return FAILURE_MARKS.some((mark) => first.startsWith(mark) || last.startsWith(mark));
+  if (FAILURE_MARKS.some((mark) => content.startsWith(mark))) return true;
+  // The last line is read in place: a result is inspected at its two ends,
+  // never split into a line array (a 64 MiB body is legal on the admin stream).
+  let end = content.length;
+  while (end > 0 && WHITESPACE.test(content[end - 1] ?? "")) end -= 1;
+  const lastLineStart = content.lastIndexOf("\n", end - 1) + 1;
+  return FAILURE_MARKS.some((mark) => content.startsWith(mark, lastLineStart));
 }
+const WHITESPACE = /\s/;
 
 const COMMAND_KEYS = ["command", "cmd", "script", "code"] as const;
 const LEAD_KEYS = [

@@ -2252,6 +2252,43 @@ describe("useWorkspace with a live trial", () => {
     ]);
   });
 
+  it("finds a closing failure mark without splitting a newline-heavy result into lines (Codex, PR 420 r7)", () => {
+    const body = "\n".repeat(4 * 1024 * 1024) + "[error] tool reported failure\n";
+    // The display bound is 200k characters; a split of the whole result would
+    // allocate one string per line of a body that is legal up to 64 MiB.
+    const split = String.prototype.split;
+    const splitLengths: number[] = [];
+    const spy = vi
+      .spyOn(String.prototype, "split")
+      .mockImplementation(function (this: string, ...args: unknown[]) {
+        splitLengths.push(this.length);
+        return (split as (...a: unknown[]) => string[]).apply(this, args);
+      });
+    try {
+      const transcript = transcriptFromAtif(
+        liveRef,
+        {
+          schema_version: "ATIF-v1.7",
+          agent: { name: "claude-code" },
+          steps: [
+            {
+              step_id: 1,
+              source: "agent",
+              tool_calls: [{ tool_call_id: "a", function_name: "bash", arguments: { command: "make" } }],
+              observation: { results: [{ source_call_id: "a", content: body }] },
+            },
+          ],
+        },
+        "complete",
+      );
+
+      expect(transcript.steps.map((s) => s.failed)).toEqual([true]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(Math.max(0, ...splitLengths)).toBeLessThan(1024 * 1024);
+  });
+
   it("marks a Goose result failed on the projector's [tool error] mark (Codex, PR 420 r5)", () => {
     const transcript = transcriptFromAtif(
       liveRef,
