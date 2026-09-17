@@ -480,6 +480,70 @@ async def test_a_refresh_crash_fails_the_job_instead_of_stranding_it_loading(
     )
     assert progress.status_code == 200, progress.text
     assert progress.json()["state"] == "failed"
+    # Codex (PR 430): Studio switched models, so no alias may still read as
+    # loaded until a real probe says so.
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert all(row["loaded"] is not True for row in listed.json()["models"])
+
+
+async def test_a_failed_refresh_clears_the_previously_loaded_alias(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """Codex (PR 430): Studio accepted the load, so the alias it evicted must
+    not keep reading as loaded while the refresh is lost."""
+    import uuid as _uuid
+
+    headers = as_user(users["contributor"])
+    loaded_status = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    routes = {
+        ("GET", "/v1/status"): (200, loaded_status),
+        ("GET", "/version"): (200, {"version": "0.1"}),
+        ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_TWO_MODELS),
+        ("POST", "/v1/messages"): (400, {}),
+    }
+    api_app.state.endpoint_transport = FakeServer(routes)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    first = next(
+        row for row in body["models"] if row["model_id"].endswith("Flash-Next-GGUF")
+    )
+    second = next(
+        row for row in body["models"] if row["model_id"].endswith("Qwen3.5-4B-GGUF")
+    )
+    assert first["loaded"] is True
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            **routes,
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr("ge_api.services.studio_control.refresh_endpoint", _boom)
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{second['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    await api_app.state.studio_loads[_uuid.UUID(endpoint_id)].task
+
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert all(row["loaded"] is not True for row in listed.json()["models"])
 
 
 async def test_a_partial_refresh_commit_failure_fails_the_job(

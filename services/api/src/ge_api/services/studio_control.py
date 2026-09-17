@@ -230,6 +230,23 @@ async def _release_load_lock(
         await connection.close()
 
 
+async def _clear_loaded_flags(
+    sessionmaker: async_sessionmaker[AsyncSession], endpoint_id: UUID
+) -> None:
+    """Studio switched models but the refresh was lost: no alias may read as
+    loaded until a real probe says so (430)."""
+    try:
+        async with sessionmaker() as session:
+            await session.execute(
+                sa.update(EndpointModel)
+                .where(EndpointModel.endpoint_id == endpoint_id)
+                .values(loaded=False)
+            )
+            await session.commit()
+    except Exception:  # noqa: BLE001 -- best effort; the probe still corrects it
+        logger.exception("could not clear loaded flags for endpoint %s", endpoint_id)
+
+
 async def begin_load(
     session: AsyncSession,
     store: SecretStore,
@@ -269,11 +286,13 @@ async def begin_load(
     sent_secrets = (target.api_key,) if getattr(target, "api_key", None) else ()
 
     async def run() -> None:
+        load_sent = False
         try:
             try:
                 await load_model(
                     resolved_transport, target, options, model_id, load_request_id
                 )
+                load_sent = True
             except StudioControlError as exc:
                 job.state = "failed"
                 job.error = _truncate_error(exc.message, sent_secrets)
@@ -377,6 +396,8 @@ async def begin_load(
                         "post-load refresh failed for endpoint %s", endpoint_id
                     )
         finally:
+            if load_sent and job.state == "failed":
+                await _clear_loaded_flags(sessionmaker, endpoint_id)
             await _release_load_lock(lock_connection, endpoint_id)
 
     job.task = asyncio.create_task(run())
