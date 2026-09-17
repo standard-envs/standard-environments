@@ -199,6 +199,24 @@ class JobSubmissionRefused(RuntimeError):
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
 
+def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
+    """The `JobSubmission` fields a replacement inherits from a source that
+    died while held on its image publish (422, Codex security PR 425): the
+    worker rechecks and remaps before launch instead of running bare tags."""
+    workflow_id = source.pending_image_publish_workflow_id
+    if workflow_id is None:
+        return {}
+    return {
+        "pending_image_publish_workflow_id": workflow_id,
+        "pending_image_publish_run_id": source.pending_image_publish_run_id,
+        "pending_image_publish_dataset": source.pending_image_publish_dataset,
+        "pending_image_publish_deadline_at": (
+            datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
+        ),
+        "last_error": f"waiting for image publish {workflow_id}",
+    }
+
+
 class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
 
@@ -1066,22 +1084,7 @@ async def retry_agent_job(
             )
             for row in source.sandbox_images
         ],
-        # A source that died while held on its image publish (422) hands the
-        # hold to its retry, so the worker rechecks and remaps before launch
-        # instead of running unresolved tags (Codex security, PR 425).
-        pending_image_publish_workflow_id=source.pending_image_publish_workflow_id,
-        pending_image_publish_run_id=source.pending_image_publish_run_id,
-        pending_image_publish_dataset=source.pending_image_publish_dataset,
-        pending_image_publish_deadline_at=(
-            datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
-            if source.pending_image_publish_workflow_id is not None
-            else None
-        ),
-        last_error=(
-            f"waiting for image publish {source.pending_image_publish_workflow_id}"
-            if source.pending_image_publish_workflow_id is not None
-            else None
-        ),
+        **pending_publish_hold(source),
     )
     session.add(replacement)
     try:
