@@ -75,3 +75,10 @@ output "runner_image_publish_workload_identity_provider" {
 output "runner_image_publish_service_account" {
   value = google_service_account.runner_image_publisher.email
 }
+
+# The AWS registry federation enabled these two APIs conditionally before 426;
+# the same keys move here so an apply never plans a destroy and re-create.
+moved {
+  from = google_project_service.registry_identity
+  to   = google_project_service.workload_identity_apis
+}
