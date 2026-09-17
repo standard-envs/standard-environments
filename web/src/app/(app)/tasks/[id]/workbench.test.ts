@@ -394,7 +394,12 @@ describe("shared run setup judge gating", () => {
 
     await waitFor(() => expect(result.current.roster).toHaveLength(1));
     act(() => {
-      result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
+      result.current.setTarget({
+        harness: "aider",
+        providerModelId: agent.modelCatalog.choices[0],
+        credentialId: agent.satisfyingCredentialId,
+        credentialSource: agent.satisfyingCredentialSource,
+      });
     });
 
     expect(result.current.targetRefusal).toBe(
@@ -440,7 +445,12 @@ describe("shared run setup judge gating", () => {
 
     await waitFor(() => expect(result.current.roster).toHaveLength(1));
     act(() => {
-      result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
+      result.current.setTarget({
+        harness: "aider",
+        providerModelId: agent.modelCatalog.choices[0],
+        credentialId: agent.satisfyingCredentialId,
+        credentialSource: agent.satisfyingCredentialSource,
+      });
     });
 
     expect(result.current.targetRefusal).toBe(
@@ -484,7 +494,12 @@ describe("shared run setup judge gating", () => {
 
     await waitFor(() => expect(result.current.roster).toHaveLength(1));
     act(() => {
-      result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
+      result.current.setTarget({
+        harness: "aider",
+        providerModelId: agent.modelCatalog.choices[0],
+        credentialId: agent.satisfyingCredentialId,
+        credentialSource: agent.satisfyingCredentialSource,
+      });
     });
 
     expect(result.current.targetRefusal).toBe(
@@ -527,7 +542,12 @@ describe("shared run setup judge gating", () => {
 
     await waitFor(() => expect(result.current.roster).toHaveLength(1));
     act(() => {
-      result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
+      result.current.setTarget({
+        harness: "aider",
+        providerModelId: agent.modelCatalog.choices[0],
+        credentialId: agent.satisfyingCredentialId,
+        credentialSource: agent.satisfyingCredentialSource,
+      });
       result.current.pickJudgeBackend("codex");
       result.current.pickJudgeModel("judge/model");
     });
@@ -535,6 +555,191 @@ describe("shared run setup judge gating", () => {
     expect(result.current.targetRefusal).toBe("Choose a judge credential.");
     act(() => result.current.start());
     expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe("studio load gating (ticket 421)", () => {
+  it("blocks Run while a self-hosted pick's Studio model is not loaded", async () => {
+    const alias = "sh-1a2b3c4d-qwen-model";
+    const agent: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: [],
+        credentialChannel: "harbor_env",
+        gatewaySmokeProven: false,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      selfHostedModels: {
+        state: "gateway_proven",
+        choices: [alias],
+        models: [
+          {
+            providerModelId: alias,
+            harborModelName: `openai/${alias}`,
+            displayName: "Self-hosted model",
+            contextLength: null,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    };
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockResolvedValue([
+      {
+        id: "1a2b3c4d-0000-4000-8000-000000000001",
+        label: "workstation",
+        access: "relay",
+        hasUpstreamKey: true,
+        anthropicDialect: true,
+        status: "connected",
+        createdAt: "2026-09-02T10:00:00Z",
+        models: [
+          {
+            modelId: "qwen/model",
+            displayName: "Self-hosted model",
+            gatewayAlias: alias,
+            harborModelName: `openai/${alias}`,
+            supportsTools: null,
+            supportsVision: null,
+            supportsReasoning: null,
+            contextLength: null,
+            loaded: false,
+            modelFormat: "gguf",
+            quantization: null,
+            declaredQuantization: null,
+            quantizationSource: "probed",
+            trainingContextLength: null,
+            parameterCount: null,
+            sizeBytes: null,
+            parallelSlots: 1,
+            speculativeDecoding: false,
+            serverBuild: null,
+            judgeCertified: false,
+            seenAt: "2026-09-02T10:00:00Z",
+            loadOptions: {
+              nativeContextLength: null,
+              contextLength: null,
+              parallelSlots: 1,
+              ggufVariant: null,
+              speculativeDecoding: false,
+              serverBuild: null,
+            },
+          },
+        ],
+      },
+    ]);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(
+      () => useRunSetupController("task-id", "dev-contributor"),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    act(() => {
+      result.current.setTarget({
+        harness: "goose",
+        providerModelId: alias,
+        gateway: "litellm",
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current.targetRefusal).toBe(
+        "Load the self-hosted model in Settings → Endpoints before launching.",
+      ),
+    );
+  });
+
+  it("names a failed endpoint query instead of checking forever (Codex, PR 421 r1)", async () => {
+    const alias = "sh-1a2b3c4d-qwen-model";
+    const agent: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: [],
+        credentialChannel: "harbor_env",
+        gatewaySmokeProven: false,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      selfHostedModels: {
+        state: "gateway_proven",
+        choices: [alias],
+        models: [
+          {
+            providerModelId: alias,
+            harborModelName: `openai/${alias}`,
+            displayName: "Self-hosted model",
+            contextLength: null,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    };
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockRejectedValue(new Error("endpoints down"));
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(
+      () => useRunSetupController("task-id", "dev-contributor"),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    act(() => {
+      result.current.setTarget({
+        harness: "goose",
+        providerModelId: alias,
+        gateway: "litellm",
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current.targetRefusal).toMatch(/could not be loaded.*endpoints down/),
+    );
   });
 });
 

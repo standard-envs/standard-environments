@@ -148,6 +148,7 @@ function renderSelector(
   targets: readonly RunTargetSelection[] = [initialTarget],
   onTargetsChange = vi.fn(),
   devUserId?: string,
+  maxTargets?: number,
 ) {
   return {
     onTargetsChange,
@@ -157,6 +158,7 @@ function renderSelector(
         targets={targets}
         onTargetsChange={onTargetsChange}
         devUserId={devUserId}
+        maxTargets={maxTargets}
       />,
     ),
   };
@@ -3036,5 +3038,106 @@ describe("Studio load form (studio-load layer 2)", () => {
       screen.getByRole("option", { name: new RegExp(`Display ${providerModelId}`) }),
     ).toBeVisible();
     expect(screen.queryByRole("option", { name: "Platform key" })).toBeNull();
+  });
+});
+
+describe("AgentSelector gateway-only harnesses (Codex, PR 421 r1)", () => {
+  it("offers a harness whose native catalog expired when its gateway catalog is fresh", async () => {
+    const base = openRouterAgent("aider");
+    const agent: AgentRosterEntry = {
+      ...base,
+      routing: { ...base.routing, gatewaySmokeProven: true, gatewaySmokeModel: "openrouter/vendor/free" },
+      modelCatalog: { state: "credential_derived", choices: [], models: [], freshness: "unavailable", reason: "cache_expired" },
+      gatewayModels: { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/free", { free: true })] },
+    };
+    const onTargetsChange = vi.fn();
+    renderSelector([agent], [], onTargetsChange);
+    expect(screen.getByRole("option", { name: "aider" })).not.toBeDisabled();
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      { harness: "aider", providerModelId: "vendor/free", gateway: "litellm" },
+    ]);
+  });
+});
+
+describe("AgentSelector maxTargets (ticket 421)", () => {
+  it("maxTargets=1 replaces the target instead of adding a second", async () => {
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [openRouterAgent("aider"), openRouterAgent("goose")],
+      [initialTarget],
+      onTargetsChange,
+      undefined,
+      1,
+    );
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    expect((harness as HTMLSelectElement).value).toBe("aider");
+    expect(screen.queryByText("Harness compatibility")).toBeNull();
+
+    await userEvent.selectOptions(harness, "goose");
+
+    expect(onTargetsChange).toHaveBeenCalledTimes(1);
+    const next = onTargetsChange.mock.calls[0][0] as RunTargetSelection[];
+    expect(next).toHaveLength(1);
+    expect(next[0].harness).toBe("goose");
+  });
+
+  it("shows the empty harness picker once a capped target is removed", async () => {
+    /** The selector is controlled; this wrapper keeps the targets it hands back. */
+    function Stateful() {
+      const [targets, setTargets] = useState<readonly RunTargetSelection[]>([
+        initialTarget,
+      ]);
+      return (
+        <AgentSelector
+          agents={[openRouterAgent("aider"), openRouterAgent("goose")]}
+          targets={targets}
+          onTargetsChange={setTargets}
+          maxTargets={1}
+        />
+      );
+    }
+    render(<Stateful />);
+    expect(
+      (screen.getByRole("combobox", { name: "Harness" }) as HTMLSelectElement).value,
+    ).toBe("aider");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove aider target" }),
+    );
+
+    expect(
+      (screen.getByRole("combobox", { name: "Harness" }) as HTMLSelectElement).value,
+    ).toBe("");
+  });
+
+  it("judges a capped replacement against the peers, not the target it replaces (Codex, PR 421 r1)", async () => {
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [openRouterAgent("aider"), openRouterAgent("goose", undefined, OTHER_CREDENTIAL_ID)],
+      [initialTarget],
+      onTargetsChange,
+      undefined,
+      1,
+    );
+    const goose = screen.getByRole("option", { name: "goose" });
+    expect(goose).not.toBeDisabled();
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "goose");
+
+    expect(onTargetsChange).toHaveBeenCalledTimes(1);
+    expect(onTargetsChange.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ harness: "goose", credentialId: OTHER_CREDENTIAL_ID }),
+    ]);
+  });
+
+  it("leaves the picker unlimited when maxTargets is omitted", () => {
+    renderSelector([openRouterAgent("aider"), openRouterAgent("goose")], [
+      initialTarget,
+    ]);
+
+    expect(screen.getByRole("combobox", { name: "Harness" })).toBeInTheDocument();
   });
 });
