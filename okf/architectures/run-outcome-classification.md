@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-17T00:30:00Z"
+timestamp: "2026-09-17T15:46:14Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"

@@ -3,7 +3,7 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-15T17:05:00Z"
+timestamp: "2026-09-17T15:46:14Z"
 tags: [workos, identity, sessions, security]
 verified:
   by: "controller"

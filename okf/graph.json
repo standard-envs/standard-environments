@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T15:26:47.722198+00:00",
+    "extracted_at": "2026-09-17T15:46:25.699852+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-15T15:56:26Z",
+      "timestamp": "2026-09-17T15:46:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e018aa19b0d87ab4460f7dabe59c2a5909e0424d04cdd437b96c2ce0bcf7012e",
+        "sha256": "a7f651f6fa73693b9a2ddb1698ba1066c58f96d33c74b8ed03a77794d521e0a1",
         "word_count": 942,
         "verified_count": 1
       }
@@ -558,7 +558,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5e5ac3c7cde8d54ec96d11be22b8d89f0fb7b03c1316045db8d282af4827a971",
+        "sha256": "93a4945f74129d52068ec180f82568383d1b5f30a5abbd37917a8c2d96726c68",
         "word_count": 6251,
         "verified_count": 1,
         "generated": {
@@ -668,12 +668,12 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-13T15:15:18Z",
+      "timestamp": "2026-09-17T15:46:14Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "74daaf09eb172de329d2ad973c77fdd5201b87d9e891568cc25621afa9c5ec9e",
+        "sha256": "52c9ef822f4f783edf9bc75e9417e5aa8873b418cf4c17d5ccad3b5ff56e15e8",
         "word_count": 448,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-17T00:30:00Z",
+      "timestamp": "2026-09-17T15:46:14Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e1bbe4db248bca57036a67cd2871d56bea0d23ed3f7bb761080984bf0a37de7c",
+        "sha256": "700b943102edab5166ff5941b63472ced978e773008b392bcdadd38609bd684b",
         "word_count": 3945,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-16T23:30:00Z",
+      "timestamp": "2026-09-17T15:46:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b3e6550d7a2a614f39085ea7eeb31b2cefa9d4b1435fc967791a42e003cf51a6",
+        "sha256": "f85afd6bd513ae5c81f6259b3a90b8fc6150eee93b23dcc4dc767dd9d024273b",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-16T00:33:14Z",
+      "timestamp": "2026-09-17T15:46:14Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "10e7f949ffbaf6d6730bba82258346410ef751b15635737fa06141ffbe397ea6",
+        "sha256": "6c8fd109c769f55ba6a4b547651ba0cd4f1dc77efda80f53cfedad1ef88b9e80",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-15T17:05:00Z",
+      "timestamp": "2026-09-17T15:46:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "427e81e4b40e987501fdea12c3ea66168fd4572e69eaf30685d936a18055bb22",
+        "sha256": "d66076e24787421814c3184a3bcd0259be61bc87b10def0064f50cf4345a2814",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -1752,12 +1752,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-15T19:25:18Z",
+      "timestamp": "2026-09-17T15:46:14Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1fc0ea47fc13b6cdffa09a51338df9253d42ad19bc203327483ffa7725b5de0a",
+        "sha256": "4ccd1a0b073993428e2cc93cf74e2314cd26aa1e723d0c2bb59aaed183e7d3ac",
         "word_count": 1837,
         "verified_count": 1
       }
