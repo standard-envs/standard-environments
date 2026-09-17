@@ -1066,6 +1066,22 @@ async def retry_agent_job(
             )
             for row in source.sandbox_images
         ],
+        # A source that died while held on its image publish (422) hands the
+        # hold to its retry, so the worker rechecks and remaps before launch
+        # instead of running unresolved tags (Codex security, PR 425).
+        pending_image_publish_workflow_id=source.pending_image_publish_workflow_id,
+        pending_image_publish_run_id=source.pending_image_publish_run_id,
+        pending_image_publish_dataset=source.pending_image_publish_dataset,
+        pending_image_publish_deadline_at=(
+            datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
+            if source.pending_image_publish_workflow_id is not None
+            else None
+        ),
+        last_error=(
+            f"waiting for image publish {source.pending_image_publish_workflow_id}"
+            if source.pending_image_publish_workflow_id is not None
+            else None
+        ),
     )
     session.add(replacement)
     try:

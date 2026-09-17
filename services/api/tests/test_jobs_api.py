@@ -1640,6 +1640,49 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     assert source.last_error == "runner connection reset"
 
 
+async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex security, PR 425: a held job that died retryably (lease expiry,
+    transport) must hand its publish hold to the clone, so the worker rechecks
+    and remaps before launch. Red before: the clone launched unresolved."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.pending_image_publish_workflow_id = "dataset-images/plain/example"
+    source.pending_image_publish_run_id = "run-7"
+    source.pending_image_publish_dataset = "example"
+    source.pending_image_publish_deadline_at = datetime.now(UTC)
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.last_error = "lease expired while waiting for image publish"
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    workflow_id = "dataset-images/plain/example"
+    assert replacement.pending_image_publish_workflow_id == workflow_id
+    assert replacement.pending_image_publish_run_id == "run-7"
+    assert replacement.pending_image_publish_dataset == "example"
+    assert replacement.pending_image_publish_deadline_at is not None
+    assert replacement.pending_image_publish_deadline_at > datetime.now(UTC)
+    assert replacement.last_error == f"waiting for image publish {workflow_id}"
+
+
 async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
     client, api_app, session, users, task, tmp_path
 ) -> None:
