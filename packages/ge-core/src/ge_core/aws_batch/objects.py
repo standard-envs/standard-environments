@@ -43,6 +43,26 @@ class S3NamedObjectStore:
     async def read(self, name: str) -> bytes:
         return (await self.read_version(name))[0]
 
+    async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be positive")
+
+        def read() -> bytes:
+            try:
+                response = self.client.get_object(
+                    Bucket=self.bucket,
+                    Key=self.key(name),
+                    Range=f"bytes=0-{max_bytes - 1}",
+                )
+            except ClientError as exc:
+                if missing(exc):
+                    raise NamedObjectMissing(name) from exc
+                raise
+            with response["Body"] as body:
+                return body.read(max_bytes)
+
+        return await asyncio.to_thread(read)
+
     async def replace(self, name: str, data: bytes, *, etag: str) -> bool:
         try:
             await asyncio.to_thread(
@@ -121,17 +141,27 @@ class S3NamedObjectStore:
             if etag is None or exc.response["Error"]["Code"] != "PreconditionFailed":
                 raise
 
-    async def names(self, prefix: str) -> AsyncIterator[str]:
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
         token = None
+        yielded = 0
         while True:
-            args = {"Bucket": self.bucket, "Prefix": self.key(prefix)}
+            args: dict[str, Any] = {"Bucket": self.bucket, "Prefix": self.key(prefix)}
+            if after:
+                args["StartAfter"] = self.key(after)
+            if limit is not None:
+                args["MaxKeys"] = max(1, min(1000, limit - yielded))
             if token:
                 args["ContinuationToken"] = token
             page = await asyncio.to_thread(self.client.list_objects_v2, **args)
             for obj in page.get("Contents", []):
+                if limit is not None and yielded >= limit:
+                    return
+                yielded += 1
                 yield obj["Key"].removeprefix(self.prefix + "/" if self.prefix else "")
             token = page.get("NextContinuationToken")
-            if not token:
+            if not token or (limit is not None and yielded >= limit):
                 return
 
     async def delete_prefix(self, prefix: str) -> int:

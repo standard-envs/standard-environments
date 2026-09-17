@@ -35,14 +35,19 @@ class PhaseObjects:
     async def read(self, name: str) -> bytes:
         return await self.control.read(name)
 
+    async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+        return await self.control.read_prefix(name, max_bytes)
+
     async def write(self, name: str, data: bytes) -> None:
         await self.output.write(name, data)
 
     async def exists(self, name: str) -> bool:
         return await self.output.exists(name)
 
-    def names(self, prefix: str) -> AsyncIterator[str]:
-        return self.output.names(prefix)
+    def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
+        return self.output.names(prefix, after=after, limit=limit)
 
     async def delete_prefix(self, prefix: str) -> int:
         raise PermissionError("runtime cannot delete execution evidence")

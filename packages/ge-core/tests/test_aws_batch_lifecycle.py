@@ -723,3 +723,91 @@ async def test_legacy_shared_manifest_advances_without_protocol_rewrite(
     assert emitted["source_build_protocol"] == protocol
     assert emitted["source_output_digest"] == typed.agent.output_digest
     assert typed.staged
+
+
+async def test_aws_materialise_keeps_the_live_state_the_worker_pulled(tmp_path):
+    """Same tolerance as the GCP lane: the pulled `.ge-live/` survives the
+    archive extraction that replaces the phase tree (414 layer 3)."""
+    import json
+
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.live_relay import LOG_TAIL_NAME
+
+    runner, typed = runner_and_handle(tmp_path)
+    typed.terminal_status = RunStatus.FAILED
+    typed.agent.output_digest = "sha256:" + "a" * 64
+    target = runner.job_dir(typed.job_id) / "agent"
+    out = target / "jobs" / str(typed.job_id)
+    pulled = out / "task__trial" / ".ge-live"
+    pulled.mkdir(parents=True)
+    (pulled / "relay-cursor.json").write_text('{"sequence": 2}')
+    (out / LOG_TAIL_NAME).write_bytes(b"tail")
+
+    async def materialise_dir(digest, into):
+        assert not into.exists(), "the archive lands in an empty tree"
+        (into / "jobs" / str(typed.job_id)).mkdir(parents=True)
+        (into / "jobs" / str(typed.job_id) / "result.json").write_text(
+            json.dumps({"failure": "agent failed"})
+        )
+
+    runner._cas = lambda region, prefix: SimpleNamespace(
+        materialise_dir=materialise_dir
+    )
+    await runner._materialise(typed)
+
+    assert typed.materialised
+    assert (out / "result.json").is_file()
+    assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 2}'
+    assert (out / LOG_TAIL_NAME).read_bytes() == b"tail"
+    assert BatchPhase.AGENT.value == "agent"
+
+
+async def test_aws_live_relay_reads_the_agent_phase_store(tmp_path):
+    from ge_core.gcp_batch.objects import NamedObjectMissing
+    from ge_core.live_relay import LiveRelayPull
+
+    runner, typed = runner_and_handle(tmp_path)
+    runner._handles[typed.job_id] = typed
+
+    async def missing(name):
+        raise NamedObjectMissing(name)
+
+    runner._control = lambda: SimpleNamespace(read=missing)
+    asked = []
+
+    def named(region, prefix="control"):
+        asked.append((region, prefix))
+        return SimpleNamespace()
+
+    runner._named = named
+    pull = await runner.live_relay(typed.job_id)
+
+    assert isinstance(pull, LiveRelayPull)
+    assert asked == [("us-east-2", "agent")]
+    runner._load = AsyncMock(return_value=None)
+    assert await runner.live_relay(uuid4()) is None
+
+
+async def test_aws_failed_materialisation_restores_the_pulled_live_state(tmp_path):
+    from ge_core.live_relay import LOG_TAIL_NAME
+
+    runner, typed = runner_and_handle(tmp_path)
+    typed.terminal_status = RunStatus.FAILED
+    typed.agent.output_digest = "sha256:" + "a" * 64
+    out = runner.job_dir(typed.job_id) / "agent" / "jobs" / str(typed.job_id)
+    pulled = out / "task__trial" / ".ge-live"
+    pulled.mkdir(parents=True)
+    (pulled / "relay-cursor.json").write_text('{"sequence": 2}')
+    (out / LOG_TAIL_NAME).write_bytes(b"tail")
+
+    async def unreachable(digest, into):
+        raise OSError("bucket unreachable")
+
+    runner._cas = lambda region, prefix: SimpleNamespace(materialise_dir=unreachable)
+    with pytest.raises(OSError):
+        await runner._materialise(typed)
+
+    assert not typed.materialised
+    assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 2}'
+    assert (out / LOG_TAIL_NAME).read_bytes() == b"tail"
+    assert not (runner.job_dir(typed.job_id) / ".live-agent").exists()

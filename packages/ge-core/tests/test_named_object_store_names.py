@@ -48,9 +48,41 @@ class _FakeGcsClient:
     def bucket(self, name: str) -> str:
         return name
 
-    def list_blobs(self, bucket: str, *, prefix: str) -> list[_FakeBlob]:
+    def list_blobs(
+        self,
+        bucket: str,
+        *,
+        prefix: str,
+        start_offset: str | None = None,
+        max_results: int | None = None,
+    ) -> list[_FakeBlob]:
         assert bucket == "live-bucket"
-        return [_FakeBlob(n) for n in self._names if n.startswith(prefix)]
+        matching = sorted(
+            n
+            for n in self._names
+            if n.startswith(prefix) and (start_offset is None or n >= start_offset)
+        )
+        return [_FakeBlob(n) for n in matching[:max_results]]
+
+
+async def test_gcs_names_after_skips_the_objects_already_seen() -> None:
+    """The pull lists only past its cursor: a poll costs what is new (Codex, 418 r2)."""
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    client = _FakeGcsClient(
+        [
+            "jobs/j/agent/live/t/batches/00000001.jsonl",
+            "jobs/j/agent/live/t/batches/00000002.jsonl",
+            "jobs/j/agent/live/t/batches/00000003.jsonl",
+        ]
+    )
+    store = GcsNamedObjectStore("live-bucket", project="p", client=client)
+    seen = "jobs/j/agent/live/t/batches/00000002.jsonl"
+    assert [
+        n async for n in store.names("jobs/j/agent/live/t/batches/", after=seen)
+    ] == [
+        "jobs/j/agent/live/t/batches/00000003.jsonl",
+    ]
 
 
 async def test_gcs_names_lists_the_prefix_sorted() -> None:
@@ -67,4 +99,18 @@ async def test_gcs_names_lists_the_prefix_sorted() -> None:
     assert [n async for n in store.names("jobs/j/agent/live/")] == [
         "jobs/j/agent/live/t/batches/00000001.jsonl",
         "jobs/j/agent/live/t/meta.json",
+    ]
+
+
+async def test_gcs_names_limit_asks_the_bucket_for_one_page_only() -> None:
+    """The pull caps a page of unseen objects; the listing itself is capped so
+    a bucket full of minted keys is never materialised (Codex P1, 418 r3)."""
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    client = _FakeGcsClient([f"p/{i:08d}.jsonl" for i in range(1, 11)])
+    store = GcsNamedObjectStore("live-bucket", project="p", client=client)
+    assert [n async for n in store.names("p/", after="p/00000002.jsonl", limit=3)] == [
+        "p/00000003.jsonl",
+        "p/00000004.jsonl",
+        "p/00000005.jsonl",
     ]

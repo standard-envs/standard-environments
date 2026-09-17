@@ -25,12 +25,19 @@ class NamedObjectMissing(FileNotFoundError):
 class NamedObjectStore(Protocol):
     async def read(self, name: str) -> bytes: ...
 
+    async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+        """At most `max_bytes` of the object; never the whole of a large one."""
+        ...
+
     async def write(self, name: str, data: bytes) -> None: ...
 
     async def exists(self, name: str) -> bool: ...
 
-    def names(self, prefix: str) -> AsyncIterator[str]:
-        """Every object name under `prefix`, in name order."""
+    def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
+        """Object names under `prefix` sorting after `after`, in name order; at
+        most `limit` of them, so a caller never buffers an unbounded listing."""
         ...
 
     async def delete_prefix(self, prefix: str) -> int:
@@ -54,6 +61,13 @@ class LocalNamedObjectStore:
             raise NamedObjectMissing(name)
         return path.read_bytes()
 
+    async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+        path = self._path(name)
+        if not path.is_file():
+            raise NamedObjectMissing(name)
+        with path.open("rb") as stream:
+            return stream.read(max_bytes)
+
     async def write(self, name: str, data: bytes) -> None:
         path = self._path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,12 +78,20 @@ class LocalNamedObjectStore:
     async def exists(self, name: str) -> bool:
         return self._path(name).is_file()
 
-    async def names(self, prefix: str) -> AsyncIterator[str]:
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
         root = self._path(prefix)
         if not root.is_dir():
             return
+        yielded = 0
         for file in sorted(p for p in root.rglob("*") if p.is_file()):
-            yield file.relative_to(self._root).as_posix()
+            if limit is not None and yielded >= limit:
+                return
+            name = file.relative_to(self._root).as_posix()
+            if name > after:
+                yielded += 1
+                yield name
 
     async def delete_prefix(self, prefix: str) -> int:
         root = self._path(prefix)
@@ -102,6 +124,17 @@ class GcsNamedObjectStore:
         except NotFound as exc:
             raise NamedObjectMissing(name) from exc
 
+    async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be positive")
+        blob = self._bucket.blob(name)
+        try:  # GCS ranges are inclusive at both ends
+            return await asyncio.to_thread(
+                blob.download_as_bytes, start=0, end=max_bytes - 1
+            )
+        except NotFound as exc:
+            raise NamedObjectMissing(name) from exc
+
     async def write(self, name: str, data: bytes) -> None:
         blob = self._bucket.blob(name)
         await asyncio.to_thread(
@@ -111,12 +144,20 @@ class GcsNamedObjectStore:
     async def exists(self, name: str) -> bool:
         return bool(await asyncio.to_thread(self._bucket.blob(name).exists))
 
-    async def names(self, prefix: str) -> AsyncIterator[str]:
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> AsyncIterator[str]:
         def _list() -> list[str]:
-            return sorted(
-                blob.name
-                for blob in self._client.list_blobs(self._bucket, prefix=prefix)
+            # `start_offset` is inclusive, so one extra result covers `after`
+            # itself; the bucket never hands back more than that page.
+            blobs = self._client.list_blobs(
+                self._bucket,
+                prefix=prefix,
+                start_offset=after or None,
+                max_results=None if limit is None else limit + 1,
             )
+            names = sorted(blob.name for blob in blobs if blob.name > after)
+            return names if limit is None else names[:limit]
 
         for name in await asyncio.to_thread(_list):
             yield name
