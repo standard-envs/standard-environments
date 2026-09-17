@@ -1728,8 +1728,8 @@ function transcriptFromAtifView(
         result: text,
         failed: resultFailed(result.content),
         payload: text,
-        durationMs: 0,
         ...base,
+        ...claim(), // an observation-only step's first row carries its metrics
       });
     });
     if (omitted.size > 0 || resultsOmitted > 0) {
@@ -1789,11 +1789,15 @@ function transcriptFromAtifView(
   };
 }
 
-/** Only the projectors' own mark, which leads a result (universal) or closes it
- * (claude-code's trailing note); a word in ordinary output is not a verdict. */
+/** Only the projectors' own marks, which lead a result (universal `[error]`,
+ * goose `[tool error]`) or close it (claude-code's trailing note); a word in
+ * ordinary output is not a verdict. */
+const FAILURE_MARKS = ["[error]", "[tool error]"];
 function resultFailed(content: string): boolean {
   const lines = content.trimEnd().split("\n");
-  return Boolean(lines[0]?.startsWith("[error]") || lines[lines.length - 1]?.startsWith("[error]"));
+  const first = lines[0] ?? "";
+  const last = lines[lines.length - 1] ?? "";
+  return FAILURE_MARKS.some((mark) => first.startsWith(mark) || last.startsWith(mark));
 }
 
 const COMMAND_KEYS = ["command", "cmd", "script", "code"] as const;

@@ -252,7 +252,7 @@ export interface VerifierArtifacts {
   readonly scoreReason?: "no_answer" | null;
   /** 166: the platform failed the attempt before scoring (phase, code, detail). */
   readonly attemptFailure?: {
-    readonly phase: "agent" | "verifier";
+    readonly phase: "agent" | "verifier" | null;
     readonly code: string;
     readonly message: string | null;
     readonly retryable: boolean;

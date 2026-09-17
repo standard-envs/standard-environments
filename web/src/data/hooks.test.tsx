@@ -2219,6 +2219,67 @@ describe("useWorkspace with a live trial", () => {
     ]);
   });
 
+  it("gives an observation-only step's first result row the step's duration and tokens (Codex, PR 420 r5)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "pi" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            timestamp: "2026-09-17T10:00:00Z",
+            metrics: { prompt_tokens: 10, completion_tokens: 5 },
+            observation: {
+              results: [
+                { source_call_id: "", content: "first" },
+                { source_call_id: "", content: "second" },
+              ],
+            },
+          },
+          { step_id: 2, source: "agent", message: "done", timestamp: "2026-09-17T10:00:02Z" },
+        ],
+      },
+      "complete",
+    );
+
+    const rows = transcript.steps.filter((s) => s.kind === "tool");
+    expect(rows.map((r) => [r.durationMs, r.tokens])).toEqual([
+      [2000, { input: 10, output: 5 }],
+      [0, undefined],
+    ]);
+  });
+
+  it("marks a Goose result failed on the projector's [tool error] mark (Codex, PR 420 r5)", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "goose" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            tool_calls: [
+              { tool_call_id: "a", function_name: "shell", arguments: { command: "make" } },
+              { tool_call_id: "b", function_name: "shell", arguments: { command: "ls" } },
+            ],
+            observation: {
+              results: [
+                { source_call_id: "a", content: "[tool error] make: *** No rule to make target" },
+                { source_call_id: "b", content: "a tool error is mentioned here, not marked" },
+              ],
+            },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.failed)).toEqual([true, false]);
+  });
+
   it("keeps a trajectory that only reasons and answers structured, reasoning row included (Codex, PR 420)", () => {
     const transcript = transcriptFromAtif(
       liveRef,

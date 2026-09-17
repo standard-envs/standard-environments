@@ -334,11 +334,13 @@ const completeSchema = z.object({
   trajectory: trajectorySchema.nullable(),
 });
 
+// The API streams `{code: "failed"}` alone for a failed attempt with no
+// structured failure recorded (Codex, PR 420 r5): the rest defaults.
 const attemptFailureSchema = z.object({
-  phase: z.enum(["agent", "verifier"]),
+  phase: z.enum(["agent", "verifier"]).nullable().default(null),
   code: z.string(),
-  message: z.string().nullable(),
-  retryable: z.boolean(),
+  message: z.string().nullable().default(null),
+  retryable: z.boolean().default(false),
 });
 
 const failedSchema = z
@@ -1005,7 +1007,7 @@ export const JUDGE_FAILURE_CODES: ReadonlySet<string> = new Set([
 ]);
 
 export interface TrialAttemptFailure {
-  readonly phase: "agent" | "verifier";
+  readonly phase: "agent" | "verifier" | null;
   readonly code: string;
   readonly message: string | null;
   /** False when the same inputs fail again (a refused judge model or

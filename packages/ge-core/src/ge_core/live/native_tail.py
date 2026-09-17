@@ -607,6 +607,7 @@ class RawTextNativeTailer:
             steps.append(step)
             state.next_step_id += 1
             state.committed_event_count += 1
+        _stamp_arrival(steps)
         state.committed_offset = state.offset - len(state.partial)
         state.committed_checkpoint = _read_checkpoint(
             descriptor, state.committed_offset

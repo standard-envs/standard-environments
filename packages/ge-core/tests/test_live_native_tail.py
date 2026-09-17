@@ -5,6 +5,7 @@ import os
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import ANY
 
 import pytest
 
@@ -784,7 +785,7 @@ def _raw_trial(
 def _raw_step(step_id: int, message: str) -> dict:
     return {
         "step_id": step_id,
-        "timestamp": None,
+        "timestamp": ANY,  # the arrival stamp (PR 420 r5)
         "source": "agent",
         "message": message,
     }
@@ -1187,6 +1188,22 @@ def test_universal_restart_seeds_totals_from_the_published_batch(
     )
 
     assert resumed.projection.total_tokens == first_total + second_total
+
+
+def test_raw_tail_stamps_arrival_time_on_its_steps(tmp_path: Path) -> None:
+    """The raw floor carries no timestamps either: its chunks get the moment
+    the tail saw them, so adjacent chunks report their poll-to-poll duration
+    (Codex, PR 420 r5)."""
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("first ")
+    before = datetime.now(UTC)
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name=RAW_AGENT)
+
+    [step] = result.projection.steps
+    assert step["message"] == "first "
+    assert isinstance(step["timestamp"], str)
+    assert before <= datetime.fromisoformat(step["timestamp"]) <= datetime.now(UTC)
 
 
 def test_structured_tail_stamps_arrival_time_on_steps_without_one(

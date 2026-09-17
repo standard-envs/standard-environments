@@ -417,6 +417,33 @@ describe("terminal frames without a trajectory (Codex P1, PR 415)", () => {
   });
 });
 
+describe("streamTrial failed frames", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("accepts the server's fallback attempt failure that only carries a code (Codex, PR 420 r5)", async () => {
+    const frame =
+      "event: failed\n" +
+      `data: ${JSON.stringify({ state: "failed", detail: "attempt failed", trial_id: null, trajectory: null, attempt_failure: { code: "failed" } })}\n\n`;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(streamedResponse([frame])));
+    const events: TrialStreamEvent[] = [];
+
+    await streamTrial("trial-ref", (event) => {
+      events.push(event);
+    });
+
+    expect(events.map((event) => event.type)).toEqual(["failed"]);
+    const failed = events[0];
+    expect(failed?.type === "failed" ? failed.data.attempt_failure : null).toEqual({
+      phase: null,
+      code: "failed",
+      message: null,
+      retryable: false,
+    });
+  });
+});
+
 describe("retryTrialGrading", () => {
   const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 

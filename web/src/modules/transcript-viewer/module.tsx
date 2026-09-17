@@ -304,7 +304,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           className="flex flex-wrap items-baseline gap-2.5 border-b border-err/40 bg-err-dim px-3 py-2 font-mono text-[11.5px]"
         >
           <span className="text-[10.5px] uppercase tracking-wide text-err">
-            {failure ? `${failure.phase} attempt failed` : "run error"}
+            {failure ? `${failure.phase ? `${failure.phase} ` : ""}attempt failed` : "run error"}
           </span>
           <span>
             {failure ? `${failure.code}${failure.message ? `: ${failure.message}` : ""}` : terminalError}
