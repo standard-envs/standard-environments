@@ -10,15 +10,39 @@ def workflow() -> dict[str, object]:
     return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
 
 
-def test_migration_requires_owner_dispatch_from_main() -> None:
+def test_migration_runs_on_owner_dispatch_or_green_main_ci() -> None:
+    """PR 426: CI completion on main triggers it too; the guards move to a
+    `pending` job that starts the approval-gated migrate job only when a
+    migration is pending since the last applied run."""
     config = workflow()
-    assert config["on"] == {"workflow_dispatch": ""}
-    job = config["jobs"]["migrate"]
-    assert job["environment"] == "database-migration-dev"
-    assert job["if"] == (
+    assert config["on"] == {
+        "workflow_dispatch": "",
+        "workflow_run": {
+            "workflows": ["CI"],
+            "types": ["completed"],
+            "branches": ["main"],
+        },
+    }
+    pending = config["jobs"]["pending"]
+    assert pending["if"] == (
         "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
-        "&& github.run_attempt == 1"
+        "&& github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' "
+        "|| github.event.workflow_run.conclusion == 'success')"
     )
+    assert "environment" not in pending
+    check = pending["steps"][-1]["run"]
+    assert 'if [ "$EVENT" = workflow_dispatch ]' in check
+    assert (
+        "gh api --paginate" in check
+        and "actions/workflows/migrate-database.yml/runs" in check
+    )
+    assert 'select(.name == "migrate" and .conclusion == "success")' in check
+    assert 'git diff --name-only "${applied}...${TESTED_SHA}"' in check
+    assert "services/api/migrations/versions" in check
+    job = config["jobs"]["migrate"]
+    assert job["needs"] == "pending"
+    assert job["if"] == "needs.pending.outputs.migrate == 'true'"
+    assert job["environment"] == "database-migration-dev"
     assert job["env"]["MIGRATION_SHA"] == "${{ github.sha }}"
     assert job["timeout-minutes"] == "60"
     first = job["steps"][0]
