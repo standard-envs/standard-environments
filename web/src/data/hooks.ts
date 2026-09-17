@@ -1665,7 +1665,7 @@ function transcriptFromAtifView(
     const used = new Set<number>();
     const calls = step.tool_calls ?? [];
     // Results indexed once per step: matching stays linear in a call-heavy
-    // step, and only the first MAX_CALL_ROWS calls expand into rows.
+    // step, and calls plus unmatched results share MAX_CALL_ROWS rows.
     const keyed = new Map<string, number[]>();
     const unkeyed: number[] = [];
     observations.forEach((result, i) => {
@@ -1706,18 +1706,15 @@ function transcriptFromAtifView(
         ...claim(),
       });
     });
-    if (omitted.size > 0) {
-      converted.push({
-        id: `${id}:calls-omitted`,
-        kind: "think",
-        name: "Agent",
-        detail: `… ${omitted.size.toLocaleString()} more tool calls in this step are not shown; download the trace for the rest.`,
-        durationMs: 0,
-        ...base,
-      });
-    }
+    let rowsLeft = MAX_CALL_ROWS - Math.min(calls.length, MAX_CALL_ROWS);
+    let resultsOmitted = 0;
     observations.forEach((result, i) => {
       if (used.has(i) || omitted.has(result.source_call_id)) return;
+      if (rowsLeft <= 0) {
+        resultsOmitted += 1;
+        return;
+      }
+      rowsLeft -= 1;
       const text = visibleText(
         redactSecrets(boundedStepText(result.content)),
         "Tool result",
@@ -1735,6 +1732,20 @@ function transcriptFromAtifView(
         ...base,
       });
     });
+    if (omitted.size > 0 || resultsOmitted > 0) {
+      const parts = [
+        omitted.size > 0 ? `${omitted.size.toLocaleString()} more tool calls` : "",
+        resultsOmitted > 0 ? `${resultsOmitted.toLocaleString()} more tool results` : "",
+      ].filter(Boolean);
+      converted.push({
+        id: `${id}:calls-omitted`,
+        kind: "think",
+        name: "Agent",
+        detail: `… ${parts.join(" and ")} in this step are not shown; download the trace for the rest.`,
+        durationMs: 0,
+        ...base,
+      });
+    }
   });
   return {
     trialId,

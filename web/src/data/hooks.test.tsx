@@ -2461,6 +2461,41 @@ describe("useWorkspace with a live trial", () => {
     expect(transcript.steps.at(-1)?.detail).toContain("40 more tool calls");
   });
 
+  it("expands unmatched results against the same row budget as calls (Codex, PR 420 r4)", () => {
+    const calls = 300;
+    const loose = MAX_CALL_ROWS;
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            tool_calls: Array.from({ length: calls }, (_, i) => ({
+              tool_call_id: `c${i}`,
+              function_name: "read",
+              arguments: { path: `/${i}` },
+            })),
+            observation: {
+              results: [
+                ...Array.from({ length: calls }, (_, i) => ({ source_call_id: `c${i}`, content: `r${i}` })),
+                ...Array.from({ length: loose }, (_, i) => ({ source_call_id: "", content: `loose${i}` })),
+              ],
+            },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    const tools = transcript.steps.filter((s) => s.kind === "tool");
+    expect(tools).toHaveLength(MAX_CALL_ROWS);
+    expect(tools[calls]?.result).toContain("loose0");
+    expect(transcript.steps.at(-1)?.detail).toContain(`${loose - (MAX_CALL_ROWS - calls)} more tool results`);
+  });
+
   it("streams verifier stdout inline as output, its phase announcement as context (Codex, PR 420 r3)", () => {
     const transcript = transcriptFromAtif(
       liveRef,
