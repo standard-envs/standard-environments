@@ -488,6 +488,9 @@ class JobService:
         self._last_reconcile_at: float | None = None
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
+        #: 418 finding 3: launch-side retry count for gateway_transport, worker-local;
+        #: a restart resets it, same limitation as `_gateway_release_backoff`.
+        self._gateway_launch_retries: dict[UUID, int] = {}
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -1538,6 +1541,7 @@ class JobService:
             environment_kwargs["dataset"] = await store.task_org(session, job)
         try:
             gateway_runtime = await self._gateway_runtime(session, job)
+            self._gateway_launch_retries.pop(job.job_id, None)
         except store.StaleLease:
             raise
         except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
@@ -1547,15 +1551,18 @@ class JobService:
             error = f"gateway route unusable: {type(exc).__name__}: {exc}"
             if transient:
                 assert isinstance(exc, LiteLlmProxyError)
-                await self._nack(
-                    session,
-                    job,
-                    error=error,
-                    failure_reason=(
-                        "rate_limit" if exc.status_code == 429 else "gateway_transport"
-                    ),
-                    failure_retryable=True,
-                )
+                if exc.status_code == 429:
+                    await self._nack(
+                        session,
+                        job,
+                        error=error,
+                        failure_reason="rate_limit",
+                        failure_retryable=True,
+                    )
+                else:
+                    await self._retry_gateway_transport_launch(
+                        session, job, error=error
+                    )
             else:
                 await store.fail_unstarted_launch(
                     session,
@@ -1723,6 +1730,48 @@ class JobService:
             return False
         owner = await session.get(User, job.submitted_by, populate_existing=True)
         return owner is not None and not owner.is_active
+
+    _GATEWAY_LAUNCH_RETRY_LIMIT = 5
+
+    async def _retry_gateway_transport_launch(
+        self, session: AsyncSession, job: JobSubmission, *, error: str
+    ) -> None:
+        """418 finding 3: bounded, backed-off launch retries for a transient
+        gateway outage, so the trial (never started) waits instead of failing."""
+        attempt = self._gateway_launch_retries.get(job.job_id, 0) + 1
+        if attempt >= self._GATEWAY_LAUNCH_RETRY_LIMIT:
+            self._gateway_launch_retries.pop(job.job_id, None)
+            logger.error(
+                "gateway transport retry budget exhausted for %s after %d attempts: %s",
+                job.job_id,
+                attempt,
+                error,
+            )
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=error,
+                failure_reason="gateway_transport",
+                failure_retryable=True,
+            )
+            return
+        self._gateway_launch_retries[job.job_id] = attempt
+        backoff_seconds = min(60 * 2 ** (attempt - 1), 300)
+        next_attempt_at = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
+        logger.warning(
+            "gateway transport retry %d/%d for %s, next attempt at %s: %s",
+            attempt,
+            self._GATEWAY_LAUNCH_RETRY_LIMIT - 1,
+            job.job_id,
+            next_attempt_at.isoformat(),
+            error,
+        )
+        await store.defer_unstarted_launch(
+            session,
+            job,
+            error=f"{error}; retrying at {next_attempt_at.isoformat()}",
+            retry_in_seconds=backoff_seconds,
+        )
 
     async def _nack(
         self,
