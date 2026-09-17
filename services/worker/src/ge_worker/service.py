@@ -1757,7 +1757,9 @@ class JobService:
     ) -> bool:
         """One tick of 422's held-job wait. True when this claim is spent
         (deferred or failed); False once images are mapped and the caller
-        should fall through to a normal launch in the same claim."""
+        should fall through to a normal launch in the same claim. A publish
+        failure is never retryable: a retry clone carries no publish state and
+        would launch unresolved tags (Codex security r1)."""
         workflow_id = job.pending_image_publish_workflow_id
         assert workflow_id is not None
         dataset = job.pending_image_publish_dataset or "the dataset"
@@ -1774,6 +1776,7 @@ class JobService:
                     f"run `ge-ingest dataset-images publish {dataset}`"
                 ),
                 failure_reason="image_publish_timeout",
+                failure_retryable=False,
             )
             return True
         if self._image_publish_client is None:
@@ -1797,6 +1800,7 @@ class JobService:
                 job,
                 error=f"image publish {workflow_id} failed: {publish_status.error}",
                 failure_reason="image_publish_failed",
+                failure_retryable=False,
             )
             return True
         digest: str | None = None
@@ -1829,6 +1833,7 @@ class JobService:
                     f"unresolved; run `ge-ingest dataset-images publish {dataset}`"
                 ),
                 failure_reason="image_publish_incomplete",
+                failure_retryable=False,
             )
             return True
         for reference, registry in mapping.items():

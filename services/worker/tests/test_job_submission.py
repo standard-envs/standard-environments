@@ -475,6 +475,9 @@ async def test_claim_fails_a_job_whose_image_publish_failed(
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
     assert job.failure_reason == "image_publish_failed"
+    # Codex security r1: a retry clone would carry no publish state and launch
+    # unresolved tags; the job must be resubmitted, never retried.
+    assert job.failure_retryable is False
     assert "registry push denied" in job.last_error
     assert runner.submissions == []
 
@@ -505,7 +508,40 @@ async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
     assert job.failure_reason == "image_publish_timeout"
+    assert job.failure_retryable is False
     assert "run `ge-ingest dataset-images publish example`" in job.last_error
+    assert runner.submissions == []
+
+
+async def test_a_completed_publish_that_leaves_images_unmapped_fails_without_retry(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex security r1, PR 425: no `environment_images` row after the
+    workflow completes means the bundle still names a local-only tag; the job
+    fails non-retryable so a retry clone can never launch it unresolved."""
+    from ge_api.services.temporal_control import ImagesPublishStatus
+
+    data_dir = tmp_path / "data-incomplete"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class Completed:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(done=True, failed=False, error=None)
+
+    service._image_publish_client = Completed()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "image_publish_incomplete"
+    assert job.failure_retryable is False
+    assert "python:3.12-slim" in (job.last_error or "")
     assert runner.submissions == []
 
 
