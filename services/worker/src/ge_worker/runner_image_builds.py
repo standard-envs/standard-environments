@@ -12,12 +12,17 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import RunnerImageBuild
-from ge_api.services.run_group_lanes import lane_readiness, requires_runner_rebuild
+from ge_api.services.run_group_lanes import (
+    CONTRACT_REASON_PREFIX,
+    lane_readiness,
+    requires_runner_rebuild,
+)
 from ge_api.services.runner_image_builds import (
     claim_next_pending_build,
     ensure_detected_runner_build,
     record_build_failed,
     record_build_succeeded,
+    record_published_image,
     refresh_heartbeat,
     sweep_stale_running_builds,
 )
@@ -54,12 +59,13 @@ async def reconcile_runner_images(session: AsyncSession, services: Services) -> 
     """Adopt builds and detect incompatible images without waiting for a run.
 
     426: with `runner_image_beast_build_enabled` off, CI is the publisher --
-    no worker-initiated build is ever queued here."""
-    if not services.settings.runner_image_beast_build_enabled:
-        return 0
+    no worker-initiated build is ever queued here; the live compatible image
+    is recorded instead so stamped jobs can claim."""
     digest = await asyncio.to_thread(worker_runner_contract_digest)
     if digest is None:
         return 0
+    if not services.settings.runner_image_beast_build_enabled:
+        return await _record_ci_published_images(session, services, digest)
     touched = 0
     for status in await lane_readiness(services, session):
         if not requires_runner_rebuild(status.reasons):
@@ -72,6 +78,48 @@ async def reconcile_runner_images(session: AsyncSession, services: Services) -> 
         )
         touched += int(build is not None)
     await session.commit()
+    return touched
+
+
+_IMAGE_LANES = ("gcpbatch", "awsbatch")
+
+
+def _live_image_references(runner: object) -> list[str]:
+    """The image reference(s) a runner last resolved: one for GCP, one per
+    region for AWS."""
+    info = getattr(runner, "runner_image_info", None)
+    if not isinstance(info, dict):
+        return []
+    if isinstance(info.get("digest"), str):
+        return [info["digest"]]
+    return [
+        entry["digest"]
+        for entry in info.values()
+        if isinstance(entry, dict) and isinstance(entry.get("digest"), str)
+    ]
+
+
+async def _record_ci_published_images(
+    session: AsyncSession, services: Services, digest: str
+) -> int:
+    touched = 0
+    for status in await lane_readiness(services, session):
+        if status.lane.provider not in _IMAGE_LANES or any(
+            reason.startswith(CONTRACT_REASON_PREFIX) for reason in status.reasons
+        ):
+            continue
+        runner_for = getattr(services, "runner_for", None)
+        runner = runner_for(status.lane.provider) if runner_for is not None else None
+        for reference in _live_image_references(runner):
+            if await record_published_image(
+                session,
+                contract_digest=digest,
+                provider=status.lane.provider,
+                pushed_digest=reference,
+            ):
+                touched += 1
+    if touched:
+        await session.commit()
     return touched
 
 
@@ -92,6 +140,8 @@ async def advance_runner_image_builds(
         await session.commit()
     if current_task is not None and not current_task.done():
         return touched, current_task
+    if not services.settings.runner_image_beast_build_enabled:
+        return touched, None  # 426: CI-managed; a queued row is never claimed here
     build = await claim_next_pending_build(session, executors=executors)
     if build is None:
         await session.rollback()  # round 3 #3: release the claim's advisory lock now

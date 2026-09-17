@@ -289,6 +289,35 @@ async def record_build_succeeded(
     )
 
 
+#: 426: the executor name recorded for an image CI published, never built here.
+CI_PUBLISHED_EXECUTOR = "ci_published"
+
+
+async def record_published_image(
+    session: AsyncSession, *, contract_digest: str, provider: str, pushed_digest: str
+) -> bool:
+    """426: a compatible image published outside the worker (CI) is recorded
+    as a succeeded build once, so jobs stamped with this digest can claim."""
+    if await latest_succeeded_build(session, contract_digest, provider) is not None:
+        return False
+    now = datetime.now(UTC)
+    session.add(
+        RunnerImageBuild(
+            provider=provider,
+            contract_digest=contract_digest,
+            executor=CI_PUBLISHED_EXECUTOR,
+            status=RunStatus.SUCCEEDED,
+            started_at=now,
+            finished_at=now,
+            pushed_digest=pushed_digest,
+            build_command="",
+            build_env_keys=[],
+        )
+    )
+    await session.flush()
+    return True
+
+
 async def record_build_failed(
     session: AsyncSession,
     build: RunnerImageBuild,
@@ -323,6 +352,7 @@ __all__ = [
     "ensure_runner_image_build",
     "rebuilding_message",
     "record_build_failed",
+    "record_published_image",
     "record_build_succeeded",
     "refresh_heartbeat",
     "sweep_stale_running_builds",

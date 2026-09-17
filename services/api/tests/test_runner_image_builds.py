@@ -20,6 +20,7 @@ from ge_api.services.runner_image_builds import (
     rebuilding_message,
     record_build_failed,
     record_build_succeeded,
+    record_published_image,
     refresh_heartbeat,
     sweep_stale_running_builds,
 )
@@ -453,3 +454,48 @@ async def test_sweep_stale_running_builds_leaves_waiting_jobs_pending(
     await session.refresh(waiting)
     assert waiting.status is RunStatus.PENDING
     assert waiting.failure_reason is None
+
+
+async def test_record_published_image_opens_the_claim_gate_once(
+    session: AsyncSession, users: dict[str, str]
+) -> None:
+    """426 (Codex): red before -- a CI-published image left stamped jobs
+    unclaimable because nothing recorded a SUCCEEDED build for the digest."""
+    from ge_worker.store import claim_readiness_conditions
+
+    now = datetime.now(UTC)
+    waiting = _pending_job(digest=DIGEST, now=now)
+    session.add(waiting)
+    await session.flush()
+    claimable = sa.select(JobSubmission.job_id).where(*claim_readiness_conditions(now))
+    assert waiting.job_id not in set(await session.scalars(claimable))
+
+    reference = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "c" * 64
+    assert (
+        await record_published_image(
+            session,
+            contract_digest=DIGEST,
+            provider="gcpbatch",
+            pushed_digest=reference,
+        )
+        is True
+    )
+    assert waiting.job_id in set(await session.scalars(claimable))
+    # Idempotent: the next reconcile pass must not add a second row.
+    assert (
+        await record_published_image(
+            session,
+            contract_digest=DIGEST,
+            provider="gcpbatch",
+            pushed_digest=reference,
+        )
+        is False
+    )
+    assert await _count(session, DIGEST) == 1
+    row = await session.scalar(
+        sa.select(RunnerImageBuild).where(RunnerImageBuild.contract_digest == DIGEST)
+    )
+    assert row is not None
+    assert row.executor == "ci_published"
+    assert row.pushed_digest == reference
+    assert row.status is RunStatus.SUCCEEDED

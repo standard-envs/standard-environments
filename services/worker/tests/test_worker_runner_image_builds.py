@@ -61,7 +61,8 @@ def _fake_runner_types(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _services(gcp: object | None, aws: object | None) -> SimpleNamespace:
     runners = {"gcpbatch": gcp, "awsbatch": aws}
-    return SimpleNamespace(settings=object(), runner_for=lambda env: runners.get(env))
+    settings = SimpleNamespace(runner_image_beast_build_enabled=True)
+    return SimpleNamespace(settings=settings, runner_for=lambda env: runners.get(env))
 
 
 async def _create_build(
@@ -589,3 +590,81 @@ async def test_reconcile_never_queues_a_beast_build_when_ci_managed(
         # contaminate later tests sharing this digest.
         for row in rows:
             await _delete(engine, row.id)
+
+
+async def test_reconcile_records_the_live_ci_image_so_stamped_jobs_can_claim(
+    engine, monkeypatch
+):
+    """426 (Codex): red before -- a compatible CI-published image was never
+    recorded as a SUCCEEDED build, so stamped jobs waited forever."""
+    from ge_api.services.run_group_lanes import LaneStatus, lane_for
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(poller_module, "worker_runner_contract_digest", lambda: DIGEST)
+    reference = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "d" * 64
+
+    async def compatible(services, session):
+        return [LaneStatus(lane_for("gcpbatch"), [])]
+
+    monkeypatch.setattr(poller_module, "lane_readiness", compatible)
+    runner = SimpleNamespace(runner_image_info={"digest": reference})
+    services = SimpleNamespace(
+        settings=SimpleNamespace(
+            runner_image_build_executor="beast_ssh",
+            runner_image_beast_build_enabled=False,
+        ),
+        runner_for=lambda env: runner if env == "gcpbatch" else None,
+    )
+    rows: list[RunnerImageBuild] = []
+    try:
+        async with factory() as session:
+            touched = await poller_module.reconcile_runner_images(session, services)
+            touched_again = await poller_module.reconcile_runner_images(
+                session, services
+            )
+            rows = list(
+                await session.scalars(
+                    sa.select(RunnerImageBuild).where(
+                        RunnerImageBuild.contract_digest == DIGEST
+                    )
+                )
+            )
+        assert (touched, touched_again) == (1, 0)
+        assert [(r.status, r.executor, r.pushed_digest) for r in rows] == [
+            (RunStatus.SUCCEEDED, "ci_published", reference)
+        ]
+    finally:
+        for row in rows:
+            await _delete(engine, row.id)
+
+
+async def test_advance_never_claims_a_pending_build_when_ci_managed(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """426 (Codex): red before -- a leftover pending row was still claimed
+    and built by the worker although CI is the publisher."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
+
+    async def must_not_build(digest: str, settings: object, provider: str = "gcpbatch"):
+        raise AssertionError("no build may start while CI-managed")
+
+    monkeypatch.setitem(
+        poller_module.RUNNER_IMAGE_BUILD_EXECUTORS,
+        "beast_ssh",
+        SimpleNamespace(name="beast_ssh", build=must_not_build),
+    )
+    services = SimpleNamespace(
+        settings=SimpleNamespace(runner_image_beast_build_enabled=False),
+        runner_for=lambda env: None,
+    )
+    try:
+        async with factory() as session:
+            touched, task = await advance_runner_image_builds(
+                session, factory, services, executors=["beast_ssh"], current_task=None
+            )
+        assert (touched, task) == (0, None)
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.PENDING
+    finally:
+        await _delete(engine, build.id)

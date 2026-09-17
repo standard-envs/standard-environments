@@ -322,3 +322,29 @@ async def test_reset_if_rebuilt_uses_equality_so_clock_skew_cannot_hide_a_build(
     await lanes._reset_if_rebuilt(runner, session=None)  # type: ignore[arg-type]
     assert runner.resets == 1
     assert runner.contract_cache_marker == finished
+
+
+async def test_reset_if_rebuilt_leaves_the_configured_tag_when_ci_managed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """426 (Codex): red before -- with the beast build off, the CI-published
+    `:main` tag is authoritative; the API must not re-resolve or reset it."""
+    from ge_api.services import run_group_lanes as lanes
+
+    class _Runner:
+        resets = 0
+
+        def reset_contract_cache(self) -> None:
+            self.resets += 1
+
+    def never() -> str:
+        raise AssertionError("the digest must not even be computed when CI-managed")
+
+    runner = _Runner()
+    monkeypatch.setattr(lanes, "worker_runner_contract_digest", never)
+    await lanes._reset_if_rebuilt(
+        runner,  # type: ignore[arg-type]
+        session=_FAKE_SESSION,  # type: ignore[arg-type]
+        services=_gcp_services(runner, beast_build_enabled=False),  # type: ignore[arg-type]
+    )
+    assert runner.resets == 0

@@ -1,8 +1,8 @@
 name: Publish runner image
 
-# 426: the batch-runner image (gcpbatch and awsbatch targets, one shared
-# Artifact Registry repository -- infra/gcpbatch/aws_registry.tf federates
-# AWS Batch's pull) is published here on every main merge that changes one
+# 426: the batch-runner image (gcpbatch and awsbatch targets, one Artifact
+# Registry repository per provider -- infra/gcpbatch/aws_registry.tf federates
+# AWS Batch's pull of its own) is published here on every main merge that changes one
 # of its build inputs. No worker-initiated build, no beast box, in this path
 # at all; the worker and the VM only ever pull `:main`.
 #
@@ -42,8 +42,14 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # One repository per provider, the layout the lanes' configured
+      # references already use, so neither push overwrites the other's `:main`.
       matrix:
-        provider: [gcpbatch, awsbatch]
+        include:
+          - provider: gcpbatch
+            repository: batch-runner
+          - provider: awsbatch
+            repository: aws-batch-runner
     env:
       GE_RUNNER_IMAGE_REGISTRY: ${{ vars.GE_RUNNER_IMAGE_REGISTRY }}
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_RUNNER_IMAGE_WORKLOAD_IDENTITY_PROVIDER }}
@@ -112,8 +118,9 @@ jobs:
           set -euo pipefail
           uv run python scripts/build_batch_runner_image.py \
             --registry "$GE_RUNNER_IMAGE_REGISTRY" \
-            --repository batch-runner \
+            --repository ${{ matrix.repository }} \
             --provider ${{ matrix.provider }} \
+            --image-version main \
             | tee "$RUNNER_TEMP/build-${{ matrix.provider }}.log"
           pushed="$(grep -m1 '^pushed ' "$RUNNER_TEMP/build-${{ matrix.provider }}.log" | cut -d' ' -f2-)"
           test -n "$pushed"
