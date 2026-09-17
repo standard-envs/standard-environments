@@ -13,6 +13,10 @@ from ge_core.live_relay import (
     LOG_TAIL_BYTES,
     LOG_TAIL_NAME,
     MAX_BATCHES_PER_PULL,
+    MAX_DISCOVERY_NAMES,
+    MAX_PULL_BYTES,
+    MAX_TRIALS_PER_PULL,
+    TRIAL_INDEX_NAME,
     LiveRelayPull,
     LiveRelayPush,
     live_prefix,
@@ -572,3 +576,167 @@ async def test_pull_takes_a_capped_page_of_unseen_batches_and_keeps_its_place(
     assert [s["step_id"] for s in read_steps(mirrored)] == list(range(1, total + 1))
     meta = read_meta(mirrored)
     assert meta is not None and meta.last_step_id == total
+
+
+async def test_pull_shares_one_batch_budget_across_trials_and_rotates(
+    tmp_path: Path,
+) -> None:
+    """The batch budget is per pull, not per trial, and the next pull picks up
+    where the last one stopped, so no trial starves (Codex P1, 418 r4)."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    each = 40
+    for name in ("task__a", "task__b", "task__c"):
+        trial = _trial(source_out, name)
+        for step in range(1, each + 1):
+            _publish_step(trial, step)
+    store = _ListingStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    store.listings.clear()
+
+    first = await pull.pull(worker_out)
+
+    assert first.batches_applied == MAX_BATCHES_PER_PULL
+    assert first.trials == ["task__a", "task__b"]
+    limits = [limit for prefix, _, limit in store.listings if "/batches/" in prefix]
+    assert limits == [MAX_BATCHES_PER_PULL, MAX_BATCHES_PER_PULL - each]
+    assert read_relay_cursor(worker_out / "task__b") == MAX_BATCHES_PER_PULL - each
+    assert read_meta(worker_out / "task__a") is not None
+    assert read_meta(worker_out / "task__b") is None
+
+    second = await pull.pull(worker_out)
+
+    assert second.trials == ["task__c", "task__a", "task__b"]  # b, cut off, waits a lap
+    assert second.batches_applied == 3 * each - MAX_BATCHES_PER_PULL
+    for name in ("task__a", "task__b", "task__c"):
+        assert [s["step_id"] for s in read_steps(worker_out / name)] == list(
+            range(1, each + 1)
+        )
+        meta = read_meta(worker_out / name)
+        assert meta is not None and meta.last_step_id == each
+
+    assert (await pull.pull(worker_out)).batches_applied == 0
+
+
+async def test_pull_visits_a_bounded_number_of_trials_and_serves_the_rest_later(
+    tmp_path: Path,
+) -> None:
+    """An index naming thousands of trials costs one pull a fixed number of
+    listings; the trials it did not reach come up on later pulls (Codex P1,
+    418 r4)."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    _publish_step(_trial(source_out, "task__zz"), 1)
+    store = _ListingStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    named = [f"task__{i:04d}" for i in range(6 * MAX_TRIALS_PER_PULL)] + ["task__zz"]
+    await store.write(f"{prefix}{TRIAL_INDEX_NAME}", json.dumps(named).encode())
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    store.listings.clear()
+
+    first = await pull.pull(worker_out)
+
+    assert first.batches_applied == 0
+    assert len(first.trials) == MAX_TRIALS_PER_PULL
+    batch_listings = [p for p, _, _ in store.listings if "/batches/" in p]
+    assert len(batch_listings) == MAX_TRIALS_PER_PULL
+    assert not any(f"{prefix}task__zz/" in name for name, _ in store.bounded_reads)
+    assert not (worker_out / "task__0000").exists()  # nothing pushed, nothing made
+
+    applied = 0
+    for _ in range(6):
+        applied += (await pull.pull(worker_out)).batches_applied
+    assert applied == 1
+    assert [s["step_id"] for s in read_steps(worker_out / "task__zz")] == [1]
+
+
+async def test_pull_stops_at_its_byte_budget_and_resumes_next_time(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Sixty-four batches of eight megabytes is still half a gigabyte: a pull
+    also stops at a byte budget and the cursor keeps its place (Codex P1,
+    418 r4)."""
+    import ge_core.live_relay as relay
+
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    for step in range(1, 6):
+        _publish_step(trial, step, message="m" * 400)
+    store = _ListingStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    one = len(
+        await store.read(
+            f"{live_prefix(JOB_ID, PHASE)}task__trial/batches/00000001.jsonl"
+        )
+    )
+    assert one > 400
+    monkeypatch.setattr(relay, "MAX_PULL_BYTES", one * 2 - 1)
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+
+    first = await pull.pull(worker_out)
+
+    assert first.batches_applied == 2
+    mirrored = worker_out / "task__trial"
+    assert read_relay_cursor(mirrored) == 2
+    assert read_meta(mirrored) is None
+
+    assert (await pull.pull(worker_out)).batches_applied == 2
+    assert (await pull.pull(worker_out)).batches_applied == 1
+    assert [s["step_id"] for s in read_steps(mirrored)] == [1, 2, 3, 4, 5]
+    meta = read_meta(mirrored)
+    assert meta is not None and meta.last_step_id == 5
+    assert MAX_PULL_BYTES >= MAX_BATCHES_PER_PULL * 64 * 1024
+
+
+async def test_pull_bounds_the_discovery_listing_when_the_index_is_missing(
+    tmp_path: Path,
+) -> None:
+    """Without an index the pull still never lists a prefix without end
+    (Codex P1, 418 r4)."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    _publish_step(_trial(source_out), 1)
+    store = _ListingStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    (tmp_path / "bucket" / prefix / TRIAL_INDEX_NAME).unlink()
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    store.listings.clear()
+
+    report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
+
+    assert report.batches_applied == 1
+    assert (prefix, "", MAX_DISCOVERY_NAMES) in store.listings
+    assert all(limit is not None for _, _, limit in store.listings)
+
+
+async def test_a_trial_that_never_drains_does_not_starve_the_others(
+    tmp_path: Path,
+) -> None:
+    """A VM minting more batches than one budget every poll must not keep the
+    other trials off the screen: the rotation moves past a cut-off trial and
+    serves it again next lap (self-review, 418 r4)."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    busy = _trial(source_out, "task__a")
+    for step in range(1, MAX_BATCHES_PER_PULL + 37):
+        _publish_step(busy, step)
+    _publish_step(_trial(source_out, "task__b"), 1)
+    store = _ListingStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    worker_out = tmp_path / "worker"
+    worker_out.mkdir()
+    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+
+    first = await pull.pull(worker_out)
+    second = await pull.pull(worker_out)
+
+    assert first.trials == ["task__a"]
+    assert second.trials == ["task__b", "task__a"]
+    assert second.batches_applied == 37
+    assert [s["step_id"] for s in read_steps(worker_out / "task__b")] == [1]

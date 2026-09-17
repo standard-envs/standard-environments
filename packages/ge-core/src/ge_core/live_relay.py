@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import shutil
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,8 +46,13 @@ _MAX_META_OBJECT_BYTES = 64 * 1024
 _MAX_INDEX_OBJECT_BYTES = 64 * 1024
 #: Unseen batch objects one pull lists and applies; the rest wait for the next
 #: poll, so a VM minting keys without end never fills the worker's memory.
+# One pull's aggregate work, whatever the index or a VM's key set says (418 r4).
 MAX_BATCHES_PER_PULL = 64
+MAX_TRIALS_PER_PULL = 16
+MAX_PULL_BYTES = 32 * 1024 * 1024
+MAX_DISCOVERY_NAMES = 4096
 TRIAL_INDEX_NAME = "trials.json"
+PULL_POSITION_NAME = ".ge-live-relay-position.json"
 
 
 def live_prefix(job_id: UUID | str, phase: str) -> str:
@@ -170,6 +176,18 @@ class PullReport:
     log_tail: bytes | None = None
 
 
+@dataclass
+class _PullBudget:
+    """What one pull may still read, shared by every trial it visits."""
+
+    batches: int = MAX_BATCHES_PER_PULL
+    data: int = MAX_PULL_BYTES
+
+    @property
+    def spent(self) -> bool:
+        return self.batches <= 0 or self.data <= 0
+
+
 class LiveRelayPull:
     """Worker side: replay pushed objects through the durable file writers."""
 
@@ -179,18 +197,25 @@ class LiveRelayPull:
 
     async def pull(self, output_dir: Path) -> PullReport:
         report = PullReport()
-        for trial in await self._trials():
+        budget = _PullBudget(batches=MAX_BATCHES_PER_PULL, data=MAX_PULL_BYTES)
+        position = _read_pull_position(output_dir)
+        for trial in _rotate(await self._trials(), position)[:MAX_TRIALS_PER_PULL]:
+            if budget.spent:
+                break
+            # The rotation moves past a cut-off trial too: its cursor keeps its
+            # place and it is served again next lap, so no trial starves.
+            position = trial
             try:
                 trial_dir = safe_trial_directory(output_dir, trial)
             except ValueError:
                 continue
-            trial_dir.mkdir(mode=0o700, exist_ok=True)
             report.trials.append(trial)
-            applied, complete = await self._apply_batches(trial_dir, trial)
+            applied, complete = await self._apply_batches(trial_dir, trial, budget)
             report.batches_applied += applied
             if complete:
                 # Meta advertising step N lands only once every batch up to N did.
                 await self._apply_meta(trial_dir, f"{self._prefix}{trial}/meta.json")
+        _write_pull_position(output_dir, position)
         report.log_tail = await self._log_tail()
         if report.log_tail is not None:
             _write_log_tail(output_dir, report.log_tail)
@@ -216,7 +241,7 @@ class LiveRelayPull:
         except (NamedObjectMissing, ValueError):
             pass
         found: set[str] = set()
-        async for name in self._store.names(self._prefix):
+        async for name in self._store.names(self._prefix, limit=MAX_DISCOVERY_NAMES):
             trial, separator, _ = name[len(self._prefix) :].partition("/")
             if separator and _TRIAL_NAME.fullmatch(trial):
                 found.add(trial)
@@ -236,30 +261,35 @@ class LiveRelayPull:
             return None
         return tail
 
-    async def _apply_batches(self, trial_dir: Path, trial: str) -> tuple[int, bool]:
+    async def _apply_batches(
+        self, trial_dir: Path, trial: str, budget: _PullBudget
+    ) -> tuple[int, bool]:
         """(batches applied, whether every listed batch is now applied); only the
         objects past the relay cursor are listed, so a poll costs what is new."""
         cursor = read_relay_cursor(trial_dir)
         batch_prefix = f"{self._prefix}{trial}/batches/"
         ordered: list[tuple[int, str]] = []
         listed = 0
+        page = budget.batches
         async for name in self._store.names(
-            batch_prefix,
-            after=f"{batch_prefix}{cursor:08d}.jsonl",
-            limit=MAX_BATCHES_PER_PULL,
+            batch_prefix, after=f"{batch_prefix}{cursor:08d}.jsonl", limit=page
         ):
             listed += 1
             match = _BATCH_NAME.fullmatch(name[len(f"{self._prefix}{trial}/") :])
             if match is not None:
                 ordered.append((int(match.group(1)), name))
         # A full page may hide more: meta waits until a later pull drains it.
-        page_drained = listed < MAX_BATCHES_PER_PULL
+        page_drained = listed < page
         applied = 0
         for sequence, name in sorted(ordered):
             if sequence <= cursor:
                 continue
+            if budget.spent:
+                return applied, False  # the cursor keeps the place
+            budget.batches -= 1
             try:
                 raw = await self._store.read_prefix(name, _MAX_BATCH_OBJECT_BYTES + 1)
+                budget.data -= len(raw)
                 if len(raw) > _MAX_BATCH_OBJECT_BYTES:
                     raise ValueError(
                         f"batch object exceeds {_MAX_BATCH_OBJECT_BYTES} bytes"
@@ -270,6 +300,7 @@ class LiveRelayPull:
                 # on the next pull, and a later batch is never applied before it.
                 logger.warning("live relay batch %s unreadable: %s", name, exc)
                 return applied, False
+            trial_dir.mkdir(mode=0o700, exist_ok=True)  # only once a batch lands
             latest = read_latest_step_batch(trial_dir)
             already = latest is not None and batch.last_step_id <= latest.last_step_id
             if (
@@ -299,6 +330,7 @@ class LiveRelayPull:
             if len(raw) > _MAX_META_OBJECT_BYTES:
                 return
             meta = LiveStreamMeta.model_validate_json(raw)
+            trial_dir.mkdir(mode=0o700, exist_ok=True)
             write_meta(trial_dir, meta)  # never regresses a sealed stream
         except (NamedObjectMissing, ValueError):
             return
@@ -349,11 +381,39 @@ def complete_lines(data: bytes, *, drop_first: bool = False) -> bytes:
     return data[: last + 1] if last >= 0 else b""
 
 
+def _rotate(trials: list[str], position: str) -> list[str]:
+    """The sorted trials starting after the last one a pull finished with."""
+    start = bisect_right(trials, position)
+    return trials[start:] + trials[:start]
+
+
+def _read_pull_position(output_dir: Path) -> str:
+    try:
+        data = (output_dir / PULL_POSITION_NAME).read_bytes()
+        if len(data) > _MAX_META_OBJECT_BYTES:
+            return ""
+        value = json.loads(data).get("after")
+        return value if isinstance(value, str) else ""
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _write_pull_position(output_dir: Path, position: str) -> None:
+    """Where the next pull's trial rotation starts (418 r4)."""
+    _replace_file(
+        output_dir, PULL_POSITION_NAME, json.dumps({"after": position}).encode()
+    )
+
+
 def _write_log_tail(output_dir: Path, data: bytes) -> None:
     """The API serves this file as the streaming agent-phase log (layer 3)."""
+    _replace_file(output_dir, LOG_TAIL_NAME, data)
+
+
+def _replace_file(output_dir: Path, name: str, data: bytes) -> None:
     output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    final = output_dir / LOG_TAIL_NAME
-    partial = output_dir / f".{LOG_TAIL_NAME}.partial"
+    final = output_dir / name
+    partial = output_dir / f".{name}.partial"
     descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.write(descriptor, data)
