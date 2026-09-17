@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-16T23:30:00Z"
+timestamp: "2026-09-17T15:57:19Z"
 status: stable
 verified:
   by: "controller"

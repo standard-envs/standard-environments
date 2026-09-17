@@ -3,7 +3,7 @@ type: research
 title: "Identity and BYOK Specification Review Ledger"
 description: "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification."
 status: draft
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-17T15:57:19Z"
 tags: [security, byok, specification, review]
 verified:
   by: "controller"

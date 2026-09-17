@@ -3,7 +3,7 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-11T20:25:00Z"
+timestamp: "2026-09-17T15:57:19Z"
 tags: [workos, identity, security, migrations]
 verified:
   by: "controller"
