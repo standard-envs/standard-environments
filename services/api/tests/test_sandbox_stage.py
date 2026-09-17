@@ -158,3 +158,14 @@ def test_a_claimed_job_still_probing_its_images_reports_checking_images() -> Non
         sandbox_stage("gcpbatch", RunStatus.RUNNING, None, preflight_pending=True)
         is SandboxStage.CHECKING_IMAGES
     )
+
+
+def test_a_claimed_job_still_polling_its_publish_reports_publishing() -> None:
+    """427 Codex P2: red before -- a claimed publish-held job read `running`."""
+    from ge_api.services.sandbox_stage import SandboxStage, sandbox_stage
+    from ge_core.ports.runner import RunStatus
+
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.RUNNING, None, publish_pending=True)
+        is SandboxStage.PUBLISHING
+    )

@@ -7876,8 +7876,8 @@ async def test_a_deferred_liveness_task_is_held_while_its_siblings_launch(
         assert job.environment == "gcpbatch"
         held.setdefault(job.task_id, job.sandbox_preflight_pending_at is not None)
         assert held[job.task_id] == (job.sandbox_preflight_pending_at is not None)
-        if job.sandbox_preflight_pending_at is not None:
-            assert job.last_error == "checking image liveness"
+        # 427 Codex: the hold is a stage, never a run error.
+        assert job.last_error is None
     assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
     stages = {child["task_id"]: child["stage"] for child in response.json()["children"]}
     assert stages[str(tasks[0].task_id)] is None

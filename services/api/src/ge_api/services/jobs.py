@@ -224,7 +224,6 @@ def sandbox_preflight_hold(source: JobSubmission) -> dict[str, Any]:
         return {}
     return {
         "sandbox_preflight_pending_at": datetime.now(UTC),
-        "last_error": "checking image liveness",
     }
 
 
@@ -2655,7 +2654,7 @@ async def submit_task_job(
         last_error=(
             f"waiting for image publish {pending_image_publish_workflow_id}"
             if pending_image_publish_workflow_id is not None
-            else ("checking image liveness" if sandbox_preflight_pending else None)
+            else None
         ),
     )
     session.add(job)

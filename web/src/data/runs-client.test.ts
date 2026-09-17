@@ -150,6 +150,26 @@ describe("fetchRuns", () => {
     });
   });
 
+  it("accepts a job held on its image pre-flight stages (427 Codex)", async () => {
+    // Red before: the wire enum refused these stages and the page failed to parse.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        page([
+          runWire({ status: "pending", stage: "checking_images", finished_at: null }),
+          runWire({ status: "running", stage: "publishing", finished_at: null }),
+        ]),
+      ),
+    );
+
+    const result = await fetchRuns();
+
+    expect(result?.items.map((run) => run.stage)).toEqual([
+      "checking_images",
+      "publishing",
+    ]);
+  });
+
   /**
    * An errored run is a row, not a gap (principal item 1). The wire carries
    * the worker's own text and this seam passes it through untouched — a

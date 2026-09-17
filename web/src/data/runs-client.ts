@@ -98,7 +98,15 @@ const runWireSchema = z.object({
   models: z.array(z.string()).default([]),
   status: runStatusSchema,
   stage: z
-    .enum(["placing", "acquiring_capacity", "booting", "running", "grading"])
+    .enum([
+      "checking_images",
+      "publishing",
+      "placing",
+      "acquiring_capacity",
+      "booting",
+      "running",
+      "grading",
+    ])
     .nullable()
     .optional()
     .default(null),
@@ -148,8 +156,10 @@ export interface Run {
   readonly agent: string | null;
   readonly model: string | null;
   readonly status: RunStatus;
-  /** What a running job is doing right now; null unless it is running. */
+  /** What a live or pre-flight-held job is doing right now (427, 422). */
   readonly stage?:
+    | "checking_images"
+    | "publishing"
     | "placing"
     | "acquiring_capacity"
     | "booting"

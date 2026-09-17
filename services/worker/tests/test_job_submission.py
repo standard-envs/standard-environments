@@ -686,7 +686,7 @@ async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
     job = await _submit_pending_sandbox_preflight_job(
         session, service, ingested_task, data_dir
     )
-    assert job.last_error == "checking image liveness"
+    assert job.last_error is None  # 427 Codex: waiting is a stage, never an error
 
     live_calls: list[set[str]] = []
 
@@ -846,6 +846,8 @@ async def test_claim_fails_a_deferred_sandbox_preflight_when_the_image_is_dead(
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
     assert job.failure_reason == "sandbox_preflight_failed"
+    # 427 Codex: red before -- "resubmit" alone refroze the same dead digest.
+    assert f"ge-ingest dataset-images publish {ingested_task.org}" in job.last_error
     assert job.failure_retryable is False
     assert "python:3.12-slim" in (job.last_error or "")
     assert runner.submissions == []

@@ -54,6 +54,7 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
+    Task,
     Trial,
     TrialReward,
     User,
@@ -1782,12 +1783,15 @@ class JobService:
             round((time.monotonic() - started) * 1000),
         )
         if stale:
+            task = await session.get(Task, job.task_id) if job.task_id else None
+            dataset = task.org if task is not None else "<dataset>"
             await store.fail_unstarted_launch(
                 session,
                 job,
                 error=(
                     f"sandbox image(s) {', '.join(stale)} are no longer live in "
-                    "the registry; resubmit"
+                    f"the registry; run `ge-ingest dataset-images publish {dataset}` "
+                    "to republish them, then resubmit"
                 ),
                 failure_reason="sandbox_preflight_failed",
                 failure_retryable=False,
