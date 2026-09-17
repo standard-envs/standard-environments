@@ -5,10 +5,17 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 from test_agents_roster import (
     _register,
     _service_with_fake_claude,
     _service_with_fake_codex,
+)
+from test_credential_models_api import (
+    _RECORDED_CATALOG,
+    _recorded_catalog_now,
+    _register_cheaperinference_credential,
+    _service_with_real_cheaperinference,
 )
 
 from ge_api.testing import as_user
@@ -41,7 +48,7 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
         assert row["judge_selector"] == provider.judge_selector.value
         assert row["credential_required"] is bool(provider.credential_kinds)
         assert row["judge_route_prefix"] == (
-            provider.harbor_model_prefix
+            provider.judge_route_prefix
             if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
             else None
         )
@@ -144,3 +151,72 @@ async def test_claude_oauth_judge_serves_the_live_cli_catalog(
         "fable",
         "fable[1m]",
     ]
+
+
+async def test_cheaperinference_judge_serves_the_same_priced_catalog_as_the_run_picker(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """425 acceptance: the judge catalog is the same account/platform
+    catalog as the run picker (ticket 424), priced and fresh."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer ci-test-secret"
+        return httpx.Response(200, json=_recorded_catalog_now())
+
+    await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
+    from ge_api.deps import get_model_catalogs
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(respond)
+    )
+    try:
+        response = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["state"] == "live"
+    assert source["judge_selector"] == JudgeSelector.PROVIDER_ROUTE.value
+    assert source["judge_route_prefix"] == "openai/cheaperinference"
+    assert source["credential_required"] is True
+    assert len(_RECORDED_CATALOG["data"]) == 8
+    assert [model["slug"] for model in source["models"]] == [
+        "claude-fable-5.1",
+        "claude-opus-5",
+        "deepseek-v4.1-flash",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "gpt-6-astra",
+    ]
+
+
+def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:
+    """The REWARDKIT_JUDGE value the web picker builds from `judge_route_prefix`
+    plus a catalog slug is exactly the shape the job_env CHECK admits."""
+    from ge_core.models import job_env
+
+    provider = MODEL_PROVIDERS["cheaperinference"]
+    value = f"{provider.judge_route_prefix}/glm-5.3-flash"
+    assert value == "openai/cheaperinference/glm-5.3-flash"
+    assert job_env.is_approved_job_env_selector("REWARDKIT_JUDGE", value)
+    assert job_env.judge_provider_for_selector(value) is provider
+    # A self-hosted alias never resolves to cheaperinference, and vice versa:
+    # both share the `openai/` outer prefix, so the shapes must stay disjoint.
+    assert (
+        job_env.judge_provider_for_selector("openai/sh-deadbeef-qwen2.5-coder")
+        is MODEL_PROVIDERS["self-hosted"]
+    )
+    assert not job_env.is_approved_job_env_selector(
+        "REWARDKIT_JUDGE", "openai/cheaperinference/sk-leak"
+    )
+    assert not job_env.is_approved_job_env_selector(
+        "REWARDKIT_JUDGE", "cheaperinference/glm-5.3-flash"
+    )

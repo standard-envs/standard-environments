@@ -116,7 +116,7 @@ async def judge_model_catalogs(
                 judge_selector=provider.judge_selector,
                 credential_required=bool(provider.credential_kinds),
                 judge_route_prefix=(
-                    provider.harbor_model_prefix
+                    provider.judge_route_prefix
                     if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
                     else None
                 ),

@@ -66,6 +66,12 @@ _CLI_JUDGES = _judges(JudgeSelector.CLI_NAME)
 _ROUTED_JUDGES = _judges(JudgeSelector.PROVIDER_ROUTE)
 
 
+def _judge_route_admits(provider: ModelProvider) -> Callable[[str], bool] | None:
+    """The shape check a `REWARDKIT_JUDGE` value must pass for this routed
+    judge: its own, unless the row names a judge-specific one (425)."""
+    return provider.judge_admits or provider.admits
+
+
 def judge_provider_for_selector(selector: str | None) -> ModelProvider | None:
     """The provider row a `REWARDKIT_JUDGE` value names: a CLI judge by id, a
     routed judge by its `<prefix>/<model>` shape. None for an unknown value."""
@@ -74,13 +80,12 @@ def judge_provider_for_selector(selector: str | None) -> ModelProvider | None:
     row = MODEL_PROVIDERS.get(selector)
     if row is not None and row.serves(ModelSurface.JUDGE):
         return row
-    prefix = selector.partition("/")[0]
     matches = [
         provider
         for provider in _ROUTED_JUDGES
-        if provider.harbor_model_prefix == prefix
-        and provider.admits is not None
-        and provider.admits(selector)
+        if selector.startswith(f"{provider.judge_route_prefix}/")
+        and (admits := _judge_route_admits(provider)) is not None
+        and admits(selector)
     ]
     return matches[0] if len(matches) == 1 else None
 
@@ -162,9 +167,9 @@ JOB_ENV_SELECTOR_HELP = (
 #: routed judge values, plus every shaped judge's model rule.
 _SELECTOR_SHAPES: tuple[tuple[str, Callable[[str], bool]], ...] = (
     *(
-        ("REWARDKIT_JUDGE", provider.admits)
+        ("REWARDKIT_JUDGE", admits)
         for provider in _ROUTED_JUDGES
-        if provider.admits is not None
+        if (admits := _judge_route_admits(provider)) is not None
     ),
     *(("REWARDKIT_MODEL", admits) for admits in SHAPED_JUDGE_MODELS.values()),
 )

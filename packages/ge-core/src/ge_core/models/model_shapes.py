@@ -12,6 +12,7 @@ __all__ = [
     "CODEX_JUDGE_MODEL_PATTERN",
     "GOOGLE_MODEL_ID_PATTERN",
     "CHEAPERINFERENCE_MODEL_ID_PATTERN",
+    "CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN",
     "OPENAI_MODEL_ID_PATTERN",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "SELF_HOSTED_ALIAS_PATTERN",
@@ -20,6 +21,7 @@ __all__ = [
     "is_codex_judge_model",
     "is_google_model_id",
     "is_cheaperinference_model_id",
+    "is_cheaperinference_judge_route",
     "is_openai_model_id",
     "is_openrouter_judge_route",
     "is_self_hosted_alias",
@@ -59,6 +61,12 @@ OPENAI_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 GOOGLE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 
+#: CheaperInference has no litellm-native provider prefix (425, proved live):
+#: the judge route wraps the exact harbor model name in ``openai/``.
+CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN = (
+    r"^openai/cheaperinference/[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
+)
+
 _CODEX_JUDGE_MODEL = re.compile(CODEX_JUDGE_MODEL_PATTERN)
 _CLAUDE_JUDGE_MODEL = re.compile(CLAUDE_JUDGE_MODEL_PATTERN)
 _OPENROUTER_JUDGE_ROUTE = re.compile(OPENROUTER_JUDGE_ROUTE_PATTERN)
@@ -67,6 +75,7 @@ _SELF_HOSTED_JUDGE_ROUTE = re.compile(SELF_HOSTED_JUDGE_ROUTE_PATTERN)
 _OPENAI_MODEL_ID = re.compile(OPENAI_MODEL_ID_PATTERN)
 _GOOGLE_MODEL_ID = re.compile(GOOGLE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
+_CHEAPERINFERENCE_JUDGE_ROUTE = re.compile(CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN)
 
 
 def is_codex_judge_model(value: str) -> bool:
@@ -111,3 +120,9 @@ def is_google_model_id(value: str) -> bool:
 def is_cheaperinference_model_id(value: str) -> bool:
     """Admissible model id from CheaperInference's reviewed live catalog."""
     return bool(_CHEAPERINFERENCE_MODEL_ID.fullmatch(value)) and "sk-" not in value
+
+
+def is_cheaperinference_judge_route(value: str) -> bool:
+    """CheaperInference LLM-judge route by reviewed shape (425): the
+    litellm-native ``openai/`` wrapper around the exact harbor model name."""
+    return bool(_CHEAPERINFERENCE_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
