@@ -50,6 +50,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services.job_env import build_job_env
+from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
@@ -268,6 +269,17 @@ async def expiring_leases(
     return list(result)
 
 
+def _drop_lane_reservation(job: JobSubmission) -> None:
+    """A stamp is one tick's admission, not a durable request, so every path
+    back to PENDING clears it (433 r2, CodeRabbit)."""
+    if LANE_RESERVATION_KEY in job.harbor_job_config:
+        job.harbor_job_config = {
+            key: value
+            for key, value in job.harbor_job_config.items()
+            if key != LANE_RESERVATION_KEY
+        }
+
+
 async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
     """Return jobs whose lease ran out to the pending pool.
 
@@ -314,6 +326,7 @@ async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
             )
         else:
             job.status = RunStatus.PENDING
+            _drop_lane_reservation(job)
             job.available_at = now
             job.last_error = "lease expired; returned to the queue"
         reclaimed += 1
@@ -511,6 +524,7 @@ async def defer_unstarted_launch(
     now = datetime.now(UTC)
     job.attempts -= 1
     job.status = RunStatus.PENDING
+    _drop_lane_reservation(job)
     if error is not None:
         job.last_error = error
     job.lease_token = None
@@ -605,6 +619,7 @@ async def nack(
     else:
         job.status = RunStatus.PENDING
         job.available_at = now + timedelta(seconds=retry_in_seconds)
+        _drop_lane_reservation(job)
     await session.flush()
 
 

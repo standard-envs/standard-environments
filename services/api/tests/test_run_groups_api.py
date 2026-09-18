@@ -1127,6 +1127,7 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     del pre_pr_intent["run"]["agent_options"]
     if body.run.parallelism is None:
         pre_pr_intent["run"].pop("parallelism", None)
+    pre_pr_intent["run"].pop("max_concurrency")  # 429: absent pre-429
     pre_pr_intent["selection"]["task_ids"] = sorted(
         pre_pr_intent["selection"]["task_ids"]
     )
@@ -1159,6 +1160,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     legacy_intent = body.model_dump(mode="json")
     legacy_intent["run"].pop("automatic_retry")
     legacy_intent["run"].pop("parallelism")
+    legacy_intent["run"].pop("max_concurrency")  # 429: absent pre-429
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
     legacy_intent["run"].pop("model_effort")
     legacy_intent["run"].pop("agent_options")
@@ -7960,3 +7962,93 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
         assert job.sandbox_preflight_pending_at is not None
     finally:
         api_app.state.image_liveness = None
+
+
+# --- 429: user-set max concurrency for a subscription-routed run -----------
+
+
+async def test_run_group_stores_and_returns_its_max_concurrency(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="subscription-cap")
+    request["run"]["max_concurrency"] = 3
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    group = response.json()
+    assert group["max_concurrency"] == 3
+
+    stored = await session.get(RunGroup, UUID(group["group_id"]))
+    assert stored is not None
+    assert stored.max_concurrency == 3
+
+    read = await client.get(f"/run-groups/{group['group_id']}", headers=as_user(USER))
+    assert read.status_code == 200
+    assert read.json()["max_concurrency"] == 3
+
+
+async def test_run_group_omits_max_concurrency_by_default(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="no-cap"),
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["max_concurrency"] is None
+    stored = await session.get(RunGroup, UUID(response.json()["group_id"]))
+    assert stored is not None
+    assert stored.max_concurrency is None
+
+
+def test_an_unset_max_concurrency_keeps_the_pre_upgrade_intent_digest() -> None:
+    """Codex (PR 433): a null cap must not change an older request's digest."""
+    body = RunGroupSubmitRequest.model_validate(
+        {
+            "dataset_id": str(uuid4()),
+            "selection": {"mode": "all"},
+            "idempotency_key": "cap-digest",
+            "run": {"agents": ["nop"], "sandbox": {"provider": "docker"}},
+        }
+    )
+    assert (
+        "max_concurrency" not in run_groups_service._canonical_run_intent(body)["run"]
+    )
+    capped = body.model_copy(
+        update={"run": body.run.model_copy(update={"max_concurrency": 2})}
+    )
+    assert (
+        run_groups_service._canonical_run_intent(capped)["run"]["max_concurrency"] == 2
+    )
+
+
+async def test_run_group_refuses_a_non_positive_max_concurrency(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="bad-cap")
+    request["run"]["max_concurrency"] = 0
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 422, response.text
+
+
+async def test_a_max_concurrency_past_the_column_range_is_refused_not_a_500(
+    client, session, users
+) -> None:
+    """Codex P2 (PR 433): `RunGroup.max_concurrency` is a 32-bit INTEGER, so a
+    larger value used to pass validation and fail as a numeric overflow."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="subscription-cap-overflow")
+    request["run"]["max_concurrency"] = 2_147_483_648
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 422, response.text

@@ -1,0 +1,742 @@
+"""A run group's `max_concurrency` caps concurrent trials, independent of
+lane quota pacing and stacking with Studio lane admission (ticket 429)."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import replace
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_job_submission import FakeRunner, make_service
+
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupJob,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
+    RunGroupTask,
+    Task,
+)
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.runner import RunStatus
+from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
+from ge_worker.studio_admission import StudioTickAdmission
+
+
+def _digest(seed: str) -> str:
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+async def _seed_capped_group(
+    session: AsyncSession,
+    *,
+    submitted_by: str,
+    max_concurrency: int | None,
+    count: int,
+    environment: str = "gcpbatch",
+    n_attempts: int = 1,
+) -> tuple[UUID, list[JobSubmission]]:
+    """A run group of `count` PENDING siblings under one `max_concurrency`
+    cap, each the current execution of its own slot -- the same lineage
+    shape `finalize_run_group` builds, trimmed to what admission reads."""
+    tag = uuid4().hex[:8]
+    dataset = Dataset(
+        name=f"ticket-429/{tag}",
+        org="ticket-429",
+        version="1.0.0",
+        description="Concurrency fixture",
+        content_hash=_digest(f"dataset-{tag}"),
+        task_count=count,
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=dataset.name,
+            version=dataset.version,
+            source_revision_kind="git_commit",
+            source_revision_value=hashlib.sha256(tag.encode()).hexdigest()[:40],
+            manifest_digest=_digest(f"manifest-{tag}"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="ticket-test",
+            converter_version="1.0.0",
+            converter_source_commit=None,
+            converter_mapping_digest=_digest(f"mapping-{tag}"),
+            harbor_version="0.21.0",
+            harbor_source_commit=None,
+            source_upstream="https://example.invalid/ticket-429",
+            source_digest=_digest(f"source-{tag}"),
+            license_expression="Apache-2.0",
+            license_source="https://example.invalid/LICENSE",
+            notices=[],
+            created_by=submitted_by,
+        )
+    )
+    group = RunGroup(
+        dataset_id=dataset.dataset_id,
+        dataset_manifest_digest=_digest(f"manifest-{tag}"),
+        submitted_by=submitted_by,
+        idempotency_key=f"concurrency-{tag}",
+        request_digest=_digest(f"request-{tag}"),
+        task_set_digest=_digest(f"tasks-{tag}"),
+        n_attempts=n_attempts,
+        selected_task_count=count,
+        total_task_count=count,
+        target_count=1,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=0,
+        planned_trial_count=count * n_attempts,
+        environment=environment,
+        max_concurrency=max_concurrency,
+        sandbox_project_id="p" if environment == "gcpbatch" else None,
+        sandbox_region="us-east1" if environment == "gcpbatch" else None,
+    )
+    session.add(group)
+    await session.flush()
+    session.add(RunGroupTarget(group_id=group.group_id, ordinal=0, harness="nop"))
+    for sample in range(n_attempts):
+        session.add(
+            RunGroupSampleOrdinal(
+                group_id=group.group_id, sample_ordinal=sample, n_attempts=n_attempts
+            )
+        )
+    await session.flush()
+    jobs: list[JobSubmission] = []
+    for ordinal in range(count):
+        task = Task(
+            org="ticket-429",
+            name=f"task-{tag}-{ordinal}",
+            version=1,
+            digest=_digest(f"task-{tag}-{ordinal}"),
+            archive_digest=_digest(f"archive-{tag}-{ordinal}"),
+            contributor_id=submitted_by,
+            title=f"Task {ordinal}",
+            domain="testing",
+            state=ReviewState.ACCEPTED,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            visibility=TaskVisibility.BENCHMARK,
+        )
+        session.add(task)
+        await session.flush()
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=dataset.dataset_id,
+                ordinal=ordinal,
+                source_task_id=f"source-{ordinal}",
+                harbor_name=f"ticket-429/task-{ordinal}",
+                bundle_path=f"tasks/task-{ordinal}",
+                task_id=task.task_id,
+                task_digest=task.digest,
+                bundle_manifest_digest=_digest(f"bundle-{tag}-{ordinal}"),
+                step_count=1,
+                verifier_environment_mode="separate",
+                environment_type="docker",
+                criterion_count=1,
+                dimensions=["reward"],
+                app_identities=[],
+            )
+        )
+        session.add(
+            RunGroupTask(
+                group_id=group.group_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+                archive_digest=task.archive_digest,
+            )
+        )
+        job = JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by=submitted_by,
+            task_id=task.task_id,
+            status=RunStatus.PENDING,
+            environment=environment,
+            sandbox_project_id="p" if environment == "gcpbatch" else None,
+            sandbox_region="us-east1" if environment == "gcpbatch" else None,
+            harbor_job_config={"n_attempts": n_attempts, "agents": [{"name": "nop"}]},
+            max_attempts=3,
+        )
+        session.add(job)
+        await session.flush()
+        slot = RunGroupAttemptSlot(
+            slot_id=uuid4(),
+            group_id=group.group_id,
+            task_id=task.task_id,
+            target_ordinal=0,
+            sample_ordinal=0,
+        )
+        session.add(slot)
+        session.add(
+            RunGroupJob(
+                job_id=job.job_id, group_id=group.group_id, task_id=task.task_id
+            )
+        )
+        await session.flush()
+        session.add(
+            RunGroupAttemptExecution(
+                slot_id=slot.slot_id,
+                attempt_number=0,
+                group_id=group.group_id,
+                task_id=task.task_id,
+                job_id=job.job_id,
+            )
+        )
+        await session.flush()
+        session.add(
+            RunGroupAttemptCurrentExecution(
+                slot_id=slot.slot_id, attempt_number=0, job_id=job.job_id
+            )
+        )
+        await session.flush()
+        jobs.append(job)
+    return group.group_id, jobs
+
+
+async def test_two_pending_jobs_on_a_one_trial_cap_admit_only_one(
+    session, users
+) -> None:
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    admitted = set(admission.reservations)
+    blocked = set(admission.blocked_job_ids)
+    assert len(admitted) == 1 and len(blocked) == 1
+    assert admitted | blocked == {job.job_id for job in jobs}
+    assert admission.reservations[next(iter(admitted))] == 1
+
+
+async def test_a_running_trial_blocks_a_pending_one_at_the_cap(session, users) -> None:
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    running, pending = jobs
+    running.status = RunStatus.RUNNING
+    running.harbor_job_config = {**running.harbor_job_config, "n_concurrent_trials": 1}
+    await session.flush()
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.blocked_job_ids == [pending.job_id]
+    assert admission.reservations == {}
+
+
+async def test_a_quota_waiting_trial_still_counts_against_the_cap(
+    session, users
+) -> None:
+    """429 controller review: red before -- a job waiting on GCP quota was
+    charged zero, so more jobs were admitted and all ran once quota freed."""
+    import json
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    waiting, pending = jobs
+    waiting.status = RunStatus.RUNNING
+    waiting.harbor_job_config = {**waiting.harbor_job_config, "n_concurrent_trials": 1}
+    waiting.external_ref = json.dumps(
+        {
+            "phase": "agent",
+            "agent": {"job_name": None, "quota_held_at": "2026-09-17T12:00:00Z"},
+        }
+    )
+    await session.flush()
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.blocked_job_ids == [pending.job_id]
+    assert admission.reservations == {}
+
+
+async def _add_second_sample(session: AsyncSession, group_id: UUID, job) -> None:
+    """Non-AWS groups bind one job to every sample slot of its task."""
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group_id,
+        task_id=job.task_id,
+        target_ordinal=0,
+        sample_ordinal=1,
+    )
+    session.add(slot)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=0,
+            group_id=group_id,
+            task_id=job.task_id,
+            job_id=job.job_id,
+        )
+    )
+    await session.flush()
+
+
+async def test_a_job_bound_to_several_slots_is_judged_once(session, users) -> None:
+    """Codex (PR 433): a job with two execution rows was reserved then blocked."""
+    group_id, jobs = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=2,
+        count=1,
+        n_attempts=2,
+    )
+    await _add_second_sample(session, group_id, jobs[0])
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.blocked_job_ids == []
+    assert admission.reservations == {jobs[0].job_id: 2}
+
+
+async def test_a_running_job_bound_to_several_slots_is_charged_once(
+    session, users
+) -> None:
+    group_id, jobs = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=3,
+        count=2,
+        n_attempts=2,
+    )
+    running, pending = jobs
+    await _add_second_sample(session, group_id, running)
+    await _add_second_sample(session, group_id, pending)
+    running.status = RunStatus.RUNNING
+    running.harbor_job_config = {**running.harbor_job_config, "n_concurrent_trials": 2}
+    await session.flush()
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.reservations == {pending.job_id: 1}
+
+
+async def test_the_worker_trial_limit_caps_the_group_reservation(
+    session, users
+) -> None:
+    """Codex (PR 433): the stamp never exceeds the runner's own trial limit."""
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=5, count=1
+    )
+    jobs[0].harbor_job_config = {"n_attempts": 3, "agents": [{"name": "nop"}]}
+    await session.flush()
+
+    admission = await run_group_concurrency_for_tick(session, runner_cap=1)
+
+    assert admission.reservations == {jobs[0].job_id: 1}
+
+
+async def test_a_studio_blocked_job_does_not_hold_the_group_cap(session, users) -> None:
+    """Codex (PR 433): the oldest job waits on Studio, so the next one takes the cap."""
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    admission = await run_group_concurrency_for_tick(session)
+    oldest = next(iter(admission.reservations))
+    younger = next(job.job_id for job in jobs if job.job_id != oldest)
+    studio = StudioTickAdmission(blocked_job_ids=[oldest], reservations={younger: 1})
+
+    joint = await run_group_concurrency_for_tick(session, studio=studio)
+
+    assert joint.reservations == {younger: 1}
+    assert joint.blocked_job_ids == []
+
+
+async def test_a_studio_reservation_limits_what_the_group_is_charged(
+    session, users
+) -> None:
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=3, count=2
+    )
+    for job in jobs:
+        job.harbor_job_config = {"n_attempts": 2, "agents": [{"name": "nop"}]}
+    await session.flush()
+    first = (await run_group_concurrency_for_tick(session)).reservations
+    oldest = next(job_id for job_id, count in first.items() if count == 2)
+    younger = next(job.job_id for job in jobs if job.job_id != oldest)
+    studio = StudioTickAdmission(reservations={oldest: 1, younger: 2})
+
+    joint = await run_group_concurrency_for_tick(session, studio=studio)
+
+    assert joint.reservations == {oldest: 1, younger: 2}
+
+
+async def test_an_uncapped_group_is_never_managed_by_this_admission(
+    session, users
+) -> None:
+    """`max_concurrency IS NULL` leaves a group entirely off this admission's
+    candidate query -- ordinary `store.claim` decides it, unaffected."""
+    await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=None, count=3
+    )
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.blocked_job_ids == []
+    assert admission.reservations == {}
+
+
+async def test_a_group_blocked_job_releases_its_studio_lane_to_a_younger_job(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Codex (PR 433): with the group at its cap, the lane must go to the next
+    job on that endpoint instead of both being blocked."""
+    from decimal import Decimal
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    alias = "sh-00000429-model"
+    await _endpoint(session, users, label="studio-cap", alias=alias, parallel_slots=1)
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    holder, capped = jobs
+    holder.status = RunStatus.RUNNING
+    holder.harbor_job_config = {**holder.harbor_job_config, "n_concurrent_trials": 1}
+    session.add(
+        JobGatewayRoute(
+            job_id=capped.job_id,
+            gateway_id=_GATEWAY_ID,
+            key_alias=f"ge-job-{capped.job_id}",
+            model=alias,
+            max_budget_usd=Decimal("1.0"),
+            secret_ref=f"secret://gateway/{capped.job_id}",
+        )
+    )
+    await session.flush()
+    free = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(free)
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    # 423 filters Studio candidates to the lanes this worker claims.
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+
+    studio, group, blocked = await service._joint_admission(session)  # noqa: SLF001
+
+    assert capped.job_id in blocked
+    assert free.job_id not in blocked
+    assert free.job_id in studio.reservations
+    assert group.reservations == {}
+
+
+async def test_a_requeued_claim_drops_its_admission_stamp(session, users) -> None:
+    """Codex (PR 433): the stamp is one tick's admission, so a transient
+    launch failure must not pin the job to that reduced trial count."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_worker import store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=2, count=1
+    )
+    job = jobs[0]
+    job.harbor_job_config = {**job.harbor_job_config, "n_concurrent_trials": 1}
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=5)
+    await session.flush()
+
+    await worker_store.nack(session, job, error="runner unavailable")
+
+    assert job.status is RunStatus.PENDING
+    assert "n_concurrent_trials" not in job.harbor_job_config
+
+
+async def test_a_deferred_launch_drops_its_admission_stamp(session, users) -> None:
+    """CodeRabbit (PR 433): `defer_unstarted_launch` requeues too, so it must
+    not leave the last tick's reduced trial count behind either."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_worker import store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=2, count=1
+    )
+    job = jobs[0]
+    job.harbor_job_config = {**job.harbor_job_config, "n_concurrent_trials": 1}
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=5)
+    await session.flush()
+
+    await worker_store.defer_unstarted_launch(
+        session, job, error="cleanup pending", retry_in_seconds=5
+    )
+
+    assert job.status is RunStatus.PENDING
+    assert "n_concurrent_trials" not in job.harbor_job_config
+
+
+async def test_a_reclaimed_lease_drops_its_admission_stamp(session, users) -> None:
+    """CodeRabbit (PR 433): a lease that expires returns the job to the queue,
+    and that path must clear the stamp the same way `nack` does."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_worker import store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=2, count=1
+    )
+    job = jobs[0]
+    job.harbor_job_config = {**job.harbor_job_config, "n_concurrent_trials": 1}
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.max_attempts = 3
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    await session.flush()
+
+    assert await worker_store.reclaim_expired(session) >= 1
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert "n_concurrent_trials" not in job.harbor_job_config
+
+
+async def test_a_cap_of_two_never_lets_a_third_trial_claim(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Placement test (429): a group capped at 2 never admits a third trial
+    in one worker tick. The fake gcpbatch runner resolves synchronously (one
+    tick both launches and ingests, as the durability suite's own fixtures
+    note), so "never more than 2 running" is observed as "never more than 2
+    leave PENDING in one tick" -- the exact quantity `max_concurrency` gates."""
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=2, count=5
+    )
+    job_ids = [job.job_id for job in jobs]
+
+    runner = FakeRunner()
+    data_dir = tmp_path / "data"
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+
+    async def pending_count() -> int:
+        statuses = (
+            (
+                await session.execute(
+                    sa.select(JobSubmission.status).where(
+                        JobSubmission.job_id.in_(job_ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return sum(1 for status in statuses if status is RunStatus.PENDING)
+
+    before = await pending_count()
+    max_admitted_in_one_tick = 0
+    for _ in range(len(jobs) + 2):
+        await service.tick()
+        after = await pending_count()
+        admitted_this_tick = before - after
+        max_admitted_in_one_tick = max(max_admitted_in_one_tick, admitted_this_tick)
+        assert admitted_this_tick <= 2, "max_concurrency=2 must never admit a third"
+        before = after
+    assert max_admitted_in_one_tick >= 1, "the fixture should have admitted something"
+    assert await pending_count() == 0, "every job should eventually launch"
+
+
+async def test_more_capped_jobs_than_the_old_pass_cap_still_free_the_lane(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Codex P1 (PR 433): with more group-blocked jobs than the old fixed 64
+    passes, the loop quit early and starved every younger runnable job."""
+    from decimal import Decimal
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    alias = "sh-00000433-model"
+    await _endpoint(
+        session, users, label="studio-starve", alias=alias, parallel_slots=1
+    )
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=70
+    )
+    holder, *capped = jobs
+    holder.status = RunStatus.RUNNING
+    holder.harbor_job_config = {**holder.harbor_job_config, "n_concurrent_trials": 1}
+    for job in capped:
+        session.add(
+            JobGatewayRoute(
+                job_id=job.job_id,
+                gateway_id=_GATEWAY_ID,
+                key_alias=f"ge-job-{job.job_id}",
+                model=alias,
+                max_budget_usd=Decimal("1.0"),
+                secret_ref=f"secret://gateway/{job.job_id}",
+            )
+        )
+    await session.flush()
+    free = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(free)
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    # 423 filters Studio candidates to the lanes this worker claims.
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+
+    studio, _group, blocked = await service._joint_admission(session)  # noqa: SLF001
+
+    assert free.job_id not in blocked
+    assert free.job_id in studio.reservations
+
+
+async def test_a_group_blocked_job_never_starts_a_studio_load(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """423 meets 433: Studio admission starts model loads, and joint admission
+    calls it once per pass, so a job its group will block must not load."""
+    from decimal import Decimal
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    attempted: list[str] = []
+
+    async def _record(*args, **kwargs):
+        attempted.append(args[7])  # begin_load(..., endpoint, gateway_alias, ...)
+        raise EndpointRefused("recorded, not sent")
+
+    from ge_api.services.endpoints import EndpointRefused
+
+    monkeypatch.setattr("ge_worker.studio_admission.begin_load", _record)
+
+    capped_alias = "sh-00000433-capped"
+    free_alias = "sh-00000433-free"
+    await _endpoint(
+        session,
+        users,
+        label="studio-capped",
+        alias=capped_alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    await _endpoint(
+        session,
+        users,
+        label="studio-free",
+        alias=free_alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    holder, capped = jobs
+    holder.status = RunStatus.RUNNING
+    holder.harbor_job_config = {**holder.harbor_job_config, "n_concurrent_trials": 1}
+    session.add(
+        JobGatewayRoute(
+            job_id=capped.job_id,
+            gateway_id=_GATEWAY_ID,
+            key_alias=f"ge-job-{capped.job_id}",
+            model=capped_alias,
+            max_budget_usd=Decimal("1.0"),
+            secret_ref=f"secret://gateway/{capped.job_id}",
+        )
+    )
+    await session.flush()
+    free = _job(status=RunStatus.PENDING, alias=free_alias)
+    session.add(free)
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+
+    _studio, _group, blocked = await service._joint_admission(session)  # noqa: SLF001
+
+    assert capped.job_id in blocked
+    # The free job's model loads; the group-blocked job's never does.
+    assert attempted == [free_alias]
+
+
+async def test_jobs_whose_cap_is_already_full_cost_no_extra_admission_passes(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Codex P1 (PR 433): one pass per blocked job is quadratic under the claim
+    lock. A cap filled by RUNNING trials is known up front, so skip those first."""
+    from decimal import Decimal
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
+
+    import ge_worker.service as worker_service
+    from ge_api.db.tables import JobGatewayRoute
+
+    alias = "sh-00000433-passes"
+    await _endpoint(
+        session, users, label="studio-passes", alias=alias, parallel_slots=1
+    )
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=70
+    )
+    holder, *capped = jobs
+    holder.status = RunStatus.RUNNING
+    holder.harbor_job_config = {**holder.harbor_job_config, "n_concurrent_trials": 1}
+    for job in capped:
+        session.add(
+            JobGatewayRoute(
+                job_id=job.job_id,
+                gateway_id=_GATEWAY_ID,
+                key_alias=f"ge-job-{job.job_id}",
+                model=alias,
+                max_budget_usd=Decimal("1.0"),
+                secret_ref=f"secret://gateway/{job.job_id}",
+            )
+        )
+    free = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(free)
+    await session.flush()
+
+    passes = 0
+    real = worker_service.studio_admission_for_tick
+
+    async def _counted(*args, **kwargs):
+        nonlocal passes
+        passes += 1
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(worker_service, "studio_admission_for_tick", _counted)
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+
+    studio, _group, blocked = await service._joint_admission(session)  # noqa: SLF001
+
+    assert free.job_id in studio.reservations
+    assert {job.job_id for job in capped} <= set(blocked)
+    assert passes <= 3
