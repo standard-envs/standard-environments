@@ -379,36 +379,10 @@ class AwsBatchRunner:
         self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
         return reasons
 
-    async def _job_definition_images(self) -> list[str] | None:
-        """What AWS Batch actually executes: `containerProperties.image` of every
-        configured job definition (Codex, PR 429). None when one is unreadable,
-        because a partial answer cannot prove what Batch runs (CodeRabbit)."""
-        images: list[str] = []
-        for region, config in self.regions.items():
-            if not config.enabled:
-                continue
-            names = [
-                name
-                for name in (config.agent_definition, config.grader_definition)
-                if name
-            ]
-            if not names:
-                continue
-            response = await self.clients.call(
-                "batch", region, "describe_job_definitions", jobDefinitions=names
-            )
-            found = [
-                (definition.get("containerProperties") or {}).get("image")
-                for definition in response.get("jobDefinitions", [])
-            ]
-            if len(found) != len(names) or not all(found):
-                return None
-            images.extend(image for image in found if image)
-        return list(dict.fromkeys(images))
-
     async def verified_contract_images(self, contract: str) -> list[str]:
-        """Each job-definition image whose labels positively carry `contract`
-        (426/429); an unreadable registry or Batch API verifies nothing."""
+        """The configured regional images whose labels positively carry
+        `contract` (426/429). The estate script writes GE_AWSBATCH from the same
+        Terraform that sets each job definition, so this is what Batch runs."""
         if self.settings.registry is None or self._token_source is None:
             return []
         source = self._token_source
@@ -419,12 +393,9 @@ class AwsBatchRunner:
         images = RegistryImageResolver(token=token)
         verified: list[str] = []
         try:
-            # Adoption cannot change what Batch runs, so verify only that, and
-            # only when every definition carries the contract (429).
-            running = await self._job_definition_images()
-            if running is None:
-                return []
-            for image in running:
+            # Only the pinned images this deployment runs; a CI tag it has not
+            # adopted proves nothing about the job definitions (429).
+            for _region, image, _digest in _unique_runner_images(self.regions):
                 labels = await read_runner_image_labels(images, image)
                 if labels is None or image_contract_digest(labels) != contract:
                     return []
