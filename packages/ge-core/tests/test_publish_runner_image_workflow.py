@@ -35,3 +35,25 @@ def test_each_provider_pushes_its_own_repository_at_main() -> None:
     assert "--repository ${{ matrix.repository }}" in build["run"]
     assert "--provider ${{ matrix.provider }}" in build["run"]
     assert "--image-version main" in build["run"]
+
+
+def test_only_a_first_attempt_on_current_green_main_may_publish() -> None:
+    """Codex security (PR 429): a re-run keeps the old run's SHA, so it must
+    not be able to overwrite `:main` with an earlier revision."""
+    config = workflow()
+    publish = config["jobs"]["publish"]
+
+    assert "github.run_attempt == 1" in publish["if"]
+    guard = next(
+        step
+        for step in publish["steps"]
+        if step.get("name", "").startswith("Require current main")
+    )
+    script = guard["run"]
+    assert "git/ref/heads/main" in script
+    assert 'test "$PUBLISH_SHA" = "$current_main"' in script
+    assert 'test "$conclusion" = success' in script
+    names = [step.get("name") or step.get("uses", "") for step in publish["steps"]]
+    assert names.index(guard["name"]) < next(
+        index for index, name in enumerate(names) if "actions/checkout" in name
+    )
