@@ -277,9 +277,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   spend on its own. `_operator_retry_classification` returns the registry kind for a
   retained retryable failure and `platform_failure` for any other failed,
   uncancelled current slot, including one with no `failure_stage`,
-  `failure_reason` or `failure_retryable` at all. A registry reason still waits for
-  the automatic scheduler to give up (`_operator_retry_eligible_clause`); a
-  platform failure does not (`_operator_selectable_clause`). A double press is one
+  `failure_reason` or `failure_retryable` at all. A registry reason waits only
+  until the automatic scheduler has recorded a decision, whatever it decided
+  (`_operator_retry_eligible_clause`; before 445 only count or spend exhaustion and
+  a credential refusal opened it); a platform failure does not wait
+  (`_operator_selectable_clause`). A refusal that would repeat is refused again on
+  the operator's attempt and counted as skipped. A double press is one
   replacement: the operator request's idempotency key is unchanged.
 - **A model's own failure is a result, not a retry.** `failure_reason` in
   `agent_execution` or `model_execution` stays unselectable

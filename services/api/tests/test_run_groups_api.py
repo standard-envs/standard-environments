@@ -1814,7 +1814,7 @@ async def test_operator_retry_can_add_fresh_spend_after_automatic_spend_exhausti
 @pytest.mark.parametrize(
     "decision", ["schedule_window_exceeded", "replacement_refused"]
 )
-async def test_operator_retry_does_not_override_nonbudget_automatic_refusals(
+async def test_operator_retry_may_follow_any_finished_automatic_decision(
     client, session, users, decision
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
@@ -1858,9 +1858,11 @@ async def test_operator_retry_does_not_override_nonbudget_automatic_refusals(
         headers=as_user(USER),
     )
 
+    # 445 reverses 154 here: once the scheduler has decided, however it decided,
+    # the run is the operator's to retry ("everything should be retryable").
     assert response.status_code == 202, response.text
-    assert response.json()["affected_count"] == 0
-    assert response.json()["created_count"] == 0
+    assert response.json()["affected_count"] == 4
+    assert response.json()["created_count"] == 4
 
 
 async def test_operator_retry_rejects_a_fail_fast_reason_before_group_lookup(

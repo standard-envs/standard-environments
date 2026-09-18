@@ -75,10 +75,6 @@ _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
-_OPERATOR_RETRY_DECISIONS = (
-    RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
-    RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
-)
 
 
 # 445: the agent itself failed the task; a rerun would resample a real result.
@@ -93,17 +89,9 @@ class RunGroupCredentialRefused(RunGroupRefused):
 
 
 def _operator_retry_eligible_clause() -> sa.ColumnElement[bool]:
-    return sa.or_(
-        RunGroupAttemptExecution.automatic_retry_decision.in_(
-            _OPERATOR_RETRY_DECISIONS
-        ),
-        sa.and_(
-            RunGroupAttemptExecution.automatic_retry_decision == _REPLACEMENT_REFUSED,
-            RunGroupAttemptExecution.automatic_retry_error.startswith(
-                _CREDENTIAL_REFUSAL_PREFIX, autoescape=True
-            ),
-        ),
-    )
+    """445: the operator may act once the automatic scheduler has decided, whatever
+    it decided; an undecided registry failure is still the scheduler's."""
+    return RunGroupAttemptExecution.automatic_retry_decision.is_not(None)
 
 
 def _retained_retryable_clause() -> sa.ColumnElement[bool]:
@@ -465,14 +453,9 @@ def _operator_retry_reason(
         reason = _operator_retry_classification(source).reason
     except RunGroupRefused:
         return None
-    if reason is not SystemErrorKind.PLATFORM_FAILURE and not (
-        execution.automatic_retry_decision in _OPERATOR_RETRY_DECISIONS
-        or (
-            execution.automatic_retry_decision == _REPLACEMENT_REFUSED
-            and (execution.automatic_retry_error or "").startswith(
-                _CREDENTIAL_REFUSAL_PREFIX
-            )
-        )
+    if (
+        reason is not SystemErrorKind.PLATFORM_FAILURE
+        and execution.automatic_retry_decision is None
     ):
         return None  # the automatic scheduler still owns a registry reason
     return reason if isinstance(reason, SystemErrorKind) else None
