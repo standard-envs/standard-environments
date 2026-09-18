@@ -53,6 +53,9 @@ MAX_PULL_BYTES = 32 * 1024 * 1024
 MAX_DISCOVERY_NAMES = 4096
 TRIAL_INDEX_NAME = "trials.json"
 PULL_POSITION_NAME = ".ge-live-relay-position.json"
+# Every file `LiveRelayPull.pull` writes beside the trials; the stash moves them all.
+_PULL_FILE_NAMES = frozenset({LOG_TAIL_NAME, PULL_POSITION_NAME})
+_PULL_PARTIAL_NAMES = frozenset(f".{name}.partial" for name in _PULL_FILE_NAMES)
 
 
 def live_prefix(job_id: UUID | str, phase: str) -> str:
@@ -463,8 +466,8 @@ def _archive_reaches_further(stashed: Path, archived: Path) -> bool:
 
 
 def stash_live_state(tree: Path, *, into: Path) -> LiveStash:
-    """Move every `.ge-live/` directory and `harbor.log.tail` under `tree` aside
-    (the worker's pull wrote them); `_materialise` restores them after extraction."""
+    """Move every `.ge-live/` directory and pull-written file under `tree` aside;
+    `_materialise` restores them after extraction."""
     stash = LiveStash(tree=tree, into=into)
     if not tree.is_dir():
         return stash
@@ -477,8 +480,11 @@ def stash_live_state(tree: Path, *, into: Path) -> LiveStash:
         if LIVE_DIR_NAME in directories:
             directories.remove(LIVE_DIR_NAME)
             stash.relative.append(str((here / LIVE_DIR_NAME).relative_to(tree)))
-        if LOG_TAIL_NAME in files:
-            stash.relative.append(str((here / LOG_TAIL_NAME).relative_to(tree)))
+        for name in files:
+            if name in _PULL_FILE_NAMES:
+                stash.relative.append(str((here / name).relative_to(tree)))
+            elif name in _PULL_PARTIAL_NAMES:
+                (here / name).unlink()  # a killed `_replace_file` left it
     for name in stash.relative:
         destination = into / name
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
