@@ -382,6 +382,7 @@ async def studio_admission_for_tick(
     load_jobs: dict[UUID, StudioLoadJob] | None = None,
     claim_kinds: Collection[str] | None = None,
     claim_environments: Collection[str] | None = None,
+    skip_job_ids: Collection[UUID] | None = None,
 ) -> StudioTickAdmission:
     """Blocked jobs and lane reservations, read fresh every call so a reload
     or an unload is live on the very next tick -- nothing here is cached.
@@ -396,6 +397,9 @@ async def studio_admission_for_tick(
     `sessionmaker`/`load_jobs` opt an unloaded Studio target into loading
     itself (423), only for the `claim_kinds` and `claim_environments` this
     worker claims; llama.cpp only waits.
+
+    `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
+    caller that blocks it for another reason frees its capacity (433).
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
@@ -449,6 +453,11 @@ async def studio_admission_for_tick(
                 *(
                     [JobSubmission.environment.in_(list(claim_environments))]
                     if claim_environments is not None
+                    else []
+                ),
+                *(
+                    [JobSubmission.job_id.notin_(list(skip_job_ids))]
+                    if skip_job_ids
                     else []
                 ),
             )

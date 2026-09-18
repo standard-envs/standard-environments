@@ -1,0 +1,140 @@
+"""Per-run-group concurrency admission (429): `RunGroup.max_concurrency` caps
+concurrent trials for a subscription-routed run, in `studio_admission`'s shape."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobSubmission
+from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
+from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.ports.runner import RunStatus
+from ge_worker.store import claim_readiness_conditions
+from ge_worker.studio_admission import StudioTickAdmission, _trial_count
+
+__all__ = [
+    "RunGroupConcurrencyAdmission",
+    "reserve_group_trials",
+    "run_group_concurrency_for_tick",
+]
+
+
+@dataclass(frozen=True)
+class RunGroupConcurrencyAdmission:
+    """One tick's snapshot: PENDING jobs a group's `max_concurrency` blocks,
+    and the `n_concurrent_trials` reservation for one that may claim."""
+
+    blocked_job_ids: list[UUID] = field(default_factory=list)
+    reservations: dict[UUID, int] = field(default_factory=dict)
+    #: Blocked by RUNNING trials alone, whatever its siblings or Studio decide.
+    cap_full_job_ids: list[UUID] = field(default_factory=list)
+
+
+def _group_jobs() -> sa.Subquery:
+    """One row per (job, group); non-AWS jobs carry one execution row per sample."""
+    return (
+        sa.select(RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id)
+        .distinct()
+        .subquery()
+    )
+
+
+async def _running_trials_by_group(session: AsyncSession) -> dict[UUID, int]:
+    """Trials charged against a capped group right now; an unstamped row is
+    charged its full count, and a quota-waiting row counts because it starts later."""
+    group_jobs = _group_jobs()
+    rows = (
+        await session.execute(
+            sa.select(
+                JobSubmission.harbor_job_config,
+                JobSubmission.terminal_status,
+                JobSubmission.external_ref,
+                group_jobs.c.group_id,
+            )
+            .select_from(JobSubmission)
+            .join(group_jobs, group_jobs.c.job_id == JobSubmission.job_id)
+            .join(RunGroup, RunGroup.group_id == group_jobs.c.group_id)
+            .where(
+                JobSubmission.status == RunStatus.RUNNING,
+                RunGroup.max_concurrency.is_not(None),
+            )
+        )
+    ).tuples()
+    used: dict[UUID, int] = defaultdict(int)
+    for config, terminal_status, _external_ref, group_id in rows:
+        if terminal_status is not None:
+            continue  # ingestion retry: its trials already finished
+        stamped = config.get(LANE_RESERVATION_KEY)
+        used[group_id] += int(stamped) if stamped is not None else _trial_count(config)
+    return dict(used)
+
+
+async def run_group_concurrency_for_tick(
+    session: AsyncSession,
+    *,
+    runner_cap: int | None = None,
+    studio: StudioTickAdmission | None = None,
+) -> RunGroupConcurrencyAdmission:
+    """Oldest-first admission charged per group within the call; jobs `studio`
+    blocks hold no group budget, and every reservation respects `runner_cap`."""
+    studio_blocked = set(studio.blocked_job_ids) if studio is not None else set()
+    used = await _running_trials_by_group(session)
+    group_jobs = _group_jobs()
+    candidate_rows = (
+        await session.execute(
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.harbor_job_config,
+                group_jobs.c.group_id,
+                RunGroup.max_concurrency,
+            )
+            .select_from(JobSubmission)
+            .join(group_jobs, group_jobs.c.job_id == JobSubmission.job_id)
+            .join(RunGroup, RunGroup.group_id == group_jobs.c.group_id)
+            .where(
+                *claim_readiness_conditions(datetime.now(UTC)),
+                RunGroup.max_concurrency.is_not(None),
+            )
+            .order_by(
+                JobSubmission.available_at,
+                JobSubmission.submitted_at,
+                JobSubmission.job_id,
+            )
+        )
+    ).tuples()
+
+    result = RunGroupConcurrencyAdmission()
+    reserved_this_call: dict[UUID, int] = defaultdict(int)
+    for job_id, config, group_id, max_concurrency in candidate_rows:
+        if max_concurrency - used.get(group_id, 0) <= 0:
+            result.cap_full_job_ids.append(job_id)
+        if job_id in studio_blocked:
+            continue
+        free = max_concurrency - used.get(group_id, 0) - reserved_this_call[group_id]
+        if free <= 0:
+            result.blocked_job_ids.append(job_id)
+            continue
+        limits = [_trial_count(config), free]
+        if runner_cap:
+            limits.append(runner_cap)
+        if studio is not None and job_id in studio.reservations:
+            limits.append(studio.reservations[job_id])
+        reservation = min(limits)
+        result.reservations[job_id] = reservation
+        reserved_this_call[group_id] += reservation
+    return result
+
+
+def reserve_group_trials(job: JobSubmission, reservation: int) -> None:
+    """Stamp the admitted trial count on Studio's `n_concurrent_trials` key;
+    reassigning the dict lets JSONB change tracking see it."""
+    job.harbor_job_config = {
+        **job.harbor_job_config,
+        LANE_RESERVATION_KEY: reservation,
+    }

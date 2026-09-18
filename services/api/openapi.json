@@ -281,6 +281,17 @@
             "title": "Credential Id",
             "type": "string"
           },
+          "default_max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Max Concurrency"
+          },
           "kind": {
             "$ref": "#/components/schemas/CredentialKind"
           },
@@ -9144,6 +9155,19 @@
             ],
             "title": "Judge Credential Id"
           },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
+          },
           "model_effort": {
             "anyOf": [
               {
@@ -9632,6 +9656,17 @@
             },
             "title": "Harbor Aggregates",
             "type": "array"
+          },
+          "max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrency"
           },
           "n_attempts": {
             "title": "N Attempts",

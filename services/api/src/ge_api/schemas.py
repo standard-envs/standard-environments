@@ -765,6 +765,10 @@ class RunGroupLaunchRequest(BaseModel):
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     sandbox: SandboxSelection
     parallelism: int | None = Field(default=None, ge=1)
+    #: A user-set cap on concurrent trials for a run riding a subscription
+    #: CLI's own rate limiter (429); lane-agnostic, unlike `parallelism`
+    #: above (AWS-only explicit waves).
+    max_concurrency: int | None = Field(default=None, ge=1, le=2_147_483_647)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
@@ -939,6 +943,10 @@ class RunGroupQuotaPacedRead(BaseModel):
 
 class RunGroupRead(BaseModel):
     parallelism: int | None = None
+    #: A user-set cap on concurrent trials for a subscription-routed run
+    #: (429); the launcher composes "N of M running - capped at N" from this
+    #: and `progress.running_count`.
+    max_concurrency: int | None = None
     group_id: UUID
     dataset_id: UUID
     dataset_manifest_digest: str
@@ -2304,6 +2312,10 @@ class AgentCredentialChoiceRead(BaseModel):
     label: str
     preferred: bool
     model_catalog: AgentModelCatalogRead
+    #: The launcher's pre-filled "max concurrent trials" suggestion (429),
+    #: from the (provider, kind) registry row; set only when `source` is
+    #: `byo_oauth` (a subscription's own rate limiter caps concurrency).
+    default_max_concurrency: int | None = None
 
 
 class LaunchOptionRead(BaseModel):

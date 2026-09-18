@@ -51,9 +51,11 @@ from ge_core.models.market import CredentialSource
 
 __all__ = [
     "ANTIGRAVITY_REQUIRED_SCOPES",
+    "DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY",
     "EXPIRY_WARNING_WINDOW",
     "PROVIDER_CREDENTIAL_ENV_NAMES",
     "PROVIDER_ENV_SURFACE",
+    "SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS",
     "CredentialHealth",
     "CredentialKind",
     "CredentialMaterial",
@@ -68,6 +70,7 @@ __all__ = [
     "provider_display_name",
     "reject_kind_without_a_path",
     "reject_wrong_antigravity_token",
+    "subscription_max_concurrency_default",
     "usable_kinds_for",
 ]
 
@@ -315,6 +318,26 @@ def credential_source_for(kind: CredentialKind) -> CredentialSource:
         CredentialSource.BYO_OAUTH
         if kind is CredentialKind.OAUTH_SUBSCRIPTION
         else CredentialSource.BYO_API_KEY
+    )
+
+
+#: Suggested concurrent-trial cap per subscription (provider, kind) (429);
+#: an absent pair uses `DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY`.
+SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS: dict[
+    tuple[CredentialProvider, CredentialKind], int
+] = {}
+
+#: The default for every subscription pair not named above.
+DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY = 2
+
+
+def subscription_max_concurrency_default(
+    provider: CredentialProvider, kind: CredentialKind
+) -> int:
+    """The launcher's pre-filled cap for a subscription credential; callers
+    check `kind is CredentialKind.OAUTH_SUBSCRIPTION` first."""
+    return SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS.get(
+        (provider, kind), DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY
     )
 
 

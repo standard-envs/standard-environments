@@ -705,6 +705,12 @@ function GroupRow({
             {phaseProgressLine(group.progress)}
           </span>
         ) : null}
+        {group.maxConcurrency ? (
+          <span className="block pt-1 text-[10.5px] text-faint">
+            {`${group.progress.runningCount} of ${group.selectedTaskCount} tasks running · ` +
+              `at most ${group.maxConcurrency} trials at once (your subscription setting)`}
+          </span>
+        ) : null}
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
         {group.submittedBy}
