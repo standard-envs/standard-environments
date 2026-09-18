@@ -921,6 +921,70 @@ async def test_imported_trial_rematerialises_snapshot_from_object_storage(
     assert output.json()["text"] == "portable retained output\n"
 
 
+async def test_a_batch_trial_is_served_from_the_lane_bucket_when_the_disk_is_empty(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """445: production runs the API in a small container that never held the run
+    directory. A `gcpbatch` grader phase ships `jobs/<job>/<trial>/...` to the lane
+    bucket and `job_provider_phases.output_digest` addresses it (the worker writes
+    both); that, and not `output_dir`, is what serves the trial."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="bucket-first", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    local_output = Path(job.output_dir)  # <root>/<job>/jobs/<job>
+    _write_output_file(local_output / trial.trial_name, payload=b"from the bucket\n")
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    # The grader tree as `GcpBatchRunner` ships it: harbor.log beside `jobs/`.
+    shipped = await lane_bucket.put_dir_layered(local_output.parent.parent)
+    job.environment = "gcpbatch"
+    job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    import shutil
+
+    shutil.rmtree(local_output.parent.parent)
+    opened: list[str] = []
+
+    async def lane_output_storage(environment: str):
+        opened.append(environment)
+        return lane_bucket
+
+    api_app.state.lane_output_storage = lane_output_storage
+    try:
+        listing = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+        )
+        output = await client.get(
+            f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert listing.status_code == 200, listing.text
+    assert {row["name"] for row in listing.json()} >= {
+        "agent/trajectory.json",
+        f"agent/{AGENT}.txt",
+        "harbor.log",
+        "artifacts/final.md",
+    }
+    assert output.status_code == 200, output.text
+    assert output.json()["text"] == "from the bucket\n"
+    assert set(opened) == {"gcpbatch"}
+
+
 @pytest.mark.parametrize("separate_store", [False, True])
 @pytest.mark.parametrize("original_present", [False, True])
 @pytest.mark.parametrize("probe_failure", [False, True])

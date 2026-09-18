@@ -130,6 +130,29 @@ async def load_gcp_worker_credentials(
     return info, credentials
 
 
+async def open_gcp_batch_output_storage(
+    settings: Settings, secrets: SecretStore
+) -> ObjectStorage | None:
+    """445: read-side handle on the bucket `gcpbatch` phases ship their output
+    trees to, or None when the lane is not configured."""
+    batch = settings.gcpbatch
+    ref = batch.output_reader_credential_ref or batch.worker_credential_ref
+    if not (batch.project and batch.bucket and ref):
+        return None
+    from google.cloud import storage
+
+    credentials = service_account.Credentials.from_service_account_info(
+        json.loads(await secrets.get(ref)),
+        scopes=("https://www.googleapis.com/auth/devstorage.read_only",),
+    )
+    return GcsStorage(
+        batch.bucket,
+        project=batch.project,
+        client=storage.Client(credentials=credentials, project=batch.project),
+        credentials=credentials,
+    )
+
+
 def build_gcp_batch_runner(
     settings: Settings, secrets: SecretStore
 ) -> GcpBatchRunner | None:

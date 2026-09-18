@@ -35,9 +35,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
-from ge_core.adapters.factory import Services, build_object_storage, build_services
+from ge_core.adapters.factory import (
+    Services,
+    build_object_storage,
+    build_services,
+    open_gcp_batch_output_storage,
+)
 from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
@@ -112,6 +118,27 @@ def get_artifact_storage(request: Request) -> ObjectStorage:
         storage = build_object_storage(get_services(request).settings)
         request.app.state.artifact_storage = storage
     return cast(ObjectStorage, storage)
+
+
+def get_lane_output_storage(request: Request) -> LaneOutputStorage:
+    """445: read-side storage of a batch lane's output bucket, opened once."""
+    cached = getattr(request.app.state, "lane_output_storage", None)
+    if cached is not None:
+        return cast(LaneOutputStorage, cached)
+    services = get_services(request)
+    opened: dict[str, ObjectStorage | None] = {}
+
+    async def lane_output_storage(environment: str) -> ObjectStorage | None:
+        if environment != "gcpbatch":
+            return None  # `awsbatch` follows; its trees are per region
+        if environment not in opened:
+            opened[environment] = await open_gcp_batch_output_storage(
+                services.settings, services.secrets
+            )
+        return opened[environment]
+
+    request.app.state.lane_output_storage = lane_output_storage
+    return lane_output_storage
 
 
 def get_original_artifact_storage(request: Request) -> ObjectStorage:
@@ -276,6 +303,7 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
 ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_config)]
 ArtifactStorage = Annotated[ObjectStorage, Depends(get_artifact_storage)]
+LaneOutputs = Annotated[LaneOutputStorage, Depends(get_lane_output_storage)]
 OriginalArtifactStorage = Annotated[
     ObjectStorage, Depends(get_original_artifact_storage)
 ]

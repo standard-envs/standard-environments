@@ -42,6 +42,7 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     ImageLivenessDep,
+    LaneOutputs,
     OriginalArtifactStorage,
 )
 from ge_api.schemas import (
@@ -79,6 +80,7 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
+from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -893,6 +895,7 @@ async def list_trial_artifacts(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> list[TrialArtifactRead]:
@@ -915,6 +918,7 @@ async def list_trial_artifacts(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -938,6 +942,7 @@ async def get_trial_projected_transcript(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> ProjectedTranscriptRead:
@@ -951,6 +956,7 @@ async def get_trial_projected_transcript(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -985,6 +991,7 @@ async def download_trial_output(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
@@ -998,6 +1005,7 @@ async def download_trial_output(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -1030,6 +1038,7 @@ async def get_trial_output(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
@@ -1043,6 +1052,7 @@ async def get_trial_output(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -1070,6 +1080,7 @@ async def download_trial_artifact(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
     name: str,
@@ -1087,6 +1098,7 @@ async def download_trial_artifact(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -1119,6 +1131,7 @@ async def get_trial_artifact(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
     name: str,
@@ -1139,6 +1152,7 @@ async def get_trial_artifact(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -1186,6 +1200,8 @@ async def _resolve_trial_artifacts(
     original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
+    *,
+    lane_outputs: LaneOutputStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
     return await resolve_trial_artifacts(
         session,
@@ -1194,6 +1210,7 @@ async def _resolve_trial_artifacts(
         storage=artifact_storage,
         original_storage=original_artifact_storage,
         artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+        lane_output_storage=lane_outputs,
         max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
         max_cache_bytes=settings.trial_artifact_cache_max_bytes,
         max_snapshot_files=settings.trial_artifact_snapshot_max_files,

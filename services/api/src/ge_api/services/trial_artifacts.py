@@ -61,6 +61,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
+from ge_api.services.run_outputs import LaneOutputStorage, job_output_reference
 from ge_api.services.visibility import public_task_trial_clause
 from ge_core.bundle import bundle_path, digest_from_bundle_path, materialise_bundle
 from ge_core.codex_projection import TailLimitError
@@ -956,6 +957,7 @@ async def resolve_trial_artifacts(
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     artifact_cache_root: Path | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
@@ -977,11 +979,20 @@ async def resolve_trial_artifacts(
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
-    projection_reference = job.output_dir
+    # 445: a batch lane's bucket is the record; this host's disk is a cache.
+    located = await job_output_reference(
+        session,
+        job,
+        default_storage=storage,
+        artifact_cache_root=artifact_cache_root,
+        lane_output_storage=lane_output_storage,
+    )
+    assert located is not None  # output_dir was checked above
+    projection_reference = located.reference
     trial_name = trial.trial_name
     agent_name = trial.agent_name
     output_reference = projection_reference
-    output_storage = storage
+    output_storage = located.storage
     selected_original = False
     # Previously imported numeric projections retain the complete original.
     # Serve it under the same trial authorization, without rewriting provenance.
@@ -1048,7 +1059,7 @@ async def resolve_trial_artifacts(
             snapshot_lease,
         ) = await resolve_retained_output_lease(
             projection_reference,
-            storage=storage,
+            storage=located.storage,
             artifact_cache_root=artifact_cache_root,
             before_recovery=session.close,
             max_snapshot_bytes=max_snapshot_bytes,
@@ -1056,6 +1067,8 @@ async def resolve_trial_artifacts(
             max_snapshot_files=max_snapshot_files,
             max_cache_files=max_cache_files,
         )
+    if not selected_original and retained_digest is not None:
+        output_path = located.locate(output_path)
     try:
         trial_dir = safe_trial_directory(output_path, trial_name)
     except (OSError, ValueError):
