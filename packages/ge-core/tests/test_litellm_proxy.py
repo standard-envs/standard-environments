@@ -766,3 +766,77 @@ async def test_key_usage_is_none_when_the_proxy_returns_no_log_list() -> None:
             base_url="http://127.0.0.1:4000", master_key="sk-master-secret", http=http
         )
         assert await client.key_usage("abc") is None
+
+
+def _pricing_payload() -> dict[str, object]:
+    return {
+        "model_name": "cheaperinference/gpt-4.1-nano",
+        "litellm_params": {"model": "openai/gpt-4.1-nano"},
+        "model_info": {
+            "id": "cheaperinference/gpt-4.1-nano",
+            "ge_platform_provider": "cheaperinference",
+            "pricing_version": "sha256:new",
+            "pricing_checked_at": "2026-09-17T18:00:00.000Z",
+            "input_cost_per_token": 0.000000085,
+            "output_cost_per_token": 0.00000034,
+        },
+    }
+
+
+async def test_an_interrupted_rotation_finishes_without_recreating_the_row() -> None:
+    """Codex (PR 428): the rotated row already exists, so a retry must only
+    delete the stale ids; recreating it is rejected by the gateway."""
+    from ge_core.adapters.litellm_proxy import rotated_model_id
+
+    payload = _pricing_payload()
+    target = rotated_model_id(payload["model_info"])  # type: ignore[arg-type]
+    seen: list[tuple[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content or b"{}")))
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        outcome = await proxy.upsert_platform_model(
+            payload,
+            existing_ids=["cheaperinference/gpt-4.1-nano", target],
+        )
+
+    assert outcome == "rotated"
+    # Codex (PR 428 r2): the retained row is updated, never recreated, so a
+    # metadata change outside the pricing stamp still lands.
+    assert [path for path, _body in seen] == ["/model/update", "/model/delete"]
+    assert seen[0][1]["model_info"]["id"] == target
+    assert seen[1][1] == {"id": "cheaperinference/gpt-4.1-nano"}
+
+
+async def test_an_applied_update_also_deletes_leftover_duplicate_rows() -> None:
+    """Codex (PR 428): a duplicate left by an earlier interrupted rotation is
+    removed once the update itself lands."""
+    payload = _pricing_payload()
+    info = payload["model_info"]
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path == "/model/update":
+            return httpx.Response(200, json={"model_info": dict(info)})  # type: ignore[arg-type]
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        outcome = await proxy.upsert_platform_model(
+            payload,
+            existing_ids=[
+                "cheaperinference/gpt-4.1-nano",
+                "cheaperinference/gpt-4.1-nano@deadbeefcafe",
+            ],
+        )
+
+    assert outcome == "updated"
+    assert seen == ["/model/update", "/model/delete"]
