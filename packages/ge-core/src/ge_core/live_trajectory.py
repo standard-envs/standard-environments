@@ -332,24 +332,6 @@ def read_step_records(trial_dir: Path, *, after_offset: int) -> tuple[list[bytes
     return records, after_offset + len(chunk) - len(tail)
 
 
-def write_relay_cursor(trial_dir: Path, sequence: int) -> None:
-    """The last relay batch sequence applied to this trial (414)."""
-    _atomic_write_control(
-        trial_dir, "relay-cursor.json", json.dumps({"sequence": sequence}).encode()
-    )
-
-
-def read_relay_cursor(trial_dir: Path) -> int:
-    try:
-        value = json.loads(
-            _read_control(trial_dir, "relay-cursor.json", _MAX_CURSOR_BYTES)
-        )
-    except (FileNotFoundError, OSError, ValueError):
-        return 0
-    sequence = value.get("sequence") if isinstance(value, dict) else None
-    return sequence if type(sequence) is int and sequence >= 0 else 0
-
-
 def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
     """Return the last complete valid batch; an incomplete crash tail is ignored."""
     latest = None
