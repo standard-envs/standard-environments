@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-17T18:56:49Z"
+timestamp: "2026-09-18T16:09:55Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-17T18:56:49Z"
-  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
+  at: "2026-09-18T16:09:55Z"
+  method: "420 revert: the runbook describes the restored six-hourly Cloud Scheduler trigger again, with no worker key and no manual-run guard. Earlier: re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -72,33 +72,26 @@ leave the legacy switch enabled after the final negative-route checks.
 > treat a leaked state as a key rotation, and prefer injecting the secret
 > version out of band once the estate is past POC.
 
-The worker refreshes CheaperInference's exact model rows every six hours, under
-a deployment-wide advisory lock, and retries a failure within fifteen minutes.
-That is four normal attempts before the platform marks a registration stale at
-24 hours. Ticket 420 retired the Cloud Scheduler trigger, because a second
-scheduled owner can undo the worker's writes during a roster change; the Cloud
-Run job stays for manual runs. Trigger and inspect it with:
-
-A manual run is a recovery act: stop the worker first, because the CLI cannot
-take the worker's advisory lock and two passes can undo each other's writes. The
-job refuses without the acknowledgement variable.
+Cloud Scheduler refreshes CheaperInference's exact model rows at minute 17
+every six hours. This provides four normal attempts before the platform marks a
+registration stale at 24 hours. The Cloud Run task retries once; Scheduler's
+three retries cover only a failed request to start an execution, not a task that
+fails after the Jobs API accepts it. A failed task recovers at the next
+six-hour run unless an operator intervenes. Trigger and inspect the job with:
 
 ```bash
 JOB=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw catalog_sync_job)
-gcloud run jobs execute "$JOB" --region us-east1 --wait \
-  --update-env-vars GE_CATALOG_SYNC_WORKER_STOPPED=1
+gcloud run jobs execute "$JOB" --region us-east1 --wait
 gcloud run jobs executions list --job "$JOB" --region us-east1 --limit 5
+gcloud scheduler jobs describe "$JOB" --location us-east1 \
+  --format='yaml(state,schedule,timeZone,lastAttemptTime,status)'
 ```
-
-Every worker carries `CI_API_KEY` from the provider secret
-(`terraform -chdir=infra/litellm/gcp output -raw cheaperinference_api_key_secret`);
-a worker without it logs that the sync is disabled and prices lapse at 24 hours.
 
 Successful execution logs contain a JSON result with the current provider model
 count, never either credential. Re-running is idempotent. The sync retires only
 stale rows carrying the CheaperInference provider tag; it does not touch
 OpenRouter or self-hosted registrations. An empty usable provider catalog fails
-before any gateway writes, preserving the last known roster. Alerting on repeated sync
+before any gateway writes, preserving the last known roster. Alerting on repeated scheduler or job
 failures remains an operational follow-up; use the execution list during the
 POC.
 
