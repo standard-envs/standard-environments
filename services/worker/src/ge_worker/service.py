@@ -476,10 +476,9 @@ class PollOutcome:
     error: str | None = None
 
 
-#: 432: a registry liveness verdict is reused for this long, and at most this
-#: many probes run per tick, bounding a slow registry's hold on the loop.
+#: 432: a registry liveness verdict is reused for this long, so repeated jobs on
+#: the same images cost one probe rather than one each.
 _IMAGE_LIVENESS_CACHE_SECONDS = 60.0
-_IMAGE_PROBES_PER_TICK = 1
 
 
 class JobService:
@@ -538,7 +537,6 @@ class JobService:
         #: 432: one registry liveness verdict per reference, and one probe per
         #: tick, so a slow registry cannot hold the serial launch loop.
         self._image_liveness_cache: dict[str, tuple[float, bool]] = {}
-        self._image_probes_this_tick = 0
         #: 420: worker-local CheaperInference sync schedule, never persisted;
         #: the sync itself runs as a tracked task under a DB advisory lock.
         self._cheaperinference_sync_next_at: float | None = None
@@ -1984,19 +1982,7 @@ class JobService:
         liveness = image_liveness_from_settings(
             get_api_settings(), self._services.settings
         )
-        cached, unknown = self._cached_liveness(set(frozen.values()))
-        if unknown and liveness is not None:
-            if self._image_probes_this_tick >= _IMAGE_PROBES_PER_TICK:
-                # Requeue unprobed: the next tick carries it, and waiting on
-                # the registry is a stage, never an error (432).
-                logger.info(
-                    "run-group preflight stage=liveness_deferred context=%s", job.job_id
-                )
-                await store.defer_unstarted_launch(
-                    session, job, error=None, retry_in_seconds=0
-                )
-                return True
-            self._image_probes_this_tick += 1
+        cached, _unknown = self._cached_liveness(set(frozen.values()))
         _live, stale = await demote_stale_images(
             frozen, self._liveness_with_cache(liveness, cached)
         )
@@ -3983,7 +3969,6 @@ class JobService:
         deterministically instead of sleeping and hoping.
         """
         touched = 0
-        self._image_probes_this_tick = 0
         async with self._sessionmaker() as session:
             # A prior worker may have committed terminal status before revoke.
             # Commit that cleanup before touching unrelated queue work.
