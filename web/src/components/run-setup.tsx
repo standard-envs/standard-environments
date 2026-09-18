@@ -1071,8 +1071,8 @@ export function EmptyRun({
 
   // 423: the worker loads an unloaded Studio target; say what loads and what it evicts.
   const loadNotices = useMemo(
-    () => studioLoadNotices(agents, target ? [target] : [], endpoints),
-    [agents, target, endpoints],
+    () => studioLoadNotices(agents, target ? [target] : [], endpoints, judgeModel),
+    [agents, target, endpoints, judgeModel],
   );
   const loadNoticeText = loadNotices.length > 0
     ? loadNotices.map(studioLoadNoticeText).join(" ")
