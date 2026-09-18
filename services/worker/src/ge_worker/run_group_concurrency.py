@@ -32,6 +32,8 @@ class RunGroupConcurrencyAdmission:
 
     blocked_job_ids: list[UUID] = field(default_factory=list)
     reservations: dict[UUID, int] = field(default_factory=dict)
+    #: Blocked by RUNNING trials alone, whatever its siblings or Studio decide.
+    cap_full_job_ids: list[UUID] = field(default_factory=list)
 
 
 def _group_jobs() -> sa.Subquery:
@@ -110,6 +112,8 @@ async def run_group_concurrency_for_tick(
     result = RunGroupConcurrencyAdmission()
     reserved_this_call: dict[UUID, int] = defaultdict(int)
     for job_id, config, group_id, max_concurrency in candidate_rows:
+        if max_concurrency - used.get(group_id, 0) <= 0:
+            result.cap_full_job_ids.append(job_id)
         if job_id in studio_blocked:
             continue
         free = max_concurrency - used.get(group_id, 0) - reserved_this_call[group_id]

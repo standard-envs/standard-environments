@@ -680,3 +680,63 @@ async def test_a_group_blocked_job_never_starts_a_studio_load(
     assert capped.job_id in blocked
     # The free job's model loads; the group-blocked job's never does.
     assert attempted == [free_alias]
+
+
+async def test_jobs_whose_cap_is_already_full_cost_no_extra_admission_passes(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Codex P1 (PR 433): one pass per blocked job is quadratic under the claim
+    lock. A cap filled by RUNNING trials is known up front, so skip those first."""
+    from decimal import Decimal
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
+
+    import ge_worker.service as worker_service
+    from ge_api.db.tables import JobGatewayRoute
+
+    alias = "sh-00000433-passes"
+    await _endpoint(
+        session, users, label="studio-passes", alias=alias, parallel_slots=1
+    )
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=70
+    )
+    holder, *capped = jobs
+    holder.status = RunStatus.RUNNING
+    holder.harbor_job_config = {**holder.harbor_job_config, "n_concurrent_trials": 1}
+    for job in capped:
+        session.add(
+            JobGatewayRoute(
+                job_id=job.job_id,
+                gateway_id=_GATEWAY_ID,
+                key_alias=f"ge-job-{job.job_id}",
+                model=alias,
+                max_budget_usd=Decimal("1.0"),
+                secret_ref=f"secret://gateway/{job.job_id}",
+            )
+        )
+    free = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(free)
+    await session.flush()
+
+    passes = 0
+    real = worker_service.studio_admission_for_tick
+
+    async def _counted(*args, **kwargs):
+        nonlocal passes
+        passes += 1
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(worker_service, "studio_admission_for_tick", _counted)
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+
+    studio, _group, blocked = await service._joint_admission(session)  # noqa: SLF001
+
+    assert free.job_id in studio.reservations
+    assert {job.job_id for job in capped} <= set(blocked)
+    assert passes <= 3

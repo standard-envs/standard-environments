@@ -3535,8 +3535,11 @@ class JobService:
     ) -> tuple[StudioTickAdmission, RunGroupConcurrencyAdmission, list[UUID]]:
         """Studio lanes and group caps allocated together (433): a job the group
         blocks is left out of Studio's pass, so its lane goes to the next job."""
-        skipped: set[UUID] = set()
         runner_cap = self._services.settings.runner.n_concurrent_trials
+        cap_alone = await run_group_concurrency_for_tick(session, runner_cap=runner_cap)
+        # A cap RUNNING trials already fill blocks a job whatever else happens,
+        # so skip those up front instead of one per pass (433 Codex P1).
+        skipped: set[UUID] = set(cap_alone.cap_full_job_ids)
         # Settle the group blocks with loads off: a load is a side effect, and a
         # job its group will block must never start one (423 + 433).
         for _passes in range(await self._joint_admission_bound(session)):
@@ -3554,7 +3557,6 @@ class JobService:
             logger.warning("joint admission did not settle; %d jobs held", len(skipped))
         # The group pass skips a Studio-blocked job, so ask the cap alone: a job
         # it holds back cannot run this tick and must not evict a model to load.
-        cap_alone = await run_group_concurrency_for_tick(session, runner_cap=runner_cap)
         withheld = set(cap_alone.blocked_job_ids) & set(studio.blocked_job_ids)
         studio = await self._studio_pass(session, skipped | withheld, loads=True)
         for job_id in withheld:
