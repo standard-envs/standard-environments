@@ -760,7 +760,7 @@ class RunGroupLaunchRequest(BaseModel):
     #: A user-set cap on concurrent trials for a run riding a subscription
     #: CLI's own rate limiter (429); lane-agnostic, unlike `parallelism`
     #: above (AWS-only explicit waves).
-    max_concurrency: int | None = Field(default=None, ge=1)
+    max_concurrency: int | None = Field(default=None, ge=1, le=2_147_483_647)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:

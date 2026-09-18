@@ -502,3 +502,50 @@ async def test_a_cap_of_two_never_lets_a_third_trial_claim(
         before = after
     assert max_admitted_in_one_tick >= 1, "the fixture should have admitted something"
     assert await pending_count() == 0, "every job should eventually launch"
+
+
+async def test_more_capped_jobs_than_the_old_pass_cap_still_free_the_lane(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Codex P1 (PR 433): with more group-blocked jobs than the old fixed 64
+    passes, the loop quit early and starved every younger runnable job."""
+    from decimal import Decimal
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    alias = "sh-00000433-model"
+    await _endpoint(
+        session, users, label="studio-starve", alias=alias, parallel_slots=1
+    )
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=70
+    )
+    holder, *capped = jobs
+    holder.status = RunStatus.RUNNING
+    holder.harbor_job_config = {**holder.harbor_job_config, "n_concurrent_trials": 1}
+    for job in capped:
+        session.add(
+            JobGatewayRoute(
+                job_id=job.job_id,
+                gateway_id=_GATEWAY_ID,
+                key_alias=f"ge-job-{job.job_id}",
+                model=alias,
+                max_budget_usd=Decimal("1.0"),
+                secret_ref=f"secret://gateway/{job.job_id}",
+            )
+        )
+    await session.flush()
+    free = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(free)
+    await session.flush()
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+
+    studio, _group, blocked = await service._joint_admission(session)  # noqa: SLF001
+
+    assert free.job_id not in blocked
+    assert free.job_id in studio.reservations

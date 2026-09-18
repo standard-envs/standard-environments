@@ -191,11 +191,18 @@ function BenchmarkRunLauncherIntent({
     (!Number.isSafeInteger(Number(parallelism)) || Number(parallelism) < 1)
       ? "Enter a positive whole number for simultaneous executions."
       : null;
-  // 429: the cap appears only when an ordered target rides a subscription.
+  // 429: the cap appears when an ordered target or the judge rides a subscription.
   const subscriptionTargets = targets.filter(
     (target) => target.credentialSource === "byo_oauth",
   );
-  const hasSubscriptionTarget = subscriptionTargets.length > 0;
+  // Codex P2 (433): a subscription judge caps concurrency the same way, even
+  // when every ordered target rides an API key or a platform route.
+  const judgeCredential = judge.judgeChoices.find(
+    (candidate) => candidate.id === judge.judgeCredentialId,
+  );
+  const hasSubscriptionJudge = judgeCredential?.credentialSource === "byo_oauth";
+  const hasSubscriptionTarget =
+    subscriptionTargets.length > 0 || hasSubscriptionJudge;
   let subscriptionDefaultMaxConcurrency: number | null = null;
   for (const target of subscriptionTargets) {
     const agent = roster.find((entry) => entry.name === target.harness);

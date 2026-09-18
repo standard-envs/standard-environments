@@ -7882,3 +7882,17 @@ async def test_run_group_refuses_a_non_positive_max_concurrency(
     response = await client.post("/run-groups", json=request, headers=as_user(USER))
 
     assert response.status_code == 422, response.text
+
+
+async def test_a_max_concurrency_past_the_column_range_is_refused_not_a_500(
+    client, session, users
+) -> None:
+    """Codex P2 (PR 433): `RunGroup.max_concurrency` is a 32-bit INTEGER, so a
+    larger value used to pass validation and fail as a numeric overflow."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="subscription-cap-overflow")
+    request["run"]["max_concurrency"] = 2_147_483_648
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 422, response.text

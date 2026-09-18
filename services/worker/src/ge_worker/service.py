@@ -464,11 +464,6 @@ class PollOutcome:
     error: str | None = None
 
 
-#: Guard on the joint Studio/group admission loop: it settles when a pass adds
-#: no new block, and every pass blocks at least one more job (433).
-_JOINT_ADMISSION_MAX_PASSES = 64
-
-
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
 
@@ -3503,15 +3498,27 @@ class JobService:
             if job_id not in wait_reasons:
                 del self._studio_wait_logged[job_id]
 
+    async def _joint_admission_bound(self, session: AsyncSession) -> int:
+        """Pass ceiling for `_joint_admission`: no pass can block a job that is
+        not PENDING, so this can never cut the loop short (433 Codex P1)."""
+        from ge_api.db.tables import JobSubmission
+
+        pending = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.status == RunStatus.PENDING)
+        )
+        return int(pending or 0) + 1
+
     async def _joint_admission(
         self, session: AsyncSession
     ) -> tuple[StudioTickAdmission, RunGroupConcurrencyAdmission, list[UUID]]:
         """Studio lanes and group caps allocated together (433): a job the group
         blocks is left out of Studio's pass, so its lane goes to the next job."""
         skipped: set[UUID] = set()
-        # Each pass blocks at least one more job, so this terminates; the cap is
-        # only a guard against an unexpected cycle (433 r2).
-        for _passes in range(_JOINT_ADMISSION_MAX_PASSES):
+        # Every pass adds at least one job to `skipped` or breaks, and `skipped`
+        # only grows, so the candidate count bounds the passes (433 Codex P1).
+        for _passes in range(await self._joint_admission_bound(session)):
             studio = await studio_admission_for_tick(
                 session,
                 store=self._services.secrets,
@@ -3531,11 +3538,7 @@ class JobService:
                 break
             skipped |= newly
         else:
-            logger.warning(
-                "joint admission did not settle in %d passes; %d jobs held",
-                _JOINT_ADMISSION_MAX_PASSES,
-                len(skipped),
-            )
+            logger.warning("joint admission did not settle; %d jobs held", len(skipped))
         return (
             studio,
             group,
