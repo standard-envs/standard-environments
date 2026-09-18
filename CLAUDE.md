@@ -199,10 +199,14 @@ they spawn. Codex sessions are not bound by them and may use whatever Codex
 agents they choose; the rules exist because Claude sessions inherit an expensive
 model rung by default, which Codex does not.
 
-## Delegated agents run on Sonnet — repository rule (Dave, 2026-09-02)
+## Claude Code sessions: Delegated agents run on Sonnet — repository rule 
 
-Every `Agent` spawn from a session in this repo MUST pass an explicit `model: "sonnet"`. Never omit the model field: an omitted field inherits the main session's pinned rung (Fable/Opus), which has twice now maxed out usage within minutes. This applies to every lane type — conversion, scout, docs, receipts, trials, acquisition. Escalating one specific task to Opus/Fable requires Dave's explicit OK in the conversation first; spawn on Sonnet with a "report the design before building" checkpoint instead. If you catch a lane running above Sonnet, stop it and respawn on Sonnet with the same brief (briefs must be idempotent: check existing state before acting).
+## Codex Sessions: Deleted agents should be an appropriate model for the task Terra or Luna Xhigh.
 
-## Delegated agents may not spawn agents — repository rule (Dave, 2026-09-02)
+## Delegated agents may not spawn agents — repository rule 
 
 A lane/agent spawned from this repo MUST NOT spawn subagents, teams, workflows, or any further agents. Parallelism is sized only by the orchestrating session (the main loop), which spawns every lane directly on Sonnet. Every Agent brief must state "Do NOT spawn subagents or teams." A lane that believes it needs parallel help reports back to the orchestrator instead.
+
+## All PRs must have accurate OKF documentation updated.
+
+There has been a problem with OKR docs being rushed and not updated appropriately.  Any PR lacking accurate and appropriate OKF documenation will be sent back.
