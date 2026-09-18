@@ -348,9 +348,11 @@ async def stream_trial(
             while True:
                 if not await still_authorized():
                     return
-                steps, sequence = await relay.reader.steps(
+                steps, reached = await relay.reader.steps(
                     relay.trial_name, after_sequence=sequence, after_step=cursor
                 )
+                # One read is a capped page: more may be waiting right behind it.
+                advanced, sequence = reached > sequence, reached
                 for step in steps:
                     cursor = step["step_id"]
                     yield _sse("step", step, event_id=cursor)
@@ -365,7 +367,7 @@ async def stream_trial(
                 elif not degraded_announced:
                     yield _sse(meta.state.value, _public_meta(meta))
                     degraded_announced = True
-                if meta.state in _CLOSING_STATES:
+                if meta.state in _CLOSING_STATES and not advanced:
                     async with stream_sessionmaker() as closing_session:
                         (
                             availability,
@@ -392,7 +394,8 @@ async def stream_trial(
                     return
                 if await request.is_disconnected():
                     return
-                await asyncio.sleep(_RELAY_POLL_SECONDS)
+                if not advanced:
+                    await asyncio.sleep(_RELAY_POLL_SECONDS)
                 pushed = await relay.reader.meta(relay.trial_name)
                 async with stream_sessionmaker() as meta_session:
                     meta = await relay_stream_meta(
@@ -510,7 +513,7 @@ async def stream_trial(
 
     return EventStreamResponse(
         events(),
-        background=BackgroundTask(resolved.close),
+        background=BackgroundTask(resolved.aclose),
         headers={
             "Cache-Control": "private, no-store",
             "Vary": "X-Dev-User",

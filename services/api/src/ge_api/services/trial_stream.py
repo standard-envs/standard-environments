@@ -4,6 +4,7 @@ its bucket and the database (445); the docker lane reads its own files."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import stat
 from collections.abc import Iterator
@@ -64,6 +65,8 @@ from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub_structure
 
+logger = logging.getLogger(__name__)
+
 _TERMINAL_STATE = {
     RunStatus.SUCCEEDED: LiveStreamState.COMPLETE,
     RunStatus.FAILED: LiveStreamState.FAILED,
@@ -78,8 +81,13 @@ class RelayTrialStream:
     store: NamedObjectStore
     reader: LiveRelayReader
     trial_name: str
+    closed: bool = False
 
     async def close(self) -> None:
+        """Idempotent: the generator and the response's background task both call."""
+        if self.closed:
+            return
+        self.closed = True
         close = getattr(self.store, "close", None)
         if close is not None:
             await close()
@@ -90,7 +98,10 @@ async def relay_stream_meta(
 ) -> LiveStreamMeta:
     """What the VM pushed, finished by what only the database knows: the VM never
     sees the ingested trial id or the job's final status (the worker's seal did)."""
-    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    # One column, fresh each poll: the row's relationships are not needed here.
+    status = await session.scalar(
+        sa.select(JobSubmission.status).where(JobSubmission.job_id == job_id)
+    )
     trial_ids = list(
         await session.scalars(
             sa.select(Trial.trial_id).where(
@@ -101,7 +112,7 @@ async def relay_stream_meta(
     update: dict[str, Any] = {}
     if len(trial_ids) == 1:
         update["trial_id"] = trial_ids[0]
-    terminal = _TERMINAL_STATE.get(job.status) if job is not None else None
+    terminal = _TERMINAL_STATE.get(status) if status is not None else None
     if terminal is not None:
         update["state"] = terminal
     return pushed.model_copy(update=update) if update else pushed
@@ -132,6 +143,12 @@ class ResolvedTrialStream:
     def close(self) -> None:
         if self.snapshot_lease is not None:
             self.snapshot_lease.close()
+
+    async def aclose(self) -> None:
+        """Everything this reference holds: the cache lease and the bucket client."""
+        self.close()
+        if self.relay is not None:
+            await self.relay.close()
 
     def authoritative_trajectory(self) -> dict[str, Any] | None:
         if self.trial_dir is None:
@@ -283,12 +300,18 @@ async def relay_final_trajectory(
 ) -> tuple[TrajectoryAvailability, dict[str, Any] | None, Any]:
     """445: the VM never seals, so a finished batch trial's trajectory is its slice
     of the shipped tree, scrubbed here exactly; plus its re-fold when oversized."""
-    job = await session.get(JobSubmission, resolved.job_id)
+    # Reloaded whole: the scrubber walks the row's eager relationships.
+    job = await session.get(JobSubmission, resolved.job_id, populate_existing=True)
     if job is None or resolved.trial_name is None:
         return TrajectoryAvailability.ABSENT, None, None
     try:
         scrubber, _fingerprint = await credential_scrubber(session, secrets, job)
     except Exception:  # noqa: BLE001 -- no exact scrub, no document
+        logger.warning(
+            "final trajectory withheld for job %s: no exact scrubber",
+            resolved.job_id,
+            exc_info=True,
+        )
         return TrajectoryAvailability.REFUSED, None, None
     try:
         output_dir, _root, _digest, lease = await resolve_job_output_lease(

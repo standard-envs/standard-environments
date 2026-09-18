@@ -425,3 +425,58 @@ async def test_a_relay_bucket_in_another_estate_is_unavailable_not_missing(
     assert response.status_code == 503, response.text
     # The job page still loads; it just lists no live trial.
     assert job_read.status_code == 200 and job_read.json()["live_trial_ids"] == []
+
+
+async def test_a_long_finished_stream_delivers_every_page_before_it_closes(
+    client, session, api_app, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Self-review (445): one read is capped at a page of batches; closing after the
+    first page dropped every later step. Red before: only step 1 arrived."""
+    import ge_core.live_relay as relay
+
+    # A read stops once its byte budget is spent: one batch per read here.
+    monkeypatch.setattr(relay, "MAX_READ_BYTES", 1)
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    for step_id in range(1, 9):
+        await vm.step(step_id, f"preview {step_id}")
+    await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
+    await _finish(session, job, stream_task)
+
+    response = await client.get(
+        f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+        headers=as_user("dev-contributor"),
+    )
+
+    text = response.text
+    assert [text.count(f"id: {step_id}\n") for step_id in range(1, 9)] == [1] * 8
+    assert text.index("id: 8\n") < text.index("event: complete")
+
+
+async def test_the_bucket_client_is_closed_even_if_the_stream_never_starts(
+    session, api_app, users, stream_task, tmp_path
+) -> None:
+    """Self-review (445): the generator's `finally` only runs once iteration begins;
+    a client that leaves first must not leak one bucket client per request."""
+    from ge_api.services.trial_stream import resolve_trial_stream
+
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    await vm.step(1, "preview one")
+    closes = 0
+
+    async def close() -> None:
+        nonlocal closes
+        closes += 1
+
+    vm.store.close = close  # type: ignore[attr-defined]
+    resolved = await resolve_trial_stream(
+        session,
+        CONTRIBUTOR,
+        make_stream_ref(job.job_id, TRIAL_NAME),
+        live_relay_store=api_app.state.live_relay_store,
+    )
+    assert resolved is not None and resolved.relay is not None
+
+    await resolved.aclose()
+    await resolved.aclose()
+
+    assert closes == 1
