@@ -44,6 +44,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.schemas import (
+    JudgeSelectorsRead,
     RunGroupAttemptsRead,
     RunGroupAutomaticRetryPolicy,
     RunGroupAutomaticRetryPolicyRead,
@@ -59,6 +60,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
     RunGroupTargetRead,
 )
+from ge_api.services.jobs import judge_selectors_for_jobs
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
     SandboxStage,
@@ -86,6 +88,7 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.launch_options import provider_row_for_harness, spelled_scalar
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
+from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -1250,6 +1253,49 @@ async def _run_group_reads(
         .group_by(RunGroupJob.group_id, RunGroupJob.task_id)
         .subquery()
     )
+    # 430: each target reads an initial child job of its own slots -- an AWS
+    # group launches one target per child, so a group-wide pick misreads the rest.
+    target_representative_job = (
+        sa.select(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptSlot.target_ordinal,
+            sa.func.min(sa.cast(RunGroupAttemptInitialJob.job_id, sa.Text))
+            .cast(sa.Uuid)
+            .label("job_id"),
+        )
+        .join(
+            RunGroupAttemptInitialJob,
+            RunGroupAttemptInitialJob.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .where(RunGroupAttemptSlot.group_id.in_(group_ids))
+        .group_by(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.target_ordinal)
+        .subquery()
+    )
+    launch_snapshot_rows = await session.execute(
+        sa.select(
+            target_representative_job.c.group_id,
+            target_representative_job.c.target_ordinal,
+            JobSubmission.job_id,
+            JobSubmission.harbor_job_config,
+            JobSubmission.credential_source,
+        ).join(
+            JobSubmission,
+            JobSubmission.job_id == target_representative_job.c.job_id,
+        )
+    )
+    launch_snapshot_by_target: dict[
+        tuple[UUID, int], tuple[UUID, dict[str, Any], CredentialSource | None]
+    ] = {
+        (row.group_id, row.target_ordinal): (
+            row.job_id,
+            row.harbor_job_config or {},
+            row.credential_source,
+        )
+        for row in launch_snapshot_rows
+    }
+    judge_by_job_id: dict[UUID, JudgeSelectorsRead] = await judge_selectors_for_jobs(
+        session, (job_id for job_id, _, _ in launch_snapshot_by_target.values())
+    )
     quota_paced_rows = await session.execute(
         sa.select(
             RunGroupPlacementDecision.group_id,
@@ -1310,6 +1356,7 @@ async def _run_group_reads(
     targets = await session.execute(
         sa.select(
             RunGroupTarget.group_id,
+            RunGroupTarget.ordinal,
             RunGroupTarget.harness,
             RunGroupTarget.model_name,
         )
@@ -1483,9 +1530,21 @@ async def _run_group_reads(
                 ),
             )
         )
-    for group_id, harness, model_name in targets:
+    for group_id, ordinal, harness, model_name in targets:
+        job_id, harbor_job_config, credential_source = launch_snapshot_by_target.get(
+            (group_id, ordinal), (None, {}, None)
+        )
         targets_by_group[group_id].append(
-            RunGroupTargetRead(harness=harness, model_name=model_name)
+            RunGroupTargetRead(
+                harness=harness,
+                model_name=model_name,
+                reasoning_effort=_target_reasoning_effort(
+                    harbor_job_config, ordinal, harness
+                ),
+                model_provider=model_name.partition("/")[0] if model_name else None,
+                credential_source=credential_source,
+                judge=judge_by_job_id.get(job_id) if job_id is not None else None,
+            )
         )
     for row in retained_jobs:
         retained = RetainedJobProjection(
@@ -1634,6 +1693,25 @@ def _harbor_aggregates(
                 continue
             aggregates.append(aggregate)
     return aggregates
+
+
+def _target_reasoning_effort(
+    harbor_job_config: dict[str, Any], ordinal: int, harness: str
+) -> str | None:
+    """The target's own child job's effort kwarg (430); a one-agent child
+    (AWS) carries only this target, a matrix child carries every target in order."""
+    entries = harbor_job_config.get("agents") or []
+    index = 0 if len(entries) == 1 else ordinal
+    if index >= len(entries) or not isinstance(entries[index], dict):
+        return None
+    entry = entries[index]
+    if entry.get("name") != harness:
+        return None
+    row = provider_row_for_harness(harness)
+    if row is None or row.effort_agent_kwarg is None:
+        return None
+    value = (entry.get("kwargs") or {}).get(row.effort_agent_kwarg)
+    return str(value) if value is not None else None
 
 
 def _quota_console_url(project_id: str | None, metric: str) -> str | None:

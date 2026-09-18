@@ -2507,6 +2507,63 @@ async def _failed_grading_source(
     return source, trial, trial_dir
 
 
+async def test_trial_read_projects_judge_selectors_from_source_job_env(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """430: `TrialRead.judge` reads the trial's own job `JobEnv` rows the same
+    way `grading_source_judge` does one job at a time -- the reviewed selectors
+    a submission or a regrade actually admitted, never the current registry."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="judge-projection"
+    )
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="codex"),
+        JobEnv(name="REWARDKIT_MODEL", value="gpt-5.4"),
+    ]
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    listed = await client.get(
+        "/trials",
+        params={"job_id": str(source.job_id)},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["judge"] == {
+        "backend": "codex",
+        "model": "gpt-5.4",
+        "effort": None,
+    }
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"][0]["judge"] == {
+        "backend": "codex",
+        "model": "gpt-5.4",
+        "effort": None,
+    }
+
+
+async def test_trial_read_judge_is_null_when_the_job_ran_no_judge(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A programmatically-verified trial's job carries no `REWARDKIT_JUDGE`
+    row, and the projection must say so rather than inventing a backend."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="no-judge"
+    )
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["judge"] is None
+
+
 async def test_grading_retry_refuses_when_the_task_is_no_longer_visible(
     client, api_app, session, users, task, tmp_path
 ) -> None:

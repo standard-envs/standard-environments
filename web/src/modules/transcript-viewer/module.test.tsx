@@ -89,6 +89,51 @@ describe("header", () => {
     renderViewer(fixtures.transcript, { showTimings: false });
     expect(screen.queryByText("6.5s")).not.toBeInTheDocument();
   });
+
+  it("shows the CLI's resolved model only when it diverges from the requested one (430)", () => {
+    const { unmount } = renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        model: "anthropic/sonnet",
+        resolvedModel: "claude-sonnet-5",
+      }),
+    );
+    expect(screen.getByText("→ claude-sonnet-5")).toBeInTheDocument();
+    unmount();
+
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        model: "claude-sonnet-5",
+        resolvedModel: "claude-sonnet-5",
+      }),
+    );
+    expect(screen.queryByText("→ claude-sonnet-5")).not.toBeInTheDocument();
+  });
+
+  it("shows the launch snapshot's credential tier, unless it was never recorded (430)", () => {
+    const { unmount } = renderViewer(
+      transcriptWith(fixtures.transcript.steps, { credentialSource: "byo_oauth" }),
+    );
+    expect(screen.getByText("subscription")).toBeInTheDocument();
+    unmount();
+
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, { credentialSource: "unknown" }),
+    );
+    expect(screen.queryByText("unrecorded credential")).not.toBeInTheDocument();
+  });
+
+  it("names the judge backend, model, and effort when the job ran one (430)", () => {
+    const { unmount } = renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        judge: { backend: "agy", model: "gemini-3-pro", effort: "high" },
+      }),
+    );
+    expect(screen.getByText("judge: agy · gemini-3-pro · high")).toBeInTheDocument();
+    unmount();
+
+    renderViewer(transcriptWith(fixtures.transcript.steps, { judge: null }));
+    expect(screen.queryByText(/^judge:/)).not.toBeInTheDocument();
+  });
 });
 
 /**

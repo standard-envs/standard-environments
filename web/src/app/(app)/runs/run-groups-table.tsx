@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { STAGE_TONE, stageTone } from "./stage-tone";
+import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
@@ -14,6 +15,23 @@ import {
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
 } from "@/data/run-groups-client";
+
+/** One line of what the launch snapshot resolved for a target (430): effort,
+ *  credential tier, and judge -- whatever is known, `undefined` when none is. */
+function targetMetaLine(
+  target: RunGroup["targets"][number],
+): string | undefined {
+  const parts = [
+    target.reasoningEffort ? `effort ${target.reasoningEffort}` : null,
+    target.credentialSource && target.credentialSource !== "unknown"
+      ? CREDENTIAL_SOURCE_LABEL[target.credentialSource]
+      : null,
+    target.judge
+      ? `judge ${target.judge.backend}${target.judge.model ? ` · ${target.judge.model}` : ""}`
+      : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
 import {
   useRunGroup,
   useRunGroupCohort,
@@ -382,6 +400,11 @@ function GroupRow({
                         {group.targets.map((target) => (
                           <dd key={`${target.harness}:${target.modelName ?? ""}`}>
                             {target.harness} · {target.modelName ?? "runtime default"}
+                            {targetMetaLine(target) ? (
+                              <span className="block text-[10.5px] text-faint">
+                                {targetMetaLine(target)}
+                              </span>
+                            ) : null}
                           </dd>
                         ))}
                       </div>
@@ -661,6 +684,11 @@ function GroupRow({
                 <span className="block text-[10.5px] text-faint">
                   {target.modelName ?? "runtime default"}
                 </span>
+                {targetMetaLine(target) ? (
+                  <span className="block text-[10.5px] text-faint">
+                    {targetMetaLine(target)}
+                  </span>
+                ) : null}
               </span>
             ))}
           </div>

@@ -25,6 +25,7 @@ import type {
   CredentialHealth,
   CredentialKind,
   CredentialProvider,
+  CredentialSource,
   KnownCredentialProvider,
 } from "@/contracts";
 
@@ -120,6 +121,15 @@ export const PROVIDER_DESCRIPTORS: Record<
 export const KIND_LABEL: Record<CredentialKind, string> = {
   oauth_subscription: "OAuth subscription",
   api_key: "API key",
+};
+
+/** The four billing tiers a launch snapshot can report (430); a closed enum
+ *  the API owns, not a CLI-keyed table. */
+export const CREDENTIAL_SOURCE_LABEL: Record<CredentialSource, string> = {
+  platform: "platform key",
+  byo_oauth: "subscription",
+  byo_api_key: "API key",
+  unknown: "unrecorded credential",
 };
 
 function isKnown(

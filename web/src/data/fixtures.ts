@@ -214,6 +214,8 @@ export const transcript: Transcript = {
   agent: "claude-code",
   model: "anthropic/claude-sonnet-4-5",
   modelProvider: "anthropic",
+  credentialSource: "byo_oauth",
+  judge: null,
   status: "complete",
   startedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
   durationMs: 6500,

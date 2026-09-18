@@ -27,6 +27,8 @@ const BASE_TRANSCRIPT: Transcript = {
   agent: "codex",
   model: "gpt-5.4",
   modelProvider: "openai",
+  credentialSource: "byo_api_key",
+  judge: null,
   status: "complete",
   startedAt: "2026-08-27T10:00:00Z",
   durationMs: 1000,

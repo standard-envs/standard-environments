@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-18T18:46:25.336241+00:00",
+    "extracted_at": "2026-09-18T18:46:55.791439+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-18T18:46:09Z",
+      "timestamp": "2026-09-18T18:46:54Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8c548295c57e21c8c0865f814af2dbe89c8cfbac35a7dfd77dc50a129625db04",
+        "sha256": "86bdec6facf31dd11ebc5bc36f884cc12dc9cd8b9b0b9898998e83394ddd8ce8",
         "word_count": 942,
         "verified_count": 1
       }
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-18T18:15:56Z",
+      "timestamp": "2026-09-18T18:45:30Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "490f59eaec040d559a2c38f7ea26c324e0825d73452b73b895a142b4b8647690",
+        "sha256": "cb1097a4ed467f5e2388f075ceb25be26d09aa4033e3bfe7945075286398c17e",
         "word_count": 6251,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-18T18:15:56Z",
+          "at": "2026-09-18T18:45:30Z",
           "tool": null,
           "metadata": {}
         }
@@ -668,12 +668,12 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-17T15:57:19Z",
+      "timestamp": "2026-09-18T18:45:30Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4ad2766dc677237f06440e05f6573b772e70c2abbdb61b700963697bb07f9be9",
+        "sha256": "8eeec9a3f9d7156fd5c1529fa7b2df224a15bc163ebee8a789f854ff368699f7",
         "word_count": 448,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-18T18:46:10Z",
+      "timestamp": "2026-09-18T18:46:54Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e66157952f2da5d85d43949eda24ea6bdbf8ecf1bb438d5b28b809af50f43298",
+        "sha256": "05d6b4a00d4397e1ff14b24250ff4fb70929a3992f00f1ec5c4dc881e34e3fbd",
         "word_count": 3945,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-18T18:46:10Z",
+      "timestamp": "2026-09-18T18:46:55Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8bf6ff0a1698036be0eaebcb6b6121cd53ac8b6942558908774be5ebfd361cfb",
+        "sha256": "d6a8f2c35f4c7ef9cf589744c9635337413c1b4ee74bb709908a4903c83bf209",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-18T18:46:10Z",
+      "timestamp": "2026-09-18T18:46:55Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2aa4ffc4018d90df59953c2c4de832ffa0fd34d2f9d998c78422850e2416e82a",
+        "sha256": "621d10d82aa5d5fc558f5ff99727ea66cd0971e727cd6925d978d3bcc280a0e5",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-18T18:46:10Z",
+      "timestamp": "2026-09-18T18:46:55Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "87b8d1ee35863d616442e05b26595cfb6efdc0b5d21b2df6bfd051a3517e3373",
+        "sha256": "b31ff92f4f76fa17abb8b62b32f0e7ad365e18e9d50d26d4721233c2b211eb01",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -1752,12 +1752,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-18T18:46:10Z",
+      "timestamp": "2026-09-18T18:46:55Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "675df5b6cf7a7aa3a990ea5c0a25c3d09c0f3a1baf98e1343be2fec8cb3739dd",
+        "sha256": "be6ef70d38f18823f0edcdd2e525fdf637549652c46c3cefc550ceceb0ce7ee3",
         "word_count": 1837,
         "verified_count": 1
       }

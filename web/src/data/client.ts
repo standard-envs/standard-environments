@@ -147,6 +147,22 @@ const jobWireSchema = z.object({
 
 const taskIdentityWireSchema = z.object({ task_id: z.string().uuid() });
 
+/** Exported so any wire schema that promotes a launch-snapshot credential
+ *  source (430: run-group targets, trial judge selectors) shares one enum. */
+export const credentialSourceWireSchema = z.enum([
+  "platform",
+  "byo_oauth",
+  "byo_api_key",
+  "unknown",
+]);
+/** One job's reviewed judge selectors, as `JudgeSelectorsRead` serializes
+ *  them (430) -- shared by the trial and run-group target wire schemas. */
+export const judgeSelectorsWireSchema = z.object({
+  backend: z.string().min(1),
+  model: z.string().nullable().default(null),
+  effort: z.string().nullable().default(null),
+});
+
 /** Exported so the corpus browser can read a task's runs off `GET /trials`. */
 export const trialWireSchema = z.object({
   trial_id: z.string().uuid(),
@@ -156,6 +172,10 @@ export const trialWireSchema = z.object({
   /* 191: the model the CLI actually ran, read from its trajectory at ingest. */
   resolved_model_name: z.string().nullable().optional().default(null),
   model_provider: z.string().nullable().default(null),
+  /* 430: the launch snapshot's credential tier; `unknown` when unrecorded. */
+  credential_source: credentialSourceWireSchema.optional().default("unknown"),
+  /* 430: this trial's own job REWARDKIT_JUDGE/_MODEL selectors, when it ran one. */
+  judge: judgeSelectorsWireSchema.nullable().optional().default(null),
   exception_type: z.string().nullable(),
   /* 166: the platform's attempt classification. `failed` means the agent
      phase never produced a gradable answer; its rewards are errored. */
@@ -229,12 +249,6 @@ export const trialWireSchema = z.object({
  */
 const credentialProviderWireSchema = z.string().min(1);
 const credentialKindWireSchema = z.enum(["oauth_subscription", "api_key"]);
-const credentialSourceWireSchema = z.enum([
-  "platform",
-  "byo_oauth",
-  "byo_api_key",
-  "unknown",
-]);
 const catalogReasonWireSchema = z.enum([
   "credential_unusable",
   "harbor_unavailable",
@@ -1262,6 +1276,8 @@ export async function fetchTranscript(
     model: trial.model_name ?? trial.resolved_model_name ?? "runtime default",
     resolvedModel: trial.resolved_model_name,
     modelProvider: trial.model_provider,
+    credentialSource: trial.credential_source,
+    judge: trial.judge,
     status:
       trial.exception_type || trial.attempt_outcome === "failed"
         ? "error"
