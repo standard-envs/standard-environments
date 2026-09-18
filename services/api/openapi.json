@@ -8858,6 +8858,21 @@
             "title": "Job Id",
             "type": "string"
           },
+          "phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "grader"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
           "stage": {
             "anyOf": [
               {
@@ -9439,6 +9454,30 @@
             "title": "Acquiring Capacity Count",
             "type": "integer"
           },
+          "agent_acquiring_capacity_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Agent Acquiring Capacity Count",
+            "type": "integer"
+          },
+          "agent_booting_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Agent Booting Count",
+            "type": "integer"
+          },
+          "agent_placing_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Agent Placing Count",
+            "type": "integer"
+          },
+          "agent_running_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Agent Running Count",
+            "type": "integer"
+          },
           "booting_count": {
             "default": 0,
             "minimum": 0.0,
@@ -9453,6 +9492,30 @@
           "failed_count": {
             "minimum": 0.0,
             "title": "Failed Count",
+            "type": "integer"
+          },
+          "grader_acquiring_capacity_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Grader Acquiring Capacity Count",
+            "type": "integer"
+          },
+          "grader_booting_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Grader Booting Count",
+            "type": "integer"
+          },
+          "grader_placing_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Grader Placing Count",
+            "type": "integer"
+          },
+          "grader_running_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Grader Running Count",
             "type": "integer"
           },
           "grading_count": {

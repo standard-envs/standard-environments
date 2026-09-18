@@ -57,6 +57,7 @@ const childWireSchema = z.object({
     .nullable()
     .optional()
     .default(null),
+  phase: z.enum(["agent", "grader"]).nullable().optional().default(null),
 });
 
 const progressWireSchema = z.object({
@@ -70,6 +71,16 @@ const progressWireSchema = z.object({
   acquiring_capacity_count: z.number().int().nonnegative().default(0),
   booting_count: z.number().int().nonnegative().default(0),
   grading_count: z.number().int().nonnegative().default(0),
+  // 428: the same partition, split by which VM (agent or grader) is in that
+  // stage, counted per current execution; a running grader is grader_running_count.
+  agent_placing_count: z.number().int().nonnegative().default(0),
+  agent_acquiring_capacity_count: z.number().int().nonnegative().default(0),
+  agent_booting_count: z.number().int().nonnegative().default(0),
+  agent_running_count: z.number().int().nonnegative().default(0),
+  grader_placing_count: z.number().int().nonnegative().default(0),
+  grader_acquiring_capacity_count: z.number().int().nonnegative().default(0),
+  grader_booting_count: z.number().int().nonnegative().default(0),
+  grader_running_count: z.number().int().nonnegative().default(0),
 });
 
 const groupWireSchema = z.object({
@@ -231,6 +242,10 @@ export type SandboxStage =
   | "running"
   | "grading";
 
+/** Which VM `stage` describes (428): a run group's agent and grader VMs each
+ *  run their own placing/acquiring-capacity/booting/running journey. */
+export type SandboxPhase = "agent" | "grader";
+
 export interface RunGroupChild {
   readonly taskId: string;
   readonly jobId: string;
@@ -239,6 +254,8 @@ export interface RunGroupChild {
   readonly status: RunStatus;
   /** What a running child is doing right now; null when not running. */
   readonly stage?: SandboxStage | null;
+  /** Which VM `stage` describes; null when `stage` is null. */
+  readonly phase?: SandboxPhase | null;
   readonly error?: string | null;
 }
 
@@ -250,6 +267,16 @@ export interface RunGroupProgress {
   readonly acquiringCapacityCount: number;
   readonly bootingCount: number;
   readonly gradingCount: number;
+  /** 428: stage counts per current execution, split by which VM is in that
+   *  stage; one task can report both its agent and its grader. */
+  readonly agentPlacingCount: number;
+  readonly agentAcquiringCapacityCount: number;
+  readonly agentBootingCount: number;
+  readonly agentRunningCount: number;
+  readonly graderPlacingCount: number;
+  readonly graderAcquiringCapacityCount: number;
+  readonly graderBootingCount: number;
+  readonly graderRunningCount: number;
   readonly terminalCount: number;
   readonly succeededCount: number;
   readonly failedCount: number;
@@ -480,6 +507,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       currentJobId: child.current_job_id ?? null,
       status: child.status,
       stage: child.stage ?? null,
+      phase: child.phase ?? null,
       error: child.error,
     })),
     progress: {
@@ -489,6 +517,14 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       acquiringCapacityCount: wire.progress.acquiring_capacity_count,
       bootingCount: wire.progress.booting_count,
       gradingCount: wire.progress.grading_count,
+      agentPlacingCount: wire.progress.agent_placing_count,
+      agentAcquiringCapacityCount: wire.progress.agent_acquiring_capacity_count,
+      agentBootingCount: wire.progress.agent_booting_count,
+      agentRunningCount: wire.progress.agent_running_count,
+      graderPlacingCount: wire.progress.grader_placing_count,
+      graderAcquiringCapacityCount: wire.progress.grader_acquiring_capacity_count,
+      graderBootingCount: wire.progress.grader_booting_count,
+      graderRunningCount: wire.progress.grader_running_count,
       terminalCount: wire.progress.terminal_count,
       succeededCount: wire.progress.succeeded_count,
       failedCount: wire.progress.failed_count,

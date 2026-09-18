@@ -7,7 +7,13 @@ from uuid import uuid4
 
 import pytest
 
-from ge_api.services.sandbox_stage import SandboxStage, earliest_stage, sandbox_stage
+from ge_api.services.sandbox_stage import (
+    SandboxStage,
+    earliest_phase_stage,
+    earliest_stage,
+    run_group_phase_stage,
+    sandbox_stage,
+)
 from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
 from ge_core.ports.runner import RunStatus
 
@@ -19,6 +25,7 @@ def _handle(
     state="RUNNING",
     capacity_acquired_at: datetime | None = None,
     quota_held_at: datetime | None = None,
+    grader: PhaseRecord | None = None,
 ) -> str:
     return GcpBatchHandle(
         job_id=uuid4(),
@@ -32,9 +39,11 @@ def _handle(
             capacity_acquired_at=capacity_acquired_at,
             quota_held_at=quota_held_at,
         ),
-        grader=PhaseRecord(job_name="ge-x-grader", state="QUEUED")
-        if phase is BatchPhase.GRADER
-        else None,
+        grader=(
+            grader or PhaseRecord(job_name="ge-x-grader", state="QUEUED")
+            if phase is BatchPhase.GRADER
+            else None
+        ),
     ).model_dump_json()
 
 
@@ -148,6 +157,132 @@ def test_a_task_with_several_live_jobs_reports_the_least_advanced() -> None:
     assert earliest_stage([None]) is None
 
 
+class TestRunGroupPhaseStage:
+    """428: the run-group progress sibling that reports the grader VM's own
+    placement journey instead of collapsing it to `GRADING`."""
+
+    def test_a_running_agent_vm_is_phase_agent_running(self) -> None:
+        assert run_group_phase_stage("gcpbatch", RunStatus.RUNNING, _handle()) == (
+            "agent",
+            SandboxStage.RUNNING,
+        )
+
+    def test_a_grader_vm_with_no_job_yet_is_phase_grader_placing(self) -> None:
+        ref = _handle(
+            phase=BatchPhase.GRADER, grader=PhaseRecord(job_name=None, state=None)
+        )
+        assert run_group_phase_stage("gcpbatch", RunStatus.RUNNING, ref) == (
+            "grader",
+            SandboxStage.PLACING,
+        )
+
+    def test_a_grader_vm_held_by_quota_is_phase_grader_acquiring_capacity(self) -> None:
+        """The ticket 428 scenario: agent VMs finished, and the grader VMs
+        compete for the same project quota the agent VMs just released."""
+        ref = _handle(
+            phase=BatchPhase.GRADER,
+            grader=PhaseRecord(
+                job_name=None,
+                state=None,
+                quota_held_at=datetime(2026, 9, 17, tzinfo=UTC),
+            ),
+        )
+        assert run_group_phase_stage("gcpbatch", RunStatus.RUNNING, ref) == (
+            "grader",
+            SandboxStage.ACQUIRING_CAPACITY,
+        )
+
+    def test_a_provisioning_grader_vm_is_phase_grader_booting(self) -> None:
+        ref = _handle(
+            phase=BatchPhase.GRADER,
+            grader=PhaseRecord(
+                job_name="ge-x-grader",
+                state="QUEUED",
+                capacity_acquired_at=datetime(2026, 9, 17, tzinfo=UTC),
+            ),
+        )
+        assert run_group_phase_stage("gcpbatch", RunStatus.RUNNING, ref) == (
+            "grader",
+            SandboxStage.BOOTING,
+        )
+
+    def test_a_granted_aws_grader_with_no_batch_job_yet_is_booting(self) -> None:
+        """Codex (PR 435): AWS grants the host before the grader's Batch job exists."""
+        from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
+        from ge_core.aws_batch.models import Resources
+
+        def record(**kwargs) -> AwsPhaseRecord:
+            return AwsPhaseRecord(
+                region="us-east-1",
+                instance_id="i-0abc",
+                allocation_id=uuid4(),
+                bucket="b",
+                **kwargs,
+            )
+
+        ref = AwsBatchHandle(
+            job_id=uuid4(),
+            resources=Resources(vcpus=4, memory_mib=8192, disk_gib=100),
+            phase=BatchPhase.GRADER,
+            agent=record(job_name="ge-x-agent", state="SUCCEEDED"),
+            grader=record(granted_at=datetime(2026, 9, 17, tzinfo=UTC)),
+        ).model_dump_json()
+        assert run_group_phase_stage("awsbatch", RunStatus.RUNNING, ref) == (
+            "grader",
+            SandboxStage.BOOTING,
+        )
+
+    def test_a_running_grader_vm_is_phase_grader_grading(self) -> None:
+        ref = _handle(
+            phase=BatchPhase.GRADER,
+            grader=PhaseRecord(job_name="ge-x-grader", state="RUNNING"),
+        )
+        assert run_group_phase_stage("gcpbatch", RunStatus.RUNNING, ref) == (
+            "grader",
+            SandboxStage.GRADING,
+        )
+
+    def test_a_materialising_grader_phase_with_no_grader_record_is_placing(
+        self,
+    ) -> None:
+        raw = GcpBatchHandle(
+            job_id=uuid4(),
+            project="p",
+            region="us-east1",
+            bucket="b",
+            phase=BatchPhase.GRADER,
+            agent=PhaseRecord(job_name="ge-x-agent", state="RUNNING"),
+            grader=None,
+        ).model_dump_json()
+        assert run_group_phase_stage("gcpbatch", RunStatus.RUNNING, raw) == (
+            "grader",
+            SandboxStage.PLACING,
+        )
+
+    def test_non_running_and_docker_jobs_match_sandbox_stage(self) -> None:
+        assert run_group_phase_stage("gcpbatch", RunStatus.PENDING, _handle()) is None
+        assert run_group_phase_stage("docker", RunStatus.RUNNING, "51488") == (
+            "agent",
+            SandboxStage.RUNNING,
+        )
+
+
+def test_earliest_phase_stage_picks_the_least_advanced_and_tags_its_phase() -> None:
+    """428: the run-group progress table's own tie-break, same rule as
+    `earliest_stage`, plus the phase the winning entry came from."""
+    assert earliest_phase_stage(
+        [
+            ("grader", SandboxStage.GRADING),
+            None,
+            ("grader", SandboxStage.ACQUIRING_CAPACITY),
+        ]
+    ) == ("grader", SandboxStage.ACQUIRING_CAPACITY)
+    assert earliest_phase_stage(
+        [("agent", SandboxStage.RUNNING), ("grader", SandboxStage.PLACING)]
+    ) == ("grader", SandboxStage.PLACING)
+    assert earliest_phase_stage([None]) is None
+
+
 def test_a_claimed_job_still_probing_its_images_reports_checking_images() -> None:
     """427 Codex P2: red before -- the claim commits RUNNING before the probe,
     so the stage read `running` for the whole image check."""
@@ -169,3 +304,19 @@ def test_a_claimed_job_still_polling_its_publish_reports_publishing() -> None:
         sandbox_stage("gcpbatch", RunStatus.RUNNING, None, publish_pending=True)
         is SandboxStage.PUBLISHING
     )
+
+
+def test_a_held_job_reports_its_hold_through_the_phase_aware_stage_too() -> None:
+    """427 meets 428: run-group children read `run_group_phase_stage`, so the
+    pre-flight holds must surface there, PENDING or already claimed."""
+    from ge_api.services.sandbox_stage import SandboxStage, run_group_phase_stage
+    from ge_core.ports.runner import RunStatus
+
+    for status in (RunStatus.PENDING, RunStatus.RUNNING):
+        assert run_group_phase_stage(
+            "gcpbatch", status, None, preflight_pending=True
+        ) == ("agent", SandboxStage.CHECKING_IMAGES)
+        assert run_group_phase_stage(
+            "gcpbatch", status, None, publish_pending=True
+        ) == ("agent", SandboxStage.PUBLISHING)
+    assert run_group_phase_stage("gcpbatch", RunStatus.PENDING, None) is None

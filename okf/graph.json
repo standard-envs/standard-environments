@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-18T18:45:31.117218+00:00",
+    "extracted_at": "2026-09-18T18:46:55.791439+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-18T18:45:30Z",
+      "timestamp": "2026-09-18T18:46:54Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "47ad3ed567ef1950bd954d473c21bce216c0e04aab2b8083631a1205f8a74f01",
+        "sha256": "86bdec6facf31dd11ebc5bc36f884cc12dc9cd8b9b0b9898998e83394ddd8ce8",
         "word_count": 942,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-18T18:45:30Z",
+      "timestamp": "2026-09-18T18:46:54Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "53b40144af732e312385eb48bceaf0d74a8d5562c98c25011b1d67bca1e8ca07",
+        "sha256": "05d6b4a00d4397e1ff14b24250ff4fb70929a3992f00f1ec5c4dc881e34e3fbd",
         "word_count": 3945,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-18T18:45:30Z",
+      "timestamp": "2026-09-18T18:46:55Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1ca0dfc981c7b97ca8da7cd4989cfa459e34f69bcb223c60ab9131e86480551a",
+        "sha256": "d6a8f2c35f4c7ef9cf589744c9635337413c1b4ee74bb709908a4903c83bf209",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-18T18:45:30Z",
+      "timestamp": "2026-09-18T18:46:55Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1feb58f1211b92285f62047d81a53d02ca06563018ef07da8ca79bdfde31866b",
+        "sha256": "621d10d82aa5d5fc558f5ff99727ea66cd0971e727cd6925d978d3bcc280a0e5",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-18T18:45:30Z",
+      "timestamp": "2026-09-18T18:46:55Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e183b9c6dc8452d49f9619c15833d1b066ecd3e337db557be9cad5bb88e8b09e",
+        "sha256": "b31ff92f4f76fa17abb8b62b32f0e7ad365e18e9d50d26d4721233c2b211eb01",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -1752,12 +1752,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-18T18:45:30Z",
+      "timestamp": "2026-09-18T18:46:55Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b1d6ba5bcd84e050f0f1f48188ce4dd69103c89fb9a29d2ed3c1fe1cbc8b03a0",
+        "sha256": "be6ef70d38f18823f0edcdd2e525fdf637549652c46c3cefc550ceceb0ce7ee3",
         "word_count": 1837,
         "verified_count": 1
       }

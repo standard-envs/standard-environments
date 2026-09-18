@@ -3041,6 +3041,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "current_job_id": None,
         "status": "pending",
         "stage": None,
+        "phase": None,
         "error": None,
     }
     assert pending.json()["progress"]["terminal_count"] == 1
@@ -3063,6 +3064,7 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
         "current_job_id": None,
         "status": "failed",
         "stage": None,
+        "phase": None,
         "error": None,
     }
     assert terminal.json()["progress"]["terminal_count"] == 2
@@ -4593,6 +4595,7 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
             "current_job_id": str(replacement_id),
             "status": "succeeded",
             "stage": None,
+            "phase": None,
             "error": None,
         }
     ]
@@ -4603,6 +4606,14 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
         "acquiring_capacity_count": 0,
         "booting_count": 0,
         "grading_count": 0,
+        "agent_placing_count": 0,
+        "agent_acquiring_capacity_count": 0,
+        "agent_booting_count": 0,
+        "agent_running_count": 0,
+        "grader_placing_count": 0,
+        "grader_acquiring_capacity_count": 0,
+        "grader_booting_count": 0,
+        "grader_running_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
         "failed_count": 0,
@@ -4886,6 +4897,14 @@ async def test_run_group_reports_exact_child_and_job_progress(
         "acquiring_capacity_count": 0,
         "booting_count": 0,
         "grading_count": 0,
+        "agent_placing_count": 0,
+        "agent_acquiring_capacity_count": 0,
+        "agent_booting_count": 0,
+        "agent_running_count": 1,
+        "grader_placing_count": 0,
+        "grader_acquiring_capacity_count": 0,
+        "grader_booting_count": 0,
+        "grader_running_count": 0,
         "terminal_count": 1,
         "succeeded_count": 1,
         "failed_count": 0,
@@ -4934,6 +4953,176 @@ async def test_a_provisioning_gcpbatch_child_reports_acquiring_capacity_not_runn
     assert progress["booting_count"] == 0
     assert progress["placing_count"] == 0
     assert progress["grading_count"] == 0
+
+
+async def test_progress_reports_agent_and_grader_stages_separately(
+    client, session, users
+) -> None:
+    """428: the ticket 428 scenario -- agent VMs finished and reached
+    running, while sibling trials' grader VMs are now placing, booting, and
+    quota-paced. The old pooled stage counts would read as the group
+    'looping' back through placing/booting; the phase-tagged counts must
+    show the agent and grader VMs' progress apart."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+
+    dataset_id, tasks = await _benchmark(session, count=4)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="phase-progress"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+
+    def agent_running(job_id: UUID) -> str:
+        return GcpBatchHandle(
+            job_id=job_id,
+            project="p",
+            region="us-east1",
+            bucket="b",
+            agent=PhaseRecord(job_name=f"ge-{job_id}-agent", state="RUNNING"),
+        ).model_dump_json()
+
+    def grader_phase(
+        job_id: UUID,
+        *,
+        state: str | None,
+        quota_held: bool = False,
+        capacity_acquired: bool = False,
+    ) -> str:
+        from ge_core.gcp_batch.manifest import BatchPhase
+
+        return GcpBatchHandle(
+            job_id=job_id,
+            project="p",
+            region="us-east1",
+            bucket="b",
+            phase=BatchPhase.GRADER,
+            agent=PhaseRecord(job_name=f"ge-{job_id}-agent", state="RUNNING"),
+            grader=PhaseRecord(
+                job_name=f"ge-{job_id}-grader" if state is not None else None,
+                state=state,
+                quota_held_at=(
+                    datetime(2026, 9, 17, tzinfo=UTC) if quota_held else None
+                ),
+                capacity_acquired_at=(
+                    datetime(2026, 9, 17, tzinfo=UTC) if capacity_acquired else None
+                ),
+            ),
+        ).model_dump_json()
+
+    refs = [
+        agent_running(child_ids[0]),
+        grader_phase(child_ids[1], state=None, quota_held=True),
+        grader_phase(child_ids[2], state="QUEUED", capacity_acquired=True),
+        grader_phase(child_ids[3], state="RUNNING"),
+    ]
+    for job_id, ref in zip(child_ids, refs, strict=True):
+        job = await session.get(JobSubmission, job_id)
+        assert job is not None
+        job.status = RunStatus.RUNNING
+        job.environment = "gcpbatch"
+        job.external_ref = ref
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert [
+        (child["phase"], child["stage"]) for child in response.json()["children"]
+    ] == [
+        ("agent", "running"),
+        ("grader", "acquiring_capacity"),
+        ("grader", "booting"),
+        ("grader", "grading"),
+    ]
+    progress = response.json()["progress"]
+    assert progress["running_count"] == 4
+    assert progress["agent_running_count"] == 1
+    assert progress["agent_placing_count"] == 0
+    assert progress["grader_acquiring_capacity_count"] == 1
+    assert progress["grader_booting_count"] == 1
+    assert progress["grading_count"] == 1
+    assert progress["grader_running_count"] == 1
+    # The pooled fields still report the total across both VMs (backward
+    # compatible for any reader that only wants a coarse count).
+    assert progress["acquiring_capacity_count"] == 1
+    assert progress["booting_count"] == 1
+
+
+async def test_phase_counts_include_every_current_execution_of_a_task(
+    client, session, users, monkeypatch
+) -> None:
+    """Codex (PR 435): one task's agent and grader executions are both counted."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+    from ge_core.gcp_batch.manifest import BatchPhase
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    async def resolve(selection, *, tasks, **kwargs):
+        return [
+            (
+                "awsbatch",
+                {"resources": {"vcpus": 4, "memory_mib": 8192, "disk_gib": 100}},
+            )
+        ] * len(tasks)
+
+    _stub_lane_reasons(monkeypatch, "awsbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
+    )
+    body = _request(dataset_id, tasks, key="phase-per-execution")
+    body["run"].update(
+        sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"], n_attempts=1
+    )
+    created = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .join(RunGroupJob)
+            .where(RunGroupJob.group_id == group_id)
+            .order_by(JobSubmission.job_id)
+        )
+    )
+    assert len(jobs) == 2
+    agent_job, grader_job = jobs
+    for job in jobs:
+        job.status = RunStatus.RUNNING
+        job.environment = "gcpbatch"
+    agent_job.external_ref = GcpBatchHandle(
+        job_id=agent_job.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(job_name="ge-agent", state="RUNNING"),
+    ).model_dump_json()
+    grader_job.external_ref = GcpBatchHandle(
+        job_id=grader_job.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(job_name="ge-agent-2", state="SUCCEEDED"),
+        grader=PhaseRecord(
+            job_name="ge-grader",
+            state="QUEUED",
+            capacity_acquired_at=datetime(2026, 9, 17, tzinfo=UTC),
+        ),
+    ).model_dump_json()
+    await session.commit()
+
+    response = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+
+    assert response.status_code == 200, response.text
+    progress = response.json()["progress"]
+    assert progress["running_count"] == 1
+    assert progress["agent_running_count"] == 1
+    assert progress["grader_booting_count"] == 1
+    assert progress["grader_running_count"] == 0
 
 
 async def test_run_group_retains_originating_failure_on_child_and_group(
@@ -5263,6 +5452,14 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
         "acquiring_capacity_count": 0,
         "booting_count": 0,
         "grading_count": 0,
+        "agent_placing_count": 0,
+        "agent_acquiring_capacity_count": 0,
+        "agent_booting_count": 0,
+        "agent_running_count": 1,
+        "grader_placing_count": 0,
+        "grader_acquiring_capacity_count": 0,
+        "grader_booting_count": 0,
+        "grader_running_count": 0,
         "terminal_count": 1,
         "succeeded_count": 0,
         "failed_count": 1,
@@ -5355,6 +5552,14 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
         "acquiring_capacity_count": 0,
         "booting_count": 0,
         "grading_count": 0,
+        "agent_placing_count": 0,
+        "agent_acquiring_capacity_count": 0,
+        "agent_booting_count": 0,
+        "agent_running_count": 2,
+        "grader_placing_count": 0,
+        "grader_acquiring_capacity_count": 0,
+        "grader_booting_count": 0,
+        "grader_running_count": 0,
         "terminal_count": 0,
         "succeeded_count": 0,
         "failed_count": 0,

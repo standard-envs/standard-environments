@@ -12,6 +12,7 @@ import {
   cancelRunGroup,
   retryRunGroupFailures,
   type RunGroup,
+  type RunGroupProgress,
   type RetryRunGroupFailuresInput,
 } from "@/data/run-groups-client";
 
@@ -727,6 +728,11 @@ function GroupRow({
             <Chip tone="warn">{group.progress.cancelledCount} cancelled</Chip>
           ) : null}
         </div>
+        {phaseProgressLine(group.progress) ? (
+          <span className="mt-1 block font-mono text-[10.5px] text-faint">
+            {phaseProgressLine(group.progress)}
+          </span>
+        ) : null}
         {group.maxConcurrency ? (
           <span className="block pt-1 text-[10.5px] text-faint">
             {`${group.progress.runningCount} of ${group.selectedTaskCount} tasks running · ` +
@@ -768,10 +774,38 @@ function formatElapsed(seconds: number): string {
 function activeAgentCount(group: RunGroup): number {
   const { runningCount, placingCount, acquiringCapacityCount, bootingCount, gradingCount } =
     group.progress;
+  // Per-execution agent count when the API sends phase counts (428).
+  if (phaseProgressLine(group.progress) !== null) return group.progress.agentRunningCount;
   return Math.max(
     0,
     runningCount - placingCount - acquiringCapacityCount - bootingCount - gradingCount,
   );
+}
+
+/** 428: "agents: 7 running · graders: 2 booting, 5 acquiring capacity", so a
+ *  grader VM's own placement never reads as the group looping backward. */
+function phaseProgressLine(progress: RunGroupProgress): string | null {
+  const agentParts = [
+    progress.agentPlacingCount > 0 ? `${progress.agentPlacingCount} placing` : null,
+    progress.agentBootingCount > 0 ? `${progress.agentBootingCount} booting` : null,
+    progress.agentAcquiringCapacityCount > 0
+      ? `${progress.agentAcquiringCapacityCount} acquiring capacity`
+      : null,
+    progress.agentRunningCount > 0 ? `${progress.agentRunningCount} running` : null,
+  ].filter((part): part is string => part !== null);
+  const graderParts = [
+    progress.graderPlacingCount > 0 ? `${progress.graderPlacingCount} placing` : null,
+    progress.graderBootingCount > 0 ? `${progress.graderBootingCount} booting` : null,
+    progress.graderAcquiringCapacityCount > 0
+      ? `${progress.graderAcquiringCapacityCount} acquiring capacity`
+      : null,
+    progress.graderRunningCount > 0 ? `${progress.graderRunningCount} grading` : null,
+  ].filter((part): part is string => part !== null);
+  const segments = [
+    agentParts.length > 0 ? `agents: ${agentParts.join(", ")}` : null,
+    graderParts.length > 0 ? `graders: ${graderParts.join(", ")}` : null,
+  ].filter((segment): segment is string => segment !== null);
+  return segments.length > 0 ? segments.join(" · ") : null;
 }
 
 const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
@@ -815,5 +849,11 @@ function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): strin
   if (!quotaPaced.metric || quotaPaced.metric === UNKNOWN_METRIC) {
     return quotaPaced.metric === UNKNOWN_METRIC ? `${base}; checking capacity)` : `${base})`;
   }
-  return `${base}; ${quotaPaced.metric} ${quotaPaced.limit})`;
+  // Agent placement refreshes this snapshot and grader placement does not, so label it.
+  const inUse = quotaPaced.limit - quotaPaced.headroom;
+  const waiting = Math.max(0, quotaPaced.groupSize - quotaPaced.waveSize);
+  return (
+    `quota-paced by ${quotaPaced.metric} (last snapshot: ${inUse}/${quotaPaced.limit} in use, ` +
+    `${waiting} VM${waiting === 1 ? "" : "s"} waiting); raise the quota`
+  );
 }
