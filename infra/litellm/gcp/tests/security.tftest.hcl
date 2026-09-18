@@ -68,18 +68,14 @@ run "runtime_facade_is_public_and_management_origin_is_private" {
   }
 }
 
-run "catalog_sync_is_scheduled_and_least_privilege" {
+run "catalog_sync_is_manual_and_least_privilege" {
   command = apply
 
   assert {
-    condition = (
-      google_cloud_scheduler_job.catalog_sync.schedule == "17 */6 * * *" &&
-      google_cloud_scheduler_job.catalog_sync.time_zone == "Etc/UTC" &&
-      length(google_cloud_scheduler_job.catalog_sync.http_target[0].oauth_token) == 1 &&
-      google_service_account.catalog_scheduler.account_id == "ge-litellm-poc-ci-schedule" &&
-      google_cloud_scheduler_job.catalog_sync.http_target[0].oauth_token[0].service_account_email == google_service_account.catalog_scheduler.email
-    )
-    error_message = "Catalog sync must run every six hours using the scheduler identity."
+    # 420 retired the schedule: the worker owns the cadence under a database
+    # advisory lock, and this job stays for operator-run recovery.
+    condition     = google_service_account.catalog_scheduler.account_id == "ge-litellm-poc-ci-schedule"
+    error_message = "The catalog job keeps its own invoker identity."
   }
 
   assert {
