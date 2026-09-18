@@ -7170,6 +7170,42 @@
         "title": "JudgeSelector",
         "type": "string"
       },
+      "JudgeSelectorsRead": {
+        "description": "The reviewed judge selectors a job carried (`REWARDKIT_JUDGE`,\n`REWARDKIT_MODEL`, and the effort selector agy alone requires), read back\nfrom the job's own `JobEnv` rows -- the launch snapshot, never re-derived.",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "required": [
+          "backend"
+        ],
+        "title": "JudgeSelectorsRead",
+        "type": "object"
+      },
       "JudgeSourceRead": {
         "properties": {
           "access_mode": {
@@ -9787,9 +9823,29 @@
       },
       "RunGroupTargetRead": {
         "properties": {
+          "credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "harness": {
             "title": "Harness",
             "type": "string"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgeSelectorsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_name": {
             "anyOf": [
@@ -9801,6 +9857,28 @@
               }
             ],
             "title": "Model Name"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
           }
         },
         "required": [
@@ -12601,6 +12679,16 @@
             ],
             "title": "Job Id"
           },
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgeSelectorsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_name": {
             "anyOf": [
               {
@@ -13033,6 +13121,16 @@
               }
             ],
             "title": "Job Id"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgeSelectorsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_name": {
             "anyOf": [

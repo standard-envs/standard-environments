@@ -1,8 +1,13 @@
 import { z } from "zod";
-import type { LaunchOptions } from "@/contracts";
+import type { CredentialSource, JudgeSelectors, LaunchOptions } from "@/contracts";
 
 import { runStatusSchema, type RunStatus } from "./runs-client";
-import { requestErrorDetail, sandboxBody } from "./client";
+import {
+  credentialSourceWireSchema,
+  judgeSelectorsWireSchema,
+  requestErrorDetail,
+  sandboxBody,
+} from "./client";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -87,7 +92,14 @@ const groupWireSchema = z.object({
   notice: z.string().nullable().optional().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
   targets: z.array(
-    z.object({ harness: z.string(), model_name: z.string().nullable() }),
+    z.object({
+      harness: z.string(),
+      model_name: z.string().nullable(),
+      reasoning_effort: z.string().nullable().default(null),
+      model_provider: z.string().nullable().default(null),
+      credential_source: credentialSourceWireSchema.nullable().default(null),
+      judge: judgeSelectorsWireSchema.nullable().default(null),
+    }),
   ),
   children: z.array(childWireSchema),
   progress: progressWireSchema,
@@ -269,6 +281,12 @@ export interface RunGroup {
   readonly targets: readonly {
     readonly harness: string;
     readonly modelName: string | null;
+    /** Harbor's agent kwarg for this target's effort option (430). */
+    readonly reasoningEffort: string | null;
+    readonly modelProvider: string | null;
+    /** The launch snapshot's credential tier; null until the worker launches. */
+    readonly credentialSource: CredentialSource | null;
+    readonly judge: JudgeSelectors | null;
   }[];
   readonly children: readonly RunGroupChild[];
   readonly progress: RunGroupProgress;
@@ -451,6 +469,10 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     targets: wire.targets.map((target) => ({
       harness: target.harness,
       modelName: target.model_name,
+      reasoningEffort: target.reasoning_effort,
+      modelProvider: target.model_provider,
+      credentialSource: target.credential_source,
+      judge: target.judge,
     })),
     children: wire.children.map((child) => ({
       taskId: child.task_id,

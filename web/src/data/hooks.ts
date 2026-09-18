@@ -1773,6 +1773,10 @@ function transcriptFromAtifView(
     agent: trajectory.agent.name,
     model,
     modelProvider,
+    // The live tail streams from the running job, before ingest records the
+    // launch snapshot (430); neither is known yet, so both say so honestly.
+    credentialSource: "unknown",
+    judge: null,
     status,
     startedAt:
       hasTimestamp

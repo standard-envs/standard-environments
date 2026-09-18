@@ -34,7 +34,7 @@ import asyncio
 import json
 import logging
 import math
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -62,6 +62,7 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
+from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialSelectionAmbiguous,
@@ -1554,6 +1555,42 @@ async def grading_source_judge(
             JobEnv.job_id == source.job_id, JobEnv.name == "REWARDKIT_JUDGE"
         )
     )
+
+
+#: The reviewed judge env selectors a `JudgeSelectorsRead` is built from (430).
+JUDGE_ENV_NAMES = ("REWARDKIT_JUDGE", "REWARDKIT_MODEL", "AGY_MODEL_EFFORT")
+
+
+async def judge_selectors_for_jobs(
+    session: AsyncSession, job_ids: Iterable[UUID]
+) -> dict[UUID, JudgeSelectorsRead]:
+    """One job's reviewed judge selectors, batched over a page (430).
+
+    Reads the same `JobEnv` rows `grading_source_judge` reads one at a time --
+    the launch snapshot a job actually ran with, never re-derived from the
+    current judge registry. A job with no `REWARDKIT_JUDGE` row is absent from
+    the result, not present with an empty backend.
+    """
+    ids = {job_id for job_id in job_ids if job_id is not None}
+    if not ids:
+        return {}
+    rows = await session.execute(
+        sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
+            JobEnv.job_id.in_(ids), JobEnv.name.in_(JUDGE_ENV_NAMES)
+        )
+    )
+    by_job: dict[UUID, dict[str, str]] = {}
+    for job_id, name, value in rows:
+        by_job.setdefault(job_id, {})[name] = value
+    return {
+        job_id: JudgeSelectorsRead(
+            backend=env["REWARDKIT_JUDGE"],
+            model=env.get("REWARDKIT_MODEL"),
+            effort=env.get("AGY_MODEL_EFFORT"),
+        )
+        for job_id, env in by_job.items()
+        if "REWARDKIT_JUDGE" in env
+    }
 
 
 def grading_judge_switchable(selector: str | None) -> bool:
