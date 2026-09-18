@@ -69,8 +69,8 @@ Until ticket 445 the manual retry endpoint and eligibility reads recognized only
 this credential subtype in addition to ordinary budget/count exhaustion. Ticket 445
 (principal: "everything should be retryable") opens manual retry to any failed,
 uncancelled run: a registry-retryable one once the automatic scheduler has recorded
-any decision, and any other as a `platform_failure` at once; a model's own failure
-stays excluded. This decision still guards every one of those doors, because each
+any decision, and any other, a model's own failure included, as a
+`platform_failure` at once. This decision still guards every one of those doors, because each
 replacement goes through the same `reresolve_for_retry` and so still requires the
 original credential identity.
 Every manual attempt revalidates the original binding.

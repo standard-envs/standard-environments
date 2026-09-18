@@ -77,10 +77,6 @@ _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
 
 
-# 445: the agent itself failed the task; a rerun would resample a real result.
-_MODEL_FAILURE_REASONS = ("agent_execution", "model_execution")
-
-
 class RunGroupCredentialRefused(RunGroupRefused):
     """An original credential blocks admission, without authorizing substitution."""
 
@@ -104,14 +100,9 @@ def _retained_retryable_clause() -> sa.ColumnElement[bool]:
 
 
 def _platform_failure_clause() -> sa.ColumnElement[bool]:
-    """445: a failed run the registry does not retry and no model caused; the
-    operator may always rerun it, with no wait on the automatic scheduler."""
-    return sa.and_(
-        sa.not_(sa.func.coalesce(_retained_retryable_clause(), sa.false())),
-        sa.func.coalesce(JobSubmission.failure_reason, "").not_in(
-            _MODEL_FAILURE_REASONS
-        ),
-    )
+    """445: a failed run the registry does not retry, a model's own failure
+    included (models are not deterministic); the operator may always rerun it."""
+    return sa.not_(sa.func.coalesce(_retained_retryable_clause(), sa.false()))
 
 
 def _recoverable_result_clause() -> sa.ColumnElement[bool]:
@@ -645,14 +636,12 @@ def _retained_retry_classification(source: JobSubmission) -> RetryClassification
 
 
 def _operator_retry_classification(source: JobSubmission) -> RetryClassification:
-    """445: an operator may rerun any failed run but a model's own failure."""
+    """445: an operator may rerun any failed run; the caller checks it is failed."""
     kind = _RETAINED_SYSTEM_FAILURES.get(
         (source.failure_reason or "", source.failure_stage or "")
     )
     if source.failure_retryable is True and kind is not None:
         return classify_retry_outcome(SystemError(kind))
-    if source.failure_reason in _MODEL_FAILURE_REASONS:
-        raise RunGroupRefused("a model's own failure is a result, not a retry")
     return classify_retry_outcome(SystemError(SystemErrorKind.PLATFORM_FAILURE))
 
 
@@ -1300,7 +1289,7 @@ async def _retryable_reason_codes_present(
         kind = _RETAINED_SYSTEM_FAILURES.get((reason or "", stage or ""))
         if retryable is True and kind is not None:
             kinds.add(kind)
-        elif reason not in _MODEL_FAILURE_REASONS:
+        else:
             kinds.add(SystemErrorKind.PLATFORM_FAILURE)
     return tuple(sorted(kinds, key=lambda kind: kind.value))
 

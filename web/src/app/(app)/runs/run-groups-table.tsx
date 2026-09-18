@@ -484,8 +484,8 @@ function GroupRow({
             ) : null}
             {retryState.data && retryState.data.unavailableCount > 0 ? (
               <span>
-                {retryState.data.unavailableCount} runs failed on the model&apos;s own
-                output and are results, not retries
+                {retryState.data.unavailableCount} failed runs were cancelled and are
+                not retried
               </span>
             ) : null}
             {retryState.error ? (

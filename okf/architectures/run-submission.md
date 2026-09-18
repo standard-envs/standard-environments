@@ -284,11 +284,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (`_operator_selectable_clause`). A refusal that would repeat is refused again on
   the operator's attempt and counted as skipped. A double press is one
   replacement: the operator request's idempotency key is unchanged.
-- **A model's own failure is a result, not a retry.** `failure_reason` in
-  `agent_execution` or `model_execution` stays unselectable
-  (`_MODEL_FAILURE_REASONS`), so a bad score cannot be rerolled; it is the only
-  case `unavailable_count` still counts. This is an assumption recorded on the
-  ticket for the principal to overrule.
+- **A model's own failure is retryable too** (principal, 2026-09-18: "models are non
+  deterministic one fail today might be one that passes in 5 mins"). `agent_execution`
+  and `model_execution` are operator-selectable as `platform_failure` like any other
+  unregistered reason; the automatic scheduler still never retries them
+  (`test_automatic_retry_ignores_model_execution_failure`). The replacement is an
+  ordinary lineage replacement, so the original attempt stays in the slot's history.
+  `unavailable_count` now counts only failed runs whose cancel was requested.
 - **Exhausted result processing names itself.** `_finalize_terminalization_failure`
   stamps `terminal_result_processing_failed` (stage from `_retry_failure_stage`,
   `failure_retryable` false) when nothing classified the job, so a failed run never

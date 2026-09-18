@@ -2149,9 +2149,7 @@ async def test_operator_retry_conceals_another_principals_group(
     assert response.status_code == 404, response.text
 
 
-async def test_operator_retry_does_not_select_a_model_failure(
-    client, session, users
-) -> None:
+async def test_operator_retry_selects_a_model_failure(client, session, users) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -2173,7 +2171,9 @@ async def test_operator_retry_does_not_select_a_model_failure(
         f"/run-groups/{created.json()['group_id']}/retry",
         json={
             "idempotency_key": "operator-retry-model-failure-1",
-            "reason_codes": ["sandbox_startup_loss"],
+            # Principal, 2026-09-18: "models are non deterministic one fail today
+            # might be one that passes in 5 mins" -- a model failure is retryable.
+            "reason_codes": ["platform_failure"],
             "max_replacements": 4,
             "spend_ceiling_usd": "1.00",
         },
@@ -2181,14 +2181,9 @@ async def test_operator_retry_does_not_select_a_model_failure(
     )
 
     assert response.status_code == 202, response.text
-    assert response.json() == {
-        "group_id": created.json()["group_id"],
-        "affected_count": 0,
-        "created_count": 0,
-        "skipped_count": 0,
-        "replayed": False,
-        "replacement_job_ids": [],
-    }
+    body = response.json()
+    assert (body["affected_count"], body["created_count"]) == (4, 4)
+    assert len(body["replacement_job_ids"]) == 4
 
 
 async def test_operator_retry_selects_only_requested_retryable_reasons(
@@ -3674,7 +3669,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     }
 
     # 445 reverses 182 here: a failure the registry will not retry is still the
-    # operator's to rerun; only a model's own failure stays unavailable.
+    # operator's to rerun, a model's own failure included; only a cancel is final.
     source.failure_retryable = False
     await session.flush()
     narrowed = await client.get(
@@ -3689,6 +3684,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     }
 
     source.failure_reason = "agent_execution"
+    await session.flush()
+    model_failure = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert model_failure.json()["retryable_count"] == 4
+
+    source.cancel_requested_at = datetime.now(UTC)
     await session.flush()
     unavailable = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
@@ -7945,8 +7947,8 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
 async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retryable(
     client, session, users
 ) -> None:
-    """182: the one-click default refuses cleanly rather than silently
-    doing nothing when no current failure is registry-retryable."""
+    """182/445: the one-click default refuses cleanly rather than silently doing
+    nothing; since 445 "nothing" means no failed run at all, not a model failure."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -7954,15 +7956,6 @@ async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retry
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
-    source_id = UUID(created.json()["children"][0]["job_id"])
-    source = await session.get(JobSubmission, source_id)
-    assert source is not None
-    source.status = RunStatus.FAILED
-    source.terminal_status = RunStatus.FAILED
-    source.failure_stage = "agent"
-    source.failure_reason = "agent_execution"
-    source.failure_retryable = True
-    await session.flush()
 
     response = await client.post(
         f"/run-groups/{created.json()['group_id']}/retry",
