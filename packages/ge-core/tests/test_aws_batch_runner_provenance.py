@@ -950,7 +950,12 @@ async def test_verified_contract_images_requires_a_positive_label_match(
     unreadable registry, or no registry verifies nothing."""
     runner = _ensure_ready_runner(tmp_path)
     runner.clients.call = AsyncMock(
-        return_value={"jobDefinitions": [{"containerProperties": {"image": IMAGE}}]}
+        return_value={
+            "jobDefinitions": [
+                {"containerProperties": {"image": IMAGE}},
+                {"containerProperties": {"image": IMAGE}},
+            ]
+        }
     )
 
     async def matching(url):
@@ -1002,11 +1007,59 @@ async def test_verified_contract_images_skip_a_definition_image_off_contract(
     runner = _ensure_ready_runner(tmp_path)
     stale = IMAGE.replace("a" * 64, "d" * 64)
     runner.clients.call = AsyncMock(
-        return_value={"jobDefinitions": [{"containerProperties": {"image": stale}}]}
+        return_value={
+            "jobDefinitions": [
+                {"containerProperties": {"image": stale}},
+                {"containerProperties": {"image": stale}},
+            ]
+        }
     )
 
     async def matching(url):
         return json.dumps({"config": {"Labels": _image_labels(WORKER_PIN)}}).encode()
+
+    _install_resolver(monkeypatch, _resolver(matching))
+
+    assert await runner.verified_contract_images(_contract_for(SAME_PIN)) == []
+
+
+async def test_verified_contract_images_refuse_a_partial_definition_match(
+    tmp_path, monkeypatch
+) -> None:
+    """CodeRabbit (PR 429): one stale definition means Batch still runs stale
+    code, so a partial match must verify nothing."""
+    runner = _ensure_ready_runner(tmp_path)
+    stale = IMAGE.replace("a" * 64, "d" * 64)
+    runner.clients.call = AsyncMock(
+        return_value={
+            "jobDefinitions": [
+                {"containerProperties": {"image": IMAGE}},
+                {"containerProperties": {"image": stale}},
+            ]
+        }
+    )
+
+    async def labels(url):
+        carries = IMAGE.rpartition("@")[2].split(":")[1][:8] in url
+        pin = SAME_PIN if carries else WORKER_PIN
+        return json.dumps({"config": {"Labels": _image_labels(pin)}}).encode()
+
+    _install_resolver(monkeypatch, _resolver(labels))
+
+    assert await runner.verified_contract_images(_contract_for(SAME_PIN)) == []
+
+
+async def test_verified_contract_images_refuse_a_missing_definition(
+    tmp_path, monkeypatch
+) -> None:
+    """A definition Batch does not return is unknown, so nothing is verified."""
+    runner = _ensure_ready_runner(tmp_path)
+    runner.clients.call = AsyncMock(
+        return_value={"jobDefinitions": [{"containerProperties": {"image": IMAGE}}]}
+    )
+
+    async def matching(url):
+        return json.dumps({"config": {"Labels": _image_labels(SAME_PIN)}}).encode()
 
     _install_resolver(monkeypatch, _resolver(matching))
 

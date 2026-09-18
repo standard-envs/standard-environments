@@ -519,13 +519,15 @@ class GcpBatchRunner:
         reference = self._settings.runner_image
         if not reference:
             return []
-        clients = await self._c()
-        if clients.images is None:
-            return []
         try:
+            # Acquiring the client can fail too, and a closed runner must not
+            # abort the whole verification pass (CodeRabbit, PR 429).
+            clients = await self._c()
+            if clients.images is None:
+                return []
             digest = await clients.images.digest_for(reference)
             labels = await clients.images.labels_for(digest)
-        except (ImageResolveError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 -- verification fails closed
             logger.warning("runner image contract not verified: %s", exc)
             return []
         return [digest] if image_contract_digest(labels) == contract else []

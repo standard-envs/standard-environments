@@ -379,9 +379,10 @@ class AwsBatchRunner:
         self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
         return reasons
 
-    async def _job_definition_images(self) -> list[str]:
+    async def _job_definition_images(self) -> list[str] | None:
         """What AWS Batch actually executes: `containerProperties.image` of every
-        configured job definition (Codex, PR 429)."""
+        configured job definition (Codex, PR 429). None when one is unreadable,
+        because a partial answer cannot prove what Batch runs (CodeRabbit)."""
         images: list[str] = []
         for region, config in self.regions.items():
             if not config.enabled:
@@ -396,10 +397,13 @@ class AwsBatchRunner:
             response = await self.clients.call(
                 "batch", region, "describe_job_definitions", jobDefinitions=names
             )
-            for definition in response.get("jobDefinitions", []):
-                image = (definition.get("containerProperties") or {}).get("image")
-                if image:
-                    images.append(image)
+            found = [
+                (definition.get("containerProperties") or {}).get("image")
+                for definition in response.get("jobDefinitions", [])
+            ]
+            if len(found) != len(names) or not all(found):
+                return None
+            images.extend(image for image in found if image)
         return list(dict.fromkeys(images))
 
     async def verified_contract_images(self, contract: str) -> list[str]:
@@ -415,11 +419,16 @@ class AwsBatchRunner:
         images = RegistryImageResolver(token=token)
         verified: list[str] = []
         try:
-            # Adoption cannot change what Batch runs, so verify only that (429).
-            for image in await self._job_definition_images():
+            # Adoption cannot change what Batch runs, so verify only that, and
+            # only when every definition carries the contract (429).
+            running = await self._job_definition_images()
+            if running is None:
+                return []
+            for image in running:
                 labels = await read_runner_image_labels(images, image)
-                if labels is not None and image_contract_digest(labels) == contract:
-                    verified.append(image)
+                if labels is None or image_contract_digest(labels) != contract:
+                    return []
+                verified.append(image)
         except Exception as exc:  # noqa: BLE001 -- verification fails closed
             logger.warning("aws runner image contract not verified: %s", exc)
             return []

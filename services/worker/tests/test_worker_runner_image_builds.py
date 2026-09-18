@@ -573,6 +573,7 @@ async def test_reconcile_never_queues_a_beast_build_when_ci_managed(
             runner_image_beast_build_enabled=False,
         )
     )
+    rows: list[RunnerImageBuild] = []
     try:
         async with factory() as session:
             touched = await poller_module.reconcile_runner_images(session, services)
