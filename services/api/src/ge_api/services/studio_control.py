@@ -344,7 +344,9 @@ async def begin_load(
                         "post-load refresh failed for endpoint %s", endpoint_id
                     )
         finally:
-            if load_sent and job.state == "failed":
+            # Not just "failed": a cancelled load (backstop or shutdown) leaves
+            # the state "loading" with the endpoint's flags just as stale (430).
+            if load_sent and job.state != "loaded":
                 await _clear_loaded_flags(sessionmaker, endpoint_id)
 
     job.task = asyncio.create_task(run())

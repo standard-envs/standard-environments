@@ -1618,3 +1618,71 @@ async def test_progress_with_no_job_translates_a_transport_failure_to_502(
     )
     assert resp.status_code == 502, resp.text
     assert "connection refused" in resp.json()["detail"]
+
+
+async def test_a_cancelled_load_clears_the_loaded_alias_too(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch
+) -> None:
+    """Codex P1 (PR 430): the backstop and shutdown cancel the task mid-load,
+    leaving `state` at "loading" while the evicted alias still reads loaded."""
+    import asyncio as _asyncio
+    import uuid as _uuid
+
+    headers = as_user(users["contributor"])
+    loaded_status = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    routes = {
+        ("GET", "/v1/status"): (200, loaded_status),
+        ("GET", "/version"): (200, {"version": "0.1"}),
+        ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_TWO_MODELS),
+        ("POST", "/v1/messages"): (400, {}),
+    }
+    api_app.state.endpoint_transport = FakeServer(routes)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    first = next(
+        row for row in body["models"] if row["model_id"].endswith("Flash-Next-GGUF")
+    )
+    second = next(
+        row for row in body["models"] if row["model_id"].endswith("Qwen3.5-4B-GGUF")
+    )
+    assert first["loaded"] is True
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            **routes,
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    started = _asyncio.Event()
+
+    async def _hang(*args, **kwargs):
+        started.set()
+        await _asyncio.Event().wait()
+
+    monkeypatch.setattr("ge_api.services.studio_control.refresh_endpoint", _hang)
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{second['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+
+    job = api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
+    await started.wait()
+    job.task.cancel()
+    with pytest.raises(_asyncio.CancelledError):
+        await job.task
+    assert job.state == "loading"
+
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert all(row["loaded"] is not True for row in listed.json()["models"])
