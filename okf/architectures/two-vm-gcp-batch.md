@@ -275,7 +275,12 @@ pushes its `harbor.log` tail already scrubbed, with any line cut by the tail
 window or still being written dropped, and the worker writes it beside the
 trials as `harbor.log.tail` for the job-log route. `_materialise` extracts the
 phase archive into a tree the pull already wrote into: the pulled `.ge-live/`
-directories and the tail step aside (`stash_live_state`), the archive lands,
-and they are restored over the archive's own unsealed copy, which lacks the
-relay cursor (`test_materialise_keeps_the_live_state_the_worker_pulled`). The
+directories and every file the pull writes beside the trials (`_PULL_FILE_NAMES`:
+the tail and the `.ge-live-relay-position.json` rotation cursor) step aside
+(`stash_live_state`), the archive lands, and they are restored over the
+archive's own unsealed copy, which lacks the relay cursor
+(`test_materialise_keeps_the_live_state_the_worker_pulled`). `_materialise`
+refuses a tree with any file left in it, so a pull-written file missing from
+that set fails every job whose phase was pulled even once; the position file was
+missing until 2026-09-18 (`test_stash_leaves_nothing_a_real_pull_wrote`). The
 console is the last 414 layer.

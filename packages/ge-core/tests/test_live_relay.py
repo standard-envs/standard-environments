@@ -380,6 +380,30 @@ def test_stash_moves_live_state_aside_and_restores_it_over_the_archived_copy(
     assert not (tmp_path / "stash").exists() or not any((tmp_path / "stash").rglob("*"))
 
 
+async def test_stash_leaves_nothing_a_real_pull_wrote(tmp_path: Path) -> None:
+    """`_materialise` refuses a tree with files left in it, so every file
+    `LiveRelayPull.pull` writes must step aside (six runs failed on 2026-09-18)."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    _publish_step(_trial(source_out), 1)
+    harbor_log = tmp_path / "vm" / "harbor.log"
+    harbor_log.write_text("harbor started\n")
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(
+        source_out, harbor_log=harbor_log
+    )
+    tree = tmp_path / "grader"
+    out = tree / "jobs" / str(JOB_ID)
+    out.mkdir(parents=True)
+    await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(out)
+    (out / f".{LOG_TAIL_NAME}.partial").write_bytes(b"cut")  # a killed write
+
+    stash = stash_live_state(tree, into=tmp_path / "stash")
+
+    assert [p for p in tree.rglob("*") if p.is_file()] == []
+    stash.restore()
+    assert (out / LOG_TAIL_NAME).read_bytes() == b"harbor started\n"
+
+
 async def test_push_scrubs_the_log_tail_and_drops_partial_lines(tmp_path: Path) -> None:
     """The relay prefix must hold no credential material (414 acceptance): the
     tail is scrubbed with the VM's scrubber, and a line cut by the tail window
