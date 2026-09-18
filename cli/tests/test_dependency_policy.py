@@ -208,3 +208,68 @@ def test_legacy_uv_development_dependency_must_be_exactly_pinned(
 
     assert result.returncode == 1
     assert "dependency is not exactly pinned: pytest>=9" in result.stderr
+
+
+def _git_init(root: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+
+
+def test_git_ignored_directories_are_not_policed(tmp_path: Path) -> None:
+    """The root checkout holds ignored runtime data (`.ge-data` task bundles,
+    a vendored `.harbor`); their manifests are not this repo's dependencies."""
+    _write_valid_repository(tmp_path)
+    _git_init(tmp_path)
+    (tmp_path / ".gitignore").write_text(".ge-data/\n.harbor\n")
+    for ignored in (".ge-data/bundles/sha256-1bc8/environment/plane", ".harbor/docs"):
+        directory = tmp_path / ignored
+        directory.mkdir(parents=True)
+        (directory / "package.json").write_text('{"dependencies":{"axios":"^1.8.4"}}\n')
+        (directory / "pyproject.toml").write_text(
+            '[project]\nname="vendored"\ndependencies=["requests>=2"]\n'
+        )
+
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A", "--", "."], check=True)
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "dependency policy ok" in result.stdout
+
+
+def test_only_tracked_manifests_are_policed(tmp_path: Path) -> None:
+    """Principal, 2026-09-18: "only source code that is committed". A tracked
+    manifest is checked; the same file left untracked is not this gate's business."""
+    _write_valid_repository(tmp_path)
+    _git_init(tmp_path)
+    fresh = tmp_path / "packages" / "brand-new"
+    fresh.mkdir(parents=True)
+    (fresh / "package.json").write_text(
+        '{"packageManager":"pnpm@10.0.0","dependencies":{"axios":"^1.8.4"}}\n'
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A", "--", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "rm",
+            "-q",
+            "--cached",
+            "packages/brand-new/package.json",
+        ],
+        check=True,
+    )
+
+    untracked = _run_policy(tmp_path)
+
+    assert untracked.returncode == 0, untracked.stderr
+
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "add", "packages/brand-new/package.json"],
+        check=True,
+    )
+    tracked = _run_policy(tmp_path)
+
+    assert tracked.returncode == 1
+    assert "packages/brand-new/package.json" in tracked.stderr
+    assert "dependencies.axios is not exactly pinned" in tracked.stderr
