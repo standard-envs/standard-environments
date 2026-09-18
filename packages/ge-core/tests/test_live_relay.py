@@ -19,6 +19,7 @@ from ge_core.live_relay import (
     TRIAL_INDEX_NAME,
     LiveRelayPull,
     LiveRelayPush,
+    LiveRelayReader,
     live_prefix,
     stash_live_state,
 )
@@ -764,3 +765,41 @@ async def test_a_trial_that_never_drains_does_not_starve_the_others(
     assert second.trials == ["task__b", "task__a"]
     assert second.batches_applied == 37
     assert [s["step_id"] for s in read_steps(worker_out / "task__b")] == [1]
+
+
+async def test_reader_streams_a_trial_from_the_store_without_touching_a_disk(
+    tmp_path: Path,
+) -> None:
+    """445: the VM already put the scrubbed stream in the bucket; a reader lists the
+    batches after its cursor and reads them, and nothing is mirrored to files."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    harbor_log = tmp_path / "vm" / "harbor.log"
+    harbor_log.write_text("harbor started\n")
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    await push.sync(source_out, harbor_log=harbor_log)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    assert await reader.trials() == ["task__trial"]
+    meta = await reader.meta("task__trial")
+    assert meta is not None and meta.last_step_id == 2
+    steps, sequence = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert [step["step_id"] for step in steps] == [1, 2]
+    assert await reader.log_tail() == b"harbor started\n"
+
+    _publish_step(trial, 3)
+    await push.sync(source_out, harbor_log=harbor_log)
+    later, newest = await reader.steps(
+        "task__trial", after_sequence=sequence, after_step=2
+    )
+    assert [step["step_id"] for step in later] == [3] and newest > sequence
+    # A reconnect that lost its sequence but kept `Last-Event-ID` sees no repeats.
+    replay, _ = await reader.steps("task__trial", after_sequence=0, after_step=2)
+    assert [step["step_id"] for step in replay] == [3]
+    assert await reader.meta("no__such") is None
+
+    # Nothing was mirrored: every file is the VM's own or an object in the bucket.
+    after = sorted(p for p in tmp_path.rglob("*") if p.is_file())
+    assert all({"vm", "bucket"} & set(p.relative_to(tmp_path).parts[:1]) for p in after)

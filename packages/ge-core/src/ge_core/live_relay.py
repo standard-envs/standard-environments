@@ -13,6 +13,7 @@ from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
@@ -191,40 +192,15 @@ class _PullBudget:
         return self.batches <= 0 or self.data <= 0
 
 
-class LiveRelayPull:
-    """Worker side: replay pushed objects through the durable file writers."""
+class LiveRelayReader:
+    """445: read a job's live stream straight from the store. The VM scrubs before it
+    pushes, so these objects are servable as they are; nothing is mirrored to disk."""
 
     def __init__(self, store: NamedObjectStore, *, job_id: UUID | str, phase: str):
         self._store = store
         self._prefix = live_prefix(job_id, phase)
 
-    async def pull(self, output_dir: Path) -> PullReport:
-        report = PullReport()
-        budget = _PullBudget(batches=MAX_BATCHES_PER_PULL, data=MAX_PULL_BYTES)
-        position = _read_pull_position(output_dir)
-        for trial in _rotate(await self._trials(), position)[:MAX_TRIALS_PER_PULL]:
-            if budget.spent:
-                break
-            # The rotation moves past a cut-off trial too: its cursor keeps its
-            # place and it is served again next lap, so no trial starves.
-            position = trial
-            try:
-                trial_dir = safe_trial_directory(output_dir, trial)
-            except ValueError:
-                continue
-            report.trials.append(trial)
-            applied, complete = await self._apply_batches(trial_dir, trial, budget)
-            report.batches_applied += applied
-            if complete:
-                # Meta advertising step N lands only once every batch up to N did.
-                await self._apply_meta(trial_dir, f"{self._prefix}{trial}/meta.json")
-        _write_pull_position(output_dir, position)
-        report.log_tail = await self._log_tail()
-        if report.log_tail is not None:
-            _write_log_tail(output_dir, report.log_tail)
-        return report
-
-    async def _trials(self) -> list[str]:
+    async def trials(self) -> list[str]:
         """Trial names from the push's index; a full listing only before an
         index exists (a VM image from before the index wrote none)."""
         try:
@@ -250,7 +226,7 @@ class LiveRelayPull:
                 found.add(trial)
         return sorted(found)
 
-    async def _log_tail(self) -> bytes | None:
+    async def log_tail(self) -> bytes | None:
         """The bounded tail, never a whole oversized object (a VM's key, its bytes)."""
         name = f"{self._prefix}{LOG_TAIL_NAME}"
         try:
@@ -263,6 +239,106 @@ class LiveRelayPull:
             )
             return None
         return tail
+
+    async def meta(self, trial: str) -> LiveStreamMeta | None:
+        if not _TRIAL_NAME.fullmatch(trial):
+            return None
+        try:
+            raw = await self._store.read_prefix(
+                f"{self._prefix}{trial}/meta.json", _MAX_META_OBJECT_BYTES + 1
+            )
+            if len(raw) > _MAX_META_OBJECT_BYTES:
+                return None
+            meta = LiveStreamMeta.model_validate_json(raw)
+        except (NamedObjectMissing, ValueError):
+            return None
+        return meta if meta.trial_name == trial else None
+
+    async def batches(
+        self, trial: str, *, after_sequence: int, limit: int = MAX_BATCHES_PER_PULL
+    ) -> list[tuple[int, LiveStepBatch]]:
+        """Batches past *after_sequence*, in order; stops at the first unreadable
+        one, so a later batch is never delivered before an earlier one."""
+        if not _TRIAL_NAME.fullmatch(trial):
+            return []
+        batch_prefix = f"{self._prefix}{trial}/batches/"
+        ordered: list[tuple[int, str]] = []
+        async for name in self._store.names(
+            batch_prefix, after=f"{batch_prefix}{after_sequence:08d}.jsonl", limit=limit
+        ):
+            match = _BATCH_NAME.fullmatch(name[len(f"{self._prefix}{trial}/") :])
+            if match is not None and int(match.group(1)) > after_sequence:
+                ordered.append((int(match.group(1)), name))
+        read: list[tuple[int, LiveStepBatch]] = []
+        budget = MAX_PULL_BYTES
+        for sequence, name in sorted(ordered):
+            try:
+                raw = await self._store.read_prefix(name, _MAX_BATCH_OBJECT_BYTES + 1)
+                if len(raw) > _MAX_BATCH_OBJECT_BYTES:
+                    raise ValueError(
+                        f"batch object exceeds {_MAX_BATCH_OBJECT_BYTES} bytes"
+                    )
+                batch = LiveStepBatch.model_validate_json(raw)
+            except (NamedObjectMissing, ValueError) as exc:
+                logger.warning("live relay batch %s unreadable: %s", name, exc)
+                break
+            budget -= len(raw)
+            read.append((sequence, batch))
+            if budget <= 0:
+                break
+        return read
+
+    async def steps(
+        self, trial: str, *, after_sequence: int, after_step: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """(steps with an id past *after_step*, the sequence now reached)."""
+        steps: list[dict[str, Any]] = []
+        reached = after_sequence
+        for sequence, batch in await self.batches(trial, after_sequence=after_sequence):
+            reached = sequence
+            steps.extend(
+                step
+                for step in batch.steps
+                if isinstance(step.get("step_id"), int) and step["step_id"] > after_step
+            )
+        return steps, reached
+
+
+class LiveRelayPull:
+    """Worker side: replay pushed objects through the durable file writers."""
+
+    def __init__(self, store: NamedObjectStore, *, job_id: UUID | str, phase: str):
+        self._store = store
+        self._prefix = live_prefix(job_id, phase)
+        self._reader = LiveRelayReader(store, job_id=job_id, phase=phase)
+
+    async def pull(self, output_dir: Path) -> PullReport:
+        report = PullReport()
+        budget = _PullBudget(batches=MAX_BATCHES_PER_PULL, data=MAX_PULL_BYTES)
+        position = _read_pull_position(output_dir)
+        for trial in _rotate(await self._reader.trials(), position)[
+            :MAX_TRIALS_PER_PULL
+        ]:
+            if budget.spent:
+                break
+            # The rotation moves past a cut-off trial too: its cursor keeps its
+            # place and it is served again next lap, so no trial starves.
+            position = trial
+            try:
+                trial_dir = safe_trial_directory(output_dir, trial)
+            except ValueError:
+                continue
+            report.trials.append(trial)
+            applied, complete = await self._apply_batches(trial_dir, trial, budget)
+            report.batches_applied += applied
+            if complete:
+                # Meta advertising step N lands only once every batch up to N did.
+                await self._apply_meta(trial_dir, f"{self._prefix}{trial}/meta.json")
+        _write_pull_position(output_dir, position)
+        report.log_tail = await self._reader.log_tail()
+        if report.log_tail is not None:
+            _write_log_tail(output_dir, report.log_tail)
+        return report
 
     async def _apply_batches(
         self, trial_dir: Path, trial: str, budget: _PullBudget
