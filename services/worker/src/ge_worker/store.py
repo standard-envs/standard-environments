@@ -499,10 +499,11 @@ async def defer_unstarted_launch(
     session: AsyncSession,
     job: JobSubmission,
     *,
-    error: str,
+    error: str | None,
     retry_in_seconds: int,
 ) -> None:
-    """Requeue a cleanup-blocked claim without charging a launch attempt."""
+    """Requeue a cleanup-blocked claim without charging a launch attempt;
+    `error=None` leaves `last_error` alone, for a wait that is not a failure."""
 
     _require_lease(job)
     if job.attempts <= 0:
@@ -510,7 +511,8 @@ async def defer_unstarted_launch(
     now = datetime.now(UTC)
     job.attempts -= 1
     job.status = RunStatus.PENDING
-    job.last_error = error
+    if error is not None:
+        job.last_error = error
     job.lease_token = None
     job.lease_expires_at = None
     job.available_at = now + timedelta(seconds=retry_in_seconds)
