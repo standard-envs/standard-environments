@@ -3699,34 +3699,6 @@ class JobService:
             list({*studio.blocked_job_ids, *group.blocked_job_ids, *skipped}),
         )
 
-    async def _capped_outside_admission(
-        self,
-        session: AsyncSession,
-        job: JobSubmission,
-        group: RunGroupConcurrencyAdmission,
-    ) -> bool:
-        """A capped job claimed after the admission snapshot carries no
-        reservation, so it must wait for the next tick's judgement (433)."""
-        from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
-
-        if job.job_id in group.reservations:
-            return False
-        return bool(
-            await session.scalar(
-                sa.select(sa.literal(True))
-                .select_from(RunGroupAttemptExecution)
-                .join(
-                    RunGroup,
-                    RunGroup.group_id == RunGroupAttemptExecution.group_id,
-                )
-                .where(
-                    RunGroupAttemptExecution.job_id == job.job_id,
-                    RunGroup.max_concurrency.is_not(None),
-                )
-                .limit(1)
-            )
-        )
-
     async def _aws_claimable_ids(self, session: AsyncSession) -> list[UUID]:
         from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
 
@@ -4228,16 +4200,6 @@ class JobService:
                             cap_remote -= 1
                     if claimed is None:
                         break
-                    if await self._capped_outside_admission(
-                        session, claimed, group_concurrency
-                    ):
-                        await store.defer_unstarted_launch(
-                            session,
-                            claimed,
-                            error=claimed.last_error or "",
-                            retry_in_seconds=0,
-                        )
-                        continue
                     _reserve_admitted_trials(claimed)
                     reservations.append(claimed)
                     touched += 1
