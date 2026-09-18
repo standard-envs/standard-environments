@@ -8,6 +8,8 @@ reason, never a stale pretend-list.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
@@ -15,13 +17,20 @@ from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import list_credentials
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
 from ge_api.services.model_catalogs import credential_scope, surface_catalogs
+from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.models.model_providers import (
     AccessMode,
     CatalogSource,
     JudgeSelector,
+    ModelProvider,
     ModelSurface,
 )
-from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogUnavailableReason,
+    ModelCatalog,
+)
 
 router = APIRouter(prefix="/judges", tags=["judges"])
 
@@ -52,6 +61,47 @@ class JudgeSourceRead(BaseModel):
 
 class JudgeCatalogRead(BaseModel):
     sources: list[JudgeSourceRead]
+
+
+async def _platform_judge_catalog(
+    provider: ModelProvider, services: object
+) -> ModelCatalog:
+    """425 (Codex): a gateway-routed judge grades on the operator's synced
+    platform rows, so its picker lists those, never the caller's own account."""
+    platform = PLATFORM_GATEWAY_PROVIDERS[provider.id]
+    proxy = getattr(services, "litellm_proxy", None)
+    models: tuple = ()
+    reason: CatalogUnavailableReason | None = None
+    if proxy is None:
+        reason = CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    else:
+        try:
+            listed = await proxy.platform_models(platform)
+        except LiteLlmProxyError:
+            reason = CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+        else:
+            prefix = f"{provider.harbor_model_prefix}/"
+            models = tuple(
+                replace(
+                    model,
+                    provider_model_id=model.provider_model_id.removeprefix(prefix),
+                )
+                for model in listed
+                if model.availability_reason is None
+                and model.provider_model_id.startswith(prefix)
+            )
+    return ModelCatalog(
+        provider=provider.credential_provider,
+        credential_id=None,
+        endpoint="platform-gateway",
+        freshness=CatalogFreshness.UNAVAILABLE if reason else CatalogFreshness.FRESH,
+        models=models,
+        observed_at=None,
+        fresh_until=None,
+        stale_until=None,
+        provider_total=len(models),
+        reason=reason,
+    )
 
 
 @router.get(
@@ -85,6 +135,12 @@ async def judge_model_catalogs(
     served["self-hosted"] = await endpoint_catalog(
         session, user_id=principal.user_id, judge_only=True
     )
+    for provider in catalogs.providers_for(ModelSurface.JUDGE):
+        if (
+            provider.judge_via_platform_gateway
+            and provider.id in PLATFORM_GATEWAY_PROVIDERS
+        ):
+            served[provider.id] = await _platform_judge_catalog(provider, services)
     sources = []
     for provider in catalogs.providers_for(ModelSurface.JUDGE):
         catalog = served[provider.id]
@@ -114,9 +170,12 @@ async def judge_model_catalogs(
                 credential_provider=provider.credential_provider.value,
                 access_mode=provider.access_mode,
                 judge_selector=provider.judge_selector,
-                credential_required=bool(provider.credential_kinds),
+                credential_required=(
+                    bool(provider.credential_kinds)
+                    and not provider.judge_via_platform_gateway
+                ),
                 judge_route_prefix=(
-                    provider.harbor_model_prefix
+                    provider.judge_route_prefix
                     if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
                     else None
                 ),
