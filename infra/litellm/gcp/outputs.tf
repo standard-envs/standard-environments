@@ -18,6 +18,11 @@ output "master_key_secret" {
   value       = google_secret_manager_secret.gateway["master-key"].secret_id
 }
 
+output "cheaperinference_api_key_secret" {
+  description = "gcloud secrets versions access latest --secret=<this> prints the provider key every worker needs for the price sync (420)."
+  value       = google_secret_manager_secret.gateway["cheaperinference-api-key"].secret_id
+}
+
 output "sql_connection_name" {
   value = google_sql_database_instance.litellm.connection_name
 }
@@ -26,6 +31,3 @@ output "catalog_sync_job" {
   value = google_cloud_run_v2_job.catalog_sync.name
 }
 
-output "catalog_sync_schedule" {
-  value = google_cloud_scheduler_job.catalog_sync.name
-}

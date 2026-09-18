@@ -22,6 +22,13 @@ def _required(name: str) -> str:
 
 
 async def _main() -> None:
+    # 428: the worker owns this cadence under a database advisory lock this CLI
+    # cannot take, so a concurrent manual pass could undo its writes.
+    if os.environ.get("GE_CATALOG_SYNC_WORKER_STOPPED") != "1":
+        raise SystemExit(
+            "the worker owns the CheaperInference sync; stop it and set "
+            "GE_CATALOG_SYNC_WORKER_STOPPED=1 to run this recovery job"
+        )
     audience = os.environ.get("GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE")
     credentials_file = os.environ.get("GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE")
     async with httpx.AsyncClient(timeout=30.0) as http:

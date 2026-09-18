@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-17T18:08:53.543317+00:00",
+    "extracted_at": "2026-09-18T14:27:37.469329+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -244,12 +244,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:57Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "93715b43217f604472c4f5ddbd862bf0239d7c5050aefa36abcc79a84d20d5c3",
+        "sha256": "1d1ae7b9a6156f87124c90e77cd14abb666b924f917971e581f17a96c2aa21db",
         "word_count": 1285,
         "verified_count": 1
       }
@@ -273,12 +273,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:57Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "eeae7385b1eaae32904d73872c3fb2c04c99c8d38800d23cb460538e4ab2a3fd",
+        "sha256": "447e21bd5b0bcacf7add1cc01860277791cc425631293448f582e9b8a8a89c23",
         "word_count": 884,
         "verified_count": 1
       }
@@ -389,12 +389,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:57Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2cfbcb70fc9ce6b5fa29574dfe540146b7fcaac6c36a816ff9cd6fc84be4e3cb",
+        "sha256": "2e0bfed7c85e6d19cda63c711d17563058df41d530c543bdb0bc9723863da436",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -415,12 +415,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:57Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b279fec990c8db76ca2fb969f08b3dd89ade115844e93f4f69e359dca008bb04",
+        "sha256": "7510da005540ca4bb679f06a57da50cb1d3be91827cc7f459ad10e8c128a3093",
         "word_count": 762,
         "verified_count": 1
       }
@@ -441,12 +441,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:57Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "08be510434db2b08d6145e6ee6de3ce9e0cb3761029c31169e4fbf629c605a4b",
+        "sha256": "c1305a508e4601c5b8950fca62ec58e2cc513587bbf2f86966ac43397d2fa3af",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-17T11:35:55Z",
+      "timestamp": "2026-09-18T14:26:57Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "244292984ffd442ad49847996e4a07bbd46d00dd8b30bf8c6e06525ae6dca356",
+        "sha256": "f24fea7585053eb3331c54b56803b7059253b3b95d8abab9a13b0ee23a440dd3",
         "word_count": 6251,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-17T11:35:55Z",
+          "at": "2026-09-18T14:26:57Z",
           "tool": null,
           "metadata": {}
         }
@@ -697,12 +697,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:57Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ed30d6f886cd888a22303a88c09fd6fac368e53edc692e6b0dbd522e42e6d9fe",
+        "sha256": "3ff7e71c616dbbd948a6e39208101958365dcf3eaa45416314f27247b01edeb9",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:57Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b03dbed4e022f492781e7df3ca0bf4a5363ed76e2477bbcbff454e8b46d5d722",
+        "sha256": "40c235be51ccaed640cbdc1d5d86f6839c042c6e497829c2e1ee28de4b28f528",
         "word_count": 3945,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:58Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4c2914162251e40c202e4a048e99e70ddda3c196e237b7e79d417e51589d688c",
+        "sha256": "2d57d2f797ed46af43303a4434506f578e532ec32ea1c388fd82d8c8b790172e",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -1476,12 +1476,12 @@
       ],
       "description": "Step-by-step operational guide for onboarding new evaluation datasets onto the two-VM GCP Batch execution lane.",
       "resource": "infra/gcpbatch/README.md",
-      "timestamp": "2026-09-13T17:37:00Z",
+      "timestamp": "2026-09-17T18:57:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4d774fcf6bfc071ab17a1160b04bccdddab617d65080f1d0470928faca9b28da",
+        "sha256": "6023041499ea298f634d3553d8784751ad46822e47a39824c462b3f6b67bc047",
         "word_count": 418,
         "verified_count": 1
       }
@@ -1618,13 +1618,13 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-13T16:10:00Z",
+      "timestamp": "2026-09-17T18:56:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f2c723427c4bacfa0f2409256a05a7fb89abdf9241ec8b9c4307011abf31fb9e",
-        "word_count": 2218,
+        "sha256": "18061680f16ebc0ed8ee4f0c403d0ca799686c591386da06be910ddd55656ad9",
+        "word_count": 2269,
         "verified_count": 1
       }
     },
@@ -1673,12 +1673,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T14:26:58Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2d41d87de46d5a395d9a733769a75e4ddbdae45d81c6a4b64036a06390fc688e",
+        "sha256": "1616dc509e7c6daa97f2f70ea453811089ad99225c6e28471e17312728b0cf09",
         "word_count": 2913,
         "verified_count": 1
       }
@@ -17475,7 +17475,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 256,
+        "line_number": 263,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },
