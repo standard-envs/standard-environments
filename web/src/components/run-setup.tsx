@@ -42,6 +42,8 @@ import {
   agentForCredential,
   credentialListingRefusal,
   rosterWithListings,
+  studioLoadNoticeText,
+  studioLoadNotices,
   studioLoadRefusal,
 } from "@/lib/harness-routing";
 import { launchOptionRefusal } from "@/lib/launch-options";
@@ -539,7 +541,7 @@ export function useRunSetupController(
         credentialSnapshot,
       ) ??
       credentialListingRefusal(roster, selectedTargets, credentialListings) ??
-      studioLoadRefusal(roster, selectedTargets, endpoints, undefined, "settings", endpointsError) ??
+      studioLoadRefusal(roster, selectedTargets, endpoints, undefined, endpointsError) ??
       judgeCatalogRefusal ??
       judgeConfigurationRefusal(
         judgeSources,
@@ -599,6 +601,11 @@ export function useRunSetupController(
     selectedTargets,
   ]);
 
+  const targetStudioLoadNotices = useMemo(
+    () => studioLoadNotices(roster, selectedTargets, endpoints, judgeModel),
+    [roster, selectedTargets, endpoints, judgeModel],
+  );
+
   return {
     run,
     roster,
@@ -608,6 +615,7 @@ export function useRunSetupController(
     chosenTargets,
     selectedTargets,
     targetRefusal,
+    targetStudioLoadNotices,
     sandboxProvider,
     setSandboxProvider,
     sandboxDiskGb,
@@ -1061,6 +1069,15 @@ export function EmptyRun({
 }) {
   const running = status === "pending" || status === "running";
 
+  // 423: the worker loads an unloaded Studio target; say what loads and what it evicts.
+  const loadNotices = useMemo(
+    () => studioLoadNotices(agents, target ? [target] : [], endpoints, judgeModel),
+    [agents, target, endpoints, judgeModel],
+  );
+  const loadNoticeText = loadNotices.length > 0
+    ? loadNotices.map(studioLoadNoticeText).join(" ")
+    : null;
+
   const selectedLane = lanes.find((lane) => lane.provider === sandboxProvider);
   // Missing readiness (pending or failed query) must block Run, not read as
   // ready -- an empty `lanes` list is indistinguishable from "all unready".
@@ -1176,13 +1193,15 @@ export function EmptyRun({
               />
             </label>
           ) : null}
-          {unavailableReason ?? selectedLaneReason ?? diskRefusal ? (
-            <p className="font-mono text-[10.5px] text-warn">{unavailableReason ?? selectedLaneReason ?? diskRefusal}</p>
+          {unavailableReason ?? selectedLaneReason ?? diskRefusal ?? loadNoticeText ? (
+            <p className="font-mono text-[10.5px] text-warn">
+              {unavailableReason ?? selectedLaneReason ?? diskRefusal ?? loadNoticeText}
+            </p>
           ) : null}
         </div>
       )}
       <Button onClick={onRun} disabled={disabled || selectedLaneBlocked || diskRefusal !== null}>
-        ▸ Run
+        ▸ {loadNoticeText ? "Load and run" : "Run"}
       </Button>
     </div>
   );
