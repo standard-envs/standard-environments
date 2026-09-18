@@ -206,6 +206,7 @@ async def stream_trial(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: str,
 ) -> StreamingResponse:
@@ -216,6 +217,7 @@ async def stream_trial(
         trial_id,
         storage=artifact_storage,
         artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+        lane_output_storage=lane_outputs,
         max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
         max_cache_bytes=settings.trial_artifact_cache_max_bytes,
         max_snapshot_files=settings.trial_artifact_snapshot_max_files,

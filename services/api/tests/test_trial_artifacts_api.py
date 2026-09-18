@@ -985,6 +985,67 @@ async def test_a_batch_trial_is_served_from_the_lane_bucket_when_the_disk_is_emp
     assert set(opened) == {"gcpbatch"}
 
 
+async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_agent(
+    session, users, tmp_path
+) -> None:
+    """445: the seam the trial stream and trial analysis share. A host that still
+    has the run directory never touches the bucket; one that does not reads the
+    grader tree, or the agent tree of a job that never graded."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="lease-order", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(tree)
+    job.environment = "gcpbatch"
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="agent",
+            provider="gcpbatch",
+            external_job_name="ge-agent",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    reads: list[str] = []
+
+    async def lane_output_storage(environment: str):
+        reads.append(environment)
+        return lane_bucket
+
+    cache = tmp_path / "cache"
+    local, _, digest, lease = await resolve_job_output_lease(
+        session,
+        job,
+        artifact_cache_root=cache,
+        lane_output_storage=lane_output_storage,
+    )
+    assert (local, digest, lease, reads) == (Path(job.output_dir), None, None, [])
+
+    import shutil
+
+    shutil.rmtree(tree)
+    recovered, root, digest, lease = await resolve_job_output_lease(
+        session,
+        job,
+        artifact_cache_root=cache,
+        lane_output_storage=lane_output_storage,
+    )
+    try:
+        assert (root, digest, reads) == (cache, shipped.digest, ["gcpbatch"])
+        assert recovered.parts[-2:] == ("jobs", str(job.job_id))
+        assert (recovered / trial.trial_name / "agent" / "trajectory.json").is_file()
+    finally:
+        assert lease is not None
+        lease.close()
+
+
 @pytest.mark.parametrize("separate_store", [False, True])
 @pytest.mark.parametrize("original_present", [False, True])
 @pytest.mark.parametrize("probe_failure", [False, True])

@@ -22,13 +22,14 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.authoring import AuthoringNotFound, get_draft
+from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     DEFAULT_ARTIFACT_CACHE_MAX_FILES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     SnapshotLease,
-    resolve_retained_output_lease,
+    resolve_job_output_lease,
 )
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
@@ -186,6 +187,7 @@ async def resolve_trial_stream(
     *,
     storage: ObjectStorage | None = None,
     artifact_cache_root: Path | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
@@ -221,10 +223,12 @@ async def resolve_trial_stream(
         _cache_root,
         _snapshot_digest,
         snapshot_lease,
-    ) = await resolve_retained_output_lease(
-        job.output_dir,
+    ) = await resolve_job_output_lease(
+        session,
+        job,
         storage=storage,
         artifact_cache_root=artifact_cache_root,
+        lane_output_storage=lane_output_storage,
         before_recovery=session.close,
         max_snapshot_bytes=max_snapshot_bytes,
         max_cache_bytes=max_cache_bytes,

@@ -949,6 +949,47 @@ def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     return sa.or_(own, public_task_trial_clause())
 
 
+async def resolve_job_output_lease(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    storage: ObjectStorage | None = None,
+    artifact_cache_root: Path | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+    before_recovery: Callable[[], Awaitable[None]] | None = None,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+) -> tuple[Path, Path | None, str | None, SnapshotLease | None]:
+    """445: `resolve_retained_output_lease` for a job, local tree or lane bucket."""
+    located = await job_output_reference(
+        session,
+        job,
+        default_storage=storage,
+        artifact_cache_root=artifact_cache_root,
+        lane_output_storage=lane_output_storage,
+    )
+    if located is None:
+        raise ValueError("job has no output directory")
+    path, cache_root, digest, lease = await resolve_retained_output_lease(
+        located.reference,
+        storage=located.storage,
+        artifact_cache_root=artifact_cache_root,
+        before_recovery=before_recovery,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_cache_bytes=max_cache_bytes,
+        max_snapshot_files=max_snapshot_files,
+        max_cache_files=max_cache_files,
+    )
+    return (
+        (located.locate(path) if digest is not None else path),
+        cache_root,
+        digest,
+        lease,
+    )
+
+
 async def resolve_trial_artifacts(
     session: AsyncSession,
     principal: Principal,
