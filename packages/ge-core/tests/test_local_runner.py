@@ -3574,6 +3574,29 @@ def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
     assert config["verifier"]["env"]["OPENAI_BASE_URL"] == "https://gw.test/v1"
 
 
+def test_a_gateway_routed_judge_refuses_a_separate_judge_credential(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit (PR 431): applying a judge credential would replace the
+    gateway verifier environment and bypass gateway spend attribution."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        harbor_job_config={"verifier": {}},
+        gateway_runtime=GatewayRuntime(key="sk-gw-runtime", base_url="https://gw.test"),
+        extra_env={"REWARDKIT_JUDGE": "openai/cheaperinference/gpt-4.1-nano"},
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            "sk-ant-oat01-" + "judge-secret-B7y_Lp4" * 4,
+        ),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match="gateway-routed judge"):
+        runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+
 def test_platform_owned_hosts_declare_egress_kernel_support(tmp_path, monkeypatch):
     """Batch VMs are ours: the shim skips Harbor's Docker Hub nftables probe
     there; a laptop runner keeps the probe (principal ruling, 2026-09-04)."""

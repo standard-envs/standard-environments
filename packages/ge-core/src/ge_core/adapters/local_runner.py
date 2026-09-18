@@ -760,10 +760,17 @@ class LocalHarborRunner:
         agent_env = dict(agent_platform_env)
         verifier_env = dict(platform_env)
         _judge_route = spec.extra_env.get("REWARDKIT_JUDGE", "")
-        if spec.gateway_runtime is not None and (
+        _judge_on_gateway = spec.gateway_runtime is not None and (
             is_self_hosted_judge_route(_judge_route)
             or is_cheaperinference_judge_route(_judge_route)
-        ):
+        )
+        if _judge_on_gateway and spec.judge_credential is not None:
+            # Applying it would replace the gateway environment and spend
+            # outside the gateway's accounting (CodeRabbit, PR 431).
+            raise UnsafeModelRoute(
+                "a gateway-routed judge must not carry a separate credential"
+            )
+        if _judge_on_gateway and spec.gateway_runtime is not None:
             # RewardKit's judge is LiteLLM-based and reaches the gateway alias
             # through OPENAI_BASE_URL, even when the agent speaks Anthropic.
             verifier_env = gateway_protocol_definition(
