@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
+import { studioLoadNoticeText } from "@/lib/harness-routing";
 import { submitTaskForReview } from "@/data/authoring-client";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
 import { Button } from "@/components/ui/button";
@@ -76,6 +77,7 @@ export function Workbench({
     chosenTargets,
     selectedTargets,
     targetRefusal,
+    targetStudioLoadNotices,
     sandboxProvider,
     setSandboxProvider,
     sandboxDiskGb,
@@ -264,9 +266,20 @@ export function Workbench({
             run.isResolvingTask ||
             !run.canStart
           }
-          title={targetRefusal ?? run.unavailableReason ?? undefined}
+          title={
+            targetRefusal ??
+            run.unavailableReason ??
+            (targetStudioLoadNotices.length > 0
+              ? targetStudioLoadNotices.map(studioLoadNoticeText).join(" ")
+              : undefined)
+          }
         >
-          ▸ {runIsActive || run.isStarting ? "Running…" : "Run"}
+          ▸{" "}
+          {runIsActive || run.isStarting
+            ? "Running…"
+            : targetStudioLoadNotices.length > 0
+              ? "Load and run"
+              : "Run"}
         </Button>
         {runIsActive ? (
           <Button
