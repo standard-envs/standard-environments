@@ -21679,7 +21679,7 @@
     },
     "/trials/{trial_id}/stream": {
       "get": {
-        "description": "Stream normalized preview steps, then the worker-sealed ATIF document.",
+        "description": "Stream normalized preview steps, then the final ATIF document: a batch\nlane's from its bucket (445), the docker lane's from the worker's files.",
         "operationId": "streamTrial",
         "parameters": [
           {
