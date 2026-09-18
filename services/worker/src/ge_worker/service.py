@@ -657,7 +657,12 @@ class JobService:
                     user_id=job.submitted_by,
                     model=row.model,
                     max_budget_usd=row.max_budget_usd,
-                    extra_models=(row.judge_model,) if row.judge_model else (),
+                    # 445: a regrade's judge-only route names its judge as both.
+                    extra_models=(
+                        (row.judge_model,)
+                        if row.judge_model and row.judge_model != row.model
+                        else ()
+                    ),
                     deployment_alias=row.deployment_alias,
                     upstream_model=row.upstream_model,
                     upstream_api_base=(

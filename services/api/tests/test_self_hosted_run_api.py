@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import (
     EndpointModel,
@@ -787,12 +788,11 @@ async def test_a_self_hosted_judge_without_the_gateway_is_refused(
     )
 
 
-async def test_grading_retry_refuses_a_judge_alias_that_lost_its_certification(
+async def _self_hosted_grading_source(
     client: httpx.AsyncClient, session, task, api_app, tmp_path
-) -> None:
-    """`_readmit_self_hosted_route` guards the regrade path, not only retry-agent."""
-    from ge_api.db.tables import EndpointModel
-
+) -> tuple[Trial, str, str]:
+    """A retained trial graded by a certified self-hosted judge, plus an
+    OpenRouter judge credential: (trial, judge alias, credential id)."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = next(
         m["gateway_alias"]
@@ -873,9 +873,59 @@ async def test_grading_retry_refuses_a_judge_alias_that_lost_its_certification(
         headers=headers,
     )
     assert stored.status_code == 201, stored.text
+    return trial, judge_alias, stored.json()["credential_id"]
+
+
+async def test_a_regrade_switches_from_a_self_hosted_judge_to_a_credentialed_one(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """445: "select a different judge of any nature". The replacement drops the
+    source's route, so the agent's self-hosted model need not be loaded to grade."""
+    trial, _, credential_id = await _self_hosted_grading_source(
+        client, session, task, api_app, tmp_path
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": {"REWARDKIT_JUDGE": "openrouter/x-ai/grok-4"},
+            "judge_credential_id": credential_id,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == UUID(response.json()["job_id"]))
+        .options(
+            selectinload(JobSubmission.gateway_route),
+            selectinload(JobSubmission.credentials),
+            selectinload(JobSubmission.env),
+        )
+    )
+    assert replacement is not None and replacement.gateway_route is None
+    assert [str(row.credential_id) for row in replacement.credentials] == [
+        credential_id
+    ]
+    assert {row.name: row.value for row in replacement.env}["REWARDKIT_JUDGE"] == (
+        "openrouter/x-ai/grok-4"
+    )
+
+
+async def test_grading_retry_refuses_a_judge_alias_that_lost_its_certification(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """`_readmit_self_hosted_route` guards the regrade path, not only retry-agent."""
+    from ge_api.db.tables import EndpointModel
+
+    trial, judge_alias, credential_id = await _self_hosted_grading_source(
+        client, session, task, api_app, tmp_path
+    )
+    headers = as_user("dev-contributor")
     combined = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
-        json={"judge_credential_id": stored.json()["credential_id"]},
+        json={"judge_credential_id": credential_id},
         headers=headers,
     )
     assert combined.status_code == 409, combined.text

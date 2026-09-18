@@ -3609,6 +3609,47 @@ async def test_gateway_activation_asks_the_key_for_a_cheaperinference_judge_too(
     assert lifecycle.prepared[0].extra_models == ("cheaperinference/glm-5.3-flash",)
 
 
+async def test_a_judge_only_regrade_route_mints_a_key_for_the_judge_alone(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """445: `_regrade_judge_route` names the judge as both `model` and
+    `judge_model`; the key's allowlist must hold it once, and nothing else."""
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "gateway-judge-only-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    regrade = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    # What the API writes for a regrade switched to a gateway-routed judge.
+    regrade.gateway_route.model = "cheaperinference/glm-5.3-flash"
+    regrade.gateway_route.judge_model = "cheaperinference/glm-5.3-flash"
+    await session.commit()
+    await service.tick()
+
+    assert lifecycle.prepared[0].model == "cheaperinference/glm-5.3-flash"
+    assert lifecycle.prepared[0].extra_models == ()
+
+
 def _with_meter(service: JobService, **meter) -> JobService:
     from ge_core.config import MeterSettings
 

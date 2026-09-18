@@ -67,7 +67,6 @@ from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
     JobSubmissionRefused,
     grading_evidence_refusal,
-    grading_judge_switchable,
     grading_replacement_is_active,
     grading_replacement_order,
     grading_source_judge,
@@ -630,9 +629,6 @@ async def get_trial(
         # Evidence and eligibility are the root's; the grading settings a
         # regrade keeps are this trial's own job (Codex PR 397 r2).
         detail.grading_source_judge = await grading_source_judge(session, source_job)
-        detail.grading_judge_switchable = grading_judge_switchable(
-            detail.grading_source_judge
-        )
         retry_job = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.retry_of_trial_id == root.trial_id)
@@ -701,6 +697,7 @@ async def retry_trial_grading(
     services: CoreServices,
     trial_id: UUID,
     image_liveness: ImageLivenessDep,
+    settings: ApiConfig,
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
     request = body or GradingRetryRequest()
@@ -716,6 +713,10 @@ async def retry_trial_grading(
             env=request.env,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
             image_liveness=image_liveness,
+            estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=(
+                settings.job_blended_usd_per_million_tokens
+            ),
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc

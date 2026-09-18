@@ -132,6 +132,7 @@ from ge_core.models.platform_gateway_providers import (
 from ge_core.models.review import ReviewState
 from ge_core.ports.gateway_route import (
     GatewayChannel,
+    GatewayProtocol,
     GatewayRouteLifecycle,
     GatewayRoutePlan,
 )
@@ -792,6 +793,57 @@ async def _retry_gateway_route(
     )
 
 
+async def _regrade_judge_route(
+    session: AsyncSession,
+    source: JobGatewayRoute | None,
+    lifecycle: GatewayRouteLifecycle | None,
+    replacement_job_id: UUID,
+    *,
+    user_id: str,
+    judge_selector: str | None,
+    budget_usd: float,
+) -> JobGatewayRoute | None:
+    """445: a regrade that switches judge gets a route serving only that judge
+    (its own key, its own allowlist); a credentialed judge needs no route."""
+    provider = _judge_rides_platform_gateway(judge_selector)
+    if provider is None:
+        return None
+    if lifecycle is None:
+        raise JobSubmissionRefused(
+            f"a {provider.id} judge requires the platform gateway route"
+        )
+    if source is not None and source.funding_route == "byo_api_key":
+        raise JobSubmissionRefused(
+            "CheaperInference BYOK retries require a fresh model admission; "
+            "submit a new run"
+        )
+    assert judge_selector is not None
+    outer = provider.judge_route_wrapper or provider.harbor_model_prefix
+    alias = judge_selector.removeprefix(f"{outer}/")
+    facts = await owned_alias_facts(session, user_id=user_id, aliases=[alias])
+    judge_model, quantization = _gateway_judge_intent(
+        facts, judge_selector=judge_selector, judge_credential_id=None
+    )
+    assert judge_model is not None
+    budget = max(budget_usd, source.max_budget_usd if source is not None else 0.0)
+    if not math.isfinite(budget) or budget <= 0:
+        raise JobSubmissionRefused("gateway budget must be finite and positive")
+    return JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{replacement_job_id}",
+        # The agent never runs in a regrade, so the judge is the key's only model.
+        model=judge_model,
+        judge_model=judge_model,
+        model_quantization=quantization,
+        judge_model_quantization=quantization,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=budget,
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(replacement_job_id),
+        funding_route="platform",
+    )
+
+
 #: Given registry refs (`repo@digest`), the subset no longer live in the registry.
 #: Declared here rather than imported from sandbox.py, which imports this module.
 ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
@@ -1179,6 +1231,10 @@ async def retry_grading_job(
     env: Mapping[str, str] | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
+    estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
+    blended_usd_per_million_tokens: float = (
+        DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
+    ),
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. Any
     retained trial qualifies; *env* may pick another reviewed judge."""
@@ -1259,43 +1315,36 @@ async def retry_grading_job(
     source_selector = next(
         (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
-    switched = next(
-        (
-            row
-            for row in (
-                _judge_rides_platform_gateway(judge_selector),
-                _judge_rides_platform_gateway(source_selector),
-            )
-            if row is not None
-        ),
-        None,
-    )
-    if judge_selector != source_selector and switched is not None:
-        # The gateway route is cloned, never rebuilt, on a regrade (Codex r2, 425).
-        raise JobSubmissionRefused(
-            "a regrade keeps the source's gateway route; switching to or from a "
-            f"{switched.id} judge needs a new run"
-        )
+    # 445: a switched judge gets its own route, rebuilt below; an unchanged one
+    # keeps the source's clone (the 425 refusal of any switch is gone).
+    judge_switched = judge_selector != source_selector
+    routed_judge = _judge_rides_platform_gateway(judge_selector)
     source_judge = grading.credential_for(CredentialRole.JUDGE)
-    if (
-        judge_credential_id is not None
-        and grading.gateway_route is not None
-        and grading.gateway_route.judge_model is not None
+    if judge_credential_id is not None and (
+        routed_judge is not None
+        or (
+            not judge_switched
+            and grading.gateway_route is not None
+            and grading.gateway_route.judge_model is not None
+        )
     ):
         # The credential would replace the gateway verifier channel (submit rule).
-        routed = _judge_rides_platform_gateway(judge_selector)
         kind = (
-            routed.id
-            if routed is not None
+            routed_judge.id
+            if routed_judge is not None
             else "self-hosted"
-            if is_self_hosted_alias(grading.gateway_route.judge_model)
+            if grading.gateway_route is not None
+            and is_self_hosted_alias(grading.gateway_route.judge_model or "")
             else "gateway-routed"
         )
         raise JobSubmissionRefused(
             f"a {kind} judge grades through the platform gateway; "
             "it cannot be combined with a judge credential"
         )
-    selected_judge_id = judge_credential_id or source_judge
+    # A gateway-routed judge carries no credential, so the source's is dropped.
+    selected_judge_id = (
+        None if routed_judge is not None else judge_credential_id or source_judge
+    )
     judge_row = judge_provider_for_selector(judge_selector)
     if (
         judge_row is not None
@@ -1337,17 +1386,40 @@ async def retry_grading_job(
         draft_revision_id=None,
     )
     grading_estimate = grading.estimated_usd or 0.0
+    judge_trial_usd = estimate_task_job_usd(
+        agents=["judge"],
+        models=None,
+        n_attempts=1,
+        tokens_per_trial=estimated_tokens_per_trial,
+        usd_per_million_tokens=blended_usd_per_million_tokens,
+    )
+    if judge_switched and _billed_gateway_judge(judge_selector) is not None:
+        # 445: the platform pays this judge per token, as a fresh submit budgets it.
+        grading_estimate = max(grading_estimate, judge_trial_usd)
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
     if reason := await dead_sandbox_image_reason(session, grading, image_liveness):
         raise JobSubmissionRefused(reason)
     replacement_job_id = uuid4()
-    gateway_route = await _retry_gateway_route(
-        session,
-        grading.gateway_route,
-        gateway_route_lifecycle,
-        replacement_job_id,
-        user_id=submitted_by,
-        credential_override=False,
+    gateway_route = (
+        await _regrade_judge_route(
+            session,
+            grading.gateway_route,
+            gateway_route_lifecycle,
+            replacement_job_id,
+            user_id=submitted_by,
+            judge_selector=judge_selector,
+            # A self-hosted judge costs nothing, but its key still needs a cap.
+            budget_usd=max(grading_estimate, judge_trial_usd),
+        )
+        if judge_switched
+        else await _retry_gateway_route(
+            session,
+            grading.gateway_route,
+            gateway_route_lifecycle,
+            replacement_job_id,
+            user_id=submitted_by,
+            credential_override=False,
+        )
     )
     replacement = JobSubmission(
         job_id=replacement_job_id,
@@ -1591,12 +1663,6 @@ async def judge_selectors_for_jobs(
         for job_id, env in by_job.items()
         if "REWARDKIT_JUDGE" in env
     }
-
-
-def grading_judge_switchable(selector: str | None) -> bool:
-    """False when the source judge rides the job's gateway route (self-hosted
-    or CheaperInference, 425): a regrade clones the route, never rebuilds it."""
-    return _judge_rides_platform_gateway(selector) is None
 
 
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:

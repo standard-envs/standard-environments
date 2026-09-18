@@ -3293,39 +3293,51 @@ async def test_a_provider_route_judge_is_paired_with_its_provider_credential(
     )
 
 
-async def test_a_regrade_refuses_to_switch_to_or_from_a_self_hosted_judge(
+async def test_a_regrade_switches_to_a_cheaperinference_judge_on_its_own_route(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """Codex PR 394 r2: a self-hosted judge grades through the source's gateway
-    route, which a regrade only clones; picking one where none existed (or
-    dropping one) would queue a grader whose route disagrees with its selector."""
-    source, trial, _ = await _failed_grading_source(
-        client, api_app, session, task, tmp_path, suffix="self-hosted-judge"
-    )
-    assert source.gateway_route is None
-
-    response = await client.post(
-        f"/trials/{trial.trial_id}/retry-grading",
-        json={"env": {"REWARDKIT_JUDGE": "openai/sh-0123abcd-judge-7b"}},
-        headers=as_user("dev-contributor"),
-    )
-
-    assert response.status_code == 409, response.text
-    assert response.json()["detail"] == (
-        "a regrade keeps the source's gateway route; switching to or from a "
-        "self-hosted judge needs a new run"
-    )
-
-
-async def test_a_regrade_refuses_to_switch_to_a_cheaperinference_judge(
-    client, api_app, session, users, task, tmp_path
-) -> None:
-    """425 controller review: red before -- the switch was accepted, then the
-    grader failed on a gateway key never widened for the new judge alias."""
+    """445 reverses 425's refusal: the source had no gateway route, so the
+    replacement gets one built for the judge alone (own key, judge-only allowlist)."""
     source, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="ci-judge-switch"
     )
     assert source.gateway_route is None
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert (route.model, route.judge_model) == (
+        "cheaperinference/glm-5.3-flash",
+        "cheaperinference/glm-5.3-flash",
+    )
+    assert route.funding_route == "platform" and route.token_id is None
+    assert route.key_alias == f"ge-job-{response.json()['job_id']}"
+    replacement = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert replacement is not None
+    await session.refresh(replacement, ["credentials"])
+    assert replacement.credentials == []  # a gateway judge carries no credential
+
+
+async def test_a_regrade_to_a_gateway_judge_is_refused_without_a_gateway(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """445: no path accepts a switch it cannot serve."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ci-judge-no-gateway"
+    )
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=None
+    )
 
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
@@ -3335,8 +3347,31 @@ async def test_a_regrade_refuses_to_switch_to_a_cheaperinference_judge(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "a regrade keeps the source's gateway route; switching to or from a "
-        "cheaperinference judge needs a new run"
+        "a cheaperinference judge requires the platform gateway route"
+    )
+
+
+async def test_a_regrade_to_an_unserved_self_hosted_judge_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """445: the rebuilt route validates the judge the way a fresh submit does."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="self-hosted-judge"
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/sh-0123abcd-judge-7b"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "self-hosted judge is not served by one of your connected endpoints"
     )
 
 
@@ -3849,8 +3884,8 @@ async def test_regrading_a_replacement_keeps_its_own_judge(
 async def test_trial_detail_reports_whether_the_judge_can_be_switched(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """Codex PR 395 r3: a self-hosted source judge rides a gateway route a
-    regrade only clones, so the picker must know not to offer a switch."""
+    """445 reverses PR 395 r3: a regrade rebuilds the route for a switched
+    judge, so a gateway-routed source judge can be switched like any other."""
     from ge_api.db.tables import JobEnv
 
     source, trial, _ = await _failed_grading_source(
@@ -3868,7 +3903,7 @@ async def test_trial_detail_reports_whether_the_judge_can_be_switched(
 
     assert before.json()["grading_judge_switchable"] is True
     assert before.json()["grading_source_judge"] is None
-    assert after.json()["grading_judge_switchable"] is False
+    assert after.json()["grading_judge_switchable"] is True
     assert after.json()["grading_source_judge"] == "openai/sh-0123abcd-judge-7b"
     listed = await client.get(
         f"/trials?task_id={task.task_id}", headers=as_user("dev-contributor")

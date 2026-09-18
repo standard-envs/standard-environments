@@ -1686,9 +1686,8 @@ class TrialDetail(TrialRead):
     """
 
     rewards: list[TrialRewardRead] = Field(default_factory=list)
-    #: False when the source judge is a self-hosted route a regrade can only
-    #: clone; the web hides the judge picker then. Detail-only: it needs the
-    #: source job, which the list projection never loads.
+    #: 445: always True, since a regrade rebuilds the route for a switched judge;
+    #: kept so a web build one release behind still reads the field.
     grading_judge_switchable: bool = True
     #: The source job's `REWARDKIT_JUDGE`; None when it ran without a judge,
     #: so a judge-graded task regraded as-is finishes unscored again.
