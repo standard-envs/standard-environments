@@ -218,6 +218,16 @@ def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
     }
 
 
+def sandbox_preflight_hold(source: JobSubmission) -> dict[str, Any]:
+    """A replacement of a job still held on its deferred liveness probe (427)
+    is held too, so the worker reprobes instead of launching unverified images."""
+    if source.sandbox_preflight_pending_at is None:
+        return {}
+    return {
+        "sandbox_preflight_pending_at": datetime.now(UTC),
+    }
+
+
 class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
 
@@ -1131,6 +1141,7 @@ async def retry_agent_job(
             for row in source.sandbox_images
         ],
         **pending_publish_hold(source),
+        **sandbox_preflight_hold(source),
     )
     session.add(replacement)
     try:
@@ -2225,13 +2236,16 @@ async def submit_task_job(
     pending_image_publish_workflow_id: str | None = None,
     pending_image_publish_run_id: str | None = None,
     pending_image_publish_dataset: str | None = None,
+    sandbox_preflight_pending: bool = False,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
     The three `pending_image_publish_*` arguments hold the job on a publish
     `resolve_sandbox`/`resolve_run_group_sandboxes` already started (422)
     instead of launching it; the worker clears them once the publish
-    completes and the images remap.
+    completes and the images remap. `sandbox_preflight_pending` holds the job
+    on the worker's deferred registry liveness probe (427) instead of
+    running it in the submit request.
     """
     normalized_targets = tuple(targets or ())
     if (
@@ -2741,6 +2755,9 @@ async def submit_task_job(
             datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
             if pending_image_publish_workflow_id is not None
             else None
+        ),
+        sandbox_preflight_pending_at=(
+            datetime.now(UTC) if sandbox_preflight_pending else None
         ),
         last_error=(
             f"waiting for image publish {pending_image_publish_workflow_id}"

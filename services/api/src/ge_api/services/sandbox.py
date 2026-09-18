@@ -11,7 +11,9 @@ from __future__ import annotations
 import logging
 import re
 import tempfile
+import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
@@ -45,6 +47,24 @@ from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
+
+@contextmanager
+def _timed_stage(stage: str, *, context: str):
+    """One INFO line per submit pre-flight stage with elapsed ms (427): the
+    request took 76s with nothing logging where the time went."""
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        elapsed_ms = round((time.monotonic() - started) * 1000)
+        logger.info(
+            "run-group preflight stage=%s context=%s elapsed_ms=%d",
+            stage,
+            context,
+            elapsed_ms,
+        )
+
+
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
 #: Starts the dataset image publish workflow for a task org; returns
 #: `(workflow_id, run_id)` so a caller can bind an await to the exact run
@@ -75,6 +95,15 @@ class ImagePublishPending(JobSubmissionRefused):
         self.environment_kwargs = environment_kwargs
 
 
+class SandboxPreflightPending(JobSubmissionRefused):
+    """A gcpbatch task whose images are mapped and frozen at submit but not yet
+    probed for liveness (427); the worker probes those exact digests at claim."""
+
+    def __init__(self, *, environment_kwargs: dict[str, Any]) -> None:
+        super().__init__("gcpbatch image liveness deferred to worker preflight")
+        self.environment_kwargs = environment_kwargs
+
+
 async def _demote_stale(
     mapping: dict[str, str], liveness: ImageLiveness | None
 ) -> tuple[dict[str, str], list[str]]:
@@ -88,6 +117,15 @@ async def _demote_stale(
     stale = [ref for ref, target in mapping.items() if target in dead]
     live = {ref: target for ref, target in mapping.items() if ref not in stale}
     return live, stale
+
+
+async def demote_stale_images(
+    mapping: dict[str, str], liveness: ImageLiveness | None
+) -> tuple[dict[str, str], list[str]]:
+    """Public entry point onto `_demote_stale` for the worker's deferred
+    sandbox preflight (427): the registry liveness probe it runs at claim
+    time instead of inside the submit request."""
+    return await _demote_stale(mapping, liveness)
 
 
 class StoredRunSubject(Protocol):
@@ -522,13 +560,15 @@ async def resolve_run_group_sandboxes(
     gateway: str | None = None,
     storage: ObjectStorage | None = None,
     bundle_root: Path | None = None,
-) -> list[tuple[str, dict[str, Any]] | ImagePublishPending]:
+) -> list[tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending]:
     """Resolve a group from indexed facts; a task never indexed is indexed now
     from its stored bundle when `storage` is given, never admitted blind (166).
 
     A per-task `ImagePublishPending` entry (422) means that one task's only
     refusal was local-only images and its publish started; the caller holds
-    that task's job instead of failing the whole group."""
+    that task's job instead of failing the whole group. A per-task
+    `SandboxPreflightPending` entry (427) carries that task's frozen images,
+    whose liveness the worker probes at claim instead of this call."""
     if selection.provider == "docker":
         return [
             (
@@ -589,8 +629,9 @@ async def resolve_run_group_sandboxes(
             )
             sources = _admission_sources(root, GCPBATCH)
             if sources is not None:
-                task_images[task.archive_digest] = await _live_source_images(
-                    _approved_sources(root, sources, task, GCPBATCH), image_liveness
+                # 427: frozen now; their liveness is probed at claim, not here.
+                task_images[task.archive_digest] = _approved_sources(
+                    root, sources, task, GCPBATCH
                 )
                 _require_source_build_bootstrap(settings)
         elif getattr(task, "runtime_image_policy", None) == "on_demand":
@@ -637,9 +678,13 @@ async def resolve_run_group_sandboxes(
         task_refs.append(list(refs))
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
-    mapping, _unmapped = await registry_image_map(session, all_refs)
-    mapping, _stale = await _demote_stale(mapping, image_liveness)
-    resolved: list[tuple[str, dict[str, Any]] | ImagePublishPending] = []
+    with _timed_stage("image_map", context=f"{len(tasks)} tasks, {len(all_refs)} refs"):
+        mapping, _unmapped = await registry_image_map(session, all_refs)
+    # 427: the mapping is frozen on the job here; only its liveness probe
+    # (up to 30 s a call) moves to the worker's claim.
+    resolved: list[
+        tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending
+    ] = []
     for task, refs in zip(tasks, task_refs, strict=True):
         unmapped = [ref for ref in refs if ref not in mapping]
         if unmapped:
@@ -666,7 +711,9 @@ async def resolve_run_group_sandboxes(
         child_images.update({ref: mapping[ref] for ref in refs})
         if child_images:
             child_kwargs["images"] = child_images
-        resolved.append((GCPBATCH, child_kwargs))
+            resolved.append(SandboxPreflightPending(environment_kwargs=child_kwargs))
+        else:
+            resolved.append((GCPBATCH, child_kwargs))
     return resolved
 
 
@@ -680,7 +727,8 @@ async def _unmapped_reasons(
     failure: str | None = None
     if publisher is not None:
         try:
-            started = await publisher(dataset)
+            with _timed_stage("publish_start", context=dataset):
+                started = await publisher(dataset)
         except Exception as exc:  # noqa: BLE001 -- the refusal must still name the images
             failure = f"{type(exc).__name__}: {exc}"[:200]
     reasons = [

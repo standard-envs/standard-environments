@@ -47,6 +47,7 @@ from ge_api.services.jobs import (
     ImageLiveness,
     dead_sandbox_image_reason,
     pending_publish_hold,
+    sandbox_preflight_hold,
 )
 from ge_api.services.run_groups import (
     RunGroupNotFound,
@@ -827,6 +828,7 @@ def _build_frozen_replacement(
             for row in source.sandbox_images
         ],
         **pending_publish_hold(source),
+        **sandbox_preflight_hold(source),
     )
 
 

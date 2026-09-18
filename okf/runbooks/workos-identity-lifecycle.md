@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-17T15:32:02Z"
+timestamp: "2026-09-18T17:55:36Z"
 tags: [workos, identity, security, migrations]
 verified:
   by: "controller"
-  at: "2026-09-17T15:23:55Z"
-  method: "ticket 425: only the schema head constant advanced (migration 425a1b2c3d4e, a job_env CHECK constraint clause for the CheaperInference judge route); no WorkOS identity behavior touched. then as before: 422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: PR348 late-review re-attestation: the unmerged CheaperInference migration now includes optional cache-price columns. Migration round-trip, route schema, single-head, and runtime revision checks passed; WorkOS behavior is unchanged."
+  at: "2026-09-18T17:55:36Z"
+  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: ticket 427: reviewed against this note after a change to a file this concept is also mapped to (defer the gcpbatch registry liveness probe to the worker); ticket 425: only the schema head constant advanced (migration 425a1b2c3d4e, a job_env CHECK constraint clause for the CheaperInference judge route); no WorkOS identity behavior touched. then as before: 422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: PR348 late-review re-attestation: the unmerged CheaperInference migration now includes optional cache-price columns. Migration round-trip, route schema, single-head, and runtime revision checks passed; WorkOS behavior is unchanged."
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"

@@ -43,6 +43,50 @@ def test_non_running_jobs_have_no_stage() -> None:
         assert sandbox_stage("gcpbatch", status, _handle()) is None
 
 
+def test_a_pending_job_holds_no_stage_without_a_submit_preflight_marker() -> None:
+    assert (
+        sandbox_stage(
+            "gcpbatch",
+            RunStatus.PENDING,
+            None,
+            preflight_pending=False,
+            publish_pending=False,
+        )
+        is None
+    )
+
+
+def test_a_job_holding_a_deferred_liveness_probe_is_checking_images() -> None:
+    """427: submit deferred the registry liveness probe to the worker."""
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.PENDING, None, preflight_pending=True)
+        is SandboxStage.CHECKING_IMAGES
+    )
+
+
+def test_a_job_held_on_its_own_publish_is_publishing() -> None:
+    """422: the job is held on the dataset image publish it started."""
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.PENDING, None, publish_pending=True)
+        is SandboxStage.PUBLISHING
+    )
+
+
+def test_a_deferred_liveness_probe_wins_over_a_publish_marker() -> None:
+    """A job never carries both markers at once (427 and 422 are mutually
+    exclusive per task), but the check order still resolves deterministically."""
+    assert (
+        sandbox_stage(
+            "gcpbatch",
+            RunStatus.PENDING,
+            None,
+            preflight_pending=True,
+            publish_pending=True,
+        )
+        is SandboxStage.CHECKING_IMAGES
+    )
+
+
 def test_docker_jobs_run_the_moment_they_are_live() -> None:
     assert sandbox_stage("docker", RunStatus.RUNNING, "51488") is SandboxStage.RUNNING
 
@@ -102,3 +146,26 @@ def test_a_task_with_several_live_jobs_reports_the_least_advanced() -> None:
         is SandboxStage.ACQUIRING_CAPACITY
     )
     assert earliest_stage([None]) is None
+
+
+def test_a_claimed_job_still_probing_its_images_reports_checking_images() -> None:
+    """427 Codex P2: red before -- the claim commits RUNNING before the probe,
+    so the stage read `running` for the whole image check."""
+    from ge_api.services.sandbox_stage import SandboxStage, sandbox_stage
+    from ge_core.ports.runner import RunStatus
+
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.RUNNING, None, preflight_pending=True)
+        is SandboxStage.CHECKING_IMAGES
+    )
+
+
+def test_a_claimed_job_still_polling_its_publish_reports_publishing() -> None:
+    """427 Codex P2: red before -- a claimed publish-held job read `running`."""
+    from ge_api.services.sandbox_stage import SandboxStage, sandbox_stage
+    from ge_core.ports.runner import RunStatus
+
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.RUNNING, None, publish_pending=True)
+        is SandboxStage.PUBLISHING
+    )
