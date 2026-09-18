@@ -1061,6 +1061,13 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     pending_count: int = Field(ge=0)
     retryable_count: int = Field(ge=0)
     unavailable_count: int = Field(ge=0)
+    #: 445: failed runs whose finished result can be read again at no cost.
+    recoverable_count: int = Field(default=0, ge=0)
+
+
+class RunGroupResultRecoveryRead(BaseModel):
+    group_id: UUID
+    recovered_job_ids: list[UUID]
 
 
 class RunGroupAttemptExecutionRead(BaseModel):

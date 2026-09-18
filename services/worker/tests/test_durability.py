@@ -3316,6 +3316,45 @@ async def test_exhausted_result_processing_names_its_failure(
     )
 
 
+async def test_a_recovered_run_is_ingested_by_the_terminalization_lane(
+    session, users, runner, worker_settings
+) -> None:
+    """445: `recover_run_group_results` hands a failed run back as RUNNING with
+    its terminal status kept; the next tick must ingest it without a launch."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = FileNotFoundError("no result.json")
+    outcome = await service.poll(session, job)
+    for _ in range(job.max_attempts):
+        if outcome.status is not RunStatus.RUNNING:
+            break
+        await session.refresh(job)
+        outcome = await service.poll(session, job)
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+
+    # The exact fields the API's recovery resets.
+    job.status = RunStatus.RUNNING
+    job.finished_at = None
+    job.terminalization_attempts = 0
+    job.lease_token = None
+    job.lease_expires_at = None
+    job.last_error = None
+    job.failure_stage = job.failure_reason = job.failure_retryable = None
+    await session.commit()
+    runner.collect_error = None
+    runner.result = job_result([trial_result()])
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    assert len(runner.submissions) == 1  # no relaunch, no new spend
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+
 async def test_tick_drives_the_whole_loop(
     session, users, runner, worker_settings
 ) -> None:

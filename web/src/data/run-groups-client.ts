@@ -234,6 +234,13 @@ const operatorRetryStateWireSchema = z.object({
   pending_count: z.number().int().nonnegative(),
   retryable_count: z.number().int().nonnegative(),
   unavailable_count: z.number().int().nonnegative(),
+  // 445: optional so an API one release behind still parses.
+  recoverable_count: z.number().int().nonnegative().optional().default(0),
+});
+
+const resultRecoveryWireSchema = z.object({
+  group_id: z.string().uuid(),
+  recovered_job_ids: z.array(z.string().uuid()),
 });
 
 export type SandboxStage =
@@ -436,6 +443,7 @@ export interface RunGroupOperatorRetryState {
   readonly pendingCount: number;
   readonly retryableCount: number;
   readonly unavailableCount: number;
+  readonly recoverableCount: number;
 }
 
 export interface RetryRunGroupFailuresInput {
@@ -729,6 +737,7 @@ export async function fetchRunGroupRetryState(
     pendingCount: wire.pending_count,
     retryableCount: wire.retryable_count,
     unavailableCount: wire.unavailable_count,
+    recoverableCount: wire.recoverable_count,
   };
 }
 
@@ -797,6 +806,18 @@ export async function cancelRunGroup(
     throw new Error(requestErrorDetail(payload, response.status, "Run group"));
   }
   return fromWire(groupWireSchema.parse(payload));
+}
+
+/** 445: read finished results again for runs whose result processing failed; no VM runs. */
+export async function recoverRunGroupResults(groupId: string): Promise<readonly string[]> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/recover-results`, {
+    method: "POST",
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+  }
+  return resultRecoveryWireSchema.parse(payload).recovered_job_ids;
 }
 
 export async function retryRunGroupFailures(

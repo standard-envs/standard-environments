@@ -126,6 +126,17 @@ def _platform_failure_clause() -> sa.ColumnElement[bool]:
     )
 
 
+def _recoverable_result_clause() -> sa.ColumnElement[bool]:
+    """445: the VM succeeded and only result processing failed, so the finished
+    result is still in the bucket and costs nothing to read again."""
+    return sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.terminal_status == RunStatus.SUCCEEDED,
+        JobSubmission.cancel_requested_at.is_(None),
+        sa.not_(sa.exists().where(Job.job_id == JobSubmission.job_id)),
+    )
+
+
 def _operator_selectable_clause() -> sa.ColumnElement[bool]:
     return sa.or_(
         sa.and_(_retained_retryable_clause(), _operator_retry_eligible_clause()),
@@ -177,6 +188,13 @@ class GroupOperatorRetryStateRead:
     pending_count: int
     retryable_count: int
     unavailable_count: int
+    recoverable_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ResultRecoveryResult:
+    group_id: UUID
+    recovered_job_ids: tuple[UUID, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -495,6 +513,7 @@ async def read_run_group_operator_retry_state(
                 sa.func.count().filter(pending),
                 sa.func.count().filter(retryable),
                 sa.func.count().filter(failed),
+                sa.func.count().filter(_recoverable_result_clause()),
             )
             .select_from(RunGroupAttemptCurrentExecution)
             .join(RunGroupAttemptExecution, current_join)
@@ -505,7 +524,7 @@ async def read_run_group_operator_retry_state(
             .where(RunGroupAttemptExecution.group_id == group_id)
         )
     ).one()
-    active_count, pending_count, retryable_count, failed_count = (
+    active_count, pending_count, retryable_count, failed_count, recoverable_count = (
         int(value) for value in row
     )
     return GroupOperatorRetryStateRead(
@@ -513,7 +532,56 @@ async def read_run_group_operator_retry_state(
         pending_count=pending_count,
         retryable_count=retryable_count,
         unavailable_count=failed_count - pending_count - retryable_count,
+        recoverable_count=recoverable_count,
     )
+
+
+async def recover_run_group_results(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> ResultRecoveryResult:
+    """445: hand each current failed run whose VM succeeded back to the worker's
+    result-processing lane; no VM runs, and a second press finds nothing to do."""
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+    )
+    if group is None or not (
+        principal.is_admin or group.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    sources = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.job_id.in_(
+                    sa.select(RunGroupAttemptCurrentExecution.job_id)
+                    .join(
+                        RunGroupAttemptSlot,
+                        RunGroupAttemptSlot.slot_id
+                        == RunGroupAttemptCurrentExecution.slot_id,
+                    )
+                    .where(RunGroupAttemptSlot.group_id == group_id)
+                ),
+                _recoverable_result_clause(),
+            )
+            .order_by(JobSubmission.job_id)
+            .with_for_update(of=JobSubmission)
+        )
+    )
+    recovered: list[UUID] = []
+    for source in sources:
+        # The worker's terminalization lane claims RUNNING rows with a terminal status.
+        source.status = RunStatus.RUNNING
+        source.finished_at = None
+        source.terminalization_attempts = 0
+        source.lease_token = None
+        source.lease_expires_at = None
+        source.last_error = None
+        source.failure_stage = None
+        source.failure_reason = None
+        source.failure_retryable = None
+        recovered.append(source.job_id)
+    await session.flush()
+    return ResultRecoveryResult(group_id=group_id, recovered_job_ids=tuple(recovered))
 
 
 def _retry_request_digest(

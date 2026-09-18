@@ -10,6 +10,7 @@ import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
+  recoverRunGroupResults,
   retryRunGroupFailures,
   type RunGroup,
   type RunGroupProgress,
@@ -250,6 +251,22 @@ function GroupRow({
       ]);
     },
   });
+  const recoverableCount = retryState.data?.recoverableCount ?? 0;
+  const recover = useMutation({
+    mutationFn: () => recoverRunGroupResults(group.groupId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["run-group", devUserId, group.groupId],
+          exact: true,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["run-group-retry-state", devUserId, group.groupId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["runs"] }),
+      ]);
+    },
+  });
   const summary = groupSummary(group);
   return (
     <tr className="border-b border-border-soft align-top">
@@ -474,6 +491,26 @@ function GroupRow({
             {retryState.error ? (
               <span role="alert" className="text-err">
                 {retryState.error.message}
+              </span>
+            ) : null}
+            {recoverableCount > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  {recoverableCount} finished on the VM; only reading the result failed
+                </span>
+                <button
+                  type="button"
+                  disabled={recover.isPending}
+                  onClick={() => recover.mutate()}
+                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                >
+                  {recover.isPending ? "Recovering…" : "Recover results (free)"}
+                </button>
+              </div>
+            ) : null}
+            {recover.error ? (
+              <span role="alert" className="text-err">
+                {recover.error.message}
               </span>
             ) : null}
             {retryableCount > 0 ? (

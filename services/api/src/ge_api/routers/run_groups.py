@@ -35,6 +35,7 @@ from ge_api.schemas import (
     RunGroupOperatorRetryRequest,
     RunGroupOperatorRetryStateRead,
     RunGroupRead,
+    RunGroupResultRecoveryRead,
     RunGroupSubmitRequest,
 )
 from ge_api.services.credentials import (
@@ -54,6 +55,7 @@ from ge_api.services.run_group_lanes import (
 from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
     read_run_group_operator_retry_state,
+    recover_run_group_results,
     retry_run_group_failures,
 )
 from ge_api.services.run_groups import (
@@ -568,6 +570,26 @@ async def retry_run_group_route(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
+
+
+@router.post(
+    "/{group_id}/recover-results",
+    response_model=RunGroupResultRecoveryRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Read finished results again for runs whose result processing failed",
+)
+async def recover_run_group_results_route(
+    principal: CurrentUser, session: DbSession, group_id: UUID
+) -> RunGroupResultRecoveryRead:
+    try:
+        result = await recover_run_group_results(session, group_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    return RunGroupResultRecoveryRead(
+        group_id=result.group_id, recovered_job_ids=list(result.recovered_job_ids)
+    )
 
 
 @router.post(

@@ -5590,3 +5590,39 @@ async def test_a_failed_materialisation_restores_the_pulled_live_state(
     assert typed.materialised
     assert (handle.output_dir / "result.json").is_file()
     assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 3}'
+
+
+async def test_collect_fetches_a_result_the_terminal_poll_failed_to_extract(
+    tmp_path: Path,
+) -> None:
+    """The bucket is the record: six succeeded runs failed on 2026-09-18 because
+    `collect` read only the local tree a failed extraction had left empty (445)."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    real = h.runner._materialise_digest
+    calls = 0
+
+    async def flaky(digest: str, target: Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("bucket unreachable")
+        await real(digest, target)
+
+    h.runner._materialise_digest = flaky  # type: ignore[method-assign]
+    handle = await h.runner.status(handle)  # terminal; the extraction failed
+    assert handle.output_dir is not None
+    assert not (handle.output_dir / "result.json").exists()
+
+    result = await h.runner.collect(handle)
+
+    assert isinstance(result, dict) and result
+    assert (handle.output_dir / "result.json").is_file()
+    typed = h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.materialised

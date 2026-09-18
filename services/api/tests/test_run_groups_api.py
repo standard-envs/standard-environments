@@ -1919,6 +1919,7 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
+        "recoverable_count": 4,
     }
 
     response = await client.post(
@@ -1952,6 +1953,53 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
         )
     )
     assert reasons == {SystemErrorKind.PLATFORM_FAILURE}
+
+
+async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="recover-results"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await _ingest_failed_source(session, created)
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.json()["recoverable_count"] == 4
+
+    hidden = await client.post(
+        f"/run-groups/{group_id}/recover-results", headers=as_user("dev-reviewer")
+    )
+    assert hidden.status_code == 404
+    response = await client.post(
+        f"/run-groups/{group_id}/recover-results", headers=as_user(USER)
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["recovered_job_ids"] == [str(source.job_id)]
+
+    await session.refresh(source)
+    # Exactly what `store.claim_terminalization` scans for.
+    assert source.status is RunStatus.RUNNING
+    assert source.terminal_status is RunStatus.SUCCEEDED
+    assert source.terminalization_attempts == 0
+    assert source.lease_token is None and source.finished_at is None
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == jobs_before
+    )
+    again = await client.post(
+        f"/run-groups/{group_id}/recover-results", headers=as_user(USER)
+    )
+    assert again.json()["recovered_job_ids"] == []
 
 
 async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) -> None:
@@ -3583,6 +3631,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 0,
         "retryable_count": 0,
         "unavailable_count": 0,
+        "recoverable_count": 0,
     }
 
     source.status = RunStatus.FAILED
@@ -3599,6 +3648,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 4,
         "retryable_count": 0,
         "unavailable_count": 0,
+        "recoverable_count": 0,
     }
 
     await session.execute(
@@ -3618,6 +3668,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
+        "recoverable_count": 0,
     }
 
     # 445 reverses 182 here: a failure the registry will not retry is still the
@@ -3632,6 +3683,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
+        "recoverable_count": 0,
     }
 
     source.failure_reason = "agent_execution"
@@ -3644,6 +3696,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 0,
         "retryable_count": 0,
         "unavailable_count": 4,
+        "recoverable_count": 0,
     }
     hidden = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user("dev-reviewer")

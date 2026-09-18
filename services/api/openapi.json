@@ -9427,6 +9427,12 @@
             "title": "Pending Count",
             "type": "integer"
           },
+          "recoverable_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Recoverable Count",
+            "type": "integer"
+          },
           "retryable_count": {
             "minimum": 0.0,
             "title": "Retryable Count",
@@ -9818,6 +9824,29 @@
           "harbor_aggregates"
         ],
         "title": "RunGroupRead",
+        "type": "object"
+      },
+      "RunGroupResultRecoveryRead": {
+        "properties": {
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "recovered_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Recovered Job Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_id",
+          "recovered_job_ids"
+        ],
+        "title": "RunGroupResultRecoveryRead",
         "type": "object"
       },
       "RunGroupSubmitRequest": {
@@ -18090,6 +18119,49 @@
           }
         },
         "summary": "List retained execution lineage for one run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/recover-results": {
+      "post": {
+        "operationId": "recoverRunGroupResultsRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupResultRecoveryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read finished results again for runs whose result processing failed",
         "tags": [
           "run-groups"
         ]

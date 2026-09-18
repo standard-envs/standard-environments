@@ -156,6 +156,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
         pending_count: 2,
         retryable_count: 3,
         unavailable_count: 4,
+        recoverable_count: 2,
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     ),
@@ -169,6 +170,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
     pendingCount: 2,
     retryableCount: 3,
     unavailableCount: 4,
+    recoverableCount: 2,
   });
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl(`/run-groups/${GROUP_ID}/retry-state`),

@@ -800,6 +800,62 @@ it("shows an awaiting-retry-evaluation chip sized by the retry-state's own faile
   expect(await screen.findByText("2/4 awaiting retry evaluation")).toBeVisible();
 });
 
+it("offers a free result recovery for runs that finished on the VM (445)", async () => {
+  let recovered = false;
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: recovered ? 6 : 0,
+            pending_count: 0,
+            retryable_count: recovered ? 0 : 6,
+            unavailable_count: 0,
+            recoverable_count: recovered ? 0 : 6,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (init?.method === "POST" && url.endsWith("/recover-results")) {
+      recovered = true;
+      return Promise.resolve(
+        new Response(JSON.stringify({ group_id: GROUP_ID, recovered_job_ids: [] }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  expect(
+    await screen.findByText("6 finished on the VM; only reading the result failed"),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Recover results (free)" }));
+
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Recover results (free)" }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(
+    fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/recover-results")),
+  ).toHaveLength(1);
+});
+
 it("retries only current typed failures and reports affected, created, and skipped counts", async () => {
   let retryAttempts = 0;
   let successfulRetries = 0;
