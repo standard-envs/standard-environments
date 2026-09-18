@@ -23,6 +23,8 @@ class SyncResult:
     provider_models: int
     upserted: int
     retired: int
+    #: Rows re-created under a new id because /model/update kept the old prices.
+    rotated: int = 0
 
 
 def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
@@ -94,16 +96,23 @@ async def sync_cheaperinference_catalog(
             raise ValueError("CheaperInference catalog is invalid") from None
         registrations = [_registration(model, catalog) for model in catalog.models]
         live = {str(item["model_name"]) for item in registrations}
-        retained = await proxy.platform_model_names(_PROVIDER)
+        retained = await proxy.platform_model_ids(_PROVIDER)
+        rotated = 0
         for registration in registrations:
-            await proxy.upsert_platform_model(registration)
-        stale = sorted(retained - live)
+            outcome = await proxy.upsert_platform_model(
+                registration,
+                existing_ids=retained.get(str(registration["model_name"]), ()),
+            )
+            rotated += outcome == "rotated"
+        stale = sorted(set(retained) - live)
         for alias in stale:
-            await proxy.delete_model(alias)
+            for row_id in retained[alias]:
+                await proxy.delete_model(row_id)
         return SyncResult(
             provider_models=len(registrations),
             upserted=len(registrations),
             retired=len(stale),
+            rotated=rotated,
         )
     except httpx.HTTPError:
         raise ValueError("CheaperInference catalog is unavailable") from None
