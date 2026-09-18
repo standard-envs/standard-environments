@@ -43,18 +43,6 @@ export function agentOffersSelfHostedModel(
   );
 }
 
-/** Where a blocked caller sends the contributor to load: the runs launcher
- *  has the inline form, the task workbench (ticket 421) points at Settings. */
-const STUDIO_LOAD_BLOCKED_MESSAGE: Record<"inline" | "settings", string> = {
-  inline: "Load the self-hosted model before launching (see its Load button above).",
-  settings: "Load the self-hosted model in Settings → Endpoints before launching.",
-};
-
-/** A Studio model with a chosen target must be loaded before it can run a
- *  trial; the inline load form is how the contributor unblocks this.
- *  `endpoints` undefined means the list has not resolved yet -- distinct
- *  from a resolved empty list -- and blocks any self-hosted target rather
- *  than assuming it needs no load (PR 409 finding 3). */
 /** The roster with each BYOK route's catalog replaced by its credential's
  *  live listing (ticket 424, Codex r6): a fresh listing is the account's
  *  whole catalog and an unavailable one its verdict, so every route check,
@@ -152,12 +140,13 @@ export function credentialListingRefusal(
   return null;
 }
 
+/** An unloaded Studio target no longer blocks launch (423); unresolved
+ *  endpoints (PR 409 finding 3) and a manual load in flight still do. */
 export function studioLoadRefusal(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
   endpoints: readonly ModelEndpoint[] | undefined,
   activeLoads: ReadonlySet<string> = new Set(),
-  loadHint: "inline" | "settings" = "inline",
   endpointsError: Error | null = null,
 ): string | null {
   const selfHostedTargets = targets.filter((target) => {
@@ -177,11 +166,61 @@ export function studioLoadRefusal(
   ) {
     return "A self-hosted model is reloading; wait for it to finish before launching.";
   }
-  const blocked = selfHostedTargets.some((target) => {
-    const found = findStudioLoadModel(endpoints, target.providerModelId);
-    return Boolean(found) && found?.model.loaded !== true;
-  });
-  return blocked ? STUDIO_LOAD_BLOCKED_MESSAGE[loadHint] : null;
+  return null;
+}
+
+export interface StudioLoadNotice {
+  readonly gatewayAlias: string;
+  readonly modelLabel: string;
+  readonly endpointLabel: string;
+  /** The model that will be evicted on the same endpoint, if any. */
+  readonly swapsOutLabel: string | null;
+}
+
+/** One entry per distinct unloaded Studio alias the worker will load (423),
+ *  naming the loaded model it evicts; empty means launch needs no load.
+ *  `judgeAlias` covers a self-hosted judge, which admission loads too (430). */
+export function studioLoadNotices(
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+  endpoints: readonly ModelEndpoint[] | undefined,
+  judgeAlias: string | null = null,
+): readonly StudioLoadNotice[] {
+  if (!endpoints) return [];
+  const notices: StudioLoadNotice[] = [];
+  const seen = new Set<string>();
+  const aliases: (string | null | undefined)[] = targets
+    .filter((target) => {
+      const agent = roster.find((candidate) => candidate.name === target.harness);
+      return agentOffersSelfHostedModel(agent, target.providerModelId);
+    })
+    .map((target) => target.providerModelId);
+  if (judgeAlias) aliases.push(judgeAlias);
+  for (const alias of aliases) {
+    const found = findStudioLoadModel(endpoints, alias ?? undefined);
+    if (!found || found.model.loaded === true || seen.has(found.model.gatewayAlias)) {
+      continue;
+    }
+    seen.add(found.model.gatewayAlias);
+    const endpoint = endpoints.find((candidate) => candidate.id === found.endpointId);
+    const swapped = endpoint?.models.find(
+      (model) => model.loaded === true && model.gatewayAlias !== found.model.gatewayAlias,
+    );
+    notices.push({
+      gatewayAlias: found.model.gatewayAlias,
+      modelLabel: found.model.displayName || found.model.modelId,
+      endpointLabel: endpoint?.label ?? "the endpoint",
+      swapsOutLabel: swapped ? swapped.displayName || swapped.modelId : null,
+    });
+  }
+  return notices;
+}
+
+/** One line per notice: what will load, and what it swaps out. */
+export function studioLoadNoticeText(notice: StudioLoadNotice): string {
+  return notice.swapsOutLabel
+    ? `Launching will load ${notice.modelLabel} on ${notice.endpointLabel}, swapping out ${notice.swapsOutLabel}.`
+    : `Launching will load ${notice.modelLabel} on ${notice.endpointLabel}.`;
 }
 
 export function agentOffersModel(

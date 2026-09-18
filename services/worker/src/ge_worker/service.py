@@ -94,6 +94,7 @@ from ge_api.services.run_group_retries import schedule_automatic_run_group_retri
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.sandbox import local_image_references, registry_image_map
+from ge_api.services.studio_control import StudioLoadJob
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_analysis import (
@@ -517,6 +518,9 @@ class JobService:
         #: 415 finding 1: last live Studio status refresh per endpoint
         #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
         self._studio_lane_refresh_at: dict[UUID, float] = {}
+        #: 423: this process's Studio loads, one per endpoint; the API
+        #: process keeps its own registry.
+        self._studio_load_jobs: dict[UUID, StudioLoadJob] = {}
 
     # -- submit ----------------------------------------------------------
 
@@ -3501,8 +3505,6 @@ class JobService:
     async def _joint_admission_bound(self, session: AsyncSession) -> int:
         """Pass ceiling for `_joint_admission`: no pass can block a job that is
         not PENDING, so this can never cut the loop short (433 Codex P1)."""
-        from ge_api.db.tables import JobSubmission
-
         pending = await session.scalar(
             sa.select(sa.func.count())
             .select_from(JobSubmission)
@@ -3510,26 +3512,37 @@ class JobService:
         )
         return int(pending or 0) + 1
 
+    async def _studio_pass(
+        self, session: AsyncSession, skipped: set[UUID], *, loads: bool
+    ) -> StudioTickAdmission:
+        """One Studio admission read; `loads=False` withholds the sessionmaker,
+        so the pass reads lanes without starting any model load (423 + 433)."""
+        return await studio_admission_for_tick(
+            session,
+            store=self._services.secrets,
+            settings=self._services.settings,
+            refresh_cache=self._studio_lane_refresh_at,
+            proxy=self._services.litellm_proxy,
+            sessionmaker=self._sessionmaker if loads else None,
+            load_jobs=self._studio_load_jobs,
+            claim_kinds=self._settings.kinds,
+            claim_environments=self._served_environments(),
+            skip_job_ids=skipped,
+        )
+
     async def _joint_admission(
         self, session: AsyncSession
     ) -> tuple[StudioTickAdmission, RunGroupConcurrencyAdmission, list[UUID]]:
         """Studio lanes and group caps allocated together (433): a job the group
         blocks is left out of Studio's pass, so its lane goes to the next job."""
         skipped: set[UUID] = set()
-        # Every pass adds at least one job to `skipped` or breaks, and `skipped`
-        # only grows, so the candidate count bounds the passes (433 Codex P1).
+        runner_cap = self._services.settings.runner.n_concurrent_trials
+        # Settle the group blocks with loads off: a load is a side effect, and a
+        # job its group will block must never start one (423 + 433).
         for _passes in range(await self._joint_admission_bound(session)):
-            studio = await studio_admission_for_tick(
-                session,
-                store=self._services.secrets,
-                settings=self._services.settings,
-                refresh_cache=self._studio_lane_refresh_at,
-                skip_job_ids=skipped,
-            )
+            studio = await self._studio_pass(session, skipped, loads=False)
             group = await run_group_concurrency_for_tick(
-                session,
-                runner_cap=self._services.settings.runner.n_concurrent_trials,
-                studio=studio,
+                session, runner_cap=runner_cap, studio=studio
             )
             newly = {
                 job_id for job_id in group.blocked_job_ids if job_id not in skipped
@@ -3539,11 +3552,36 @@ class JobService:
             skipped |= newly
         else:
             logger.warning("joint admission did not settle; %d jobs held", len(skipped))
+        # The group pass skips a Studio-blocked job, so ask the cap alone: a job
+        # it holds back cannot run this tick and must not evict a model to load.
+        cap_alone = await run_group_concurrency_for_tick(session, runner_cap=runner_cap)
+        withheld = set(cap_alone.blocked_job_ids) & set(studio.blocked_job_ids)
+        studio = await self._studio_pass(session, skipped | withheld, loads=True)
+        for job_id in withheld:
+            studio.blocked_job_ids.append(job_id)
+            studio.wait_reasons[job_id] = "waiting for its run group's concurrency cap"
+        group = await run_group_concurrency_for_tick(
+            session, runner_cap=runner_cap, studio=studio
+        )
         return (
             studio,
             group,
             list({*studio.blocked_job_ids, *group.blocked_job_ids, *skipped}),
         )
+
+    async def _fail_studio_load_losses(
+        self, session: AsyncSession, load_failures: dict[UUID, tuple[str, bool]]
+    ) -> None:
+        """423: fail a PENDING job whose Studio load failed or timed out."""
+        for job_id, (error, retryable) in load_failures.items():
+            job = await session.get(JobSubmission, job_id)
+            if job is None or job.status is not RunStatus.PENDING:
+                continue  # cancelled or already resolved between tick reads
+            logger.warning("job %s failed on a Studio load: %s", job_id, error)
+            await store.fail_studio_load(
+                session, job, error=error, failure_retryable=retryable
+            )
+            self._studio_wait_logged.pop(job_id, None)
 
     async def _aws_claimable_ids(self, session: AsyncSession) -> list[UUID]:
         from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
@@ -4008,6 +4046,7 @@ class JobService:
                     blocked_job_ids,
                 ) = await self._joint_admission(session)
                 self._log_studio_waits(studio.wait_reasons)
+                await self._fail_studio_load_losses(session, studio.load_failures)
 
                 def _reserve_admitted_trials(job: JobSubmission) -> None:
                     candidates = [
@@ -4220,6 +4259,13 @@ class JobService:
         if self._runner_image_build_task is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._runner_image_build_task
+        # 423: a load cut off here reads as unloaded, so the next start reloads.
+        for load in list(self._studio_load_jobs.values()):
+            if load.task is not None and not load.task.done():
+                load.task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await load.task
+        self._studio_load_jobs.clear()
         runners = {id(self._services.runner): self._services.runner}
         runners.update(
             {id(runner): runner for runner in self._services.runners.values()}

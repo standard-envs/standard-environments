@@ -423,9 +423,12 @@ async def test_a_group_blocked_job_releases_its_studio_lane_to_a_younger_job(
     free = _job(status=RunStatus.PENDING, alias=alias)
     session.add(free)
     await session.flush()
+    runner = FakeRunner()
     service = make_service(
-        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
     )
+    # 423 filters Studio candidates to the lanes this worker claims.
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
 
     studio, group, blocked = await service._joint_admission(session)  # noqa: SLF001
 
@@ -593,11 +596,87 @@ async def test_more_capped_jobs_than_the_old_pass_cap_still_free_the_lane(
     free = _job(status=RunStatus.PENDING, alias=alias)
     session.add(free)
     await session.flush()
+    runner = FakeRunner()
     service = make_service(
-        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
     )
+    # 423 filters Studio candidates to the lanes this worker claims.
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
 
     studio, _group, blocked = await service._joint_admission(session)  # noqa: SLF001
 
     assert free.job_id not in blocked
     assert free.job_id in studio.reservations
+
+
+async def test_a_group_blocked_job_never_starts_a_studio_load(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """423 meets 433: Studio admission starts model loads, and joint admission
+    calls it once per pass, so a job its group will block must not load."""
+    from decimal import Decimal
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    attempted: list[str] = []
+
+    async def _record(*args, **kwargs):
+        attempted.append(args[7])  # begin_load(..., endpoint, gateway_alias, ...)
+        raise EndpointRefused("recorded, not sent")
+
+    from ge_api.services.endpoints import EndpointRefused
+
+    monkeypatch.setattr("ge_worker.studio_admission.begin_load", _record)
+
+    capped_alias = "sh-00000433-capped"
+    free_alias = "sh-00000433-free"
+    await _endpoint(
+        session,
+        users,
+        label="studio-capped",
+        alias=capped_alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    await _endpoint(
+        session,
+        users,
+        label="studio-free",
+        alias=free_alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=2
+    )
+    holder, capped = jobs
+    holder.status = RunStatus.RUNNING
+    holder.harbor_job_config = {**holder.harbor_job_config, "n_concurrent_trials": 1}
+    session.add(
+        JobGatewayRoute(
+            job_id=capped.job_id,
+            gateway_id=_GATEWAY_ID,
+            key_alias=f"ge-job-{capped.job_id}",
+            model=capped_alias,
+            max_budget_usd=Decimal("1.0"),
+            secret_ref=f"secret://gateway/{capped.job_id}",
+        )
+    )
+    await session.flush()
+    free = _job(status=RunStatus.PENDING, alias=free_alias)
+    session.add(free)
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+
+    _studio, _group, blocked = await service._joint_admission(session)  # noqa: SLF001
+
+    assert capped.job_id in blocked
+    # The free job's model loads; the group-blocked job's never does.
+    assert attempted == [free_alias]
