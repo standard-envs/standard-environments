@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 import tomllib
 from datetime import UTC, datetime
@@ -22,11 +23,29 @@ EXACT_PACKAGE_MANAGER = re.compile(r"^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 RFC3339_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
+def _repository_files(root: Path, name: str) -> list[Path] | None:
+    """Only files git tracks: the gate polices committed source, never ignored
+    or untracked runtime data (`.ge-data` bundles, a vendored `.harbor`)."""
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--", name, f"**/{name}"],
+            capture_output=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None  # not a git work tree (the tests' bare directories)
+    return [root / item for item in listed.stdout.decode().split("\0") if item]
+
+
 def _files(root: Path, name: str) -> list[Path]:
+    candidates = _repository_files(root, name)
+    if candidates is None:
+        candidates = list(root.rglob(name))
     return sorted(
         path
-        for path in root.rglob(name)
-        if not IGNORED_PARTS.intersection(path.relative_to(root).parts)
+        for path in candidates
+        if path.is_file()
+        and not IGNORED_PARTS.intersection(path.relative_to(root).parts)
     )
 
 
