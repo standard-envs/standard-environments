@@ -356,6 +356,7 @@ const agentCredentialChoiceWireSchema = z.object({
   label: z.string().min(1),
   preferred: z.boolean(),
   model_catalog: agentModelCatalogWireSchema,
+  default_max_concurrency: z.number().int().positive().nullable().optional(),
 });
 const launchOptionWireSchema = z.object({
   name: z.string().min(1),
@@ -1036,6 +1037,9 @@ export async function fetchAgentRoster(
                 choice.model_catalog,
                 wire.shared_models,
               ),
+              ...(choice.default_max_concurrency
+                ? { defaultMaxConcurrency: choice.default_max_concurrency }
+                : {}),
             })),
           }
         : {}),

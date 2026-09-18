@@ -1170,3 +1170,33 @@ it("cancels a nonterminal group, disables the action, and refreshes group state"
     });
   });
 });
+
+it("states the concurrency cap in task units next to the trial cap (Codex, PR 433)", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          max_concurrency: 2,
+          selected_task_count: 3,
+          planned_trial_count: 6,
+          progress: {
+            queued_count: 2,
+            running_count: 1,
+            terminal_count: 0,
+            succeeded_count: 0,
+            failed_count: 0,
+            cancelled_count: 0,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(
+    await screen.findByText(
+      "1 of 3 tasks running · at most 2 trials at once (your subscription setting)",
+    ),
+  ).toBeInTheDocument();
+});

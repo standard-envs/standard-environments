@@ -62,6 +62,7 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
     credential_source_for,
+    subscription_max_concurrency_default,
 )
 from ge_core.models.model_providers import ModelSurface
 from ge_core.ports.gateway_route import GatewayProtocol
@@ -523,6 +524,13 @@ async def list_agent_roster(
                 label=credential.label,
                 preferred=credential is runnable_selected,
                 model_catalog=choice_catalog,
+                default_max_concurrency=(
+                    subscription_max_concurrency_default(
+                        credential.provider, credential.kind
+                    )
+                    if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
+                    else None
+                ),
             )
             for credential, choice_catalog in zip(offered, choice_catalogs, strict=True)
         ]

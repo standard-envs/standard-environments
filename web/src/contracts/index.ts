@@ -481,6 +481,9 @@ export interface AgentCredentialChoice {
   readonly label: string;
   readonly preferred: boolean;
   readonly modelCatalog: AgentModelCatalog;
+  /** The launcher's pre-filled "max concurrent trials" suggestion; set only
+   *  when `source` is "byo_oauth" (a subscription's own rate limiter caps it). */
+  readonly defaultMaxConcurrency?: number;
 }
 
 export interface AgentRosterEntry {
