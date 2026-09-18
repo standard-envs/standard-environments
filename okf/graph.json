@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-18T18:46:55.791439+00:00",
+    "extracted_at": "2026-09-18T19:41:13.814357+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -812,13 +812,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-18T17:07:10Z",
+      "timestamp": "2026-09-18T19:41:13Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a5a181336c58bebece67c8fd60fa77e8ae62cf30e5d63a19aff02be1d2006372",
-        "word_count": 3734,
+        "sha256": "fbbd7f1e5a8dc5f07a4833b65b2128c7558564e3f76effcce05fcd1a3532013d",
+        "word_count": 3745,
         "verified_count": 1
       }
     },
@@ -1560,13 +1560,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-15T17:10:42Z",
+      "timestamp": "2026-09-18T19:41:13Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f0a772df41221afe8098d0b042b6a5c99dfbdc70803a2bd535b33eb2ec1f88fe",
-        "word_count": 1873,
+        "sha256": "5be40bc7804798e6c1c9d9ed6260f12b2ac5e8e5eea355ff3f13db3e4340f466",
+        "word_count": 1955,
         "verified_count": 1
       }
     },
@@ -17277,7 +17277,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 167,
+        "line_number": 174,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17291,7 +17291,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 191,
+        "line_number": 198,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
