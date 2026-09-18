@@ -5,10 +5,16 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 from test_agents_roster import (
     _register,
     _service_with_fake_claude,
     _service_with_fake_codex,
+)
+from test_credential_models_api import (
+    _recorded_catalog_now,
+    _register_cheaperinference_credential,
+    _service_with_real_cheaperinference,
 )
 
 from ge_api.testing import as_user
@@ -39,9 +45,11 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
         assert row["credential_provider"] == provider.credential_provider.value
         assert row["access_mode"] == provider.access_mode.value
         assert row["judge_selector"] == provider.judge_selector.value
-        assert row["credential_required"] is bool(provider.credential_kinds)
+        assert row["credential_required"] is (
+            bool(provider.credential_kinds) and not provider.judge_via_platform_gateway
+        )
         assert row["judge_route_prefix"] == (
-            provider.harbor_model_prefix
+            provider.judge_route_prefix
             if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
             else None
         )
@@ -144,3 +152,97 @@ async def test_claude_oauth_judge_serves_the_live_cli_catalog(
         "fable",
         "fable[1m]",
     ]
+
+
+async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """425 Codex: red before -- the picker listed the caller's own account
+    catalog, but the judge grades on the operator's synced platform rows."""
+    import dataclasses
+
+    from ge_api.deps import get_model_catalogs
+    from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_recorded_catalog_now())
+
+    class _PlatformCatalog:
+        async def platform_models(self, provider):
+            assert provider.id == "cheaperinference"
+            return (
+                CatalogModel(
+                    provider_model_id="cheaperinference/glm-5.3-flash",
+                    harbor_model_name="openai/cheaperinference/glm-5.3-flash",
+                    display_name="GLM 5.3 Flash",
+                ),
+                CatalogModel(
+                    provider_model_id="cheaperinference/gpt-4.1-nano",
+                    harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
+                    display_name="GPT 4.1 Nano",
+                    availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+                ),
+            )
+
+    await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, litellm_proxy=_PlatformCatalog()
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(respond)
+    )
+    try:
+        response = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["state"] == "live"
+    assert source["judge_route_prefix"] == "openai/cheaperinference"
+    assert source["credential_required"] is False
+    # Only the platform row with an admissible price, never the account list.
+    assert [model["slug"] for model in source["models"]] == ["glm-5.3-flash"]
+
+
+async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    response = await client.get("/judges/models", headers=as_user(users["contributor"]))
+
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["state"] == "unavailable"
+    assert source["models"] == []
+
+
+def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:
+    """The REWARDKIT_JUDGE value the web picker builds from `judge_route_prefix`
+    plus a catalog slug is exactly the shape the job_env CHECK admits."""
+    from ge_core.models import job_env
+
+    provider = MODEL_PROVIDERS["cheaperinference"]
+    value = f"{provider.judge_route_prefix}/glm-5.3-flash"
+    assert value == "openai/cheaperinference/glm-5.3-flash"
+    assert job_env.is_approved_job_env_selector("REWARDKIT_JUDGE", value)
+    assert job_env.judge_provider_for_selector(value) is provider
+    # A self-hosted alias never resolves to cheaperinference, and vice versa:
+    # both share the `openai/` outer prefix, so the shapes must stay disjoint.
+    assert (
+        job_env.judge_provider_for_selector("openai/sh-deadbeef-qwen2.5-coder")
+        is MODEL_PROVIDERS["self-hosted"]
+    )
+    assert not job_env.is_approved_job_env_selector(
+        "REWARDKIT_JUDGE", "openai/cheaperinference/sk-leak"
+    )
+    assert not job_env.is_approved_job_env_selector(
+        "REWARDKIT_JUDGE", "cheaperinference/glm-5.3-flash"
+    )

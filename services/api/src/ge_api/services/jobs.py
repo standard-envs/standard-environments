@@ -122,9 +122,9 @@ from ge_core.models.job_env import judge_provider_for_selector
 from ge_core.models.model_providers import ModelProvider, ModelSurface
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
-    is_self_hosted_judge_route,
 )
 from ge_core.models.platform_gateway_providers import (
+    PLATFORM_GATEWAY_PROVIDERS,
     is_platform_gateway_model,
     normalize_platform_gateway_model,
 )
@@ -314,6 +314,26 @@ def _with_user_gateway_budget(
     )
 
 
+def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
+    """A gateway-routed judge the platform pays per token (425); self-hosted
+    judges run on the caller's own endpoint and cost the gateway nothing."""
+    provider = _judge_rides_platform_gateway(selector)
+    return (
+        provider
+        if provider is not None and provider.id in PLATFORM_GATEWAY_PROVIDERS
+        else None
+    )
+
+
+def _judge_rides_platform_gateway(selector: str | None) -> ModelProvider | None:
+    """The provider row, when `selector` names a judge that takes no
+    credential of its own and rides the job's gateway route instead (425)."""
+    provider = judge_provider_for_selector(selector)
+    if provider is not None and provider.judge_via_platform_gateway:
+        return provider
+    return None
+
+
 def _platform_gateway_intent(
     lifecycle: GatewayRouteLifecycle | None,
     *,
@@ -330,9 +350,16 @@ def _platform_gateway_intent(
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
-        if judge_selector is not None and is_self_hosted_judge_route(judge_selector):
+        gateway_judge = _judge_rides_platform_gateway(judge_selector)
+        if gateway_judge is not None:
+            if gateway_judge.id == "cheaperinference":
+                raise JobSubmissionRefused(
+                    "the CheaperInference judge rides the run's platform "
+                    "gateway route; pick a gateway-routed target or another "
+                    "judge"
+                )
             raise JobSubmissionRefused(
-                "a self-hosted judge requires the platform gateway route"
+                f"a {gateway_judge.id} judge requires the platform gateway route"
             )
         return None
     if registry is None:
@@ -397,7 +424,7 @@ def _platform_gateway_intent(
             plan = registry.platform_litellm_plan(harnesses, model)
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
-    judge_model, judge_model_quantization = _self_hosted_judge_intent(
+    judge_model, judge_model_quantization = _gateway_judge_intent(
         facts,
         judge_selector=judge_selector,
         judge_credential_id=judge_credential_id,
@@ -411,22 +438,31 @@ def _platform_gateway_intent(
     )
 
 
-def _self_hosted_judge_intent(
-    facts: Mapping[str, SelfHostedAliasFacts],
+def _gateway_judge_intent(
+    self_hosted: Mapping[str, SelfHostedAliasFacts],
     *,
     judge_selector: str | None,
     judge_credential_id: UUID | None,
 ) -> tuple[str | None, str | None]:
-    """Validate and freeze a self-hosted judge routed by the job gateway."""
-    if judge_selector is None or not is_self_hosted_judge_route(judge_selector):
+    """Validate and freeze a judge routed by the job's own gateway route
+    (self-hosted or CheaperInference, 425): never a separate credential."""
+    provider = _judge_rides_platform_gateway(judge_selector)
+    if provider is None:
         return None, None
     if judge_credential_id is not None:
         raise JobSubmissionRefused(
-            "a self-hosted judge grades through the platform gateway; "
+            f"a {provider.id} judge grades through the platform gateway; "
             "it cannot be combined with a judge credential"
         )
-    alias = judge_selector.removeprefix("openai/")
-    judge_facts = facts.get(alias)
+    assert judge_selector is not None
+    # Strip only the outer litellm wrapper, if any: the gateway's own
+    # registered alias keeps the row's harbor model name (425's compound
+    # judge_route_prefix is a client-facing fact, not the gateway's key).
+    outer = provider.judge_route_wrapper or provider.harbor_model_prefix
+    alias = judge_selector.removeprefix(f"{outer}/")
+    if provider.id != "self-hosted":
+        return alias, None
+    judge_facts = self_hosted.get(alias)
     if judge_facts is None:
         raise JobSubmissionRefused(
             "self-hosted judge is not served by one of your connected endpoints"
@@ -492,7 +528,16 @@ async def _cheaperinference_byok_intent(
         proof = registry.platform_litellm_plan(harnesses, canonical_model)
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
-    judge_model, judge_model_quantization = _self_hosted_judge_intent(
+    billed_judge = _billed_gateway_judge(judge_selector)
+    if billed_judge is not None:
+        # One key carries one funding source: never mix platform judge spend
+        # into the user's own-key route (425 Codex).
+        raise JobSubmissionRefused(
+            f"a {billed_judge.id} judge is platform-funded and cannot share a run "
+            "on your own CheaperInference key; pick a platform-routed target or "
+            "another judge"
+        )
+    judge_model, judge_model_quantization = _gateway_judge_intent(
         self_hosted,
         judge_selector=judge_selector,
         judge_credential_id=judge_credential_id,
@@ -1213,14 +1258,22 @@ async def retry_grading_job(
     source_selector = next(
         (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
-    if judge_selector != source_selector and (
-        is_self_hosted_judge_route(judge_selector or "")
-        or is_self_hosted_judge_route(source_selector or "")
-    ):
-        # The gateway route is cloned, never rebuilt, on a regrade (Codex r2).
+    switched = next(
+        (
+            row
+            for row in (
+                _judge_rides_platform_gateway(judge_selector),
+                _judge_rides_platform_gateway(source_selector),
+            )
+            if row is not None
+        ),
+        None,
+    )
+    if judge_selector != source_selector and switched is not None:
+        # The gateway route is cloned, never rebuilt, on a regrade (Codex r2, 425).
         raise JobSubmissionRefused(
             "a regrade keeps the source's gateway route; switching to or from a "
-            "self-hosted judge needs a new run"
+            f"{switched.id} judge needs a new run"
         )
     source_judge = grading.credential_for(CredentialRole.JUDGE)
     if (
@@ -1229,8 +1282,16 @@ async def retry_grading_job(
         and grading.gateway_route.judge_model is not None
     ):
         # The credential would replace the gateway verifier channel (submit rule).
+        routed = _judge_rides_platform_gateway(judge_selector)
+        kind = (
+            routed.id
+            if routed is not None
+            else "self-hosted"
+            if is_self_hosted_alias(grading.gateway_route.judge_model)
+            else "gateway-routed"
+        )
         raise JobSubmissionRefused(
-            "a self-hosted judge grades through the platform gateway; "
+            f"a {kind} judge grades through the platform gateway; "
             "it cannot be combined with a judge credential"
         )
     selected_judge_id = judge_credential_id or source_judge
@@ -1238,6 +1299,7 @@ async def retry_grading_job(
     if (
         judge_row is not None
         and judge_row.credential_kinds
+        and not judge_row.judge_via_platform_gateway
         and selected_judge_id is None
     ):
         raise JobSubmissionRefused(
@@ -1495,9 +1557,9 @@ async def grading_source_judge(
 
 
 def grading_judge_switchable(selector: str | None) -> bool:
-    """False when the source judge is a self-hosted route: a regrade clones
-    the gateway route and cannot rebuild it for another judge."""
-    return not is_self_hosted_judge_route(selector or "")
+    """False when the source judge rides the job's gateway route (self-hosted
+    or CheaperInference, 425): a regrade clones the route, never rebuilds it."""
+    return _judge_rides_platform_gateway(selector) is None
 
 
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
@@ -2299,6 +2361,15 @@ async def submit_task_job(
         estimated_tokens_per_trial=estimated_tokens_per_trial,
         trial_count=trial_count,
     )
+    if gateway_intent is not None and _billed_gateway_judge(judge_selector):
+        # The judge spends on the same key: budget one more trial's worth each.
+        estimated_usd += estimate_task_job_usd(
+            agents=["judge"],
+            models=None,
+            n_attempts=trial_count,
+            tokens_per_trial=estimated_tokens_per_trial,
+            usd_per_million_tokens=blended_usd_per_million_tokens,
+        )
     bindings: dict[CredentialRole, UUID] = {}
     selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):

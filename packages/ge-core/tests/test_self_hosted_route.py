@@ -171,6 +171,29 @@ def test_verifier_reaches_a_self_hosted_judge_over_the_openai_route(
     }
 
 
+def test_verifier_reaches_a_cheaperinference_judge_over_the_openai_route(
+    tmp_path: Path,
+) -> None:
+    """425 layer B: a CheaperInference judge rides the job's gateway route
+    the same way a self-hosted judge does (mirrors the test above)."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec(extra_env={"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"})
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
+    # The agent keeps its own (Anthropic) protocol...
+    assert agent_env.env == {
+        "ANTHROPIC_API_KEY": "sk-virtual",
+        "ANTHROPIC_BASE_URL": "http://localhost:4000",
+    }
+    # ...while the LiteLLM-based judge gets the OpenAI-compatible gateway
+    # route, its "openai/" wrapper stripped just like litellm strips it.
+    assert verifier_env.env == {
+        "OPENAI_API_KEY": "sk-virtual",
+        "OPENAI_BASE_URL": "http://localhost:4000/v1",
+    }
+
+
 def test_a_self_hosted_alias_fits_the_agents_gateway_channel(tmp_path: Path) -> None:
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
     spec = _spec(

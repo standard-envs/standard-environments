@@ -429,6 +429,109 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
     )
 
 
+async def test_a_cheaperinference_judge_with_a_gateway_route_assigns_no_credential(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """425 layer B: a CheaperInference judge rides the run's own gateway
+    route and takes no judge credential, the way a self-hosted judge does."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.judge_model == "cheaperinference/glm-5.3-flash"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobCredential)
+            .where(JobCredential.job_id == route.job_id)
+        )
+        == 0
+    )
+    # 425 Codex: red before -- the key's budget covered only the agent, so
+    # grading on the same key could exhaust it; one judge trial is added.
+    settings = get_api_settings()
+    agent_only = estimate_task_job_usd(
+        agents=["goose"],
+        models=None,
+        n_attempts=1,
+        tokens_per_trial=settings.job_estimated_tokens_per_trial,
+        usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
+    )
+    assert float(route.max_budget_usd) == pytest.approx(2 * agent_only)
+
+
+async def test_a_cheaperinference_judge_on_a_byok_route_is_refused(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """425 Codex: red before -- a platform-funded judge joined the user's own
+    CheaperInference key, mixing two funding sources in one usage row."""
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {
+                    "harness": "goose",
+                    "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                }
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "is platform-funded and cannot share a run on your own" in response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_a_cheaperinference_judge_without_the_gateway_is_refused(
+    client: httpx.AsyncClient, session, task
+) -> None:
+    """A CheaperInference judge grades through the platform gateway or not
+    at all -- mirrors test_a_self_hosted_judge_without_the_gateway_is_refused."""
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert (
+        "the CheaperInference judge rides the run's platform gateway route"
+        in refused.text
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
 async def test_gateway_launch_admits_a_live_model_absent_from_the_smoke_pin(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -3154,6 +3257,29 @@ async def test_a_regrade_refuses_to_switch_to_or_from_a_self_hosted_judge(
     assert response.json()["detail"] == (
         "a regrade keeps the source's gateway route; switching to or from a "
         "self-hosted judge needs a new run"
+    )
+
+
+async def test_a_regrade_refuses_to_switch_to_a_cheaperinference_judge(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """425 controller review: red before -- the switch was accepted, then the
+    grader failed on a gateway key never widened for the new judge alias."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ci-judge-switch"
+    )
+    assert source.gateway_route is None
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "a regrade keeps the source's gateway route; switching to or from a "
+        "cheaperinference judge needs a new run"
     )
 
 
@@ -6527,3 +6653,79 @@ async def test_a_job_whose_publish_started_is_held_not_refused(
     assert job.pending_image_publish_dataset == "example"
     assert job.pending_image_publish_deadline_at is not None
     assert job.last_error == "waiting for image publish dataset-images/plain/example"
+
+
+async def test_a_cheaperinference_regrade_refusal_names_its_own_provider(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """CodeRabbit outside-diff on PR 431: the regrade refusal said
+    "self-hosted" for every gateway-routed judge, CheaperInference included."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source_dir = tmp_path / "grading-source-ci-judge"
+    trial_name = "widget__ci-judge"
+    trial_dir = source_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    source.output_dir = str(source_dir)
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=source.job_id,
+        trial_name=trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="goose",
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="VerifierTimeoutError",
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(trial)
+    await session.flush()
+    stored = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "regrade key",
+            "secret": "sk-or-v1-regrade-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8E",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert stored.status_code == 201, stored.text
+
+    refused = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"judge_credential_id": stored.json()["credential_id"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "cannot be combined with a judge credential" in refused.text
+    assert "cheaperinference" in refused.text
+    assert "self-hosted" not in refused.text

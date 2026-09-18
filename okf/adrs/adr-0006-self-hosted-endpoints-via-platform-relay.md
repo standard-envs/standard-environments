@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - ssrf
   - litellm
-timestamp: "2026-09-15T12:52:57Z"
+timestamp: "2026-09-17T15:32:02Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/models/self_hosted.py"
@@ -21,8 +21,8 @@ sources:
   - "infra/relay/frps.toml"
 verified:
   by: "controller"
-  at: "2026-09-15T18:30:00Z"
-  method: "decision 5 amended: platform proof admits self-hosted aliases; then as before: PR 391 r2: codex catalog composite rules; CLI readers share a bounded reaper; then as before: PR 391 r1: codex catalog composite filter + CLI reader cancellation cleanup; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: source review; re-attested for ticket 193, which added a catalog_public declarative field to model_providers.py (set only on the openrouter row) alongside the self-hosted row this ADR governs, without changing the self-hosted relay decision, its row, or its credential-derived catalog"
+  at: "2026-09-17T15:23:55Z"
+  method: "ticket 425: generalized self-hosted's own litellm-native openai/ judge-route wrapper into a reusable ModelProvider field (judge_route_wrapper/judge_admits) so CheaperInference's judge route can wrap its harbor model name the same way; self-hosted's own row, relay decision, and credential-derived catalog are unchanged (judge_route_prefix defaults to the prior harbor_model_prefix when no wrapper is set). then as before: decision 5 amended: platform proof admits self-hosted aliases; then as before: PR 391 r2: codex catalog composite rules; CLI readers share a bounded reaper; then as before: PR 391 r1: codex catalog composite filter + CLI reader cancellation cleanup; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: source review; re-attested for ticket 193, which added a catalog_public declarative field to model_providers.py (set only on the openrouter row) alongside the self-hosted row this ADR governs, without changing the self-hosted relay decision, its row, or its credential-derived catalog"
   status: pass
 stale_after: "2027-09-02"
 related:

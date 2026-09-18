@@ -195,3 +195,57 @@ def test_codex_enumerates_its_catalog_with_the_account_api_key() -> None:
     assert MODEL_PROVIDERS["codex"].catalog_credential_kinds == (
         CredentialKind.API_KEY,
     )
+
+
+# -- 425: CheaperInference as a judge backend --------------------------------
+
+
+def test_cheaperinference_is_one_row_served_by_both_surfaces() -> None:
+    """425: the row flip that lists CheaperInference in the judge dropdown."""
+    row = MODEL_PROVIDERS["cheaperinference"]
+    assert row.serves(ModelSurface.RUN) and row.serves(ModelSurface.JUDGE)
+    assert row.judge_selector is JudgeSelector.PROVIDER_ROUTE
+    assert row.label == "cheaperinference — provider model"
+    # The run surface's harbor model name is untouched by the judge wrapper.
+    assert row.harbor_model_name("glm-5.3-flash") == "cheaperinference/glm-5.3-flash"
+    assert row.admits_model("glm-5.3-flash")
+
+
+def test_cheaperinference_judge_route_wraps_the_harbor_model_name() -> None:
+    """litellm has no native `cheaperinference` provider (425, proved live):
+    the judge route wraps the harbor model name in `openai/`."""
+    row = MODEL_PROVIDERS["cheaperinference"]
+    assert row.judge_route_prefix == "openai/cheaperinference"
+    assert row.judge_admits is not None
+    assert row.judge_admits("openai/cheaperinference/glm-5.3-flash")
+    # The judge shape is tighter than `admits`: it requires the wrapper and
+    # a nonempty slug, and it refuses a self-hosted-shaped value outright.
+    assert not row.judge_admits("openai/sh-deadbeef-qwen2.5-coder")
+    assert not row.judge_admits("cheaperinference/glm-5.3-flash")
+
+
+def test_a_judge_route_wrapper_needs_a_provider_route_judge() -> None:
+    with pytest.raises(ValueError, match="provider-route judge"):
+        _row(judge_route_wrapper="openai")
+    with pytest.raises(ValueError, match="provider-route judge"):
+        _row(judge_admits=lambda value: True)
+
+
+def test_a_provider_route_row_with_no_wrapper_keeps_its_own_prefix() -> None:
+    """openrouter and self-hosted are unaffected: no wrapper, same prefix."""
+    assert MODEL_PROVIDERS["openrouter"].judge_route_prefix == "openrouter"
+    assert MODEL_PROVIDERS["self-hosted"].judge_route_prefix == "openai"
+    assert MODEL_PROVIDERS["openrouter"].judge_admits is None
+    assert MODEL_PROVIDERS["self-hosted"].judge_admits is None
+
+
+def test_self_hosted_and_cheaperinference_judges_ride_the_platform_gateway() -> None:
+    """425 layer B: both take no separate judge credential (openrouter does)."""
+    assert MODEL_PROVIDERS["self-hosted"].judge_via_platform_gateway is True
+    assert MODEL_PROVIDERS["cheaperinference"].judge_via_platform_gateway is True
+    assert MODEL_PROVIDERS["openrouter"].judge_via_platform_gateway is False
+
+
+def test_a_platform_gateway_judge_needs_a_provider_route_judge() -> None:
+    with pytest.raises(ValueError, match="provider-route judge"):
+        _row(judge_via_platform_gateway=True)

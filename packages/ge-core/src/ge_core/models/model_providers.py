@@ -15,6 +15,7 @@ from types import MappingProxyType
 from ge_core.harbor.agy_models import AGY_MODELS, ANTIGRAVITY_ROUTE_PREFIX
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
+    is_cheaperinference_judge_route,
     is_cheaperinference_model_id,
     is_claude_judge_model,
     is_codex_judge_model,
@@ -126,6 +127,15 @@ class ModelProvider:
     catalog_option_bindings: tuple[tuple[str, str], ...] = ()
     disabled_reason: str | None = None
     delivery: DeliveryMode = DeliveryMode.NATIVE
+    #: Outer litellm-native provider this row's judge route wraps, when its
+    #: own prefix is not one litellm resolves (425). ``None`` keeps the route.
+    judge_route_wrapper: str | None = None
+    #: The judge-route shape, when tighter than ``admits`` (425). ``None``
+    #: reuses ``admits`` for both, as every prior row does.
+    judge_admits: Callable[[str], bool] | None = field(default=None, compare=False)
+    #: This row's judge rides the job's platform gateway route and takes no
+    #: separate credential (425): self-hosted's prior behavior, generalized.
+    judge_via_platform_gateway: bool = False
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.isascii():
@@ -165,6 +175,15 @@ class ModelProvider:
             and self.catalog_source is not CatalogSource.LIVE_ENUMERATED
         ):
             raise ValueError("a public catalog fact requires live enumeration")
+        if (
+            self.judge_route_wrapper is not None or self.judge_admits is not None
+        ) and self.judge_selector is not JudgeSelector.PROVIDER_ROUTE:
+            raise ValueError("a judge route wrapper needs a provider-route judge")
+        if (
+            self.judge_via_platform_gateway
+            and self.judge_selector is not JudgeSelector.PROVIDER_ROUTE
+        ):
+            raise ValueError("a platform-gateway judge needs a provider-route judge")
 
     @property
     def model_values(self) -> frozenset[str]:
@@ -179,6 +198,13 @@ class ModelProvider:
 
     def harbor_model_name(self, slug: str) -> str:
         return f"{self.harbor_model_prefix}/{slug}"
+
+    @property
+    def judge_route_prefix(self) -> str:
+        """The ``<prefix>`` a ``REWARDKIT_JUDGE=<prefix>/<slug>`` value takes."""
+        if self.judge_route_wrapper is None:
+            return self.harbor_model_prefix
+        return f"{self.judge_route_wrapper}/{self.harbor_model_prefix}"
 
     def admits_model(self, value: str) -> bool:
         if self.admits is not None:
@@ -289,22 +315,30 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 # gateway's OpenAI-compatible route under a slash-free alias.
                 harbor_model_prefix="openai",
                 admits=is_self_hosted_judge_route,
+                judge_via_platform_gateway=True,
             ),
             # 191: direct-API-key catalogs -- codex/claude-code already
             # enumerate live via a pinned CLI; these authenticate by key alone.
             ModelProvider(
                 id="cheaperinference",
-                label="CheaperInference",
+                label="cheaperinference — provider model",
                 access_mode=AccessMode.API_KEY,
                 credential_provider=CredentialProvider.CHEAPERINFERENCE,
                 credential_kinds=(CredentialKind.API_KEY,),
                 catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
-                surfaces=_RUN_ONLY,
+                surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,
                 harbor_model_prefix=CredentialProvider.CHEAPERINFERENCE.value,
                 admits=is_cheaperinference_model_id,
                 delivery=DeliveryMode.LITELLM_BYOK,
+                #: litellm has no native "cheaperinference" provider (425,
+                #: proved live): the judge route wraps the gateway's own.
+                judge_route_wrapper="openai",
+                judge_admits=is_cheaperinference_judge_route,
+                #: Own-key judging is a later layer (425): for now the judge
+                #: always rides the job's platform gateway route.
+                judge_via_platform_gateway=True,
             ),
             ModelProvider(
                 id="openai",
