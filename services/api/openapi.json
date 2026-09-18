@@ -10348,6 +10348,8 @@
       },
       "SandboxStage": {
         "enum": [
+          "checking_images",
+          "publishing",
           "placing",
           "acquiring_capacity",
           "booting",

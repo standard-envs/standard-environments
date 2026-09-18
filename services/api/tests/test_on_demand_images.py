@@ -164,7 +164,8 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
         bundle_root=tmp_path / "materialized",
     )
     assert individual["images"] == {"alpine:3.22": aws_image}
-    assert grouped[0][1]["images"] == {"alpine:3.22": aws_image}
+    # 427: a group freezes approved sources and defers only their liveness.
+    assert grouped[0].environment_kwargs["images"] == {"alpine:3.22": aws_image}
     provider, aws = await resolve_sandbox(
         SandboxSelection(provider="awsbatch"),
         settings=aws_settings,
@@ -222,13 +223,16 @@ async def test_newer_unrelated_catalog_row_cannot_replace_approved_source(
                 image_liveness=liveness,
             )
 
-            async def resolve(group=group, kwargs=kwargs):
-                if group:
-                    return (
-                        await resolve_run_group_sandboxes(
-                            selection, tasks=[task], **kwargs
-                        )
-                    )[0]
+            if group:
+                # 427 Codex: red before -- a group probed each approved source
+                # in the request; now it freezes them and the worker probes.
+                [held] = await resolve_run_group_sandboxes(
+                    selection, tasks=[task], **kwargs
+                )
+                assert held.environment_kwargs["images"] == {"alpine:3.22": APPROVED}
+                continue
+
+            async def resolve(kwargs=kwargs):
                 return await resolve_sandbox(selection, task=task, **kwargs)
 
             if stale:
@@ -362,7 +366,7 @@ async def test_group_keeps_colliding_alias_approvals_per_task(
         session=session,
         bundle_root=tmp_path / "materialized",
     )
-    assert [kwargs["images"] for _, kwargs in result] == [
+    assert [entry.environment_kwargs["images"] for entry in result] == [
         {"alpine:3.22": image} for image in approved
     ]
 

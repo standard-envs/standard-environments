@@ -1282,6 +1282,8 @@ async def _run_group_reads(
             JobSubmission.last_error,
             JobSubmission.environment,
             JobSubmission.external_ref,
+            JobSubmission.sandbox_preflight_pending_at,
+            JobSubmission.pending_image_publish_workflow_id,
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
         .join(
@@ -1416,13 +1418,21 @@ async def _run_group_reads(
         last_error,
         environment,
         external_ref,
+        sandbox_preflight_pending_at,
+        pending_image_publish_workflow_id,
     ) in children:
         _, statuses = child_states.setdefault(
             (group_id, task_id), (representative_job_id, [])
         )
         statuses.append((status, terminal_status, last_error))
         child_stages.setdefault((group_id, task_id), []).append(
-            sandbox_stage(environment, status, external_ref)
+            sandbox_stage(
+                environment,
+                status,
+                external_ref,
+                preflight_pending=sandbox_preflight_pending_at is not None,
+                publish_pending=pending_image_publish_workflow_id is not None,
+            )
         )
         current_job_ids.setdefault((group_id, task_id), []).append(current_job_id)
     for (group_id, task_id), (representative_job_id, statuses) in child_states.items():
@@ -1438,7 +1448,10 @@ async def _run_group_reads(
                     status=child_status,
                     stage=(
                         earliest_stage(child_stages[(group_id, task_id)])
-                        if child_status is RunStatus.RUNNING
+                        # PENDING carries a stage only for a submit pre-flight
+                        # hold (427 checking_images, 422 publishing); a plain
+                        # queued job's stage is always None.
+                        if child_status in (RunStatus.RUNNING, RunStatus.PENDING)
                         else None
                     ),
                     error=(
