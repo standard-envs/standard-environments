@@ -1092,6 +1092,68 @@ async def test_job_output_lease_reads_the_digest_from_the_handle_before_any_inge
         lease.close()
 
 
+@pytest.mark.parametrize(
+    ("failure", "outcome"),
+    [
+        (RuntimeError("503 backend error"), "unavailable"),
+        (FileNotFoundError("no object"), "missing"),
+    ],
+)
+async def test_a_lane_bucket_outage_is_unavailable_and_only_absence_is_missing(
+    session, users, tmp_path, failure, outcome
+) -> None:
+    """Review follow-on / B7 (445): the recovery's broad `except` sat under every
+    batch read, so a bucket outage read as "no such trial". Red before: both
+    cases returned the local path and the page said 404."""
+    import shutil
+
+    from ge_api.services.run_outputs import LaneOutputUnavailable
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(
+        session, name=f"outage-{outcome}", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    shipped = await LocalFileStorage(tmp_path / "lane-bucket").put_dir_layered(tree)
+    shutil.rmtree(tree)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    class _FailingBucket:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            raise failure
+
+    async def lane_output_storage(job, phase: str):
+        return _FailingBucket()
+
+    async def resolve():
+        return await resolve_job_output_lease(
+            session,
+            job,
+            artifact_cache_root=tmp_path / "cache",
+            lane_output_storage=lane_output_storage,
+            trial_name=trial.trial_name,
+        )
+
+    if outcome == "unavailable":
+        with pytest.raises(LaneOutputUnavailable, match="RuntimeError"):
+            await resolve()
+    else:
+        recovered, _, digest, lease = await resolve()
+        assert digest is None and lease is None and not recovered.exists()
+
+
 async def test_a_partially_extracted_local_tree_is_not_the_record(
     session, users, tmp_path
 ) -> None:

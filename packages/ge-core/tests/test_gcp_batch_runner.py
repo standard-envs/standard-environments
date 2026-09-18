@@ -5501,6 +5501,34 @@ async def test_materialise_discards_whatever_an_unfinished_tree_holds(
     assert not any(leftover.exists() for leftover in leftovers)
 
 
+async def test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle(
+    tmp_path: Path,
+) -> None:
+    """445 S4: a full two-phase run, then the worker's post-ack discard. 61 GB of
+    these trees had piled up; the bucket is the record, so `collect` can always
+    bring one back (a recovery, a second replica)."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED and handle.output_dir is not None
+    assert (handle.output_dir / "result.json").is_file()
+
+    removed = h.runner.discard_output(spec.job_id)
+
+    job_dir = h.runner.job_dir(spec.job_id)
+    assert sorted(removed) == ["agent", "grader"]
+    assert [p.name for p in job_dir.iterdir() if p.is_dir()] == []
+    assert (job_dir / "handle.json").is_file()
+    assert await h.runner.collect(handle)  # the bucket still answers
+    assert (handle.output_dir / "result.json").is_file()
+
+
 async def test_collect_fetches_a_result_the_terminal_poll_failed_to_extract(
     tmp_path: Path,
 ) -> None:

@@ -3030,6 +3030,7 @@ class JobService:
 
         job.last_error = current.error
         await self._ack_terminal(session, job, status=current.status)
+        await self._discard_run_output(job)
         await self._fail_fast_group_if_lane_failure(session, job, current.error)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
@@ -3231,7 +3232,28 @@ class JobService:
             job.failure_reason = "terminal_result_processing_failed"
             job.failure_retryable = False
         await self._ack_terminal(session, job, status=RunStatus.FAILED)
+        await self._discard_run_output(job)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
+
+    async def _discard_run_output(self, job: JobSubmission) -> None:
+        """445: a batch job's local trees were scratch for ingest; the bucket is the
+        record and every reader goes there, so a finished job keeps only its handle."""
+        if job.environment not in REMOTE_PHASE_LANES:
+            return
+        discard = getattr(self._runner_for(job), "discard_output", None)
+        if discard is None:
+            return
+        try:
+            removed = await asyncio.to_thread(discard, job.job_id)
+        except Exception as exc:  # noqa: BLE001 -- scratch cleanup cannot fail a job
+            logger.warning(
+                "run output cleanup failed safely for %s (%s)",
+                job.job_id,
+                type(exc).__name__,
+            )
+            return
+        if removed:
+            logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
     # -- poll ------------------------------------------------------------
 

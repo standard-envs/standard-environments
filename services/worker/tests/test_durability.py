@@ -5016,6 +5016,43 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     assert polled == [first_id, second_id]
 
 
+@pytest.mark.parametrize(("lane", "discards"), [("gcpbatch", 1), ("docker", 0)])
+async def test_a_finished_batch_job_discards_its_local_trees(
+    session, users, worker_settings, monkeypatch, lane, discards
+) -> None:
+    """445 S4: after the terminal ack a batch lane's trees are scratch; the docker
+    lane's run folder is its record and is never touched."""
+
+    class DiscardingRunner(FakeRunner):
+        def __init__(self, **kwargs) -> None:
+            super().__init__(**kwargs)
+            self.trees_discarded: list[UUID] = []
+
+        def discard_output(self, job_id: UUID) -> list[str]:
+            self.trees_discarded.append(job_id)
+            return ["agent", "grader"]
+
+    runner = DiscardingRunner(result=job_result([trial_result()]))
+    service = make_service(
+        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
+    )
+    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.environment = lane
+    await session.flush()
+    await service.poll(session, job)
+    assert runner.trees_discarded == []  # never while the job runs
+    runner.status_value = RunStatus.SUCCEEDED
+
+    finished = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert finished.status is RunStatus.SUCCEEDED
+    assert runner.trees_discarded == [job.job_id] * discards
+
+
 async def test_a_batch_lane_job_gets_no_preview_work_from_the_worker(
     session, users, worker_settings, monkeypatch
 ) -> None:

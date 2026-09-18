@@ -61,7 +61,11 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
-from ge_api.services.run_outputs import LaneOutputStorage, job_output_reference
+from ge_api.services.run_outputs import (
+    LaneOutputStorage,
+    LaneOutputUnavailable,
+    job_output_reference,
+)
 from ge_api.services.visibility import public_task_trial_clause
 from ge_core.bundle import bundle_path, digest_from_bundle_path, materialise_bundle
 from ge_core.codex_projection import TailLimitError
@@ -516,8 +520,10 @@ async def resolve_retained_output_lease(
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
     source_digest: str | None = None,
     select: Callable[[LayerEntry], bool] | None = None,
+    surface_outage: bool = False,
 ) -> tuple[Path, Path | None, str | None, SnapshotLease | None]:
-    """Resolve output and transfer a held cache lease to its reader."""
+    """Resolve output and transfer a held cache lease to its reader. With
+    *surface_outage*, only "not there" is a miss; an outage raises (445 B7)."""
     path = Path(output_dir)
     digest = digest_from_bundle_path(path)
     if storage is None or artifact_cache_root is None or digest is None:
@@ -570,8 +576,14 @@ async def resolve_retained_output_lease(
         if recovered is None:
             return path, None, None, None
         return recovered, artifact_cache_root, digest, lease
-    except Exception:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
+    except Exception as exc:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
         logger.warning("leased retained snapshot recovery failed", exc_info=True)
+        # Adapters raise FileNotFoundError for an absent object, ValueError for a
+        # malformed one; anything else is the bucket failing, not the tree missing.
+        if surface_outage and not isinstance(exc, (FileNotFoundError, ValueError)):
+            raise LaneOutputUnavailable(
+                f"the job's bucket could not be read: {type(exc).__name__}"
+            ) from exc
         return path, None, None, None
 
 
@@ -1007,6 +1019,8 @@ async def resolve_job_output_lease(
             max_cache_files=max_cache_files,
             source_digest=located.source_digest,
             select=located.select,
+            # A lane bucket is the only copy: its outage is never "no such trial".
+            surface_outage=located.owned,
         )
     finally:
         await located.close()

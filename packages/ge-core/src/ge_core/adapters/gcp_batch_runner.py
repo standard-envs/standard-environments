@@ -15,7 +15,6 @@ import json
 import logging
 import os
 import random
-import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -27,6 +26,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from ge_core import build_info
+from ge_core.batch_scratch import discard_phase_trees, extract_phase_tree
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.client import (
@@ -2380,11 +2380,11 @@ class GcpBatchRunner:
                 marker = target / LOCAL_JOBS_SUBDIR / str(archive_job) / "result.json"
                 if marker.is_file():
                     continue
-                if target.is_dir():
-                    # 445: no marker means a killed extraction; the bucket is the
-                    # record, so whatever is here is discarded, never a refusal.
-                    shutil.rmtree(target)
-                await self._materialise_digest(record.output_digest, target)
+                # 445: no marker means no tree; the bucket is the record, so whatever
+                # is here is replaced, never a refusal.
+                await extract_phase_tree(
+                    target, record.output_digest, self._materialise_digest
+                )
         return typed.model_copy(update={"materialised": True})
 
     async def _delete_secret(self, typed: GcpBatchHandle) -> GcpBatchHandle:
@@ -2660,6 +2660,10 @@ class GcpBatchRunner:
                 f"no Harbor result at {result_path}; job may still be running"
             )
         return json.loads(result_path.read_text())
+
+    def discard_output(self, job_id: UUID) -> list[str]:
+        """445: the phase trees were scratch for ingest; the bucket keeps the record."""
+        return discard_phase_trees(self.job_dir(job_id))
 
     def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
         """The only secret the lane holds is in Secret Manager; it is deleted

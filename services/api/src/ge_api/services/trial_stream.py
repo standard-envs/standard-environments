@@ -31,6 +31,7 @@ from ge_api.services.job_logs import (
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
     LaneOutputStorage,
+    LaneOutputUnavailable,
     LiveRelayStore,
 )
 from ge_api.services.trial_artifacts import (
@@ -297,6 +298,8 @@ async def relay_final_trajectory(
             before_recovery=session.close,
             **output_lease,
         )
+    except LaneOutputUnavailable:
+        return TrajectoryAvailability.REFUSED, None, None
     except (OSError, ValueError):
         return TrajectoryAvailability.ABSENT, None, None
 

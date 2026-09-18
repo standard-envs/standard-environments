@@ -6,7 +6,6 @@ import asyncio
 import copy
 import json
 import logging
-import shutil
 import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -40,6 +39,7 @@ from ge_core.aws_batch.registry_credentials import (
     RegistryCredentials,
     WorkerTokenSource,
 )
+from ge_core.batch_scratch import discard_phase_trees, extract_phase_tree
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.gcp_batch.egress import require_workload_image_names, sidecar_local_name
 from ge_core.gcp_batch.manifest import (
@@ -1333,11 +1333,8 @@ class AwsBatchRunner:
                     raise ValueError("cannot collect incomplete phase evidence")
                 continue
             target = self.job_dir(typed.job_id) / phase.value
-            if target.exists():
-                shutil.rmtree(target)
-            await self._cas(record.region, phase.value).materialise_dir(
-                record.output_digest, target
-            )
+            cas = self._cas(record.region, phase.value)
+            await extract_phase_tree(target, record.output_digest, cas.materialise_dir)
         typed.materialised = True
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
@@ -1441,6 +1438,10 @@ class AwsBatchRunner:
             await self._materialise(typed)
             await self._save(typed)
         return json.loads(result.read_text())
+
+    def discard_output(self, job_id: UUID) -> list[str]:
+        """445: the phase trees were scratch for ingest; the bucket keeps the record."""
+        return discard_phase_trees(self.job_dir(job_id))
 
     def provider_metadata(self, job_id: UUID) -> dict[str, Any] | None:
         typed = self._handles.get(job_id)
