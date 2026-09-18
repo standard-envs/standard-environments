@@ -27,12 +27,7 @@ from ge_api.services.endpoints import (
     Resolver,
     _probe_target,
 )
-from ge_api.services.studio_control import (
-    StudioLoadInFlight,
-    StudioLoadJob,
-    begin_load,
-    evict_job,
-)
+from ge_api.services.studio_control import StudioLoadJob, begin_load, evict_job
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
 from ge_core.adapters.studio_control import StudioLoadOptions
@@ -367,9 +362,6 @@ async def _studio_load_outcome(
             jobs=jobs,
             sessionmaker=sessionmaker,
         )
-    except StudioLoadInFlight:
-        # Another worker process owns this endpoint's load (430).
-        return _LoadOutcome(f"waiting for the load on {label} to finish")
     except (EndpointNotFound, EndpointRefused) as exc:
         # A concurrent manual Load claimed it first; join it next tick.
         logger.info("could not start loading %s on %s: %s", model_name, label, exc)

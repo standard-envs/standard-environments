@@ -12,12 +12,7 @@ from typing import Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import (
-    AsyncConnection,
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
-)
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint
@@ -184,52 +179,6 @@ def load_options_for(
     )
 
 
-class StudioLoadInFlight(EndpointRefused):
-    """Another process holds this endpoint's load lock (430)."""
-
-
-def _load_lock_key(endpoint_id: UUID) -> dict[str, str]:
-    return {"key": f"studio-load:{endpoint_id}"}
-
-
-async def _hold_load_lock(
-    sessionmaker: async_sessionmaker[AsyncSession], endpoint_id: UUID
-) -> AsyncConnection | None:
-    """Own the load on its own connection, so every worker process sees the
-    lock and Postgres frees it if this one dies (430)."""
-    bind = sessionmaker.kw.get("bind")
-    engine = bind.engine if isinstance(bind, AsyncConnection) else bind
-    if not isinstance(engine, AsyncEngine):
-        return None
-    connection = await engine.connect()
-    held = bool(
-        await connection.scalar(
-            sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"),
-            _load_lock_key(endpoint_id),
-        )
-    )
-    await connection.commit()
-    if held:
-        return connection
-    await connection.close()
-    raise StudioLoadInFlight("another process is loading on this endpoint")
-
-
-async def _release_load_lock(
-    connection: AsyncConnection | None, endpoint_id: UUID
-) -> None:
-    if connection is None:
-        return
-    try:
-        await connection.execute(
-            sa.text("SELECT pg_advisory_unlock(hashtext(:key))"),
-            _load_lock_key(endpoint_id),
-        )
-        await connection.commit()
-    finally:
-        await connection.close()
-
-
 async def _clear_loaded_flags(
     sessionmaker: async_sessionmaker[AsyncSession], endpoint_id: UUID
 ) -> None:
@@ -268,7 +217,6 @@ async def begin_load(
     existing = jobs.get(endpoint.endpoint_id)
     if existing is not None and existing.state == "loading":
         raise EndpointRefused("a load is already in progress for this endpoint")
-    lock_connection = await _hold_load_lock(sessionmaker, endpoint.endpoint_id)
     target = await _target(session, store, settings, resolver, endpoint)
     routing = routing_snapshot(endpoint)
     resolved_transport = _load_transport(transport)
@@ -398,7 +346,6 @@ async def begin_load(
         finally:
             if load_sent and job.state == "failed":
                 await _clear_loaded_flags(sessionmaker, endpoint_id)
-            await _release_load_lock(lock_connection, endpoint_id)
 
     job.task = asyncio.create_task(run())
     return job

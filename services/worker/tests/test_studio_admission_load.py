@@ -665,49 +665,6 @@ async def test_a_worker_never_loads_for_a_kind_it_does_not_claim(
     assert endpoint.endpoint_id not in load_jobs
 
 
-async def test_a_second_worker_process_never_sends_a_duplicate_load(
-    session, users, engine
-) -> None:
-    """Codex (PR 430): load ownership is a Postgres advisory lock, so a peer
-    worker waits instead of sending its own /v1/load."""
-    import sqlalchemy as sa
-
-    alias = "sh-00000122-model"
-    endpoint, _model = await _endpoint(
-        session,
-        users,
-        label="studio-load-p",
-        alias=alias,
-        parallel_slots=None,
-        loaded=False,
-    )
-    job = _job(status=RunStatus.PENDING, alias=alias)
-    session.add(job)
-    await session.flush()
-    server = _StudioServer(f"unsloth/{alias}", alias)
-    load_jobs: dict[UUID, StudioLoadJob] = {}
-
-    async with engine.connect() as peer:
-        held = await peer.scalar(
-            sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"),
-            {"key": f"studio-load:{endpoint.endpoint_id}"},
-        )
-        assert held
-        admission = await _tick(
-            session,
-            sessionmaker=await _session_bound_sessionmaker(session),
-            load_jobs=load_jobs,
-            transport=server,
-        )
-
-    assert ("POST", "/v1/load") not in server.calls
-    assert load_jobs == {}
-    assert (
-        admission.wait_reasons[job.job_id]
-        == "waiting for the load on studio-load-p to finish"
-    )
-
-
 async def test_a_worker_never_loads_for_an_environment_it_does_not_serve(
     session, users
 ) -> None:
