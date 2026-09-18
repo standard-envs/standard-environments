@@ -3351,6 +3351,65 @@ async def test_a_regrade_to_a_gateway_judge_is_refused_without_a_gateway(
     )
 
 
+async def test_a_regrade_to_a_gateway_judge_refuses_a_judge_credential(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review I3 (445): the credential would replace the gateway verifier channel
+    and spend outside the gateway's accounting; refused before anything is queued."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ci-judge-with-key"
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    openai_key = await _openai_key(client, "ci-judge-with-key")
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+            "judge_credential_id": openai_key,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "a cheaperinference judge grades through the platform gateway; "
+        "it cannot be combined with a judge credential"
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
+
+async def test_a_regrade_judge_route_refuses_a_byok_funded_source(session) -> None:
+    """Review I3 (445): one key carries one funding source; a platform-funded
+    judge route is never minted beside a user-funded run (425 Codex rule)."""
+    from types import SimpleNamespace
+
+    from ge_api.services.jobs import JobSubmissionRefused, _regrade_judge_route
+
+    byok_source = SimpleNamespace(funding_route="byo_api_key", max_budget_usd=5.0)
+
+    with pytest.raises(JobSubmissionRefused, match="BYOK retries require a fresh"):
+        await _regrade_judge_route(
+            session,
+            byok_source,  # type: ignore[arg-type]
+            _RecordingGatewayRouteLifecycle(),
+            uuid4(),
+            user_id="dev-contributor",
+            judge_selector="openai/cheaperinference/glm-5.3-flash",
+            budget_usd=1.0,
+        )
+
+
 async def test_a_regrade_to_an_unserved_self_hosted_judge_is_refused(
     client, api_app, session, users, task, tmp_path
 ) -> None:

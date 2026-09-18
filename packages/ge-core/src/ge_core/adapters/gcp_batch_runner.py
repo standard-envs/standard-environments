@@ -2665,10 +2665,15 @@ class GcpBatchRunner:
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
         output_dir = handle.output_dir or self._output_dir(handle.job_id)
         result_path = Path(output_dir) / "result.json"
-        typed = self.read_typed_handle(handle.job_id)
-        if not result_path.exists() and typed is not None:
-            # 445: the bucket is the record; redo an extraction a poll missed.
-            self._write_handle(await self._materialise(typed))
+        if not result_path.exists():
+            # 445: the bucket is the record; redo an extraction a poll missed. The
+            # durable handle, so a replica that never held `handle.json` recovers.
+            try:
+                typed = self._rehydrate(handle)
+            except GcpBatchRefused:
+                typed = None
+            if typed is not None:
+                self._write_handle(await self._materialise(typed))
         if not result_path.exists():
             raise FileNotFoundError(
                 f"no Harbor result at {result_path}; job may still be running"

@@ -19,7 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
 from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import load_job_log_redaction_materials
-from ge_api.services.run_outputs import LaneOutputStorage, phase_output_digests
+from ge_api.services.run_outputs import (
+    LaneOutputStorage,
+    LaneOutputUnavailable,
+    phase_output_digests,
+)
 from ge_api.services.task_workspace import _await_without_cancelling
 from ge_core.adapters.factory import load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
@@ -263,17 +267,31 @@ async def phase_storage(
     raise ValueError("no remote phase storage for this lane")
 
 
+#: Lanes whose phases ship their output tree to a bucket (`phase_storage`).
+_REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
+
+
 def lane_output_storage_for(
     settings: Settings, secrets: SecretStore
 ) -> LaneOutputStorage:
-    """445: `phase_storage` as the locator's opener; None where a lane has no
-    remote tree or the handle names another estate."""
+    """445: `phase_storage` as the locator's opener; None only for a lane with
+    no remote tree. A batch handle this estate cannot open is unavailable, loudly."""
 
     async def open_phase(job: JobSubmission, phase: str) -> ObjectStorage | None:
+        if job.environment not in _REMOTE_PHASE_LANES:
+            return None
         try:
             return await phase_storage(settings, secrets, job, phase)
-        except (ValueError, TypeError, AttributeError):
-            return None
+        except (ValueError, TypeError, AttributeError) as exc:
+            logger.warning(
+                "Cannot open lane output storage job=%s phase=%s: %s",
+                job.job_id,
+                phase,
+                exc,
+            )
+            raise LaneOutputUnavailable(
+                f"trial outputs are unavailable: {exc}"
+            ) from exc
 
     return open_phase
 
@@ -386,7 +404,7 @@ async def read_job_logs(
     running = (
         status == RunStatus.RUNNING and getattr(job, "terminal_status", None) is None
     )
-    if job.environment not in {"gcpbatch", "awsbatch"}:
+    if job.environment not in _REMOTE_PHASE_LANES:
         try:
             log = await asyncio.to_thread(
                 local_log, job, scrub_log, whole_lines=running

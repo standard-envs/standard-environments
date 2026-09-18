@@ -1,8 +1,5 @@
-"""Where a job's finished output lives when this host's disk does not hold it (445).
-
-A batch lane ships each phase's output tree to the lane's bucket and records the
-tree's digest on `job_provider_phases`; the bucket is the record, the disk a cache.
-"""
+"""445: where a job's finished output lives when this host's disk lacks it. A batch
+lane ships each phase tree to its bucket by digest; the bucket is the record."""
 
 from __future__ import annotations
 
@@ -21,6 +18,12 @@ from ge_core.ports.storage import ObjectStorage
 #: (job, phase) -> read-side storage of that phase's output bucket, or None.
 #: The caller owns the handle and closes it (`job_logs.phase_storage` opens one).
 LaneOutputStorage = Callable[[JobSubmission, str], Awaitable[ObjectStorage | None]]
+
+
+class LaneOutputUnavailable(RuntimeError):
+    """The job's shipped tree exists but this deployment cannot open its bucket
+    (another estate after a migration); never the same as "no such trial"."""
+
 
 #: A phase tree holds Harbor's job directory here (`LOCAL_JOBS_SUBDIR`).
 _JOBS_SUBDIR = "jobs"
@@ -71,9 +74,11 @@ class JobOutputReference:
             await close()
 
 
-def _populated(path: Path) -> bool:
+def _complete(output_dir: Path) -> bool:
+    """The runner's own completeness marker (`_materialise` trusts the same file):
+    `materialise_dir` writes in place, so non-empty is not extracted."""
     try:
-        return path.is_dir() and any(path.iterdir())
+        return (output_dir / "result.json").is_file()
     except OSError:
         return False
 
@@ -93,7 +98,7 @@ async def job_output_reference(
     if (
         artifact_cache_root is None
         or lane_output_storage is None
-        or _populated(Path(job.output_dir))
+        or _complete(Path(job.output_dir))
     ):
         return local
     rows = (

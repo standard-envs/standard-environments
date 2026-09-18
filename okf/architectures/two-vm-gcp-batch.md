@@ -284,9 +284,13 @@ refuses a tree with any file left in it, so a pull-written file missing from
 that set fails every job whose phase was pulled even once; the position file was
 missing until 2026-09-18 (`test_stash_leaves_nothing_a_real_pull_wrote`).
 `collect` re-runs `_materialise` when the local `result.json` is missing (ticket
-445), so a terminal poll that failed to extract is healed by the worker's next
-result-processing attempt, or by an operator's free result recovery, instead of
-ending as "harbor reported success but wrote no result"
+445), resolving the handle through `_rehydrate` (the local `handle.json`, else the
+durable `external_ref` column, as `status` and `cancel` do), so the replica that
+claims the row need not be the one that ran it
+(`test_collect_on_another_worker_recovers_from_the_durable_handle`). A terminal poll
+that failed to extract is therefore healed by any worker's next result-processing
+attempt, or by an operator's free result recovery, instead of ending as "harbor
+reported success but wrote no result"
 (`test_collect_fetches_a_result_the_terminal_poll_failed_to_extract`). The bucket
 is the record; the run directory on the worker is a cache of it. The
 console is the last 414 layer.

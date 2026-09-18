@@ -1096,6 +1096,7 @@ async def resolve_trial_artifacts(
         # refuse the original. Release its lease before recovering the projection.
         if snapshot_lease is not None:
             snapshot_lease.close()
+        selected_original = False  # what follows is the projection, not the original
         (
             output_path,
             retained_cache_root,

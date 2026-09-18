@@ -405,12 +405,15 @@ publication rather than counting every publication that shares the task.
 
 A batch lane's finished run is served through the same cache (ticket 445,
 `services/api/src/ge_api/services/run_outputs.py`). `job_output_reference` returns
-the job's own `output_dir` while this host still holds a populated tree, and
-otherwise the grader phase's shipped tree (the agent's for a job that never
+the job's own `output_dir` only while this host holds a complete tree (the runner's
+`result.json` marker, since `materialise_dir` writes in place and a killed extraction
+leaves a non-empty one), and otherwise the grader phase's shipped tree (the agent's for a job that never
 graded), addressed by `phase_output_digests` and opened through
 `job_logs.phase_storage`, the opener retained job logs already used for GCP and
 AWS. The job's directory sits at `jobs/<job_id>` inside that tree.
-`resolve_job_output_lease` is the one seam `resolve_trial_artifacts`,
+A batch handle this estate cannot open (another bucket or project after a
+migration) raises `LaneOutputUnavailable` and the routes answer 503, never the 404
+that means "no such trial". `resolve_job_output_lease` is the one seam `resolve_trial_artifacts`,
 `resolve_trial_stream` and `prepare_trial_analysis` share, and it closes the lane
 handle it opened. The byte, entry and eviction limits below apply unchanged, so
 an API container that never held a run directory serves it within a capped cache.

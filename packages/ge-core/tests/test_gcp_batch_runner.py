@@ -5626,3 +5626,41 @@ async def test_collect_fetches_a_result_the_terminal_poll_failed_to_extract(
     assert (handle.output_dir / "result.json").is_file()
     typed = h.runner.read_typed_handle(spec.job_id)
     assert typed is not None and typed.materialised
+
+
+async def test_collect_on_another_worker_recovers_from_the_durable_handle(
+    tmp_path: Path,
+) -> None:
+    """Review C1 (445): recovery lands on whichever replica claims the row, which
+    never held `handle.json`; `external_ref` is the handle, as `status` reads it."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.external_ref is not None
+
+    replica = GcpBatchRunner(
+        tmp_path / "another-worker-runs",
+        settings=h.settings,
+        task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
+        clients=h._clients,
+        n_concurrent_trials=2,
+        clock=lambda: h.now,
+    )
+    # What the worker's terminalization lane builds from the database row.
+    claimed = RunHandle(
+        job_id=spec.job_id,
+        status=RunStatus.RUNNING,
+        external_ref=handle.external_ref,
+        output_dir=replica._output_dir(spec.job_id),
+    )
+
+    result = await replica.collect(claimed)
+
+    assert isinstance(result, dict) and result
+    assert (replica._output_dir(spec.job_id) / "result.json").is_file()

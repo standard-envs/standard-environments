@@ -80,7 +80,7 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
-from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.run_outputs import LaneOutputStorage, LaneOutputUnavailable
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -211,18 +211,23 @@ async def stream_trial(
     trial_id: str,
 ) -> StreamingResponse:
     """Stream normalized preview steps, then the worker-sealed ATIF document."""
-    resolved = await resolve_trial_stream(
-        session,
-        principal,
-        trial_id,
-        storage=artifact_storage,
-        artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
-        lane_output_storage=lane_outputs,
-        max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
-        max_cache_bytes=settings.trial_artifact_cache_max_bytes,
-        max_snapshot_files=settings.trial_artifact_snapshot_max_files,
-        max_cache_files=settings.trial_artifact_cache_max_files,
-    )
+    try:
+        resolved = await resolve_trial_stream(
+            session,
+            principal,
+            trial_id,
+            storage=artifact_storage,
+            artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+            lane_output_storage=lane_outputs,
+            max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
+            max_cache_bytes=settings.trial_artifact_cache_max_bytes,
+            max_snapshot_files=settings.trial_artifact_snapshot_max_files,
+            max_cache_files=settings.trial_artifact_cache_max_files,
+        )
+    except LaneOutputUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -1195,6 +1200,34 @@ async def _read_resolved_artifact(
 
 
 async def _resolve_trial_artifacts(
+    session: DbSession,
+    principal: Principal,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
+    *,
+    lane_outputs: LaneOutputStorage | None = None,
+) -> ResolvedTrialArtifacts | None:
+    try:
+        return await _resolve_trial_artifacts_or_raise(
+            session,
+            principal,
+            services,
+            artifact_storage,
+            original_artifact_storage,
+            settings,
+            trial_id,
+            lane_outputs=lane_outputs,
+        )
+    except LaneOutputUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+
+async def _resolve_trial_artifacts_or_raise(
     session: DbSession,
     principal: Principal,
     services: CoreServices,
