@@ -67,7 +67,10 @@ from ge_core.models.job_env import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import CODEX_MODEL_EFFORTS
-from ge_core.models.model_shapes import is_self_hosted_judge_route
+from ge_core.models.model_shapes import (
+    is_cheaperinference_judge_route,
+    is_self_hosted_judge_route,
+)
 from ge_core.models.review import (
     AuthoredRunStatus,
     ReviewDecision,
@@ -434,10 +437,15 @@ class OpenRouterJudgeJobEnvSelectors(BaseModel):
     @classmethod
     def _shaped_route(cls, value: str) -> str:
         # Message must not restate the supplied value.
-        if not (is_openrouter_judge_route(value) or is_self_hosted_judge_route(value)):
+        if not (
+            is_openrouter_judge_route(value)
+            or is_self_hosted_judge_route(value)
+            or is_cheaperinference_judge_route(value)
+        ):
             raise ValueError(
                 "REWARDKIT_JUDGE must be a CLI judge name, an "
-                "openrouter/<vendor>/<model> route, or a self-hosted openai/sh-… route"
+                "openrouter/<vendor>/<model> route, a self-hosted openai/sh-… "
+                "route, or an openai/cheaperinference/<model> route"
             )
         return value
 

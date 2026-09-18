@@ -903,6 +903,13 @@ def test_live_claude_model_downgrade_refuses_and_preserves_rules(
                 ),
                 {"job": job_id},
             )
+
+        # Later migrations sit above 232; step down to it first so the guard
+        # under test is the one that refuses. The preserved-rules baseline is
+        # taken HERE, at 232 -- not at head, which later migrations may still
+        # extend with unrelated selector rows (425).
+        command.downgrade(config, "232a1b2c3d4e")
+        with engine.connect() as connection:
             rules_before = (
                 connection.execute(
                     sa.text(
@@ -917,10 +924,6 @@ def test_live_claude_model_downgrade_refuses_and_preserves_rules(
                 .scalars()
                 .all()
             )
-
-        # Later migrations sit above 232; step down to it first so the guard
-        # under test is the one that refuses.
-        command.downgrade(config, "232a1b2c3d4e")
         with pytest.raises(
             sa.exc.DBAPIError,
             match="cannot downgrade: live Claude OAuth model values exist",

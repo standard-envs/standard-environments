@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-18T17:38:12.342936+00:00",
+    "extracted_at": "2026-09-18T17:55:13.548160+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -215,12 +215,12 @@
       ],
       "description": "Architectural Decision Record: a user's own model server (LM Studio, Ollama, vLLM, LiteLLM) is reached through a platform-owned frp relay with allocated ports, or a public-HTTPS-only pasted URL, and every harness reaches it through the platform LiteLLM gateway under a slash-free alias.",
       "resource": "packages/ge-core/src/ge_core/models/self_hosted.py",
-      "timestamp": "2026-09-15T12:52:57Z",
+      "timestamp": "2026-09-17T15:32:02Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "919c92a0ba37a8417a34b4e19e862aa14c171fd842def1c5ddb0808560438d9c",
+        "sha256": "4c388a40f95999e7cabc4cd7454ebf8eb98e0d75117c4a2622ccc623b923aa3b",
         "word_count": 1001,
         "verified_count": 1
       }
@@ -615,12 +615,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-17T15:35:33Z",
+      "timestamp": "2026-09-18T17:37:14Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "80b24604e5f001fc5cc3449df8e5b98d825ee30cd93171d1b10101f737f40e45",
+        "sha256": "0657c93695e8bb7b31e446b2f5cc2eb44188839f09b2bd34ada394a3c2833e2a",
         "word_count": 2713,
         "verified_count": 1
       }
@@ -697,12 +697,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-18T16:59:57Z",
+      "timestamp": "2026-09-18T17:37:14Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a70600ad5e007b384274e4a74f700b77a321e3ed812f9b7464f31e0b5e3b2105",
+        "sha256": "78d8f330f240576b137591a4e955fd01528b2b3db073de41e8a38cf90f64310f",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-18T17:38:11Z",
+      "timestamp": "2026-09-18T17:55:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e601cf511ff8c1945cf860623d4fdf781d8063cca95483ae1214dd1f8653a4ad",
+        "sha256": "80db2ac897aedf480b4efb1fa2b8e91afe7875924c68b67d9c12ce6fa66c4eea",
         "word_count": 4298,
         "verified_count": 1
       }
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-17T15:45:50Z",
+      "timestamp": "2026-09-18T17:55:13Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "05ca777bb4a2e899592e8ee52f0236f29f12e6a6c8ded14cfdae2e1e269fc3e6",
+        "sha256": "a821ca53bf7cf9367d2379d6b99560810098aa475c3b23b7c42d8485602962f6",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1673,12 +1673,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-18T16:59:57Z",
+      "timestamp": "2026-09-18T17:37:15Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ae52c9ab3388894b2f93d4b2af3296d7a412fce34b98c2a0686e04135d45f4a5",
+        "sha256": "6cc54230475303d562712a4db835a3a19325818fc0a5737cfadfb47e1a688baf",
         "word_count": 2913,
         "verified_count": 1
       }
@@ -1725,12 +1725,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-11T20:25:00Z",
+      "timestamp": "2026-09-17T15:32:02Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "660da503315e0c5e755c8c80b437bbb860ae69778aacf1ac70a74d86d033283a",
+        "sha256": "2a95bc9936e6399ac4cfa6bc8de7d390cf603766fccb187561551b064c2a67a7",
         "word_count": 913,
         "verified_count": 1
       }
