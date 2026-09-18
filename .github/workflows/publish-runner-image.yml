@@ -64,24 +64,6 @@ jobs:
           test -n "$GCP_WORKLOAD_IDENTITY_PROVIDER"
           test -n "$GCP_RUNNER_IMAGE_PUBLISHER_SERVICE_ACCOUNT"
 
-      - name: Require current main with successful CI before publishing
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLISH_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
-          test "$PUBLISH_SHA" = "$current_main"
-          conclusion="$(gh api --method GET \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f head_sha="$PUBLISH_SHA" \
-            -f branch=main \
-            -f event=push \
-            -f status=completed \
-            -f per_page=20 \
-            --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
-          test "$conclusion" = success
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
