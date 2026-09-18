@@ -23,6 +23,7 @@ from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import load_job_log_redaction_materials
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
+    REMOTE_PHASE_LANES,
     LaneOutputStorage,
     LaneOutputUnavailable,
     LiveRelayStore,
@@ -309,10 +310,6 @@ async def phase_named_store(
             located.bucket, project=located.project, client=located.client
         )
     return S3NamedObjectStore(located.bucket, client=located.client, prefix=phase)
-
-
-#: Lanes whose phases ship their output tree to a bucket (`phase_storage`).
-REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
 
 
 def lane_output_storage_for(

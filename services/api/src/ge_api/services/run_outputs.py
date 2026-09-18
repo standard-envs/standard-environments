@@ -9,16 +9,19 @@ import json
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
 from ge_core.bundle import bundle_path
 from ge_core.gcp_batch.objects import NamedObjectStore
+from ge_core.harbor.batch_evidence import batch_job_dir
 from ge_core.layer_manifest import LayerEntry
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import list_live_streams, make_stream_ref
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 #: (job, phase) -> read-side storage of that phase's output bucket, or None.
@@ -35,6 +38,8 @@ class LaneOutputUnavailable(RuntimeError):
     (another estate after a migration); never the same as "no such trial"."""
 
 
+#: Lanes whose phases ship their output tree to a bucket (`job_logs.phase_storage`).
+REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
 #: The agent phase is the only one that publishes a live stream (414).
 LIVE_RELAY_PHASE = "agent"
 
@@ -228,3 +233,51 @@ async def job_output_reference(
             output_file_cap=output_file_cap,
         ),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class PrunableTree:
+    job_id: UUID
+    job_dir: Path
+    size_bytes: int
+
+
+def _tree_bytes(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+async def prunable_batch_trees(session: AsyncSession) -> list[PrunableTree]:
+    """445 S5: batch jobs whose local phase trees are safe to delete from this host:
+    terminal, ingested, and every tree still on disk has its digest in the bucket."""
+    jobs = await session.scalars(
+        sa.select(JobSubmission)
+        .join(Job, Job.job_id == JobSubmission.job_id)
+        .where(
+            JobSubmission.environment.in_(REMOTE_PHASE_LANES),
+            JobSubmission.status.in_(
+                (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+            ),
+            JobSubmission.output_dir.is_not(None),
+        )
+    )
+    found = []
+    for job in jobs:
+        job_dir = batch_job_dir(Path(job.output_dir or ""))
+        if job_dir is None or job_dir.name != str(job.job_id):
+            continue
+        phases = await session.scalars(
+            sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job.job_id)
+        )
+        digests = phase_output_digests(job, list(phases))
+        on_disk = [name for name in _PHASE_ORDER if (job_dir / name).is_dir()]
+        if on_disk and all(digests.get(name) for name in on_disk):
+            size = sum(_tree_bytes(job_dir / name) for name in on_disk)
+            found.append(PrunableTree(job.job_id, job_dir, size))
+    return found
