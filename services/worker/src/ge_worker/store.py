@@ -50,6 +50,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services.job_env import build_job_env
+from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
@@ -575,6 +576,13 @@ async def nack(
     else:
         job.status = RunStatus.PENDING
         job.available_at = now + timedelta(seconds=retry_in_seconds)
+        # A stamp is one tick's admission, not a durable request (433 r2).
+        if LANE_RESERVATION_KEY in job.harbor_job_config:
+            job.harbor_job_config = {
+                key: value
+                for key, value in job.harbor_job_config.items()
+                if key != LANE_RESERVATION_KEY
+            }
     await session.flush()
 
 

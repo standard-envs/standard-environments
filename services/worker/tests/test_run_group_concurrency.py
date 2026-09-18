@@ -435,6 +435,63 @@ async def test_a_group_blocked_job_releases_its_studio_lane_to_a_younger_job(
     assert group.reservations == {}
 
 
+async def test_a_requeued_claim_drops_its_admission_stamp(session, users) -> None:
+    """Codex (PR 433): the stamp is one tick's admission, so a transient
+    launch failure must not pin the job to that reduced trial count."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_worker import store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=2, count=1
+    )
+    job = jobs[0]
+    job.harbor_job_config = {**job.harbor_job_config, "n_concurrent_trials": 1}
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=5)
+    await session.flush()
+
+    await worker_store.nack(session, job, error="runner unavailable")
+
+    assert job.status is RunStatus.PENDING
+    assert "n_concurrent_trials" not in job.harbor_job_config
+
+
+async def test_a_capped_job_missing_from_the_snapshot_is_requeued_not_launched(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Codex (PR 433): a capped job that becomes claimable after the admission
+    snapshot has no reservation, so it must not start."""
+    from test_job_submission import FakeRunner, make_service
+
+    from ge_worker.run_group_concurrency import RunGroupConcurrencyAdmission
+    from ge_worker.studio_admission import StudioTickAdmission
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=1
+    )
+    late = jobs[0]
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+
+    async def empty_snapshot(_session):
+        return StudioTickAdmission(), RunGroupConcurrencyAdmission(), []
+
+    service._joint_admission = empty_snapshot  # noqa: SLF001
+
+    await service.tick()
+
+    await session.refresh(late)
+    assert late.status is RunStatus.PENDING
+    assert "n_concurrent_trials" not in late.harbor_job_config
+    assert runner.submissions == []
+
+
 async def test_a_cap_of_two_never_lets_a_third_trial_claim(
     session, users, bundle_storage, tmp_path
 ) -> None:
