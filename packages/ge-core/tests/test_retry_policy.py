@@ -645,3 +645,10 @@ def test_source_build_grading_retry_distinguishes_setup_from_recipe(
     from ge_core.retry_policy import grading_failure_is_retryable
 
     assert grading_failure_is_retryable(exception, reward_error=False) is retryable
+
+
+def test_a_studio_load_failure_is_a_retryable_agent_stage_reason() -> None:
+    """423 Codex P1: red before -- the reason had no registry row, so a
+    retryable Studio load failure offered no automatic or operator retry."""
+    row = retry_policy_row("studio_load_failed", "agent")
+    assert row is not None and row.automatic

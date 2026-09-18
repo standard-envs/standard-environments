@@ -1176,6 +1176,9 @@ class SelfHostedAliasFacts:
     #: reliable "is anything usable right now" signal, unlike parallel_slots.
     loaded: bool | None
     lane_bearing: bool
+    #: 423: the worker's admission can load this alias itself, so an unloaded
+    #: Studio target is queued rather than refused at submit.
+    worker_loadable: bool = False
 
     @property
     def has_lanes(self) -> bool:
@@ -1287,6 +1290,7 @@ async def owned_alias_facts(
             parallel_slots=model.parallel_slots,
             loaded=model.loaded,
             lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
+            worker_loadable=endpoint.server_kind is ServerKind.UNSLOTH_STUDIO,
         )
         for model, endpoint in rows.all()
         if endpoint_is_live(endpoint, now)
@@ -1316,7 +1320,11 @@ async def self_hosted_route_refusal(
         )
     if is_self_hosted_alias(model) and facts[model].requires_quantization:
         return "self-hosted GGUF model quantization is unknown; refresh the endpoint"
-    if is_self_hosted_alias(model) and not facts[model].has_lanes:
+    if (
+        is_self_hosted_alias(model)
+        and not facts[model].has_lanes
+        and not facts[model].worker_loadable
+    ):
         return f"load the model on {facts[model].endpoint_label} before launching"
     if judge_model and is_self_hosted_alias(judge_model):
         if judge_model not in facts:
@@ -1333,7 +1341,7 @@ async def self_hosted_route_refusal(
                 "self-hosted judge model is no longer certified; "
                 "run certify-judge first"
             )
-        if not facts[judge_model].has_lanes:
+        if not facts[judge_model].has_lanes and not facts[judge_model].worker_loadable:
             return (
                 f"load the judge model on {facts[judge_model].endpoint_label} "
                 "before launching"
