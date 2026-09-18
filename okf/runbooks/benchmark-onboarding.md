@@ -10,14 +10,14 @@ tags:
   - docker
   - terraform
   - verification
-timestamp: "2026-09-17T18:57:19Z"
+timestamp: "2026-09-18T16:09:55Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
 verified:
   by: "controller"
-  at: "2026-09-17T18:57:19Z"
-  method: "420: reviewed after documenting CI_API_KEY in every worker's settings (infra/gcpbatch/README.md); nothing this runbook documents changed. Earlier: re-reviewed, nothing this note documents changed. Earlier: PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
+  at: "2026-09-18T16:09:55Z"
+  method: "420 revert: the worker settings no longer carry a provider key, so this runbook is unchanged in substance. Earlier: re-reviewed, nothing this note documents changed. Earlier: PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
   status: pass
 stale_after: "2027-08-29"
 related:
