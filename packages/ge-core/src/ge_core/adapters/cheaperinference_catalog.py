@@ -92,6 +92,15 @@ def _per_token(value: str | None) -> Decimal | None:
     return parsed
 
 
+def _paid(value: str | None) -> Decimal:
+    """A paid provider's tariff is positive; a zero would bill a run as free
+    while the provider settles it (428 security review)."""
+    parsed = _per_token(value)
+    if parsed is None or parsed <= 0:
+        raise ValueError("CheaperInference catalog price is invalid")
+    return parsed
+
+
 def normalize_cheaperinference_catalog(
     payload: object, *, secret: str
 ) -> CheaperInferenceCatalog:
@@ -130,10 +139,8 @@ def normalize_cheaperinference_catalog(
                 input_modalities=("text",),
                 output_modalities=("text",),
                 price=ModelPrice(
-                    input_usd_per_token=_per_token(item.pricing.input_per_million)
-                    or Decimal(0),
-                    output_usd_per_token=_per_token(item.pricing.output_per_million)
-                    or Decimal(0),
+                    input_usd_per_token=_paid(item.pricing.input_per_million),
+                    output_usd_per_token=_paid(item.pricing.output_per_million),
                     input_cache_read_usd_per_token=_per_token(
                         item.pricing.cache_read_input_per_million
                     ),
