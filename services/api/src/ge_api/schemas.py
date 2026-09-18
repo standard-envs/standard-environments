@@ -1002,19 +1002,20 @@ class OperatorRetryReason(StrEnum):
     SANDBOX_STARTUP_LOSS = SystemErrorKind.SANDBOX_STARTUP_LOSS
     WORKER_LEASE_LOSS = SystemErrorKind.WORKER_LEASE_LOSS
     CAPACITY_UNAVAILABLE = SystemErrorKind.CAPACITY_UNAVAILABLE
+    PLATFORM_FAILURE = SystemErrorKind.PLATFORM_FAILURE
 
 
 class RunGroupOperatorRetryRequest(BaseModel):
     """Select typed failed slots under one explicit operator authority.
 
-    182: omitting `reason_codes` is "retry retryable failures" -- every
-    registry-retryable reason currently present in the group is selected.
+    182/445: omitting `reason_codes` selects every reason an operator may
+    rerun that the group's current failures carry.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=200)
-    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=5)
+    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=6)
     max_replacements: int = Field(ge=1, le=256)
     spend_ceiling_usd: RetrySpendCeiling
 

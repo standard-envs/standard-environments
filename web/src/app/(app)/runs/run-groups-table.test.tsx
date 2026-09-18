@@ -976,7 +976,9 @@ it("retries only current typed failures and reports affected, created, and skipp
   const queryClient = renderTable(undefined, GROUP_ID);
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
-  expect(await screen.findByText("1 failed runs are not retryable")).toBeVisible();
+  expect(
+    await screen.findByText(/1 runs failed on the model.s own output/),
+  ).toBeVisible();
   expect(
     fetchMock.mock.calls.some(([input]) =>
       String(input).includes("cursor=retry-page-two"),
@@ -1027,6 +1029,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       "sandbox_startup_loss",
       "worker_lease_loss",
       "capacity_unavailable",
+      "platform_failure",
     ],
     max_replacements: 256,
     spend_ceiling_usd: "2.50",

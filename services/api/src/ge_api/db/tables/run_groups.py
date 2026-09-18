@@ -501,7 +501,8 @@ class RunGroupOperatorRetryReason(Base):
     __table_args__ = (
         sa.CheckConstraint(
             "reason_code IN ('rate_limit', 'transient_provider_5xx', "
-            "'sandbox_startup_loss', 'worker_lease_loss')",
+            "'sandbox_startup_loss', 'worker_lease_loss', "
+            "'capacity_unavailable', 'platform_failure')",
             name="reason_retryable",
         ),
     )

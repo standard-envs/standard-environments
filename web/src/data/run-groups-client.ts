@@ -19,6 +19,8 @@ export const RUN_GROUP_RETRY_REASONS = [
   // 182: registered for the agent and grader phases (a grader-stage retry
   // regrades the retained agent output instead of re-running the agent).
   "capacity_unavailable",
+  // 445: any failed run an operator reruns; never an automatic reason.
+  "platform_failure",
   "authentication_failure",
   "configuration_failure",
   "schema_failure",
@@ -33,6 +35,7 @@ export const OPERATOR_RUN_GROUP_RETRY_REASONS = [
   "sandbox_startup_loss",
   "worker_lease_loss",
   "capacity_unavailable",
+  "platform_failure",
 ] as const satisfies readonly RunGroupRetryReason[];
 
 export type OperatorRunGroupRetryReason =

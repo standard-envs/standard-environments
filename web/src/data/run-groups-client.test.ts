@@ -27,6 +27,7 @@ it("exposes the complete retained retry reason registry", () => {
     "sandbox_startup_loss",
     "worker_lease_loss",
     "capacity_unavailable",
+    "platform_failure",
     "authentication_failure",
     "configuration_failure",
     "schema_failure",

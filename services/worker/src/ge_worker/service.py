@@ -3229,6 +3229,11 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
+        if job.failure_reason is None:
+            # 445: never automatic (no relaunch spend); the operator may rerun it.
+            job.failure_stage = _retry_failure_stage(job)
+            job.failure_reason = "terminal_result_processing_failed"
+            job.failure_retryable = False
         await self._ack_terminal(session, job, status=RunStatus.FAILED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
 

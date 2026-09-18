@@ -81,6 +81,10 @@ _OPERATOR_RETRY_DECISIONS = (
 )
 
 
+# 445: the agent itself failed the task; a rerun would resample a real result.
+_MODEL_FAILURE_REASONS = ("agent_execution", "model_execution")
+
+
 class RunGroupCredentialRefused(RunGroupRefused):
     """An original credential blocks admission, without authorizing substitution."""
 
@@ -99,6 +103,33 @@ def _operator_retry_eligible_clause() -> sa.ColumnElement[bool]:
                 _CREDENTIAL_REFUSAL_PREFIX, autoescape=True
             ),
         ),
+    )
+
+
+def _retained_retryable_clause() -> sa.ColumnElement[bool]:
+    return sa.and_(
+        JobSubmission.failure_retryable.is_(True),
+        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
+            tuple(_RETAINED_SYSTEM_FAILURES)
+        ),
+    )
+
+
+def _platform_failure_clause() -> sa.ColumnElement[bool]:
+    """445: a failed run the registry does not retry and no model caused; the
+    operator may always rerun it, with no wait on the automatic scheduler."""
+    return sa.and_(
+        sa.not_(sa.func.coalesce(_retained_retryable_clause(), sa.false())),
+        sa.func.coalesce(JobSubmission.failure_reason, "").not_in(
+            _MODEL_FAILURE_REASONS
+        ),
+    )
+
+
+def _operator_selectable_clause() -> sa.ColumnElement[bool]:
+    return sa.or_(
+        sa.and_(_retained_retryable_clause(), _operator_retry_eligible_clause()),
+        _platform_failure_clause(),
     )
 
 
@@ -410,21 +441,22 @@ def _operator_retry_reason(
         not is_current
         or source.status != RunStatus.FAILED
         or source.cancel_requested_at is not None
-        or not (
-            execution.automatic_retry_decision in _OPERATOR_RETRY_DECISIONS
-            or (
-                execution.automatic_retry_decision == _REPLACEMENT_REFUSED
-                and (execution.automatic_retry_error or "").startswith(
-                    _CREDENTIAL_REFUSAL_PREFIX
-                )
-            )
-        )
     ):
         return None
     try:
-        reason = _retained_retry_classification(source).reason
-    except (RunGroupRetryPending, RunGroupRefused):
+        reason = _operator_retry_classification(source).reason
+    except RunGroupRefused:
         return None
+    if reason is not SystemErrorKind.PLATFORM_FAILURE and not (
+        execution.automatic_retry_decision in _OPERATOR_RETRY_DECISIONS
+        or (
+            execution.automatic_retry_decision == _REPLACEMENT_REFUSED
+            and (execution.automatic_retry_error or "").startswith(
+                _CREDENTIAL_REFUSAL_PREFIX
+            )
+        )
+    ):
+        return None  # the automatic scheduler still owns a registry reason
     return reason if isinstance(reason, SystemErrorKind) else None
 
 
@@ -449,22 +481,13 @@ async def read_run_group_operator_retry_state(
     )
     active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
     failed = JobSubmission.status == RunStatus.FAILED
-    retained_retryable = sa.and_(
-        failed,
-        JobSubmission.cancel_requested_at.is_(None),
-        JobSubmission.failure_retryable.is_(True),
-        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
-            tuple(_RETAINED_SYSTEM_FAILURES)
-        ),
-    )
+    uncancelled = sa.and_(failed, JobSubmission.cancel_requested_at.is_(None))
     pending = sa.and_(
-        retained_retryable,
+        uncancelled,
+        _retained_retryable_clause(),
         RunGroupAttemptExecution.automatic_retry_decision.is_(None),
     )
-    retryable = sa.and_(
-        retained_retryable,
-        _operator_retry_eligible_clause(),
-    )
+    retryable = sa.and_(uncancelled, _operator_selectable_clause())
     row = (
         await session.execute(
             sa.select(
@@ -568,6 +591,18 @@ def _retained_retry_classification(source: JobSubmission) -> RetryClassification
             "logical attempt has no retained retryable system failure"
         )
     return classify_retry_outcome(SystemError(kind))
+
+
+def _operator_retry_classification(source: JobSubmission) -> RetryClassification:
+    """445: an operator may rerun any failed run but a model's own failure."""
+    kind = _RETAINED_SYSTEM_FAILURES.get(
+        (source.failure_reason or "", source.failure_stage or "")
+    )
+    if source.failure_retryable is True and kind is not None:
+        return classify_retry_outcome(SystemError(kind))
+    if source.failure_reason in _MODEL_FAILURE_REASONS:
+        raise RunGroupRefused("a model's own failure is a result, not a retry")
+    return classify_retry_outcome(SystemError(SystemErrorKind.PLATFORM_FAILURE))
 
 
 def _is_grader_regrade(source: JobSubmission) -> bool:
@@ -1035,7 +1070,11 @@ async def _create_run_group_attempt_replacement(
         source.status is RunStatus.FAILED or source.terminal_status is RunStatus.FAILED
     ):
         raise RunGroupRefused("only a terminal failed execution can be replaced")
-    classification = _retained_retry_classification(source)
+    classification = (
+        _retained_retry_classification(source)
+        if operator_request_id is None
+        else _operator_retry_classification(source)
+    )
     # 194: the frozen automatic ceiling is extra spend; an operator ceiling is
     # already absolute (retained + extra at request time, below).
     absolute_ceiling_usd = spend_ceiling_usd
@@ -1197,19 +1236,21 @@ async def _retryable_reason_codes_present(
                     RunGroupAttemptExecution.group_id == group_id,
                     JobSubmission.status == RunStatus.FAILED,
                     JobSubmission.cancel_requested_at.is_(None),
-                    JobSubmission.failure_retryable.is_(True),
                 )
+                .add_columns(JobSubmission.failure_retryable)
                 .distinct()
             )
         )
         .tuples()
         .all()
     )
-    kinds = {
-        _RETAINED_SYSTEM_FAILURES[(reason or "", stage or "")]
-        for reason, stage in pairs
-        if (reason or "", stage or "") in _RETAINED_SYSTEM_FAILURES
-    }
+    kinds = set()
+    for reason, stage, retryable in pairs:
+        kind = _RETAINED_SYSTEM_FAILURES.get((reason or "", stage or ""))
+        if retryable is True and kind is not None:
+            kinds.add(kind)
+        elif reason not in _MODEL_FAILURE_REASONS:
+            kinds.add(SystemErrorKind.PLATFORM_FAILURE)
     return tuple(sorted(kinds, key=lambda kind: kind.value))
 
 
@@ -1370,7 +1411,7 @@ async def retry_run_group_failures(
                         RunGroupAttemptSlot.group_id == group_id,
                         JobSubmission.status == RunStatus.FAILED,
                         JobSubmission.cancel_requested_at.is_(None),
-                        _operator_retry_eligible_clause(),
+                        _operator_selectable_clause(),
                     )
                     .order_by(
                         RunGroupAttemptSlot.task_id,
@@ -1386,7 +1427,7 @@ async def retry_run_group_failures(
     rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}
     for row in rows:
         try:
-            classification = _retained_retry_classification(row.source)
+            classification = _operator_retry_classification(row.source)
         except RunGroupRefused:
             continue
         if classification.reason in selected_reasons:

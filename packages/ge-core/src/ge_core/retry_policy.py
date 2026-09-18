@@ -31,6 +31,8 @@ class SystemErrorKind(StrEnum):
     SANDBOX_STARTUP_LOSS = "sandbox_startup_loss"
     WORKER_LEASE_LOSS = "worker_lease_loss"
     CAPACITY_UNAVAILABLE = "capacity_unavailable"
+    # 445: any failed run an operator asks to rerun; never an automatic reason.
+    PLATFORM_FAILURE = "platform_failure"
     AUTHENTICATION_FAILURE = "authentication_failure"
     CONFIGURATION_FAILURE = "configuration_failure"
     SCHEMA_FAILURE = "schema_failure"
@@ -44,6 +46,7 @@ _RETRY_ELIGIBLE_SYSTEM_ERRORS = frozenset(
         SystemErrorKind.SANDBOX_STARTUP_LOSS,
         SystemErrorKind.WORKER_LEASE_LOSS,
         SystemErrorKind.CAPACITY_UNAVAILABLE,
+        SystemErrorKind.PLATFORM_FAILURE,
     }
 )
 _FAIL_FAST_SYSTEM_ERRORS = frozenset(

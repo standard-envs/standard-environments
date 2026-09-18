@@ -3288,6 +3288,34 @@ async def test_a_success_with_no_result_file_is_retried(
     assert len(runner.submissions) == 1
 
 
+async def test_exhausted_result_processing_names_its_failure(
+    session, users, runner, worker_settings
+) -> None:
+    """Six runs of 2026-09-18 ended FAILED with no stage, reason or verdict, so
+    the API read them as "classification pending" for ever (445)."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = FileNotFoundError("no result.json")
+
+    outcome = await service.poll(session, job)
+    for _ in range(job.max_attempts):
+        if outcome.status is not RunStatus.RUNNING:
+            break
+        await session.refresh(job)
+        outcome = await service.poll(session, job)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.terminal_status is RunStatus.SUCCEEDED
+    assert (job.failure_stage, job.failure_reason, job.failure_retryable) == (
+        "agent",
+        "terminal_result_processing_failed",
+        False,
+    )
+
+
 async def test_tick_drives_the_whole_loop(
     session, users, runner, worker_settings
 ) -> None:
