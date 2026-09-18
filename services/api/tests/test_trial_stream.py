@@ -855,11 +855,12 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
         client.get(stream_path, headers=as_user("dev-reviewer"))
     )
     try:
-        await asyncio.wait_for(first_reauthorization.wait(), timeout=2)
+        # 2 s flaked 1 run in 4 on a loaded machine; the wait is an upper bound only.
+        await asyncio.wait_for(first_reauthorization.wait(), timeout=15)
         assert not active_stream.done()
         assert await revoke_share(session, task, CONTRIBUTOR, "dev-reviewer")
         revoked_open_stream = await asyncio.wait_for(
-            asyncio.shield(active_stream), timeout=2
+            asyncio.shield(active_stream), timeout=15
         )
     finally:
         if not active_stream.done():
