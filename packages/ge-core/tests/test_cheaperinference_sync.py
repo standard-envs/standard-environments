@@ -129,11 +129,8 @@ async def test_sync_upserts_live_models_and_retires_stale_db_rows() -> None:
     assert provider_requests[0].url == ("https://api.cheaperinference.com/v1/models")
     assert provider_requests[0].headers["authorization"] == "Bearer ci-secret"
     writes = [request for request in proxy_requests if request.method == "POST"]
-    assert [request.url.path for request in writes] == [
-        "/model/update",
-        "/model/new",
-        "/model/delete",
-    ]
+    # A model with no row is created outright (420: no /model/update round trip).
+    assert [request.url.path for request in writes] == ["/model/new", "/model/delete"]
     registration = json.loads(writes[0].read())
     assert registration["model_name"] == "cheaperinference/gpt-4.1-nano"
     assert registration["litellm_params"] == {
@@ -145,6 +142,149 @@ async def test_sync_upserts_live_models_and_retires_stale_db_rows() -> None:
     assert registration["model_info"]["output_cost_per_token"] == 0.00000034
     assert registration["model_info"]["display_name"] == "gpt-4.1-nano"
     assert "ci-secret" not in json.dumps(registration)
+
+
+def _catalog_page(ids: list[str]) -> dict:
+    """A CheaperInference `/v1/models` page shaped like the recorded one above,
+    with the provider's current pricing stamp."""
+    return {
+        "object": "list",
+        "pricing_version": "sha256:catalog-v2",
+        "pricing_checked_at": "2026-09-17T15:00:48.128Z",
+        "data": [
+            {
+                "id": model_id,
+                "object": "model",
+                "owned_by": "OpenAI",
+                "provider": "OpenAI",
+                "type": "text",
+                "endpoint": "/v1/chat/completions",
+                "context_length": 1_047_576,
+                "capabilities": {"streaming": True},
+                "pricing": {
+                    "currency": "USD",
+                    "input_per_million": "0.085000",
+                    "output_per_million": "0.340000",
+                    "cache_read_input_per_million": "0.008500",
+                    "cache_write_input_per_million": "0.085000",
+                },
+            }
+            for model_id in ids
+        ],
+    }
+
+
+async def test_sync_rotates_a_row_whose_update_kept_the_old_prices() -> None:
+    """420 root cause, recorded on the dev gateway 2026-09-17: /model/update
+    answers 200 with the previous model_info, so pricing_checked_at never
+    moved after 2026-09-10. Red before: the sync trusted the 200 and stopped."""
+    provider_requests: list[httpx.Request] = []
+    proxy_requests: list[httpx.Request] = []
+    old_info = {
+        "id": "cheaperinference/gpt-4.1-nano",
+        "ge_platform_provider": "cheaperinference",
+        "pricing_version": "sha256:old",
+        "pricing_checked_at": "2026-09-10T22:00:48.400Z",
+        "input_cost_per_token": 0.000000085,
+        "output_cost_per_token": 0.00000034,
+    }
+
+    def provider_response(request: httpx.Request) -> httpx.Response:
+        provider_requests.append(request)
+        return httpx.Response(200, json=_catalog_page(["gpt-4.1-nano"]))
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        proxy_requests.append(request)
+        if request.url.path == "/model/info":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "model_name": "cheaperinference/gpt-4.1-nano",
+                            "litellm_params": {"model": "openai/gpt-4.1-nano"},
+                            "model_info": old_info,
+                        }
+                    ]
+                },
+            )
+        if request.url.path == "/model/update":
+            # The live gateway: 200, and the model_info it already had.
+            return httpx.Response(
+                200,
+                json={
+                    "model_name": "cheaperinference/gpt-4.1-nano",
+                    "model_info": old_info,
+                },
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(provider_response)) as provider,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        result = await sync_cheaperinference_catalog(
+            proxy=proxy, api_key="ci-secret", http=provider
+        )
+
+    paths = [request.url.path for request in proxy_requests]
+    assert paths == ["/model/info", "/model/update", "/model/new", "/model/delete"]
+    created = json.loads(proxy_requests[2].content)
+    assert created["model_name"] == "cheaperinference/gpt-4.1-nano"
+    assert created["model_info"]["id"].startswith("cheaperinference/gpt-4.1-nano@")
+    assert created["model_info"]["id"] != old_info["id"]
+    assert created["model_info"]["pricing_checked_at"] != old_info["pricing_checked_at"]
+    deleted = json.loads(proxy_requests[3].content)
+    assert deleted == {"id": "cheaperinference/gpt-4.1-nano"}
+    assert result.rotated == 1 and result.upserted == 1 and result.retired == 0
+
+
+async def test_sync_leaves_a_row_alone_when_the_update_landed() -> None:
+    """The gateway that applies model_info gets no rotation: one update, no
+    /model/new, no delete."""
+    proxy_requests: list[httpx.Request] = []
+
+    def provider_response(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_catalog_page(["gpt-4.1-nano"]))
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        proxy_requests.append(request)
+        if request.url.path == "/model/info":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "model_name": "cheaperinference/gpt-4.1-nano",
+                            "model_info": {
+                                "id": "cheaperinference/gpt-4.1-nano",
+                                "ge_platform_provider": "cheaperinference",
+                            },
+                        }
+                    ]
+                },
+            )
+        if request.url.path == "/model/update":
+            sent = json.loads(request.content)
+            return httpx.Response(200, json=sent)  # echoes what it stored
+        return httpx.Response(200, json={"ok": True})
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(provider_response)) as provider,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        result = await sync_cheaperinference_catalog(
+            proxy=proxy, api_key="ci-secret", http=provider
+        )
+
+    assert [r.url.path for r in proxy_requests] == ["/model/info", "/model/update"]
+    assert result.rotated == 0
 
 
 async def test_sync_rejects_an_unusable_provider_catalog() -> None:
@@ -332,6 +472,7 @@ async def test_the_sync_cli_mints_its_identity_token_from_the_credentials_file(
         "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE": "https://management.example",
         "GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE": "/adc/impersonated.json",
         "CI_API_KEY": "ci-key-0123456789",
+        "GE_CATALOG_SYNC_WORKER_STOPPED": "1",
     }.items():
         monkeypatch.setenv(name, value)
 
@@ -343,3 +484,46 @@ async def test_the_sync_cli_mints_its_identity_token_from_the_credentials_file(
             {"credentials_file": "/adc/impersonated.json"},
         )
     ]
+
+
+async def test_the_sync_cli_refuses_while_the_worker_owns_the_cadence(
+    monkeypatch,
+) -> None:
+    """Codex (PR 428): the worker syncs under an advisory lock this CLI cannot
+    take, so a manual run must be an explicit, operator-acknowledged act."""
+    from ge_core.adapters import cheaperinference_sync_cli as cli
+
+    called = False
+
+    async def fake_sync(**kwargs):
+        nonlocal called
+        called = True
+        return SimpleNamespace()
+
+    monkeypatch.setattr(cli, "sync_cheaperinference_catalog", fake_sync)
+    monkeypatch.delenv("GE_CATALOG_SYNC_WORKER_STOPPED", raising=False)
+    for name, value in {
+        "GE_METER__LITELLM_BASE_URL": "https://management.example",
+        "GE_METER__LITELLM_MASTER_KEY": "sk-master-0123456789abcdef",
+        "CI_API_KEY": "ci-key-0123456789",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(SystemExit) as refused:
+        await cli._main()  # noqa: SLF001
+
+    assert "GE_CATALOG_SYNC_WORKER_STOPPED" in str(refused.value)
+    assert called is False
+
+
+def test_a_zero_tariff_is_refused_before_any_gateway_write() -> None:
+    """Codex security (PR 428): a compromised provider could bill runs as free."""
+    from ge_core.adapters.cheaperinference_catalog import (
+        normalize_cheaperinference_catalog,
+    )
+
+    page = _catalog_page(["gpt-4.1-nano"])
+    page["data"][0]["pricing"]["input_per_million"] = "0"
+
+    with pytest.raises(ValueError, match="price is invalid"):
+        normalize_cheaperinference_catalog(page, secret="ci-secret")
