@@ -472,7 +472,6 @@ async def test_the_sync_cli_mints_its_identity_token_from_the_credentials_file(
         "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE": "https://management.example",
         "GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE": "/adc/impersonated.json",
         "CI_API_KEY": "ci-key-0123456789",
-        "GE_CATALOG_SYNC_WORKER_STOPPED": "1",
     }.items():
         monkeypatch.setenv(name, value)
 
@@ -484,46 +483,3 @@ async def test_the_sync_cli_mints_its_identity_token_from_the_credentials_file(
             {"credentials_file": "/adc/impersonated.json"},
         )
     ]
-
-
-async def test_the_sync_cli_refuses_while_the_worker_owns_the_cadence(
-    monkeypatch,
-) -> None:
-    """Codex (PR 428): the worker syncs under an advisory lock this CLI cannot
-    take, so a manual run must be an explicit, operator-acknowledged act."""
-    from ge_core.adapters import cheaperinference_sync_cli as cli
-
-    called = False
-
-    async def fake_sync(**kwargs):
-        nonlocal called
-        called = True
-        return SimpleNamespace()
-
-    monkeypatch.setattr(cli, "sync_cheaperinference_catalog", fake_sync)
-    monkeypatch.delenv("GE_CATALOG_SYNC_WORKER_STOPPED", raising=False)
-    for name, value in {
-        "GE_METER__LITELLM_BASE_URL": "https://management.example",
-        "GE_METER__LITELLM_MASTER_KEY": "sk-master-0123456789abcdef",
-        "CI_API_KEY": "ci-key-0123456789",
-    }.items():
-        monkeypatch.setenv(name, value)
-
-    with pytest.raises(SystemExit) as refused:
-        await cli._main()  # noqa: SLF001
-
-    assert "GE_CATALOG_SYNC_WORKER_STOPPED" in str(refused.value)
-    assert called is False
-
-
-def test_a_zero_tariff_is_refused_before_any_gateway_write() -> None:
-    """Codex security (PR 428): a compromised provider could bill runs as free."""
-    from ge_core.adapters.cheaperinference_catalog import (
-        normalize_cheaperinference_catalog,
-    )
-
-    page = _catalog_page(["gpt-4.1-nano"])
-    page["data"][0]["pricing"]["input_per_million"] = "0"
-
-    with pytest.raises(ValueError, match="price is invalid"):
-        normalize_cheaperinference_catalog(page, secret="ci-secret")

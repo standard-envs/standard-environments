@@ -3,12 +3,12 @@ type: architecture
 title: "Draft User Flows: Sign-in, Credentials, and Runs"
 description: "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation."
 status: draft
-timestamp: "2026-09-18T14:26:57Z"
+timestamp: "2026-09-18T16:59:57Z"
 tags: [user-flows, security, byok, identity]
 verified:
   by: "controller"
-  at: "2026-09-18T14:26:57Z"
-  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: 423: re-attested with auth-byok-run-security-spec (that doc's only touch was a note re-attestation for an unrelated service.py change); 420: re-attested with auth-byok-run-security-spec; the CheaperInference sync cadence change carries no credential material and does not widen plaintext custody or touch these pages' subject matter; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: cache pricing, stale activation refusal, and canonical result identity changed behind existing flows. No proposed UX below changed."
+  at: "2026-09-18T16:59:57Z"
+  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: 423: re-attested with auth-byok-run-security-spec (that doc's only touch was a note re-attestation for an unrelated service.py change); 420: re-attested with auth-byok-run-security-spec; the CheaperInference sync cadence change carries no credential material and does not widen plaintext custody or touch these pages' subject matter; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: cache pricing, stale activation refusal, and canonical result identity changed behind existing flows. No proposed UX below changed."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
