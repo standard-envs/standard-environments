@@ -1193,7 +1193,7 @@ async def test_stream_refuses_a_hardlinked_authoritative_copy(
 async def test_job_live_discovery_does_not_block_unrelated_requests(
     client, session, users, stream_task, tmp_path, monkeypatch
 ) -> None:
-    import ge_api.routers.jobs as jobs_router
+    import ge_api.services.run_outputs as live_discovery
 
     job, _ = await _stream_job(session, stream_task, tmp_path)
     entered = threading.Event()
@@ -1207,7 +1207,7 @@ async def test_job_live_discovery_does_not_block_unrelated_requests(
             timed_out = True
         return []
 
-    monkeypatch.setattr(jobs_router, "list_live_streams", blocking_discovery)
+    monkeypatch.setattr(live_discovery, "list_live_streams", blocking_discovery)
     request = asyncio.create_task(
         client.get(f"/jobs/{job.job_id}", headers=as_user("dev-contributor"))
     )

@@ -3,6 +3,7 @@ lane ships each phase tree to its bucket by digest; the bucket is the record."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import Awaitable, Callable, Iterable
@@ -14,17 +15,59 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission
 from ge_core.bundle import bundle_path
+from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.layer_manifest import LayerEntry
+from ge_core.live_relay import LiveRelayReader
+from ge_core.live_trajectory import list_live_streams, make_stream_ref
 from ge_core.ports.storage import ObjectStorage
 
 #: (job, phase) -> read-side storage of that phase's output bucket, or None.
 #: The caller owns the handle and closes it (`job_logs.phase_storage` opens one).
 LaneOutputStorage = Callable[[JobSubmission, str], Awaitable[ObjectStorage | None]]
 
+#: (job, phase) -> the named store that phase's VM pushes its live stream to, or
+#: None for a lane with no relay. The caller owns the handle and closes it.
+LiveRelayStore = Callable[[JobSubmission, str], Awaitable[NamedObjectStore | None]]
+
 
 class LaneOutputUnavailable(RuntimeError):
     """The job's shipped tree exists but this deployment cannot open its bucket
     (another estate after a migration); never the same as "no such trial"."""
+
+
+#: The agent phase is the only one that publishes a live stream (414).
+LIVE_RELAY_PHASE = "agent"
+
+
+async def live_trial_refs(
+    job: JobSubmission, live_relay_store: LiveRelayStore | None
+) -> list[str]:
+    """445: a job's live streams; a batch lane's are listed from its bucket, and a
+    bucket this estate cannot open lists none rather than failing the job read."""
+    if not job.output_dir:
+        return []
+    try:
+        store = (
+            await live_relay_store(job, LIVE_RELAY_PHASE)
+            if live_relay_store is not None
+            else None
+        )
+    except LaneOutputUnavailable:
+        store = None
+    if store is not None:
+        reader = LiveRelayReader(store, job_id=job.job_id, phase=LIVE_RELAY_PHASE)
+        try:
+            names = await reader.trials()
+        finally:
+            close = getattr(store, "close", None)
+            if close is not None:
+                await close()
+        if names:
+            return [make_stream_ref(job.job_id, name) for name in names]
+    streams = await asyncio.to_thread(
+        list_live_streams, Path(job.output_dir), job.job_id
+    )
+    return [meta.stream_ref for meta in streams]
 
 
 #: A phase tree holds Harbor's job directory here (`LOCAL_JOBS_SUBDIR`).

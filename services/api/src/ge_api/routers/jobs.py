@@ -20,9 +20,7 @@ This is the opposite direction, and the two are deliberately not the same verb.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from pathlib import Path
 from typing import cast
 from uuid import UUID
 
@@ -47,6 +45,7 @@ from ge_api.deps import (
     HarnessRegistry,
     ImageLivenessDep,
     ImagePublisher,
+    LiveRelays,
     ModelCatalogs,
 )
 from ge_api.schemas import (
@@ -80,9 +79,9 @@ from ge_api.services.jobs import (
     retry_agent_job,
     submit_task_job,
 )
+from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
 from ge_api.services.visibility import visible_to
-from ge_core.live_trajectory import list_live_streams
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -93,16 +92,24 @@ from ge_core.ports.model_gateway import ModelTarget
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
-async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
+async def _read(
+    session: DbSession,
+    job: JobSubmission,
+    *,
+    live_relay_store: LiveRelayStore | None = None,
+) -> JobSubmissionRead:
     raw_env = {row.name: row.value for row in job.env}
     selector_env = safe_job_env_selectors(raw_env)
     refused_env_names = sorted(refused_job_env_selector_names(raw_env))
-    live_streams = (
-        await asyncio.to_thread(list_live_streams, Path(job.output_dir), job.job_id)
-        if job.output_dir
-        else []
+    trial_ids = list(
+        await session.scalars(
+            sa.select(Trial.trial_id)
+            .where(Trial.job_id == job.job_id)
+            .order_by(Trial.started_at.asc().nulls_last(), Trial.trial_id.asc())
+        )
     )
-    live_trial_ids = [meta.stream_ref for meta in live_streams]
+    # 445: the page prefers an ingested trial, so the bucket is asked only before one.
+    live_trial_ids = await live_trial_refs(job, None if trial_ids else live_relay_store)
     replacement = (
         await session.execute(
             sa.select(JobSubmission.job_id, JobSubmission.status).where(
@@ -127,13 +134,7 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         terminal_status=str(job.terminal_status) if job.terminal_status else None,
         terminalization_attempts=job.terminalization_attempts,
         estimated_usd=job.estimated_usd,
-        trial_ids=list(
-            await session.scalars(
-                sa.select(Trial.trial_id)
-                .where(Trial.job_id == job.job_id)
-                .order_by(Trial.started_at.asc().nulls_last(), Trial.trial_id.asc())
-            )
-        ),
+        trial_ids=trial_ids,
         live_trial_ids=live_trial_ids,
         submitted_by=job.submitted_by,
         model_quantization=(
@@ -408,7 +409,7 @@ async def get_active_job(
     summary="A submitted job's current state",
 )
 async def get_job(
-    principal: CurrentUser, session: DbSession, job_id: UUID
+    principal: CurrentUser, session: DbSession, live_relays: LiveRelays, job_id: UUID
 ) -> JobSubmissionRead:
     """Poll one job.
 
@@ -421,7 +422,7 @@ async def get_job(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
-    return await _read(session, job)
+    return await _read(session, job, live_relay_store=live_relays)
 
 
 @router.post(

@@ -59,6 +59,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    LiveRelays,
     Storage,
 )
 from ge_api.schemas import JobEnvSelectors, TaskRead
@@ -1185,6 +1186,7 @@ async def get_draft_revision_gate(
     principal: CurrentUser,
     session: DbSession,
     settings: ApiConfig,
+    live_relays: LiveRelays,
     draft_id: UUID,
     revision_id: UUID,
 ) -> DraftRevisionGateRead:
@@ -1194,6 +1196,7 @@ async def get_draft_revision_gate(
             principal,
             draft_id,
             revision_id,
+            live_relay_store=live_relays,
         ),
         estimated_usd=(
             settings.gate_estimated_usd + settings.gate_quality_estimated_usd

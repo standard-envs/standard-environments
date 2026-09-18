@@ -10,6 +10,8 @@ import stat
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,8 +22,10 @@ from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
 from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import load_job_log_redaction_materials
 from ge_api.services.run_outputs import (
+    LIVE_RELAY_PHASE,
     LaneOutputStorage,
     LaneOutputUnavailable,
+    LiveRelayStore,
     phase_output_digests,
 )
 from ge_api.services.task_workspace import _await_without_cancelling
@@ -29,9 +33,11 @@ from ge_core.adapters.factory import load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.s3_storage import S3Storage
 from ge_core.aws_batch.client import AwsClients
+from ge_core.aws_batch.objects import S3NamedObjectStore
 from ge_core.config import Settings
+from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectStore
 from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
-from ge_core.live_relay import LOG_TAIL_BYTES, LOG_TAIL_NAME, complete_lines
+from ge_core.live_relay import LOG_TAIL_BYTES, LiveRelayReader, complete_lines
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
@@ -223,9 +229,22 @@ def log_tail(data: bytes, phase: str, scrub_log: Callable[[str], str]) -> JobLog
     )
 
 
-async def phase_storage(
+@dataclass(frozen=True, slots=True)
+class _PhaseBucket:
+    """One phase's bucket in the configured estate, and an authenticated client."""
+
+    lane: str
+    bucket: str
+    client: Any
+    project: str | None = None
+    credentials: Any = None
+
+
+async def _phase_bucket(
     settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
-) -> GcsStorage | S3Storage:
+) -> _PhaseBucket:
+    """The estate check every bucket read shares: the handle must name this
+    deployment's bucket, so no caller can select an arbitrary one."""
     reference = json.loads(job.external_ref or "{}")
     if job.environment == "gcpbatch":
         estate = settings.gcpbatch
@@ -242,11 +261,8 @@ async def phase_storage(
         client = await asyncio.to_thread(
             gcs.Client, project=estate.project, credentials=credentials
         )
-        return GcsStorage(
-            estate.bucket,
-            project=estate.project,
-            client=client,
-            credentials=credentials,
+        return _PhaseBucket(
+            "gcpbatch", estate.bucket, client, estate.project, credentials
         )
     if job.environment == "awsbatch":
         ref = reference.get(phase) or {}
@@ -263,12 +279,40 @@ async def phase_storage(
         client = await asyncio.to_thread(
             AwsClients(settings.awsbatch).get, "s3", region.region
         )
-        return S3Storage(region.bucket, client=client, prefix=phase)
+        return _PhaseBucket("awsbatch", region.bucket, client)
     raise ValueError("no remote phase storage for this lane")
 
 
+async def phase_storage(
+    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
+) -> GcsStorage | S3Storage:
+    located = await _phase_bucket(settings, secrets, job, phase)
+    if located.lane == "gcpbatch":
+        assert located.project is not None
+        return GcsStorage(
+            located.bucket,
+            project=located.project,
+            client=located.client,
+            credentials=located.credentials,
+        )
+    return S3Storage(located.bucket, client=located.client, prefix=phase)
+
+
+async def phase_named_store(
+    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
+) -> NamedObjectStore:
+    """445: the store a phase's VM pushes its live stream to (`live_prefix`)."""
+    located = await _phase_bucket(settings, secrets, job, phase)
+    if located.lane == "gcpbatch":
+        assert located.project is not None
+        return GcsNamedObjectStore(
+            located.bucket, project=located.project, client=located.client
+        )
+    return S3NamedObjectStore(located.bucket, client=located.client, prefix=phase)
+
+
 #: Lanes whose phases ship their output tree to a bucket (`phase_storage`).
-_REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
+REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
 
 
 def lane_output_storage_for(
@@ -278,7 +322,7 @@ def lane_output_storage_for(
     no remote tree. A batch handle this estate cannot open is unavailable, loudly."""
 
     async def open_phase(job: JobSubmission, phase: str) -> ObjectStorage | None:
-        if job.environment not in _REMOTE_PHASE_LANES:
+        if job.environment not in REMOTE_PHASE_LANES:
             return None
         try:
             return await phase_storage(settings, secrets, job, phase)
@@ -296,22 +340,53 @@ def lane_output_storage_for(
     return open_phase
 
 
-def relayed_log_tail(
-    job: JobSubmission, scrub_log: Callable[[str], str] = scrub
+def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayStore:
+    """445: `phase_named_store` as the trial stream's opener; same rule as
+    `lane_output_storage_for`: None for a lane with no relay, loud for a foreign one."""
+
+    async def open_relay(job: JobSubmission, phase: str) -> NamedObjectStore | None:
+        # No handle yet names no bucket: the job has not started, nothing is foreign.
+        if job.environment not in REMOTE_PHASE_LANES or not job.external_ref:
+            return None
+        try:
+            return await phase_named_store(settings, secrets, job, phase)
+        except (ValueError, TypeError, AttributeError) as exc:
+            logger.warning(
+                "Cannot open live relay store job=%s phase=%s: %s",
+                job.job_id,
+                phase,
+                exc,
+            )
+            raise LaneOutputUnavailable(f"live preview is unavailable: {exc}") from exc
+
+    return open_relay
+
+
+async def relayed_log_tail(
+    job: JobSubmission,
+    settings: Settings,
+    secrets: SecretStore,
+    scrub_log: Callable[[str], str] = scrub,
 ) -> JobLogRead:
-    """The agent VM's `harbor.log` tail as the worker last pulled it, or pending."""
-    if not job.output_dir:
+    """445: the agent VM's `harbor.log` tail, read from the bucket the VM pushes
+    it to; pending until the job has a handle and the VM has pushed once."""
+    if not job.external_ref:
         return JobLogRead(phase="agent", status="pending")
-    path = Path(job.output_dir) / LOG_TAIL_NAME
+    store = None
     try:
-        data = read_local_log_file(path, MAX_SOURCE_BYTES + 1)
-    except FileNotFoundError:
-        return JobLogRead(phase="agent", status="pending")
-    except (OSError, ValueError):
+        store = await phase_named_store(settings, secrets, job, LIVE_RELAY_PHASE)
+        reader = LiveRelayReader(store, job_id=job.job_id, phase=LIVE_RELAY_PHASE)
+        data = await reader.log_tail()
+    except Exception:  # noqa: BLE001 -- one phase's read cannot sink the log page
         logger.warning("Cannot read relayed log tail job=%s", job.job_id)
         return JobLogRead(phase="agent", status="unavailable")
-    if len(data) > MAX_SOURCE_BYTES:
-        return JobLogRead(phase="agent", status="too_large")
+    finally:
+        close = getattr(store, "close", None)
+        if close is not None:
+            with suppress(Exception):
+                await close()
+    if data is None:
+        return JobLogRead(phase="agent", status="pending")
     # A full window may start mid-file (a VM image predating 414 layer 3 does
     # not drop the cut line itself): its first line could be half a credential.
     whole = complete_lines(data, drop_first=len(data) >= LOG_TAIL_BYTES)
@@ -404,7 +479,7 @@ async def read_job_logs(
     running = (
         status == RunStatus.RUNNING and getattr(job, "terminal_status", None) is None
     )
-    if job.environment not in _REMOTE_PHASE_LANES:
+    if job.environment not in REMOTE_PHASE_LANES:
         try:
             log = await asyncio.to_thread(
                 local_log, job, scrub_log, whole_lines=running
@@ -427,8 +502,7 @@ async def read_job_logs(
     result = []
     streaming_agent = running and not digests.get("agent")
     if streaming_agent:
-        # The worker pulls the VM's harbor.log tail beside the trials (414).
-        result.append(await asyncio.to_thread(relayed_log_tail, job, scrub_log))
+        result.append(await relayed_log_tail(job, settings, secrets, scrub_log))
     for phase, digest in sorted(digests.items()):
         if not digest:
             if phase == "agent" and streaming_agent:

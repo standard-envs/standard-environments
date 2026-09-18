@@ -46,6 +46,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.gate import materialise_bundle
+from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.harbor.authoring import (
     AuthoringCompileError,
@@ -64,7 +65,6 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
-from ge_core.live_trajectory import list_live_streams
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -236,7 +236,9 @@ async def _quality_state(
 
 
 async def _active_draft_gate_job(
-    session: AsyncSession, revision_id: UUID
+    session: AsyncSession,
+    revision_id: UUID,
+    live_relay_store: LiveRelayStore | None = None,
 ) -> ActiveDraftGateJob | None:
     associated_jobs = sa.union_all(
         sa.select(ValidityGateRun.job_id).where(
@@ -248,11 +250,7 @@ async def _active_draft_gate_job(
     )
     rows = (
         await session.execute(
-            sa.select(
-                JobSubmission.job_id,
-                JobSubmission.status,
-                JobSubmission.output_dir,
-            )
+            sa.select(JobSubmission)
             .where(
                 JobSubmission.job_id.in_(associated_jobs),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
@@ -267,18 +265,9 @@ async def _active_draft_gate_job(
         )
     if not rows:
         return None
-    job_id, status, output_dir = rows[0]
-    live_trial_ids = (
-        tuple(
-            meta.stream_ref
-            for meta in await asyncio.to_thread(
-                list_live_streams, Path(output_dir), job_id
-            )
-        )
-        if output_dir
-        else ()
-    )
-    return ActiveDraftGateJob(job_id, status, live_trial_ids)
+    job = rows[0][0]
+    live_trial_ids = tuple(await live_trial_refs(job, live_relay_store))
+    return ActiveDraftGateJob(job.job_id, job.status, live_trial_ids)
 
 
 def _require_layered_storage(storage: object) -> ObjectStorage:
@@ -991,6 +980,8 @@ async def read_draft_revision_gate(
     principal: Principal,
     draft_id: UUID,
     revision_id: UUID,
+    *,
+    live_relay_store: LiveRelayStore | None = None,
 ) -> DraftRevisionGate:
     """Read gate state for exactly one visible immutable draft revision."""
     draft = await _draft_row(session, principal, draft_id)
@@ -1004,7 +995,9 @@ async def read_draft_revision_gate(
         raise AuthoringNotFound(f"draft has no revision {revision_id}")
     gate = await session.get(DraftRevisionGateResult, revision.revision_id)
     quality_status, failed = await _quality_state(session, gate)
-    active_job = await _active_draft_gate_job(session, revision.revision_id)
+    active_job = await _active_draft_gate_job(
+        session, revision.revision_id, live_relay_store
+    )
     return DraftRevisionGate(
         draft_id=draft.draft_id,
         revision=revision,
