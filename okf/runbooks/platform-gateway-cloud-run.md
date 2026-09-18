@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-17T15:21:04Z"
+timestamp: "2026-09-18T14:26:06Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-17T15:14:30Z"
-  method: "426: touched only because config.py (runner_image_beast_build_enabled) is a shared source this runbook requires; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
+  at: "2026-09-18T14:26:06Z"
+  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: 426: touched only because config.py (runner_image_beast_build_enabled) is a shared source this runbook requires;merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
