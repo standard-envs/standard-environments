@@ -53,6 +53,7 @@ from ge_api.services.job_env import build_job_env
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub
 
 DEFAULT_KIND = "harbor_run"
 
@@ -89,6 +90,10 @@ class StaleLease(RuntimeError):
     longer holds is a bug that otherwise shows up as duplicated work much
     later, somewhere else.
     """
+
+
+#: A Studio-supplied failure is bounded before it is retained (430).
+_MAX_STUDIO_ERROR_LENGTH = 2000
 
 
 def _failure_metadata(
@@ -513,6 +518,29 @@ async def defer_unstarted_launch(
     job.available_at = now + timedelta(seconds=retry_in_seconds)
     if job.attempts == 0:
         job.started_at = None
+    await session.flush()
+
+
+async def fail_studio_load(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    error: str,
+    failure_retryable: bool,
+) -> None:
+    """Fail a PENDING job whose Studio load will never complete (423); no
+    lease exists yet, so `attempts` is untouched."""
+    job.status = RunStatus.FAILED
+    # The endpoint controls the model label and the error text, and /runs
+    # shows last_error to non-owners (430 security review).
+    job.last_error = scrub(error)[:_MAX_STUDIO_ERROR_LENGTH]
+    job.failure_stage, job.failure_reason, job.failure_retryable = _failure_metadata(
+        job,
+        stage="agent",
+        reason="studio_load_failed",
+        retryable=failure_retryable,
+    )
+    job.finished_at = datetime.now(UTC)
     await session.flush()
 
 

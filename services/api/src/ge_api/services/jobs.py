@@ -382,7 +382,7 @@ def _platform_gateway_intent(
                     "self-hosted GGUF model quantization is unknown; "
                     "refresh the endpoint"
                 )
-            if not facts[model].has_lanes:
+            if not facts[model].has_lanes and not facts[model].worker_loadable:
                 raise JobSubmissionRefused(
                     f"load the model on {facts[model].endpoint_label} before launching"
                 )
@@ -435,7 +435,7 @@ def _self_hosted_judge_intent(
         raise JobSubmissionRefused(
             "self-hosted judge model is not certified; run certify-judge first"
         )
-    if not judge_facts.has_lanes:
+    if not judge_facts.has_lanes and not judge_facts.worker_loadable:
         raise JobSubmissionRefused(
             f"load the judge model on {judge_facts.endpoint_label} before launching"
         )

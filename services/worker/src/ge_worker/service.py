@@ -102,6 +102,7 @@ from ge_api.services.sandbox import (
     local_image_references,
     registry_image_map,
 )
+from ge_api.services.studio_control import StudioLoadJob
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_analysis import (
@@ -525,6 +526,9 @@ class JobService:
         #: 432: one registry liveness verdict per reference for 60s, so a slow
         #: registry is probed once rather than on every tick.
         self._image_liveness_cache: dict[str, tuple[float, bool]] = {}
+        #: 423: this process's Studio loads, one per endpoint; the API
+        #: process keeps its own registry.
+        self._studio_load_jobs: dict[UUID, StudioLoadJob] = {}
 
     # -- submit ----------------------------------------------------------
 
@@ -3592,6 +3596,20 @@ class JobService:
             if job_id not in wait_reasons:
                 del self._studio_wait_logged[job_id]
 
+    async def _fail_studio_load_losses(
+        self, session: AsyncSession, load_failures: dict[UUID, tuple[str, bool]]
+    ) -> None:
+        """423: fail a PENDING job whose Studio load failed or timed out."""
+        for job_id, (error, retryable) in load_failures.items():
+            job = await session.get(JobSubmission, job_id)
+            if job is None or job.status is not RunStatus.PENDING:
+                continue  # cancelled or already resolved between tick reads
+            logger.warning("job %s failed on a Studio load: %s", job_id, error)
+            await store.fail_studio_load(
+                session, job, error=error, failure_retryable=retryable
+            )
+            self._studio_wait_logged.pop(job_id, None)
+
     async def _aws_claimable_ids(self, session: AsyncSession) -> list[UUID]:
         from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
 
@@ -4055,8 +4073,14 @@ class JobService:
                     store=self._services.secrets,
                     settings=self._services.settings,
                     refresh_cache=self._studio_lane_refresh_at,
+                    proxy=self._services.litellm_proxy,
+                    sessionmaker=self._sessionmaker,
+                    load_jobs=self._studio_load_jobs,
+                    claim_kinds=self._settings.kinds,
+                    claim_environments=self._served_environments(),
                 )
                 self._log_studio_waits(studio.wait_reasons)
+                await self._fail_studio_load_losses(session, studio.load_failures)
                 for _ in range(self._settings.max_launches_per_tick):
                     claimed = None
                     if cap_local > 0 and local_kinds:
@@ -4258,6 +4282,13 @@ class JobService:
         if self._runner_image_build_task is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._runner_image_build_task
+        # 423: a load cut off here reads as unloaded, so the next start reloads.
+        for load in list(self._studio_load_jobs.values()):
+            if load.task is not None and not load.task.done():
+                load.task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await load.task
+        self._studio_load_jobs.clear()
         runners = {id(self._services.runner): self._services.runner}
         runners.update(
             {id(runner): runner for runner in self._services.runners.values()}

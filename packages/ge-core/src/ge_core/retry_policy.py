@@ -320,6 +320,11 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
         frozenset({"agent", "grader"}),
         automatic=True,
     ),
+    # 423: an admission-started Studio load that failed or hung; the group's
+    # frozen retry budget bounds the automatic retries.
+    "studio_load_failed": RetryPolicyRow(
+        SystemErrorKind.SANDBOX_STARTUP_LOSS, frozenset({"agent"}), automatic=True
+    ),
     "startup_timeout": RetryPolicyRow(
         SystemErrorKind.SANDBOX_STARTUP_LOSS,
         frozenset({"agent", "grader"}),

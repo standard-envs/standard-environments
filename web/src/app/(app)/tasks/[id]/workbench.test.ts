@@ -559,7 +559,7 @@ describe("shared run setup judge gating", () => {
 });
 
 describe("studio load gating (ticket 421)", () => {
-  it("blocks Run while a self-hosted pick's Studio model is not loaded", async () => {
+  it("does not block Run while a self-hosted pick's Studio model is not loaded, and notices it (423)", async () => {
     const alias = "sh-1a2b3c4d-qwen-model";
     const agent: AgentRosterEntry = {
       name: "goose",
@@ -666,11 +666,15 @@ describe("studio load gating (ticket 421)", () => {
       });
     });
 
-    await waitFor(() =>
-      expect(result.current.targetRefusal).toBe(
-        "Load the self-hosted model in Settings → Endpoints before launching.",
-      ),
-    );
+    await waitFor(() => expect(result.current.targetRefusal).toBeNull());
+    expect(result.current.targetStudioLoadNotices).toEqual([
+      {
+        gatewayAlias: alias,
+        modelLabel: "Self-hosted model",
+        endpointLabel: "workstation",
+        swapsOutLabel: null,
+      },
+    ]);
   });
 
   it("names a failed endpoint query instead of checking forever (Codex, PR 421 r1)", async () => {
