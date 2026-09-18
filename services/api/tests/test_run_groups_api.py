@@ -8009,3 +8009,159 @@ async def test_a_task_whose_publish_started_is_held_while_its_siblings_launch(
         held.setdefault(job.task_id, job.pending_image_publish_workflow_id is not None)
         assert held[job.task_id] == (job.pending_image_publish_workflow_id is not None)
     assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
+
+
+# --- 427: defer the gcpbatch registry liveness probe to the worker ----------
+
+
+async def test_group_refuses_a_deferred_liveness_task_with_a_different_plan(
+    client, session, users, monkeypatch
+) -> None:
+    """427 controller review: a liveness-deferred task skips the router's plan
+    check, and the service-level check on created jobs still refuses a mix."""
+    from ge_api.services.sandbox import SandboxPreflightPending
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        return [
+            ("gcpbatch", {"project_id": "project-a", "region": "us-east1"}),
+            SandboxPreflightPending(
+                environment_kwargs={"project_id": "project-b", "region": "us-east1"}
+            ),
+        ]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-deferred-divergent")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "child jobs resolved to different execution plans"
+    )
+
+
+async def test_a_deferred_liveness_task_is_held_while_its_siblings_launch(
+    client, session, users, monkeypatch
+) -> None:
+    """427 router wiring: a task whose registry mapping is unverified never
+    blocks the group, and only that task's children carry the preflight-hold
+    marker; a sibling that resolved cleanly launches normally."""
+    from ge_api.services.sandbox import SandboxPreflightPending
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+
+    async def sandboxes(_selection, *, tasks, **_kwargs):
+        assert len(tasks) == 2
+        return [
+            ("gcpbatch", {}),
+            SandboxPreflightPending(environment_kwargs={}),
+        ]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", sandboxes
+    )
+    request = _request(dataset_id, tasks, key="gcpbatch-deferred-task")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert response.status_code == 202, response.text
+    held: dict[UUID, bool] = {}
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        assert job.status is RunStatus.PENDING
+        assert job.environment == "gcpbatch"
+        held.setdefault(job.task_id, job.sandbox_preflight_pending_at is not None)
+        assert held[job.task_id] == (job.sandbox_preflight_pending_at is not None)
+        # 427 Codex: the hold is a stage, never a run error.
+        assert job.last_error is None
+    assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
+    stages = {child["task_id"]: child["stage"] for child in response.json()["children"]}
+    assert stages[str(tasks[0].task_id)] is None
+    assert stages[str(tasks[1].task_id)] == "checking_images"
+
+
+async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_probe(
+    client, session, users, api_app, monkeypatch, tmp_path
+) -> None:
+    """427 red-then-green: before this ticket, the request called
+    `image_liveness` inline and blocked on it (`_SUBMIT_PROBES`, up to 30s a
+    call, ~76s observed with several stacked calls). Now the registry probe
+    never runs in the request at all -- the liveness the test wires up sleeps
+    20s and the POST still returns in well under 2s, because the group is
+    accepted with the liveness check deferred to the worker's claim tick."""
+    import time
+    from unittest.mock import AsyncMock
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    task = tasks[0]
+    task.runtime_verifier_environment_mode = "separate"
+    task.runtime_has_explicit_steps = False
+    # Pre-set so submit skips `runtime_from_storage` (a different read path
+    # than the `materialise_bundle` this test stubs); `root is not None`
+    # below re-derives the real value from the task.toml this test writes.
+    task.runtime_image_references = ["worker-image:latest"]
+    (tmp_path / "task.toml").write_text(
+        'schema_version = "1.4"\n'
+        '[task]\nname = "t"\nversion = "1.0.0"\ndescription = "d"\n'
+        "authors = []\nkeywords = []\n[metadata]\n"
+        '[environment]\ndocker_image = "worker-image:latest"\n'
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.materialise_bundle",
+        AsyncMock(return_value=tmp_path),
+    )
+    session.add(
+        EnvironmentImage(
+            reference="worker-image:latest",
+            repository="registry.example/worker-image",
+            tag="latest",
+            registry_host="registry.example",
+            resolved_digest="sha256:" + "c" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.commit()
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    # The estate (project/region/bucket/...) is deployment configuration
+    # orthogonal to 427's liveness-probe deferral; bypassed the same way
+    # test_sandbox_preflight.py isolates it for this exact code path.
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+
+    liveness_calls: list[set[str]] = []
+
+    async def slow_liveness(refs: set[str]) -> set[str]:
+        liveness_calls.append(refs)
+        await asyncio.sleep(20)
+        return set()
+
+    api_app.state.image_liveness = slow_liveness
+    try:
+        request = _request(dataset_id, tasks, key="gcpbatch-slow-liveness")
+        request["run"]["sandbox"] = {"provider": "gcpbatch"}
+
+        started = time.monotonic()
+        response = await client.post("/run-groups", json=request, headers=as_user(USER))
+        elapsed = time.monotonic() - started
+
+        assert response.status_code == 202, response.text
+        assert elapsed < 2.0, f"submit took {elapsed:.1f}s, expected under 2s"
+        assert liveness_calls == []
+        [child] = response.json()["children"]
+        assert child["stage"] == "checking_images"
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        assert job.sandbox_preflight_pending_at is not None
+    finally:
+        api_app.state.image_liveness = None

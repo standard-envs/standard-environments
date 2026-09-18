@@ -325,6 +325,9 @@ class JobSubmission(Base):
     pending_image_publish_deadline_at: Mapped[datetime | None] = mapped_column(
         Timestamp
     )
+    #: 427: submit deferred this gcpbatch job's registry liveness probe; the
+    #: worker clears it once the images are verified at claim.
+    sandbox_preflight_pending_at: Mapped[datetime | None] = mapped_column(Timestamp)
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,

@@ -54,6 +54,7 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
+    Task,
     Trial,
     TrialReward,
     User,
@@ -71,7 +72,10 @@ from ge_api.services.credentials import (
     resolve_gateway_api_key,
     resolve_job_credentials,
 )
-from ge_api.services.dataset_images import image_liveness_from_settings
+from ge_api.services.dataset_images import (
+    ImageLiveness,
+    image_liveness_from_settings,
+)
 from ge_api.services.gate import (
     GATE_KIND,
     prepare_gate_run,
@@ -93,7 +97,11 @@ from ge_api.services.jobs import (
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.sandbox import local_image_references, registry_image_map
+from ge_api.services.sandbox import (
+    demote_stale_images,
+    local_image_references,
+    registry_image_map,
+)
 from ge_api.services.studio_control import StudioLoadJob
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
@@ -457,6 +465,11 @@ class PollOutcome:
     error: str | None = None
 
 
+#: 432: a registry liveness verdict is reused for this long, so repeated jobs on
+#: the same images cost one probe rather than one each.
+_IMAGE_LIVENESS_CACHE_SECONDS = 60.0
+
+
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
 
@@ -510,6 +523,9 @@ class JobService:
         #: 415 finding 1: last live Studio status refresh per endpoint
         #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
         self._studio_lane_refresh_at: dict[UUID, float] = {}
+        #: 432: one registry liveness verdict per reference for 60s, so a slow
+        #: registry is probed once rather than on every tick.
+        self._image_liveness_cache: dict[str, tuple[float, bool]] = {}
         #: 423: this process's Studio loads, one per endpoint; the API
         #: process keeps its own registry.
         self._studio_load_jobs: dict[UUID, StudioLoadJob] = {}
@@ -1330,6 +1346,15 @@ class JobService:
             )
             return job
 
+        # A job held on the registry liveness probe submit deferred (427):
+        # resolve it before touching bundles or credentials, never launch
+        # while it waits. Checked ahead of the 422 publish hold because a
+        # preflight-pending job never has a publish workflow yet.
+        if job.sandbox_preflight_pending_at is not None and (
+            await self._resolve_sandbox_preflight(session, job)
+        ):
+            return job
+
         # A job held on the image publish it started (422): recheck it before
         # touching bundles or credentials, and never launch while it waits.
         if job.pending_image_publish_workflow_id is not None and (
@@ -1755,6 +1780,83 @@ class JobService:
             handle.output_dir,
         )
         return job
+
+    def _cached_liveness(
+        self, references: set[str]
+    ) -> tuple[dict[str, bool], set[str]]:
+        """Verdicts still inside their TTL, and the references needing a probe."""
+        now = time.monotonic()
+        cached = {
+            reference: dead
+            for reference, (expires, dead) in self._image_liveness_cache.items()
+            if reference in references and expires > now
+        }
+        return cached, references - set(cached)
+
+    def _liveness_with_cache(
+        self, liveness: ImageLiveness | None, cached: dict[str, bool]
+    ) -> ImageLiveness | None:
+        """One probe for the references no cached verdict covers (432)."""
+        if liveness is None:
+            return None
+
+        async def probe(references: set[str]) -> set[str]:
+            unknown = references - set(cached)
+            verdicts = dict(cached)
+            if unknown:
+                dead = await liveness(unknown)
+                expires = time.monotonic() + _IMAGE_LIVENESS_CACHE_SECONDS
+                for reference in unknown:
+                    verdicts[reference] = reference in dead
+                    self._image_liveness_cache[reference] = (
+                        expires,
+                        verdicts[reference],
+                    )
+            return {
+                reference for reference in references if verdicts.get(reference, False)
+            }
+
+        return probe
+
+    async def _resolve_sandbox_preflight(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> bool:
+        """427: probe the images frozen at submit (never re-resolve a mapping);
+        the probe fails open within 30 s. True when this claim is spent: a dead
+        image failed the job, or the tick's one probe is already spent (432)."""
+        started = time.monotonic()
+        frozen = {row.reference: row.registry_reference for row in job.sandbox_images}
+        liveness = image_liveness_from_settings(
+            get_api_settings(), self._services.settings
+        )
+        cached, _unknown = self._cached_liveness(set(frozen.values()))
+        _live, stale = await demote_stale_images(
+            frozen, self._liveness_with_cache(liveness, cached)
+        )
+        logger.info(
+            "run-group preflight stage=liveness_probe context=%s elapsed_ms=%d",
+            job.job_id,
+            round((time.monotonic() - started) * 1000),
+        )
+        if stale:
+            task = await session.get(Task, job.task_id) if job.task_id else None
+            dataset = task.org if task is not None else "<dataset>"
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=(
+                    f"sandbox image(s) {', '.join(stale)} are no longer live in "
+                    f"the registry; run `ge-ingest dataset-images publish {dataset}` "
+                    "to republish them, then resubmit"
+                ),
+                failure_reason="sandbox_preflight_failed",
+                failure_retryable=False,
+            )
+            return True
+        job.sandbox_preflight_pending_at = None
+        job.last_error = None
+        await session.flush()
+        return False
 
     async def _recheck_image_publish(
         self, session: AsyncSession, job: JobSubmission

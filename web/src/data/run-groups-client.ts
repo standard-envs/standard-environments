@@ -40,7 +40,15 @@ const childWireSchema = z.object({
   status: runStatusSchema,
   error: z.string().nullable().default(null),
   stage: z
-    .enum(["placing", "acquiring_capacity", "booting", "running", "grading"])
+    .enum([
+      "checking_images",
+      "publishing",
+      "placing",
+      "acquiring_capacity",
+      "booting",
+      "running",
+      "grading",
+    ])
     .nullable()
     .optional()
     .default(null),
@@ -213,6 +221,8 @@ const operatorRetryStateWireSchema = z.object({
 });
 
 export type SandboxStage =
+  | "checking_images"
+  | "publishing"
   | "placing"
   | "acquiring_capacity"
   | "booting"

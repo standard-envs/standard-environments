@@ -1284,6 +1284,8 @@ async def _run_group_reads(
             JobSubmission.last_error,
             JobSubmission.environment,
             JobSubmission.external_ref,
+            JobSubmission.sandbox_preflight_pending_at,
+            JobSubmission.pending_image_publish_workflow_id,
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
         .join(
@@ -1423,6 +1425,8 @@ async def _run_group_reads(
         last_error,
         environment,
         external_ref,
+        sandbox_preflight_pending_at,
+        pending_image_publish_workflow_id,
     ) in children:
         _, statuses = child_states.setdefault(
             (group_id, task_id), (representative_job_id, [])
@@ -1430,7 +1434,13 @@ async def _run_group_reads(
         statuses.append((status, terminal_status, last_error))
         # 428: which VM (agent or grader) `stage` describes, so a run group's
         # progress can tell "grader booting" from "agent booting" apart.
-        execution_stage = run_group_phase_stage(environment, status, external_ref)
+        execution_stage = run_group_phase_stage(
+            environment,
+            status,
+            external_ref,
+            preflight_pending=sandbox_preflight_pending_at is not None,
+            publish_pending=pending_image_publish_workflow_id is not None,
+        )
         child_phase_stages.setdefault((group_id, task_id), []).append(execution_stage)
         if execution_stage is not None:
             execution_phase_stages[group_id].append(execution_stage)
@@ -1440,7 +1450,9 @@ async def _run_group_reads(
         current = current_job_ids[(group_id, task_id)]
         phase_stage = (
             earliest_phase_stage(child_phase_stages[(group_id, task_id)])
-            if child_status is RunStatus.RUNNING
+            # PENDING carries a stage only for a submit pre-flight hold (427
+            # checking_images, 422 publishing); a plain queued job's is None.
+            if child_status in (RunStatus.RUNNING, RunStatus.PENDING)
             else None
         )
         by_group[group_id].append(
