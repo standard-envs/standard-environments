@@ -6653,3 +6653,79 @@ async def test_a_job_whose_publish_started_is_held_not_refused(
     assert job.pending_image_publish_dataset == "example"
     assert job.pending_image_publish_deadline_at is not None
     assert job.last_error == "waiting for image publish dataset-images/plain/example"
+
+
+async def test_a_cheaperinference_regrade_refusal_names_its_own_provider(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """CodeRabbit outside-diff on PR 431: the regrade refusal said
+    "self-hosted" for every gateway-routed judge, CheaperInference included."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source_dir = tmp_path / "grading-source-ci-judge"
+    trial_name = "widget__ci-judge"
+    trial_dir = source_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    source.output_dir = str(source_dir)
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=source.job_id,
+        trial_name=trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="goose",
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="VerifierTimeoutError",
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(trial)
+    await session.flush()
+    stored = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "regrade key",
+            "secret": "sk-or-v1-regrade-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8E",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert stored.status_code == 201, stored.text
+
+    refused = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"judge_credential_id": stored.json()["credential_id"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "cannot be combined with a judge credential" in refused.text
+    assert "cheaperinference" in refused.text
+    assert "self-hosted" not in refused.text

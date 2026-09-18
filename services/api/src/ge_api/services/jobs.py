@@ -1271,8 +1271,16 @@ async def retry_grading_job(
         and grading.gateway_route.judge_model is not None
     ):
         # The credential would replace the gateway verifier channel (submit rule).
+        routed = _judge_rides_platform_gateway(judge_selector)
+        kind = (
+            routed.id
+            if routed is not None
+            else "self-hosted"
+            if is_self_hosted_alias(grading.gateway_route.judge_model)
+            else "gateway-routed"
+        )
         raise JobSubmissionRefused(
-            "a self-hosted judge grades through the platform gateway; "
+            f"a {kind} judge grades through the platform gateway; "
             "it cannot be combined with a judge credential"
         )
     selected_judge_id = judge_credential_id or source_judge

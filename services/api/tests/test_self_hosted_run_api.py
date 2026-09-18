@@ -880,6 +880,8 @@ async def test_grading_retry_refuses_a_judge_alias_that_lost_its_certification(
     )
     assert combined.status_code == 409, combined.text
     assert "cannot be combined with a judge credential" in combined.text
+    # CodeRabbit outside-diff on PR 431: the refusal names the route's own kind.
+    assert "a self-hosted judge grades" in combined.text
     # A re-probe withdrew the judge certification while the evidence sat.
     await session.execute(
         sa.update(EndpointModel)
