@@ -17,6 +17,7 @@ from ge_core.models.model_providers import (
     ModelSurface,
 )
 from ge_core.models.model_shapes import (
+    CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN,
     CLAUDE_JUDGE_MODEL_PATTERN,
     CODEX_JUDGE_MODEL_PATTERN,
     OPENROUTER_JUDGE_ROUTE_PATTERN,
@@ -36,6 +37,7 @@ _SQL_SHAPES: dict[str, str] = {
 _ROUTED_SQL_SHAPES: tuple[tuple[str, str], ...] = (
     ("openrouter", OPENROUTER_JUDGE_ROUTE_PATTERN),
     ("self-hosted", SELF_HOSTED_JUDGE_ROUTE_PATTERN),
+    ("cheaperinference", CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN),
 )
 
 
