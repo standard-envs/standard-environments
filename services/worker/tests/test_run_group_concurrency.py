@@ -459,6 +459,58 @@ async def test_a_requeued_claim_drops_its_admission_stamp(session, users) -> Non
     assert "n_concurrent_trials" not in job.harbor_job_config
 
 
+async def test_a_deferred_launch_drops_its_admission_stamp(session, users) -> None:
+    """CodeRabbit (PR 433): `defer_unstarted_launch` requeues too, so it must
+    not leave the last tick's reduced trial count behind either."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_worker import store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=2, count=1
+    )
+    job = jobs[0]
+    job.harbor_job_config = {**job.harbor_job_config, "n_concurrent_trials": 1}
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=5)
+    await session.flush()
+
+    await worker_store.defer_unstarted_launch(
+        session, job, error="cleanup pending", retry_in_seconds=5
+    )
+
+    assert job.status is RunStatus.PENDING
+    assert "n_concurrent_trials" not in job.harbor_job_config
+
+
+async def test_a_reclaimed_lease_drops_its_admission_stamp(session, users) -> None:
+    """CodeRabbit (PR 433): a lease that expires returns the job to the queue,
+    and that path must clear the stamp the same way `nack` does."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_worker import store as worker_store
+
+    _group_id, jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=2, count=1
+    )
+    job = jobs[0]
+    job.harbor_job_config = {**job.harbor_job_config, "n_concurrent_trials": 1}
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.max_attempts = 3
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    await session.flush()
+
+    assert await worker_store.reclaim_expired(session) >= 1
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert "n_concurrent_trials" not in job.harbor_job_config
+
+
 async def test_a_cap_of_two_never_lets_a_third_trial_claim(
     session, users, bundle_storage, tmp_path
 ) -> None:

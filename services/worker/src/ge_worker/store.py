@@ -264,6 +264,17 @@ async def expiring_leases(
     return list(result)
 
 
+def _drop_lane_reservation(job: JobSubmission) -> None:
+    """A stamp is one tick's admission, not a durable request, so every path
+    back to PENDING clears it (433 r2, CodeRabbit)."""
+    if LANE_RESERVATION_KEY in job.harbor_job_config:
+        job.harbor_job_config = {
+            key: value
+            for key, value in job.harbor_job_config.items()
+            if key != LANE_RESERVATION_KEY
+        }
+
+
 async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
     """Return jobs whose lease ran out to the pending pool.
 
@@ -310,6 +321,7 @@ async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
             )
         else:
             job.status = RunStatus.PENDING
+            _drop_lane_reservation(job)
             job.available_at = now
             job.last_error = "lease expired; returned to the queue"
         reclaimed += 1
@@ -506,6 +518,7 @@ async def defer_unstarted_launch(
     now = datetime.now(UTC)
     job.attempts -= 1
     job.status = RunStatus.PENDING
+    _drop_lane_reservation(job)
     job.last_error = error
     job.lease_token = None
     job.lease_expires_at = None
@@ -576,13 +589,7 @@ async def nack(
     else:
         job.status = RunStatus.PENDING
         job.available_at = now + timedelta(seconds=retry_in_seconds)
-        # A stamp is one tick's admission, not a durable request (433 r2).
-        if LANE_RESERVATION_KEY in job.harbor_job_config:
-            job.harbor_job_config = {
-                key: value
-                for key, value in job.harbor_job_config.items()
-                if key != LANE_RESERVATION_KEY
-            }
+        _drop_lane_reservation(job)
     await session.flush()
 
 
