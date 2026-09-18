@@ -48,6 +48,7 @@ from ge_core.config import Settings
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
+from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +132,10 @@ def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
     return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
 
 
-def _truncate_error(message: str) -> str:
-    """Bound a Studio-supplied error to a fixed length before it is retained."""
+def _truncate_error(message: str, secrets: tuple[str, ...] = ()) -> str:
+    """Scrub, then bound, a Studio-supplied error before it is retained: the
+    endpoint controls the text and may echo the key it was sent (423 security)."""
+    message = scrub(message, secrets)
     if len(message) <= _MAX_ERROR_LENGTH:
         return message
     return message[: _MAX_ERROR_LENGTH - len(_TRUNCATION_SUFFIX)] + _TRUNCATION_SUFFIX
@@ -176,6 +179,23 @@ def load_options_for(
     )
 
 
+async def _clear_loaded_flags(
+    sessionmaker: async_sessionmaker[AsyncSession], endpoint_id: UUID
+) -> None:
+    """Studio switched models but the refresh was lost: no alias may read as
+    loaded until a real probe says so (430)."""
+    try:
+        async with sessionmaker() as session:
+            await session.execute(
+                sa.update(EndpointModel)
+                .where(EndpointModel.endpoint_id == endpoint_id)
+                .values(loaded=False)
+            )
+            await session.commit()
+    except Exception:  # noqa: BLE001 -- best effort; the probe still corrects it
+        logger.exception("could not clear loaded flags for endpoint %s", endpoint_id)
+
+
 async def begin_load(
     session: AsyncSession,
     store: SecretStore,
@@ -211,107 +231,123 @@ async def begin_load(
     endpoint_id = endpoint.endpoint_id
     model_id = model.model_id
 
+    sent_secrets = (target.api_key,) if getattr(target, "api_key", None) else ()
+
     async def run() -> None:
+        load_sent = False
         try:
-            await load_model(
-                resolved_transport, target, options, model_id, load_request_id
-            )
-        except StudioControlError as exc:
-            job.state = "failed"
-            job.error = _truncate_error(exc.message)
-            return
-        except Exception as exc:
-            # A connect/read/TLS failure must not strand the job in
-            # "loading" forever -- the next load would 409 until restart.
-            job.state = "failed"
-            job.error = _truncate_error(str(exc))
-            logger.exception(
-                "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
-            )
-            return
-        # job.state flips to "loaded" only once the refresh below commits, so
-        # a progress poll never sees "loaded" while the endpoint row is stale
-        # (Codex finding, PR 409; root cause here).
-        async with sessionmaker() as fresh_session:
             try:
-                fresh_endpoint = await fresh_session.scalar(
-                    sa.select(ModelEndpoint)
-                    .options(
-                        selectinload(ModelEndpoint.slot),
-                        selectinload(ModelEndpoint.models),
-                    )
-                    .where(ModelEndpoint.endpoint_id == endpoint_id)
+                await load_model(
+                    resolved_transport, target, options, model_id, load_request_id
                 )
-                if fresh_endpoint is None:
-                    return
-                if not await edit_still_current(fresh_session, fresh_endpoint, routing):
-                    # A newer edit owns the routing now; refreshing would
-                    # register this load under a URL/token it never used.
+                load_sent = True
+            except StudioControlError as exc:
+                job.state = "failed"
+                job.error = _truncate_error(exc.message, sent_secrets)
+                return
+            except Exception as exc:
+                # A connect/read/TLS failure must not strand the job in
+                # "loading" forever -- the next load would 409 until restart.
+                job.state = "failed"
+                job.error = _truncate_error(str(exc), sent_secrets)
+                logger.exception(
+                    "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
+                )
+                return
+            # job.state flips to "loaded" only once the refresh below commits, so
+            # a progress poll never sees "loaded" while the endpoint row is stale
+            # (Codex finding, PR 409; root cause here).
+            async with sessionmaker() as fresh_session:
+                try:
+                    fresh_endpoint = await fresh_session.scalar(
+                        sa.select(ModelEndpoint)
+                        .options(
+                            selectinload(ModelEndpoint.slot),
+                            selectinload(ModelEndpoint.models),
+                        )
+                        .where(ModelEndpoint.endpoint_id == endpoint_id)
+                    )
+                    if fresh_endpoint is None:
+                        return
+                    if not await edit_still_current(
+                        fresh_session, fresh_endpoint, routing
+                    ):
+                        # A newer edit owns the routing now; refreshing would
+                        # register this load under a URL/token it never used.
+                        job.state = "failed"
+                        job.error = "endpoint routing changed during load"
+                        return
+                    _refreshed, probe = await refresh_endpoint(
+                        fresh_session,
+                        store,
+                        settings,
+                        proxy,
+                        fresh_endpoint,
+                        transport=transport,
+                        resolver=resolver,
+                        expected_routing=routing,
+                    )
+                    await fresh_session.commit()
+                    if probe.ok:
+                        job.state = "loaded"
+                    else:
+                        # refresh_endpoint returns normally on a failed probe
+                        # (disconnects the endpoint, leaves the catalog as-is);
+                        # unconditional "loaded" here hid that (finding 8).
+                        job.state = "failed"
+                        reason = probe.reason.value if probe.reason else "unknown"
+                        job.error = _truncate_error(
+                            f"model loaded but the post-load probe failed: {reason}",
+                            sent_secrets,
+                        )
+                except EditSuperseded:
+                    # Closes the race between the check above and this refresh,
+                    # under refresh_endpoint's own lock; same outcome as above.
                     job.state = "failed"
                     job.error = "endpoint routing changed during load"
-                    return
-                _refreshed, probe = await refresh_endpoint(
-                    fresh_session,
-                    store,
-                    settings,
-                    proxy,
-                    fresh_endpoint,
-                    transport=transport,
-                    resolver=resolver,
-                    expected_routing=routing,
-                )
-                await fresh_session.commit()
-                if probe.ok:
-                    job.state = "loaded"
-                else:
-                    # refresh_endpoint returns normally on a failed probe
-                    # (disconnects the endpoint, leaves the catalog as-is);
-                    # unconditional "loaded" here hid that (finding 8).
-                    job.state = "failed"
-                    reason = probe.reason.value if probe.reason else "unknown"
-                    job.error = _truncate_error(
-                        f"model loaded but the post-load probe failed: {reason}"
-                    )
-            except EditSuperseded:
-                # Closes the race between the check above and this refresh,
-                # under refresh_endpoint's own lock; same outcome as above.
-                job.state = "failed"
-                job.error = "endpoint routing changed during load"
-            except EndpointRefused:
-                # refresh_endpoint flushes registered rows before raising on
-                # a partial gateway refusal; commit them the same way the
-                # manual refresh route's `_persist_partial` does.
-                try:
-                    await fresh_session.commit()
-                    job.state = "loaded"
+                except EndpointRefused:
+                    # refresh_endpoint flushes registered rows before raising on
+                    # a partial gateway refusal; commit them the same way the
+                    # manual refresh route's `_persist_partial` does.
+                    try:
+                        await fresh_session.commit()
+                        job.state = "loaded"
+                    except Exception as exc:
+                        # A commit failure here is unhandled by the generic
+                        # except below (raised inside this except clause), so
+                        # without this the job strands "loading" (finding 7).
+                        # Roll back so the connection is usable again -- the
+                        # `async with` block never sees this caught exception.
+                        await fresh_session.rollback()
+                        job.state = "failed"
+                        job.error = _truncate_error(
+                            "model loaded but the partial refresh commit "
+                            f"failed: {exc}",
+                            sent_secrets,
+                        )
+                        logger.exception(
+                            "partial refresh commit failed for endpoint %s", endpoint_id
+                        )
                 except Exception as exc:
-                    # A commit failure here is unhandled by the generic
-                    # except below (raised inside this except clause), so
-                    # without this the job strands "loading" (finding 7).
-                    # Roll back so the connection is usable again -- the
-                    # `async with` block never sees this caught exception.
+                    # Unhandled here means uncommitted: without this the job
+                    # would strand in "loading" forever, the same failure mode
+                    # the load_model except blocks above guard against. Roll
+                    # back so a partial flush before the crash cannot leave the
+                    # connection aborted for whatever reuses it next.
                     await fresh_session.rollback()
                     job.state = "failed"
                     job.error = _truncate_error(
-                        f"model loaded but the partial refresh commit failed: {exc}"
+                        f"model loaded but the endpoint refresh failed: {exc}",
+                        sent_secrets,
                     )
                     logger.exception(
-                        "partial refresh commit failed for endpoint %s", endpoint_id
+                        "post-load refresh failed for endpoint %s", endpoint_id
                     )
-            except Exception as exc:
-                # Unhandled here means uncommitted: without this the job
-                # would strand in "loading" forever, the same failure mode
-                # the load_model except blocks above guard against. Roll
-                # back so a partial flush before the crash cannot leave the
-                # connection aborted for whatever reuses it next.
-                await fresh_session.rollback()
-                job.state = "failed"
-                job.error = _truncate_error(
-                    f"model loaded but the endpoint refresh failed: {exc}"
-                )
-                logger.exception(
-                    "post-load refresh failed for endpoint %s", endpoint_id
-                )
+        finally:
+            # Not just "failed": a cancelled load (backstop or shutdown) leaves
+            # the state "loading" with the endpoint's flags just as stale (430).
+            if load_sent and job.state != "loaded":
+                await _clear_loaded_flags(sessionmaker, endpoint_id)
 
     job.task = asyncio.create_task(run())
     return job

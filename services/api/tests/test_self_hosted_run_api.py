@@ -925,7 +925,12 @@ async def test_the_roster_drops_self_hosted_models_without_the_platform_gateway(
 
 
 async def _studio_endpoint(
-    session, *, alias: str, parallel_slots: int | None, loaded: bool | None
+    session,
+    *,
+    alias: str,
+    parallel_slots: int | None,
+    loaded: bool | None,
+    server_kind: ServerKind = ServerKind.UNSLOTH_STUDIO,
 ) -> ModelEndpoint:
     """A Studio-kind endpoint row without a full probe simulation (415):
     submission's lane-ceiling refusal reads server_kind/parallel_slots/loaded."""
@@ -935,7 +940,7 @@ async def _studio_endpoint(
         access=EndpointAccess.PUBLIC_URL,
         public_url="https://studio.example.com",
         status=EndpointStatus.CONNECTED,
-        server_kind=ServerKind.UNSLOTH_STUDIO,
+        server_kind=server_kind,
         last_probe_at=datetime.now(UTC),
     )
     session.add(endpoint)
@@ -955,12 +960,13 @@ async def _studio_endpoint(
     return endpoint
 
 
-async def test_submission_is_refused_when_nothing_is_loaded_on_a_studio_endpoint(
+async def test_submission_queues_an_unloaded_studio_target_for_the_worker_to_load(
     client: httpx.AsyncClient, session, task, api_app, wired
 ) -> None:
+    """Codex (PR 430): the worker loads on admission, so submit must accept."""
     alias = "sh-00000020-model"
     await _studio_endpoint(session, alias=alias, parallel_slots=None, loaded=None)
-    refused = await client.post(
+    accepted = await client.post(
         "/jobs",
         json={
             "task_id": str(task.task_id),
@@ -969,8 +975,8 @@ async def test_submission_is_refused_when_nothing_is_loaded_on_a_studio_endpoint
         },
         headers=as_user("dev-contributor"),
     )
-    assert refused.status_code == 409, refused.text
-    assert "load the model on studio-box before launching" in refused.text
+    assert accepted.status_code == 202, accepted.text
+    assert accepted.json()["status"] == "pending"
 
 
 async def test_submission_queues_even_when_trials_exceed_the_loaded_lanes(
@@ -991,3 +997,43 @@ async def test_submission_queues_even_when_trials_exceed_the_loaded_lanes(
     assert accepted.status_code == 202, accepted.text
     job = await session.get(JobSubmission, UUID(accepted.json()["job_id"]))
     assert job is not None and job.status == RunStatus.PENDING
+
+
+async def test_retry_readmission_allows_an_unloaded_studio_route(
+    session, users
+) -> None:
+    """Codex (PR 430): a load failure leaves the endpoint unloaded, so the
+    retry clone must be readmitted for admission to load it again."""
+    from ge_api.services.endpoints import self_hosted_route_refusal
+
+    alias = "sh-00000030-model"
+    await _studio_endpoint(session, alias=alias, parallel_slots=None, loaded=False)
+
+    assert (
+        await self_hosted_route_refusal(
+            session, user_id="dev-contributor", model=alias, judge_model=None
+        )
+        is None
+    )
+
+
+async def test_retry_readmission_still_refuses_an_unloaded_llamacpp_route(
+    session, users
+) -> None:
+    """llama.cpp has no load API, so an unloaded route there still refuses."""
+    from ge_api.services.endpoints import self_hosted_route_refusal
+
+    alias = "sh-00000031-model"
+    await _studio_endpoint(
+        session,
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+        server_kind=ServerKind.LLAMACPP,
+    )
+
+    reason = await self_hosted_route_refusal(
+        session, user_id="dev-contributor", model=alias, judge_model=None
+    )
+
+    assert reason == "load the model on studio-box before launching"
