@@ -506,6 +506,7 @@ async def prepare_trial_analysis(
         storage=storage,
         artifact_cache_root=artifact_cache_root,
         lane_output_storage=lane_output_storage,
+        trial_name=trial_name,
         before_recovery=before_recovery,
         max_snapshot_bytes=max_snapshot_bytes,
         max_cache_bytes=max_cache_bytes,

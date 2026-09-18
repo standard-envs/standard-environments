@@ -410,7 +410,16 @@ the job's own `output_dir` only while this host holds a complete tree (the runne
 leaves a non-empty one), and otherwise the grader phase's shipped tree (the agent's for a job that never
 graded), addressed by `phase_output_digests` and opened through
 `job_logs.phase_storage`, the opener retained job logs already used for GCP and
-AWS. The job's directory sits at `jobs/<job_id>` inside that tree.
+AWS. The job's directory sits at `jobs/<job_id>` inside that tree. The API never
+rebuilds the whole tree: `trial_slice` selects job-level files and the requested
+trial's own, each under the cap its reader already enforces (`MAX_SOURCE_BYTES` for
+traces, `MAX_OUTPUT_ARCHIVE_BYTES` under `artifacts/`), and
+`ObjectStorage.materialise_dir(..., select=)` rebuilds only those, never reading
+another entry's blob. A measured grader tree is 33 files of which one 1.4 GB output
+archive is all but the whole size; the page already refused to open it, so the
+listing is identical without it. A slice has its own cache directory (keyed by the
+tree digest, the trial and the caps) and reserves room for what it fetches, not for
+the tree it skips.
 A batch handle this estate cannot open (another bucket or project after a
 migration) raises `LaneOutputUnavailable` and the routes answer 503, never the 404
 that means "no such trial". `resolve_job_output_lease` is the one seam `resolve_trial_artifacts`,

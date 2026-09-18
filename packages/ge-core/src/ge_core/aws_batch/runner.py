@@ -7,7 +7,7 @@ import asyncio
 import json
 import os
 import signal
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -25,6 +25,7 @@ from ge_core.aws_batch.registry_credentials import (
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, SecretPayload
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.runner import run_phase
+from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.runner import RunHandle, RunStatus
 
 
@@ -54,9 +55,15 @@ class PhaseObjects:
 
 
 class PhaseStorage(S3Storage):
-    async def materialise_dir(self, digest: str, target: Path) -> None:
+    async def materialise_dir(
+        self,
+        digest: str,
+        target: Path,
+        *,
+        select: Callable[[LayerEntry], bool] | None = None,
+    ) -> None:
         source = S3Storage(self.bucket, client=self.client, prefix="agent")
-        await source.materialise_dir(digest, target)
+        await source.materialise_dir(digest, target, select=select)
 
 
 async def wait_for_grant(

@@ -301,3 +301,36 @@ async def test_materialise_refuses_unsafe_manifest_and_targets(
     with pytest.raises(ValueError, match="symlink|target|directory"):
         await storage.materialise_dir(valid.digest, symlink_target)
     assert list(real_directory.iterdir()) == []
+
+
+async def test_materialise_select_fetches_only_the_chosen_entries(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """445: a reader that needs one trial must not pull a 1.4 GB sibling archive;
+    an unselected entry's blob is never read, so it may even be missing."""
+    storage, bucket = _storage(storage_case, tmp_path)
+    source = tmp_path / "tree"
+    (source / "jobs" / "j" / "trial-a" / "agent").mkdir(parents=True)
+    (source / "jobs" / "j" / "trial-a" / "agent" / "trajectory.json").write_text("{}")
+    (source / "jobs" / "j" / "trial-a" / "artifacts").mkdir()
+    (source / "jobs" / "j" / "trial-a" / "artifacts" / "huge.tar.gz").write_bytes(
+        b"pretend this is 1.4 GB"
+    )
+    (source / "harbor.log").write_text("log\n")
+    stored = await storage.put_dir_layered(source)
+    entries = decode_layer_manifest(await storage.get_bytes(stored.digest))
+    huge = next(e for e in entries if e.path.endswith("huge.tar.gz"))
+    assert huge.digest is not None
+    if bucket is not None:
+        bucket.delete_digest(huge.digest)
+    else:
+        storage._path_for(huge.digest).unlink()  # type: ignore[attr-defined]
+
+    target = tmp_path / "slice"
+    await storage.materialise_dir(
+        stored.digest, target, select=lambda entry: not entry.path.endswith(".tar.gz")
+    )
+
+    assert (target / "harbor.log").read_text() == "log\n"
+    assert (target / "jobs/j/trial-a/agent/trajectory.json").read_text() == "{}"
+    assert not (target / "jobs/j/trial-a/artifacts/huge.tar.gz").exists()

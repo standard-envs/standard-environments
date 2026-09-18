@@ -1179,6 +1179,105 @@ async def test_a_lane_bucket_in_another_estate_is_unavailable_not_missing(
     assert "unavailable" in response.json()["detail"]
 
 
+async def test_a_bucket_read_never_fetches_what_the_page_cannot_serve(
+    client, session, users, tmp_path, api_app, monkeypatch
+) -> None:
+    """445: a real grader tree is 33 files, one a 1.4 GB output archive the page
+    already refuses to open; the listing must match the local one without it."""
+    import shutil
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services import trial_artifacts
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    # The page's own cap, scaled down so the fixture is kilobytes, not gigabytes.
+    monkeypatch.setattr(trial_artifacts, "MAX_OUTPUT_ARCHIVE_BYTES", 4096)
+    task = await _task(session, name="slice", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    output = Path(job.output_dir)
+    (output / "result.json").write_text("{}")
+    trial_dir = output / trial.trial_name
+    _write_output_file(trial_dir, payload=b"small output\n")
+    huge = trial_dir / "artifacts" / "tmp" / "apex_final.tar.gz"
+    huge.parent.mkdir(parents=True)
+    huge.write_bytes(os.urandom(8192))
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    records = json.loads(manifest.read_text())
+    records.append(
+        {
+            "destination": "artifacts/tmp/apex_final.tar.gz",
+            "type": "file",
+            "status": "ok",
+        }
+    )
+    manifest.write_text(json.dumps(records))
+    other = output / "other__trial" / "agent"
+    other.mkdir(parents=True)
+    # Distinct bytes: the store dedupes by content, and these blobs get deleted.
+    (other / "trajectory.json").write_text('{"trial": "the other one"}')
+
+    local_listing = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    assert local_listing.status_code == 200, local_listing.text
+
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(output.parent.parent)
+    entries = decode_layer_manifest(await lane_bucket.get_bytes(shipped.digest))
+    # Deleting the blobs proves they are never read, not merely not kept.
+    for entry in entries:
+        unwanted = entry.path.endswith(".tar.gz") or "other__trial" in entry.path
+        if unwanted and entry.digest is not None:
+            lane_bucket._path_for(entry.digest).unlink(missing_ok=True)
+    shutil.rmtree(output.parent.parent)
+    job.environment = "gcpbatch"
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+
+    async def lane_output_storage(job, phase: str):
+        return lane_bucket
+
+    api_app.state.lane_output_storage = lane_output_storage
+    try:
+        bucket_listing = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+        )
+        small = await client.get(
+            f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert bucket_listing.status_code == 200, bucket_listing.text
+
+    def shape(rows):
+        return sorted((row["name"], row["kind"], row["size_bytes"]) for row in rows)
+
+    assert shape(bucket_listing.json()) == shape(local_listing.json())
+    assert small.json()["text"] == "small output\n"
+    cached = [
+        path.name
+        for path in (
+            api_app.state.services.settings.bundle_root / "trial-artifacts"
+        ).rglob("*")
+        if path.is_file()
+    ]
+    assert "apex_final.tar.gz" not in cached
+    assert not any("other__trial" in str(path) for path in cached)
+
+
 @pytest.mark.parametrize("separate_store", [False, True])
 @pytest.mark.parametrize("original_present", [False, True])
 @pytest.mark.parametrize("probe_failure", [False, True])

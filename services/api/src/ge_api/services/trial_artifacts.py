@@ -69,8 +69,10 @@ from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
 from ge_core.layer_manifest import (
+    LayerEntry,
     decode_layer_manifest,
     digest_bytes,
+    selected_entries,
 )
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.native_projection_registry import (
@@ -387,7 +389,11 @@ async def _materialise_retained_bundle(
     max_snapshot_bytes: int,
     max_snapshot_files: int,
     acquire_lease: bool,
+    source_digest: str | None = None,
+    select: Callable[[LayerEntry], bool] | None = None,
 ) -> tuple[Path | None, SnapshotLease | None]:
+    """*digest* keys the cache directory and lease; a slice (445) is rebuilt from
+    *source_digest* with *select*, a whole snapshot from *digest* itself."""
     artifact_cache_root = Path(artifact_cache_root)
     target = bundle_path(artifact_cache_root, digest)
     async with _exclusive_snapshot_materialisation(
@@ -474,7 +480,11 @@ async def _materialise_retained_bundle(
                     download_name=download_root.name,
                 )
 
-            downloaded = await materialise_bundle(storage, digest, download_root)
+            if source_digest is None:
+                downloaded = await materialise_bundle(storage, digest, download_root)
+            else:
+                downloaded = download_root / "slice"
+                await storage.materialise_dir(source_digest, downloaded, select=select)
 
             async with (
                 _ARTIFACT_RECOVERY_LOCK,
@@ -504,6 +514,8 @@ async def resolve_retained_output_lease(
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+    source_digest: str | None = None,
+    select: Callable[[LayerEntry], bool] | None = None,
 ) -> tuple[Path, Path | None, str | None, SnapshotLease | None]:
     """Resolve output and transfer a held cache lease to its reader."""
     path = Path(output_dir)
@@ -518,13 +530,17 @@ async def resolve_retained_output_lease(
         pass
 
     async def requirements() -> tuple[int, int] | None:
-        raw = await storage.get_prefix(digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1)
+        manifest = source_digest or digest
+        raw = await storage.get_prefix(manifest, _MAX_ARTIFACT_MANIFEST_BYTES + 1)
         if (
             len(raw) > _MAX_ARTIFACT_MANIFEST_BYTES
-            or await asyncio.to_thread(digest_bytes, raw) != digest
+            or await asyncio.to_thread(digest_bytes, raw) != manifest
         ):
             return None
-        entries = await asyncio.to_thread(decode_layer_manifest, raw)
+        # A slice reserves room for what it fetches, not for the tree it skips.
+        entries = selected_entries(
+            await asyncio.to_thread(decode_layer_manifest, raw), select
+        )
         logical_bytes = sum(entry.size or 0 for entry in entries)
         if (
             logical_bytes > max_snapshot_bytes
@@ -548,6 +564,8 @@ async def resolve_retained_output_lease(
             max_snapshot_bytes=max_snapshot_bytes,
             max_snapshot_files=max_snapshot_files,
             acquire_lease=True,
+            source_digest=source_digest,
+            select=select,
         )
         if recovered is None:
             return path, None, None, None
@@ -956,19 +974,24 @@ async def resolve_job_output_lease(
     storage: ObjectStorage | None = None,
     artifact_cache_root: Path | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
+    trial_name: str | None = None,
     before_recovery: Callable[[], Awaitable[None]] | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> tuple[Path, Path | None, str | None, SnapshotLease | None]:
-    """445: `resolve_retained_output_lease` for a job, local tree or lane bucket."""
+    """445: `resolve_retained_output_lease` for a job, local tree or lane bucket;
+    with *trial_name*, only that trial's slice of the bucket tree is fetched."""
     located = await job_output_reference(
         session,
         job,
         default_storage=storage,
         artifact_cache_root=artifact_cache_root,
         lane_output_storage=lane_output_storage,
+        trial_name=trial_name,
+        trace_file_cap=MAX_SOURCE_BYTES,
+        output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
     )
     if located is None:
         raise ValueError("job has no output directory")
@@ -982,6 +1005,8 @@ async def resolve_job_output_lease(
             max_cache_bytes=max_cache_bytes,
             max_snapshot_files=max_snapshot_files,
             max_cache_files=max_cache_files,
+            source_digest=located.source_digest,
+            select=located.select,
         )
     finally:
         await located.close()
@@ -1030,6 +1055,9 @@ async def resolve_trial_artifacts(
         default_storage=storage,
         artifact_cache_root=artifact_cache_root,
         lane_output_storage=lane_output_storage,
+        trial_name=trial.trial_name,
+        trace_file_cap=MAX_SOURCE_BYTES,
+        output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
     )
     assert located is not None  # output_dir was checked above
     projection_reference = located.reference
@@ -1088,6 +1116,9 @@ async def resolve_trial_artifacts(
         max_cache_bytes=max_cache_bytes,
         max_snapshot_files=max_snapshot_files,
         max_cache_files=max_cache_files,
+        # A retained CLI original is a whole snapshot; only a lane tree is sliced.
+        source_digest=None if selected_original else located.source_digest,
+        select=None if selected_original else located.select,
     )
     if selected_original and (
         retained_digest is None or not _populated_directory(output_path)
@@ -1111,6 +1142,8 @@ async def resolve_trial_artifacts(
             max_cache_bytes=max_cache_bytes,
             max_snapshot_files=max_snapshot_files,
             max_cache_files=max_cache_files,
+            source_digest=located.source_digest,
+            select=located.select,
         )
     # Both recoveries swallow their own failures, so this always runs.
     await located.close()

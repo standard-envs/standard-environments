@@ -3,6 +3,7 @@ lane ships each phase tree to its bucket by digest; the bucket is the record."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission
 from ge_core.bundle import bundle_path
+from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.storage import ObjectStorage
 
 #: (job, phase) -> read-side storage of that phase's output bucket, or None.
@@ -29,6 +31,41 @@ class LaneOutputUnavailable(RuntimeError):
 _JOBS_SUBDIR = "jobs"
 #: The grader tree is the finished result; an agent-only job has just the agent's.
 _PHASE_ORDER = ("grader", "agent")
+#: Part of every slice's cache key: change it when `trial_slice` selects differently.
+_SLICE_VERSION = "trial-slice-v1"
+_OUTPUTS_DIR = "artifacts"
+
+
+def trial_slice(
+    job_id: object, trial_name: str, *, trace_file_cap: int, output_file_cap: int
+) -> Callable[[LayerEntry], bool]:
+    """445: the part of a phase tree one trial's pages can ever serve: job-level
+    files and this trial's, each under the cap its reader already enforces."""
+    job_prefix = (_JOBS_SUBDIR, str(job_id))
+
+    def select(entry: LayerEntry) -> bool:
+        parts = tuple(entry.path.split("/"))
+        in_job = parts[:2] == job_prefix
+        child = parts[2] if in_job and len(parts) > 2 else None
+        # A directory below the job directory is a trial; only this one is wanted.
+        nested = child is not None and (entry.directory or len(parts) > 3)
+        if nested and child != trial_name:
+            return False
+        if entry.directory:
+            return True
+        is_output = child == trial_name and parts[3:4] == (_OUTPUTS_DIR,)
+        return (entry.size or 0) <= (output_file_cap if is_output else trace_file_cap)
+
+    return select
+
+
+def _slice_key(
+    digest: str, job_id: object, trial_name: str, caps: tuple[int, int]
+) -> str:
+    material = "\n".join(
+        (_SLICE_VERSION, digest, str(job_id), trial_name, *map(str, caps))
+    )
+    return f"sha256:{hashlib.sha256(material.encode()).hexdigest()}"
 
 
 def phase_output_digests(
@@ -63,6 +100,10 @@ class JobOutputReference:
     subpath: PurePosixPath | None = None
     #: A lane handle opened for this read; the resolver closes it.
     owned: bool = False
+    #: Set for a slice: the tree the manifest is read from (`reference` then names
+    #: the slice's own cache directory) and which of its entries are rebuilt.
+    source_digest: str | None = None
+    select: Callable[[LayerEntry], bool] | None = None
 
     def locate(self, recovered: Path) -> Path:
         return recovered / self.subpath if self.subpath is not None else recovered
@@ -90,8 +131,12 @@ async def job_output_reference(
     default_storage: ObjectStorage | None,
     artifact_cache_root: Path | None,
     lane_output_storage: LaneOutputStorage | None,
+    trial_name: str | None = None,
+    trace_file_cap: int = 0,
+    output_file_cap: int = 0,
 ) -> JobOutputReference | None:
-    """The local tree while this host still has it, else the shipped phase tree."""
+    """The local tree while this host still has it, else the shipped phase tree:
+    one trial's slice of it when *trial_name* is given, never the whole tree."""
     if job.output_dir is None:
         return None
     local = JobOutputReference(job.output_dir, default_storage)
@@ -117,9 +162,26 @@ async def job_output_reference(
         return local
     digest = digests[phase]
     assert digest is not None
+    subpath = PurePosixPath(_JOBS_SUBDIR) / str(job.job_id)
+    if trial_name is None:
+        return JobOutputReference(
+            str(bundle_path(artifact_cache_root, digest)), storage, subpath, owned=True
+        )
+    caps = (trace_file_cap, output_file_cap)
     return JobOutputReference(
-        str(bundle_path(artifact_cache_root, digest)),
+        str(
+            bundle_path(
+                artifact_cache_root, _slice_key(digest, job.job_id, trial_name, caps)
+            )
+        ),
         storage,
-        PurePosixPath(_JOBS_SUBDIR) / str(job.job_id),
+        subpath,
         owned=True,
+        source_digest=digest,
+        select=trial_slice(
+            job.job_id,
+            trial_name,
+            trace_file_cap=trace_file_cap,
+            output_file_cap=output_file_cap,
+        ),
     )

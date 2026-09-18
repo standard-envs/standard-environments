@@ -102,6 +102,19 @@ invariants below still require the validation listed in the
 [freshness triage](../research/okf-freshness-triage.md); no cloud storage run was
 performed for this edit.
 
+## Selective materialisation (ticket 445, 2026-09-18)
+
+`ObjectStorage.materialise_dir(digest, target, *, select=None)` rebuilds a layered
+tree. With `select`, a predicate over `LayerEntry`, only the chosen entries are
+rebuilt and no other entry's blob is read (`selected_entries` in
+`layer_manifest.py`; the local, GCS and S3 adapters and the AWS `PhaseStorage`
+wrapper all honour it). The manifest is still read and verified whole, and the
+logical-size refusal applies to the selection. The contract test deletes the
+unselected blob before materialising, on the local and GCS adapters
+(`test_materialise_select_fetches_only_the_chosen_entries`). The API uses it to
+serve one trial of a batch run without pulling the run's multi-gigabyte output
+archive (dataset-loading-pipeline.md).
+
 ## Immutability and Copy-on-Write Invariants
 
 1. **Write-Once Blobs**: Once a digest is written to CAS, it is immutable. Overwriting an existing key with different bytes is rejected at the storage adapter layer.

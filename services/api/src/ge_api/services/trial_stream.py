@@ -229,6 +229,7 @@ async def resolve_trial_stream(
         storage=storage,
         artifact_cache_root=artifact_cache_root,
         lane_output_storage=lane_output_storage,
+        trial_name=trial_name,
         before_recovery=session.close,
         max_snapshot_bytes=max_snapshot_bytes,
         max_cache_bytes=max_cache_bytes,

@@ -326,7 +326,10 @@ The job-log API reads AWS retained output through the same configured AWS profil
 as the runner. The manifest and log blobs retain their `agent/` or `grader/` CAS
 prefix; an unprefixed bucket lookup is not equivalent. Completed phase digests
 can be read from the durable handle before terminal metadata projection. Access
-remains submitter/admin only. The paired GCP factory exposes its existing worker
+remains submitter/admin only. The same `phase_storage` opener backs the trial
+artifact locator (ticket 445), which asks `PhaseStorage.materialise_dir` for one
+trial's slice through `select`; the wrapper forwards it to the `agent/`-prefixed
+store unchanged. The paired GCP factory exposes its existing worker
 credential loader for reuse by diagnostic reads instead of falling back to
 ambient credentials when an explicit worker credential is configured.
 

@@ -8,11 +8,13 @@ digests are comparable across the two systems without translation.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
+
+from ge_core.layer_manifest import LayerEntry
 
 MAX_MATERIALISATION_LOGICAL_SIZE_BYTES = 256 * 1024**3
 
@@ -96,8 +98,15 @@ class ObjectStorage(Protocol):
         """
         ...
 
-    async def materialise_dir(self, digest: str, target: Path) -> None:
-        """Rebuild a directory from a layer manifest.
+    async def materialise_dir(
+        self,
+        digest: str,
+        target: Path,
+        *,
+        select: Callable[[LayerEntry], bool] | None = None,
+    ) -> None:
+        """Rebuild a directory from a layer manifest; with *select*, only the
+        chosen entries, never reading another entry's blob (445).
 
         Must round-trip: `archive_dir(materialised)` equals the archive of the
         original, byte for byte. Without that, what a buyer receives depends on

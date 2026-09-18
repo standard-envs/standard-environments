@@ -42,6 +42,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    selected_entries,
 )
 from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
 
@@ -773,13 +774,24 @@ class GcsStorage:
             content_type=CONTENT_TYPE,
         )
 
-    async def materialise_dir(self, digest: str, target: Path) -> None:
+    async def materialise_dir(
+        self,
+        digest: str,
+        target: Path,
+        *,
+        select: Callable[[LayerEntry], bool] | None = None,
+    ) -> None:
         async with self._materialisations:
-            await self._materialise_dir(digest, target)
+            await self._materialise_dir(digest, target, select)
 
-    async def _materialise_dir(self, digest: str, target: Path) -> None:
+    async def _materialise_dir(
+        self,
+        digest: str,
+        target: Path,
+        select: Callable[[LayerEntry], bool] | None = None,
+    ) -> None:
         raw = await self._read_bytes(digest)
-        entries = decode_layer_manifest(raw)
+        entries = selected_entries(decode_layer_manifest(raw), select)
         enforce_materialisation_logical_size(entry.size or 0 for entry in entries)
         target = Path(target)
         remove_root = await self._finish_on_cancel(

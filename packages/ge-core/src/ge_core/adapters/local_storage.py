@@ -29,7 +29,7 @@ import shutil
 import stat
 import tarfile
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import TracebackType
 from typing import IO, cast
@@ -42,6 +42,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    selected_entries,
 )
 from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
 
@@ -428,12 +429,17 @@ class LocalFileStorage:
         """
         return await asyncio.to_thread(self._put_layered_sync, source)
 
-    def _materialise_sync(self, digest: str, target: Path) -> None:
+    def _materialise_sync(
+        self,
+        digest: str,
+        target: Path,
+        select: Callable[[LayerEntry], bool] | None = None,
+    ) -> None:
         """Rebuild a directory from its layer manifest."""
         raw = self._get_bytes_sync(digest)
         if digest_bytes(raw) != digest:
             raise ValueError("layer manifest does not match its content address")
-        entries = decode_layer_manifest(raw)
+        entries = selected_entries(decode_layer_manifest(raw), select)
         enforce_materialisation_logical_size(entry.size or 0 for entry in entries)
         target = Path(target)
         if target.is_symlink() or (target.exists() and not target.is_dir()):
@@ -471,8 +477,14 @@ class LocalFileStorage:
                 target.rmdir()
             raise
 
-    async def materialise_dir(self, digest: str, target: Path) -> None:
-        await asyncio.to_thread(self._materialise_sync, digest, target)
+    async def materialise_dir(
+        self,
+        digest: str,
+        target: Path,
+        *,
+        select: Callable[[LayerEntry], bool] | None = None,
+    ) -> None:
+        await asyncio.to_thread(self._materialise_sync, digest, target, select)
 
     def _get_bytes_sync(self, digest: str) -> bytes:
         path = self._path_for(digest)
