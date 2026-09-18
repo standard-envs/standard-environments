@@ -121,7 +121,10 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
   disappeared or revoked row means the delete is retried.
 - `job_gateway_routes` freezes `model_quantization` and
   `judge_model_quantization` beside the aliases. A retry is refused when the
-  live alias now points at a different quantization.
+  live alias now points at a different quantization. A regrade that switches to a
+  self-hosted judge gets a judge-only row (ticket 445, `_regrade_judge_route`):
+  `model` and `judge_model` are both the judge alias, so admission waits on the
+  judge's endpoint alone and the agent's model need not be loaded to grade.
 - The `job_submissions` env CHECK admits `REWARDKIT_JUDGE = openai/sh-…`
   alongside the OpenRouter shape (`ge_api/db/job_env_sql.py`).
 

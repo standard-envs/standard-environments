@@ -14,6 +14,8 @@ tags:
 status: stable
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
+  - "services/api/src/ge_api/services/run_outputs.py"
+  - "services/api/src/ge_api/deps.py"
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
@@ -400,6 +402,20 @@ apply reports still count already-observed task runs for that publication. A
 non-empty plan resolves its publication once before resolving any trials, and
 observed counts join each task-run projection to its exact import-provenance
 publication rather than counting every publication that shares the task.
+
+A batch lane's finished run is served through the same cache (ticket 445,
+`services/api/src/ge_api/services/run_outputs.py`). `job_output_reference` returns
+the job's own `output_dir` while this host still holds a populated tree, and
+otherwise the grader phase's shipped tree (the agent's for a job that never
+graded), addressed by `phase_output_digests` and opened through
+`job_logs.phase_storage`, the opener retained job logs already used for GCP and
+AWS. The job's directory sits at `jobs/<job_id>` inside that tree.
+`resolve_job_output_lease` is the one seam `resolve_trial_artifacts`,
+`resolve_trial_stream` and `prepare_trial_analysis` share, and it closes the lane
+handle it opened. The byte, entry and eviction limits below apply unchanged, so
+an API container that never held a run directory serves it within a capped cache.
+A running job's live preview still reads what the worker pulled onto its own
+disk; that path is not yet bucket-first.
 
 The stored `output_dir` keeps the importer host's content-addressed cache path.
 After authorization, another API host decodes its digest, closes the database

@@ -65,9 +65,14 @@ independent of the human message. Retry diagnostics include the role, health and
 credential labels, because administrators can retry another owner's group and
 read persisted refusal details. Subsequent ticks do not rescan that execution or
 create blocked jobs.
-The manual retry endpoint and eligibility reads recognize only this credential
-subtype in addition to ordinary budget/count exhaustion; unrelated automatic
-refusals remain excluded. Every manual attempt revalidates the original binding.
+For a registry-retryable failure, the manual retry endpoint and eligibility reads
+recognize only this credential subtype in addition to ordinary budget/count
+exhaustion; unrelated automatic refusals remain excluded. Ticket 445 adds a second
+door that this decision still guards: any other failed, uncancelled run is
+selectable by the operator as a `platform_failure` without waiting on the
+automatic scheduler, and its replacement goes through the same
+`reresolve_for_retry`, so the original credential identity is still required.
+Every manual attempt revalidates the original binding.
 
 When no operator replacement can be created because of a credential, the endpoint
 returns HTTP 409 with its actionable detail, and rolls back the request so the

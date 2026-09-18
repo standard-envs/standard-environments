@@ -40,6 +40,9 @@ covers:
   - "packages/ge-core/src/ge_core/comparison_fingerprint.py"
   - "packages/ge-core/src/ge_core/harbor/lane_reservation.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
+  - "services/api/src/ge_api/schemas.py"
+  - "services/api/migrations/versions/20260918_445_operator_platform_failure_retry.py"
+  - "web/src/components/trial-grading-retry-control.tsx"
   - "web/src/data/run-groups-client.ts"
   - "web/src/data/run-groups-hooks.ts"
   - "web/src/data/run-setup.ts"
@@ -239,16 +242,16 @@ do not become retryable. This adds no credential substitution or budget authorit
   source's judge rows (so a picked default model clears a refused pinned one),
   a CLI judge is refused a credential from another provider by its registry
   row, a credential-required judge with no credential is refused before
-  enqueue, and a switch to or from a self-hosted judge is refused because the
-  gateway route is cloned, never rebuilt. Lane follows the source: a worker-local
+  enqueue. A judge the request leaves unchanged keeps the source's cloned gateway
+  route; a switched judge gets a route rebuilt for it (ticket 445, below). Lane
+  follows the source: a worker-local
   source (docker or gke) symlinks the retained trial tree
   (`prepare_grading_retry`); a Batch source builds the same agent-less `cas:`
   `source_jobs` config the run-group grader retry builds and keeps the
   source's sandbox placement; a lane the registry does not list, or lists
   without `grader_only_regrade`, is refused with a reason rather than an
-  error. The trial detail also says whether the judge can be switched
-  (`grading_judge_switchable`: false for a self-hosted source judge; detail
-  only, since the list projection never loads the source job). Regrading a
+  error. `grading_judge_switchable` is kept on the trial detail for a web build
+  one release behind and is always true since ticket 445. Regrading a
   replacement trial regrades the attempt at its lineage root
   (`regrade_root_trial`), so every regrade of one attempt shares one
   `retry_of_trial_id` and only the newest successful one is authoritative. A
@@ -258,9 +261,55 @@ do not become retryable. This adds no credential substitution or budget authorit
   remote source is accepted only when it is single-slot (one agent, one
   attempt); a multi-trial remote source is refused with that reason.
 - **Operator "retry retryable failures"** (`POST /run-groups/{id}/retry`
-  with `reason_codes` omitted) auto-selects every registry-retryable reason
-  currently present among the group's failed current slots, rather than
-  requiring the operator to name them.
+  with `reason_codes` omitted) auto-selects every reason an operator may rerun
+  that the group's failed current slots carry: the registry-retryable ones, and
+  `platform_failure` (ticket 445, below).
+
+## Operator retry, result recovery and judge switch (ticket 445, 2026-09-18)
+
+Principal rulings: "everything should be retryable and with a different judge if
+need be", and "this all needs to be in the database or the bucket". Six gcpbatch
+runs had succeeded on the VM, failed result processing, and read "not retryable".
+
+- **The automatic scheduler keeps the registry; the operator does not.**
+  `SystemErrorKind.PLATFORM_FAILURE` is retry-eligible but is in no registry row, so
+  `schedule_automatic_run_group_retries` never selects it and nothing relaunches
+  spend on its own. `_operator_retry_classification` returns the registry kind for a
+  retained retryable failure and `platform_failure` for any other failed,
+  uncancelled current slot, including one with no `failure_stage`,
+  `failure_reason` or `failure_retryable` at all. A registry reason still waits for
+  the automatic scheduler to give up (`_operator_retry_eligible_clause`); a
+  platform failure does not (`_operator_selectable_clause`). A double press is one
+  replacement: the operator request's idempotency key is unchanged.
+- **A model's own failure is a result, not a retry.** `failure_reason` in
+  `agent_execution` or `model_execution` stays unselectable
+  (`_MODEL_FAILURE_REASONS`), so a bad score cannot be rerolled; it is the only
+  case `unavailable_count` still counts. This is an assumption recorded on the
+  ticket for the principal to overrule.
+- **Exhausted result processing names itself.** `_finalize_terminalization_failure`
+  stamps `terminal_result_processing_failed` (stage from `_retry_failure_stage`,
+  `failure_retryable` false) when nothing classified the job, so a failed run never
+  reads "classification pending" for ever.
+- **Result recovery is the free rung.** `POST /run-groups/{id}/recover-results`
+  (`recover_run_group_results`) selects current slots that are `FAILED` with
+  `terminal_status` `SUCCEEDED`, not cancelled, and no `jobs` row, and resets each to
+  what `store.claim_terminalization` scans for: `RUNNING`, the terminal status kept,
+  `terminalization_attempts` zero, no lease, no failure fields. The worker's
+  terminalization lane collects and ingests it; no job is created and no VM runs, so
+  a second press finds nothing. `retry-state` reports `recoverable_count`.
+  `GcpBatchRunner.collect` re-extracts the phase archive when the local result is
+  missing, as `AwsBatchRunner.collect` already did, so the lane heals itself too.
+- **A regrade may switch to any judge.** When `REWARDKIT_JUDGE` differs from the
+  source's, `_regrade_judge_route` replaces the clone. A gateway-routed judge
+  (self-hosted, CheaperInference) gets a judge-only `job_gateway_routes` row: `model`
+  and `judge_model` both the judge alias, its own key, validated by
+  `_gateway_judge_intent` exactly as a fresh submit validates it, funded `platform`,
+  with a budget of at least one judge trial (`estimate_task_job_usd`), which also
+  raises the spend-ceiling estimate for a platform-billed judge. The worker sends no
+  `extra_models` when the two aliases are equal. A credentialed judge gets no route,
+  so an agent's self-hosted model need not be loaded to grade, and a gateway judge
+  drops the source's judge credential. No gateway, an unserved or uncertified alias,
+  or a BYOK-funded source is refused; no path accepts a switch it cannot serve.
 
 ## Related contracts and evidence
 
@@ -426,7 +475,9 @@ for Beast execution, verification, bounded retries, migration and evidence limit
 `GET /jobs/{job_id}/logs` exposes each retained phase's Harbor diagnostics to the
 submitter or an admin, using the same non-disclosing 404 as job status. It does
 not require a Trial row. GCP and AWS reads use the phase output manifest and
-configured cloud estate; the local lane reads the fixed runner log path and
+configured cloud estate (`phase_storage`, and `phase_output_digests`: the ingested
+`job_provider_phases` row, else the runner handle in `external_ref`; the trial
+artifact locator of ticket 445 uses the same two); the local lane reads the fixed runner log path and
 immediate trial directories. The allowlist includes `harbor.log`, `job.log`,
 `trial.log`, and `exception.txt`, so environment-setup tracebacks remain visible
 even when stdout contains only Harbor's summary. File headers identify each source;

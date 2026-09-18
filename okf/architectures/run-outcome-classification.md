@@ -178,6 +178,16 @@ Rules that keep it honest:
   but never widen it. A job demoted by its own attempts keeps Harbor's
   attempt-level `retryable` bit verbatim -- a different vocabulary and trust
   boundary than a runner's infrastructure-failure reason.
+- **A job whose result processing is exhausted still gets a classification**
+  (ticket 445). `_finalize_terminalization_failure` runs when
+  `terminalization_attempts` reaches `max_attempts`, a path that never calls
+  `_record_terminal_failure`; it stamps stage, `terminal_result_processing_failed`
+  and `failure_retryable` false when nothing else classified the job. Never
+  automatic, so nothing relaunches spend; the operator may rerun it as a
+  `platform_failure` or, when `terminal_status` is `SUCCEEDED`, recover the finished
+  result for free (run-submission.md). Trial analysis resolves its source trial
+  through `resolve_job_output_lease`, so a batch source is read from the lane bucket
+  when this host does not hold the run directory.
 - **One authoritative trial per retained attempt.** `authoritative_trial`
   excludes a trial once a successful replacement of it exists, and excludes a
   replacement trial once a later successful replacement of the same original

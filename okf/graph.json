@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-18T20:35:46.880585+00:00",
+    "extracted_at": "2026-09-18T21:15:56.858896+00:00",
     "root_path": ".",
     "node_count": 366,
     "edge_count": 895,
@@ -304,8 +304,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "86bdec6facf31dd11ebc5bc36f884cc12dc9cd8b9b0b9898998e83394ddd8ce8",
-        "word_count": 942,
+        "sha256": "7279ff7c363a784dd7f8ed60a928f728ecb8d154afaa636931baffd397b1ddcc",
+        "word_count": 992,
         "verified_count": 1
       }
     },
@@ -558,8 +558,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cb1097a4ed467f5e2388f075ceb25be26d09aa4033e3bfe7945075286398c17e",
-        "word_count": 6251,
+        "sha256": "f18ca72228df69412378c565af1554b582ddefaf699094265e1403098a239cf9",
+        "word_count": 6385,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -729,8 +729,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "05d6b4a00d4397e1ff14b24250ff4fb70929a3992f00f1ec5c4dc881e34e3fbd",
-        "word_count": 3945,
+        "sha256": "2d39773f9806c5c0fafb4d5f4f37fb17648d8b208dbdbbee1e9afb8d14160f92",
+        "word_count": 4037,
         "verified_count": 1
       }
     },
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d6a8f2c35f4c7ef9cf589744c9635337413c1b4ee74bb709908a4903c83bf209",
-        "word_count": 4298,
+        "sha256": "b09a054738b99934bccec75a49afa32b4828f36fc8f54e67091be591c6f9ab90",
+        "word_count": 4761,
         "verified_count": 1
       }
     },
@@ -817,8 +817,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a5a181336c58bebece67c8fd60fa77e8ae62cf30e5d63a19aff02be1d2006372",
-        "word_count": 3734,
+        "sha256": "5226c0aaeefd9baa3c84cd0d314f743c9453a312a04d2dae326c5bf35f96daa5",
+        "word_count": 3775,
         "verified_count": 1
       }
     },
@@ -868,13 +868,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-16T23:30:00Z",
+      "timestamp": "2026-09-18T21:15:56Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6be7ea961279b3f3b53c6b2f8dc86ed2bd252a86cedd83ba7a43533a639106b7",
-        "word_count": 2278,
+        "sha256": "1e2a8098a5ae3004021f828fd32b180e4562de4dc61bec0f34b9cab4d3ebea8e",
+        "word_count": 2340,
         "verified_count": 1
       }
     },
@@ -9978,7 +9978,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 135,
+        "line_number": 140,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -11821,7 +11821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 297,
+        "line_number": 299,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -11835,7 +11835,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 297,
+        "line_number": 299,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -11849,7 +11849,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 316,
+        "line_number": 318,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11863,7 +11863,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 316,
+        "line_number": 318,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11877,7 +11877,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 545,
+        "line_number": 561,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -12904,7 +12904,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 267,
+        "line_number": 316,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12918,7 +12918,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 268,
+        "line_number": 317,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12933,7 +12933,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 269,
+        "line_number": 318,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12947,7 +12947,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 269,
+        "line_number": 318,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12961,7 +12961,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 279,
+        "line_number": 328,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12975,7 +12975,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 378,
+        "line_number": 427,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13671,7 +13671,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 410,
+        "line_number": 413,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13685,7 +13685,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 410,
+        "line_number": 413,
         "raw_target": "security-threat-model.md"
       }
     },
