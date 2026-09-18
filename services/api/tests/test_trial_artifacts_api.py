@@ -957,8 +957,8 @@ async def test_a_batch_trial_is_served_from_the_lane_bucket_when_the_disk_is_emp
     shutil.rmtree(local_output.parent.parent)
     opened: list[str] = []
 
-    async def lane_output_storage(environment: str):
-        opened.append(environment)
+    async def lane_output_storage(job, phase: str):
+        opened.append(f"{job.environment}:{phase}")
         return lane_bucket
 
     api_app.state.lane_output_storage = lane_output_storage
@@ -982,7 +982,7 @@ async def test_a_batch_trial_is_served_from_the_lane_bucket_when_the_disk_is_emp
     }
     assert output.status_code == 200, output.text
     assert output.json()["text"] == "from the bucket\n"
-    assert set(opened) == {"gcpbatch"}
+    assert set(opened) == {"gcpbatch:grader"}
 
 
 async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_agent(
@@ -1015,8 +1015,8 @@ async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_
     await session.flush()
     reads: list[str] = []
 
-    async def lane_output_storage(environment: str):
-        reads.append(environment)
+    async def lane_output_storage(job, phase: str):
+        reads.append(f"{job.environment}:{phase}")
         return lane_bucket
 
     cache = tmp_path / "cache"
@@ -1038,8 +1038,56 @@ async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_
         lane_output_storage=lane_output_storage,
     )
     try:
-        assert (root, digest, reads) == (cache, shipped.digest, ["gcpbatch"])
+        assert (root, digest, reads) == (cache, shipped.digest, ["gcpbatch:agent"])
         assert recovered.parts[-2:] == ("jobs", str(job.job_id))
+        assert (recovered / trial.trial_name / "agent" / "trajectory.json").is_file()
+    finally:
+        assert lease is not None
+        lease.close()
+
+
+async def test_job_output_lease_reads_the_digest_from_the_handle_before_any_ingest(
+    session, users, tmp_path
+) -> None:
+    """445: a run whose result processing failed has no `job_provider_phases`
+    rows at all (six did on 2026-09-18); `external_ref` is the runner's handle
+    and carries each phase's `output_digest`, as `read_job_logs` already reads."""
+    import shutil
+
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="handle-digest", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(tree)
+    shutil.rmtree(tree)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "agent": {"output_digest": "sha256:" + "0" * 64},
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    async def lane_output_storage(job, phase: str):
+        assert phase == "grader"
+        return lane_bucket
+
+    recovered, _, digest, lease = await resolve_job_output_lease(
+        session,
+        job,
+        artifact_cache_root=tmp_path / "cache",
+        lane_output_storage=lane_output_storage,
+    )
+    try:
+        assert digest == shipped.digest
         assert (recovered / trial.trial_name / "agent" / "trajectory.json").is_file()
     finally:
         assert lease is not None

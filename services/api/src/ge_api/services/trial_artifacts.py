@@ -972,16 +972,19 @@ async def resolve_job_output_lease(
     )
     if located is None:
         raise ValueError("job has no output directory")
-    path, cache_root, digest, lease = await resolve_retained_output_lease(
-        located.reference,
-        storage=located.storage,
-        artifact_cache_root=artifact_cache_root,
-        before_recovery=before_recovery,
-        max_snapshot_bytes=max_snapshot_bytes,
-        max_cache_bytes=max_cache_bytes,
-        max_snapshot_files=max_snapshot_files,
-        max_cache_files=max_cache_files,
-    )
+    try:
+        path, cache_root, digest, lease = await resolve_retained_output_lease(
+            located.reference,
+            storage=located.storage,
+            artifact_cache_root=artifact_cache_root,
+            before_recovery=before_recovery,
+            max_snapshot_bytes=max_snapshot_bytes,
+            max_cache_bytes=max_cache_bytes,
+            max_snapshot_files=max_snapshot_files,
+            max_cache_files=max_cache_files,
+        )
+    finally:
+        await located.close()
     return (
         (located.locate(path) if digest is not None else path),
         cache_root,
@@ -1108,6 +1111,8 @@ async def resolve_trial_artifacts(
             max_snapshot_files=max_snapshot_files,
             max_cache_files=max_cache_files,
         )
+    # Both recoveries swallow their own failures, so this always runs.
+    await located.close()
     if not selected_original and retained_digest is not None:
         output_path = located.locate(output_path)
     try:

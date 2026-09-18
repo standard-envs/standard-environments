@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
 from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import load_job_log_redaction_materials
+from ge_api.services.run_outputs import LaneOutputStorage, phase_output_digests
 from ge_api.services.task_workspace import _await_without_cancelling
 from ge_core.adapters.factory import load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
@@ -262,6 +263,21 @@ async def phase_storage(
     raise ValueError("no remote phase storage for this lane")
 
 
+def lane_output_storage_for(
+    settings: Settings, secrets: SecretStore
+) -> LaneOutputStorage:
+    """445: `phase_storage` as the locator's opener; None where a lane has no
+    remote tree or the handle names another estate."""
+
+    async def open_phase(job: JobSubmission, phase: str) -> ObjectStorage | None:
+        try:
+            return await phase_storage(settings, secrets, job, phase)
+        except (ValueError, TypeError, AttributeError):
+            return None
+
+    return open_phase
+
+
 def relayed_log_tail(
     job: JobSubmission, scrub_log: Callable[[str], str] = scrub
 ) -> JobLogRead:
@@ -384,15 +400,11 @@ async def read_job_logs(
                 return [JobLogRead(phase="execution", status="pending")]
             return [log.model_copy(update={"streaming": True})]
         return [log]
-    digests = {phase.phase: phase.output_digest for phase in phases}
+    digests = phase_output_digests(job, phases)
     reference = {}
     try:
         reference = json.loads(job.external_ref or "{}")
-        for name in ("agent", "grader"):
-            record = reference.get(name)
-            if isinstance(record, dict) and not digests.get(name):
-                digests[name] = record.get("output_digest")
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError):
         logger.warning("Cannot decode job handle job=%s", job.job_id)
     result = []
     streaming_agent = running and not digests.get("agent")

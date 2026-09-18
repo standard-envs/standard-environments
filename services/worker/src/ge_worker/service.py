@@ -88,6 +88,7 @@ from ge_api.services.job_log_redaction import (
     purge_revoked_job_log_contexts,
     record_job_log_redaction_context,
 )
+from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import (
     WORKER_LOCAL_ENVIRONMENTS,
     bounded_tree_digest,
@@ -112,7 +113,7 @@ from ge_api.services.trial_analysis import (
 )
 from ge_api.settings import get_api_settings
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
-from ge_core.adapters.factory import Services, open_gcp_batch_output_storage
+from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyContractError,
     LiteLlmProxyError,
@@ -517,8 +518,6 @@ class JobService:
         self._gateway_release_backoff: dict[UUID, float] = {}
         #: 422: built lazily, one client for every held job's poll.
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
-        self._gcp_batch_outputs: ObjectStorage | None = None
-        self._gcp_batch_outputs_opened = False
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -2160,16 +2159,13 @@ class JobService:
             return
         await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
 
-    async def _lane_output_storage(self, environment: str) -> ObjectStorage | None:
-        """445: read side of a batch lane's output bucket, opened once per worker."""
-        if environment != RunnerEnvironment.GCPBATCH.value:
-            return None
-        if not self._gcp_batch_outputs_opened:
-            self._gcp_batch_outputs = await open_gcp_batch_output_storage(
-                self._services.settings, self._services.secrets
-            )
-            self._gcp_batch_outputs_opened = True
-        return self._gcp_batch_outputs
+    async def _lane_output_storage(
+        self, job: JobSubmission, phase: str
+    ) -> ObjectStorage | None:
+        """445: read side of a batch phase's output bucket (the API's own opener)."""
+        return await lane_output_storage_for(
+            self._services.settings, self._services.secrets
+        )(job, phase)
 
     async def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
         """Destroy local material off-loop without widening the runner protocol.

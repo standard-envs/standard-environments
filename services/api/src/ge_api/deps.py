@@ -35,15 +35,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
-from ge_core.adapters.factory import (
-    Services,
-    build_object_storage,
-    build_services,
-    open_gcp_batch_output_storage,
-)
+from ge_core.adapters.factory import Services, build_object_storage, build_services
 from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
@@ -121,22 +117,12 @@ def get_artifact_storage(request: Request) -> ObjectStorage:
 
 
 def get_lane_output_storage(request: Request) -> LaneOutputStorage:
-    """445: read-side storage of a batch lane's output bucket, opened once."""
+    """445: read-side storage of a batch phase's output bucket."""
     cached = getattr(request.app.state, "lane_output_storage", None)
     if cached is not None:
         return cast(LaneOutputStorage, cached)
     services = get_services(request)
-    opened: dict[str, ObjectStorage | None] = {}
-
-    async def lane_output_storage(environment: str) -> ObjectStorage | None:
-        if environment != "gcpbatch":
-            return None  # `awsbatch` follows; its trees are per region
-        if environment not in opened:
-            opened[environment] = await open_gcp_batch_output_storage(
-                services.settings, services.secrets
-            )
-        return opened[environment]
-
+    lane_output_storage = lane_output_storage_for(services.settings, services.secrets)
     request.app.state.lane_output_storage = lane_output_storage
     return lane_output_storage
 

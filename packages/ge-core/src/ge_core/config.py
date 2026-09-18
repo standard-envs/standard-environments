@@ -412,9 +412,6 @@ class GcpBatchSettings(BaseModel):
     #: `SecretStore` reference of the platform worker service-account key.
     #: Platform-owned (229 ruling): never a contributor credential row.
     worker_credential_ref: str | None = None
-    #: 445: the credential the API reads finished outputs with; unset means the
-    #: worker's. Point it at a read-only account to narrow the API's reach.
-    output_reader_credential_ref: str | None = None
     machine_type: str = "e2-standard-4"
     #: Batch `maxRunDuration` per phase: the hard floor under every cleanup path.
     max_run_seconds: int = 4 * 3600
