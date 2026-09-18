@@ -215,10 +215,6 @@ export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest \
 export GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE="$GE_METER__LITELLM_BASE_URL"
 export GE_METER__LITELLM_RUNTIME_BASE_URL=$(terraform -chdir=infra/litellm/gcp output -raw runtime_gateway_url)
 unset GE_METER__LITELLM_RUNTIME_BASE_URLS
-# 420: every worker refreshes CheaperInference prices, so each one carries the
-# provider key; without it the sync stands down and admission lapses at 24 hours.
-export CI_API_KEY=$(gcloud secrets versions access latest \
-  --secret=$(terraform -chdir=infra/litellm/gcp output -raw cheaperinference_api_key_secret))
 ```
 
 The address travels worker → `SecretPayload.gateway_runtime` (Secret Manager,
