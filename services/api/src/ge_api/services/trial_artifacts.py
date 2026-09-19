@@ -1118,51 +1118,57 @@ async def resolve_trial_artifacts(
                     output_storage = candidate
                     selected_original = True
                     break
-    (
-        output_path,
-        retained_cache_root,
-        retained_digest,
-        snapshot_lease,
-    ) = await resolve_retained_output_lease(
-        output_reference,
-        storage=output_storage,
-        artifact_cache_root=artifact_cache_root,
-        before_recovery=session.close,
-        max_snapshot_bytes=max_snapshot_bytes,
-        max_cache_bytes=max_cache_bytes,
-        max_snapshot_files=max_snapshot_files,
-        max_cache_files=max_cache_files,
-        # A retained CLI original is a whole snapshot; only a lane tree is sliced.
-        source_digest=None if selected_original else located.source_digest,
-        select=None if selected_original else located.select,
-    )
-    if selected_original and (
-        retained_digest is None or not _populated_directory(output_path)
-    ):
-        # Presence does not guarantee materialization: transport/cache limits may
-        # refuse the original. Release its lease before recovering the projection.
-        if snapshot_lease is not None:
-            snapshot_lease.close()
-        selected_original = False  # what follows is the projection, not the original
+    try:
         (
             output_path,
             retained_cache_root,
             retained_digest,
             snapshot_lease,
         ) = await resolve_retained_output_lease(
-            projection_reference,
-            storage=located.storage,
+            output_reference,
+            storage=output_storage,
             artifact_cache_root=artifact_cache_root,
             before_recovery=session.close,
             max_snapshot_bytes=max_snapshot_bytes,
             max_cache_bytes=max_cache_bytes,
             max_snapshot_files=max_snapshot_files,
             max_cache_files=max_cache_files,
-            source_digest=located.source_digest,
-            select=located.select,
+            # A retained CLI original is a whole snapshot; only a lane tree is sliced.
+            source_digest=None if selected_original else located.source_digest,
+            select=None if selected_original else located.select,
+            # 445 B7: an owned lane's outage is "unavailable", never "no artifacts".
+            surface_outage=located.owned and not selected_original,
         )
-    # Both recoveries swallow their own failures, so this always runs.
-    await located.close()
+        if selected_original and (
+            retained_digest is None or not _populated_directory(output_path)
+        ):
+            # Presence does not guarantee materialization: transport/cache limits may
+            # refuse the original. Release its lease before recovering the projection.
+            if snapshot_lease is not None:
+                snapshot_lease.close()
+            selected_original = (
+                False  # what follows is the projection, not the original
+            )
+            (
+                output_path,
+                retained_cache_root,
+                retained_digest,
+                snapshot_lease,
+            ) = await resolve_retained_output_lease(
+                projection_reference,
+                storage=located.storage,
+                artifact_cache_root=artifact_cache_root,
+                before_recovery=session.close,
+                max_snapshot_bytes=max_snapshot_bytes,
+                max_cache_bytes=max_cache_bytes,
+                max_snapshot_files=max_snapshot_files,
+                max_cache_files=max_cache_files,
+                source_digest=located.source_digest,
+                select=located.select,
+                surface_outage=located.owned,
+            )
+    finally:
+        await located.close()
     if not selected_original and retained_digest is not None:
         output_path = located.locate(output_path)
     try:

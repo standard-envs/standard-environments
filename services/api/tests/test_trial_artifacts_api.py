@@ -1243,6 +1243,51 @@ async def test_a_lane_bucket_in_another_estate_is_unavailable_not_missing(
     assert "unavailable" in response.json()["detail"]
 
 
+async def test_a_lane_bucket_outage_on_the_artifact_routes_is_unavailable(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """PR 441 review (445 B7): the artifact routes resolve the lease themselves and
+    left the outage unsurfaced, so a failing bucket read as "no trial"."""
+    import shutil
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="outage-route", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    shipped = await LocalFileStorage(tmp_path / "lane-bucket").put_dir_layered(tree)
+    shutil.rmtree(tree)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    class _FailingBucket:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            raise RuntimeError("503 backend error")
+
+    async def lane_output_storage(job, phase: str):
+        return _FailingBucket()
+
+    api_app.state.lane_output_storage = lane_output_storage
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 503, response.text
+    assert "RuntimeError" in response.json()["detail"]
+
+
 async def test_a_bucket_read_never_fetches_what_the_page_cannot_serve(
     client, session, users, tmp_path, api_app, monkeypatch
 ) -> None:
