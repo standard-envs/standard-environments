@@ -182,16 +182,18 @@ async def job_output_reference(
     trial_name: str | None = None,
     trace_file_cap: int = 0,
     output_file_cap: int = 0,
+    phases: tuple[str, ...] = _PHASE_ORDER,
 ) -> JobOutputReference | None:
     """The local tree while this host still has it, else the shipped phase tree:
     one trial's slice of it when *trial_name* is given, never the whole tree."""
     if job.output_dir is None:
         return None
     local = JobOutputReference(job.output_dir, default_storage)
+    # The local tree is the grader's; a caller naming another phase wants the bucket.
     if (
         artifact_cache_root is None
         or lane_output_storage is None
-        or _complete(Path(job.output_dir))
+        or (phases == _PHASE_ORDER and _complete(Path(job.output_dir)))
     ):
         return local
     rows = (
@@ -202,7 +204,7 @@ async def job_output_reference(
         )
     ).tuples()
     digests = phase_output_digests(job, list(rows))
-    phase = next((name for name in _PHASE_ORDER if digests.get(name)), None)
+    phase = next((name for name in phases if digests.get(name)), None)
     if phase is None:
         return local
     storage = await lane_output_storage(job, phase)

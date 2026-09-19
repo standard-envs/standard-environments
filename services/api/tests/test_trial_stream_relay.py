@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 
 from ge_api.db.tables import Job, JobSubmission, Task, Trial
 from ge_api.services.bundles import ingest_bundle
@@ -480,3 +481,121 @@ async def test_the_bucket_client_is_closed_even_if_the_stream_never_starts(
     await resolved.aclose()
 
     assert closes == 1
+
+
+GRADER_TRIAL_NAME = "widget__graded"
+
+
+async def _two_vm_finish(
+    session, job: JobSubmission, vm: _Vm, task: Task, *, linked: bool
+) -> UUID:
+    """The two-VM lane as production ships it (walk, 2026-09-18: job 35adaf19 pushed
+    `…__X9XMQv2` and ingested `…__VKW7gsf`): the agent VM streams under ITS trial's
+    name; the ingested row is the grader's regrade trial, in the grader tree."""
+    grader_tree = vm.tree.parent / "vm-grader"
+    graded = grader_tree / "jobs" / str(job.job_id) / GRADER_TRIAL_NAME
+    (graded / "agent").mkdir(parents=True)
+    (graded / "agent" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.7",
+                "steps": [{"step_id": 1, "source": "agent", "message": "graded final"}],
+            }
+        )
+    )
+    (graded.parent / "result.json").write_text("{}")
+    await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "agent final"}])
+    agent_digest = json.loads(job.external_ref)["agent"]["output_digest"]
+    shipped = await vm.bucket.put_dir_layered(grader_tree)
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "phase": "grader",
+            "agent": {"output_digest": agent_digest},
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    trial_id = uuid4()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=job.job_id,
+            trial_name=GRADER_TRIAL_NAME,
+            task_name=task.name,
+            agent_name="codex",
+            submitted_by=job.submitted_by,  # ingest stamps the submitter on the row
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"_ge_agent_trial_name": TRIAL_NAME} if linked else {},
+        )
+    )
+    job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    return trial_id
+
+
+@pytest.mark.parametrize("by", ["trial id", "live name"])
+async def test_a_two_vm_trial_streams_by_its_id_though_the_vm_pushed_another_name(
+    client, session, api_app, users, stream_task, tmp_path, by
+) -> None:
+    """Red before: 404 by id. Ingest records the agent trial's name, so either
+    reference finds the pushed steps, and the final document is the graded trial's."""
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    await vm.step(1, "preview one")
+    trial_id = await _two_vm_finish(session, job, vm, stream_task, linked=True)
+    reference = (
+        str(trial_id) if by == "trial id" else make_stream_ref(job.job_id, TRIAL_NAME)
+    )
+
+    response = await client.get(
+        f"/trials/{reference}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.text.count("id: 1\n") == 1 and "preview one" in response.text
+    assert "event: complete" in response.text
+    assert f'"trial_id":"{trial_id}"' in response.text
+    assert "graded final" in response.text
+
+
+async def test_a_two_vm_trial_ingested_before_the_link_existed_still_completes(
+    client, session, api_app, users, stream_task, tmp_path
+) -> None:
+    """Every batch trial ingested before this change (the six recovered runs among
+    them) has no recorded agent trial name: no replayed steps, but never a 404."""
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    await vm.step(1, "preview one")
+    trial_id = await _two_vm_finish(session, job, vm, stream_task, linked=False)
+
+    response = await client.get(
+        f"/trials/{trial_id}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text and "graded final" in response.text
+    assert f'"trial_id":"{trial_id}"' in response.text
+
+
+async def test_an_uningested_two_vm_trial_ends_with_the_agent_trees_document(
+    client, session, api_app, users, stream_task, tmp_path
+) -> None:
+    """A failed run never ingested (the six, before recovery) has no graded trial
+    row; its live name's document is in the agent tree, not the grader's."""
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    await vm.step(1, "preview one")
+    await _two_vm_finish(session, job, vm, stream_task, linked=False)
+    for row in (
+        await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
+    ).all():
+        await session.delete(row)
+    job.status = RunStatus.FAILED
+    await session.flush()
+
+    response = await client.get(
+        f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: failed" in response.text and "agent final" in response.text

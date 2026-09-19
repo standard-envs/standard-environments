@@ -368,3 +368,26 @@ def test_distinct_batch_phase_roots_are_not_grouped(tmp_path, monkeypatch):
     monkeypatch.setattr(batch_evidence, "tree_digest", counted)
     _validate_batch_call_sources((left, right))
     assert len(calls) == 4
+
+
+def test_a_two_phase_tree_records_which_agent_trial_each_graded_trial_came_from(
+    tmp_path,
+):
+    """445 (walk, 2026-09-18): the agent VM streams under its own trial's name and the
+    ingested row is the grader's; the reader keeps the link for the stream."""
+    from ge_api.services.results import _read_trial_results
+
+    fixture_path = (
+        Path(__file__).parents[3] / "packages/ge-core/tests/test_gcp_batch_evidence.py"
+    )
+    spec = importlib.util.spec_from_file_location("batch_fixture", fixture_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    tree = module.Tree(tmp_path)
+    agent_trial = next(tree.agent_out.glob("trial-*"))
+    graded_trial = next(tree.grader_out.glob("trial-*"))
+    assert agent_trial.name != graded_trial.name
+
+    batch = _read_trial_results(tree.grader_out, expected_platform_job_id=tree.job_id)
+
+    assert [c.evidence.agent_trial_name for c in batch.candidates] == [agent_trial.name]

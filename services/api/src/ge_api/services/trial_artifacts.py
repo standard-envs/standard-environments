@@ -987,6 +987,7 @@ async def resolve_job_output_lease(
     artifact_cache_root: Path | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     trial_name: str | None = None,
+    phases: tuple[str, ...] | None = None,
     before_recovery: Callable[[], Awaitable[None]] | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
@@ -1004,6 +1005,7 @@ async def resolve_job_output_lease(
         trial_name=trial_name,
         trace_file_cap=MAX_SOURCE_BYTES,
         output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
+        **({"phases": phases} if phases is not None else {}),
     )
     if located is None:
         raise ValueError("job has no output directory")

@@ -29,6 +29,7 @@ from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
 )
+from ge_api.services.results import AGENT_TRIAL_NAME_KEY
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
     LaneOutputStorage,
@@ -74,12 +75,41 @@ _TERMINAL_STATE = {
 }
 
 
+class _NothingPushed:
+    """A finished batch trial with no live objects: no steps, only the document."""
+
+    async def steps(
+        self, trial: str, *, after_sequence: int, after_step: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        return [], after_sequence
+
+    async def meta(self, trial: str) -> LiveStreamMeta | None:
+        return None
+
+
+def _live_name_clause(trial_name: str) -> sa.ColumnElement[bool]:
+    """The ingested trial a pushed name belongs to: its own name, or the agent
+    trial name ingest recorded on the grader's trial (two-VM lane)."""
+    return sa.or_(
+        Trial.trial_name == trial_name,
+        Trial.harbor_payload[AGENT_TRIAL_NAME_KEY].as_string() == trial_name,
+    )
+
+
+def _live_name(trial: Trial) -> str:
+    payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
+    recorded = payload.get(AGENT_TRIAL_NAME_KEY)
+    return recorded if isinstance(recorded, str) and recorded else trial.trial_name
+
+
 @dataclass(slots=True)
 class RelayTrialStream:
     """445: one trial's live stream, read from the bucket; no worker, no files."""
 
-    store: NamedObjectStore
-    reader: LiveRelayReader
+    #: None when nothing was pushed under a name this trial is known by.
+    store: NamedObjectStore | None
+    reader: LiveRelayReader | _NothingPushed
+    #: The name the agent VM pushed under; on the two-VM lane not the ingested one.
     trial_name: str
     closed: bool = False
 
@@ -88,7 +118,7 @@ class RelayTrialStream:
         if self.closed:
             return
         self.closed = True
-        close = getattr(self.store, "close", None)
+        close = getattr(self.store, "close", None) if self.store is not None else None
         if close is not None:
             await close()
 
@@ -105,7 +135,7 @@ async def relay_stream_meta(
     trial_ids = list(
         await session.scalars(
             sa.select(Trial.trial_id).where(
-                Trial.job_id == job_id, Trial.trial_name == trial_name
+                Trial.job_id == job_id, _live_name_clause(trial_name)
             )
         )
     )
@@ -296,6 +326,7 @@ async def relay_final_trajectory(
     resolved: ResolvedTrialStream,
     *,
     secrets: SecretStore,
+    trial_id: UUID | None = None,
     **output_lease: Any,
 ) -> tuple[TrajectoryAvailability, dict[str, Any] | None, Any]:
     """445: the VM never seals, so a finished batch trial's trajectory is its slice
@@ -313,11 +344,16 @@ async def relay_final_trajectory(
             exc_info=True,
         )
         return TrajectoryAvailability.REFUSED, None, None
+    # The ingested trial lives in the finished (grader) tree under its own name; a
+    # trial never ingested exists only in the agent tree, under the pushed name.
+    ingested = await session.get(Trial, trial_id) if trial_id is not None else None
+    name = ingested.trial_name if ingested is not None else resolved.trial_name
     try:
         output_dir, _root, _digest, lease = await resolve_job_output_lease(
             session,
             job,
-            trial_name=resolved.trial_name,
+            trial_name=name,
+            phases=None if ingested is not None else (LIVE_RELAY_PHASE,),
             before_recovery=session.close,
             **output_lease,
         )
@@ -329,7 +365,7 @@ async def relay_final_trajectory(
     def read() -> tuple[TrajectoryAvailability, dict[str, Any] | None, Any]:
         with lease.hold() if lease is not None else nullcontext():
             try:
-                trial_dir = safe_trial_directory(output_dir, resolved.trial_name or "")
+                trial_dir = safe_trial_directory(output_dir, name)
             except (OSError, ValueError):
                 return TrajectoryAvailability.ABSENT, None, None
             source = read_trajectory_source(trial_dir)
@@ -381,7 +417,7 @@ async def resolve_trial_stream(
         trial = await session.get(Trial, trial_id)
         if trial is None or trial.job_id is None:
             return None
-        job_id, trial_name = trial.job_id, trial.trial_name
+        job_id, trial_name = trial.job_id, _live_name(trial)
 
     job = await session.get(JobSubmission, job_id)
     if job is None or job.output_dir is None:
@@ -412,6 +448,31 @@ async def resolve_trial_stream(
             attempt_failure=_attempt_failure(trial),
             relay=relay,
             trial_name=trial_name,
+        )
+    if (
+        trial is not None
+        and live_relay_store is not None
+        and job.environment in REMOTE_PHASE_LANES
+        and job.status in _TERMINAL_STATE
+    ):
+        # 445: an ingested batch trial nothing was pushed for under a name we know
+        # (ingested before the name link, or its live objects are gone): the
+        # database is the state and the shipped tree is the document.
+        return ResolvedTrialStream(
+            trial_dir=None,
+            meta=LiveStreamMeta(
+                stream_ref=make_stream_ref(job_id, trial.trial_name),
+                trial_name=trial.trial_name,
+                agent_name=trial.agent_name or "",
+                state=_TERMINAL_STATE[job.status],
+                trial_id=trial.trial_id,
+            ),
+            job_id=job_id,
+            draft_id=draft_id,
+            task_id=task_id,
+            attempt_failure=_attempt_failure(trial),
+            relay=RelayTrialStream(None, _NothingPushed(), trial.trial_name),
+            trial_name=trial.trial_name,
         )
 
     (

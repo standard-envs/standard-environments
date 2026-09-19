@@ -377,6 +377,7 @@ async def stream_trial(
                             closing_session,
                             resolved,
                             secrets=services.secrets,
+                            trial_id=meta.trial_id,
                             **output_lease,
                         )
                     document = (
