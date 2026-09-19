@@ -8,6 +8,7 @@ import math
 import os
 import stat
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -50,6 +51,7 @@ Scrub = Callable[[str], str]
 _MAX_LABEL_BYTES = 1024
 _MAX_AUTHORITATIVE_BYTES = 64 * 1024 * 1024
 _MAX_VERIFIER_DETAILS_BYTES = 2 * 1024 * 1024
+_MAX_INSTRUCTION_BYTES = 256 * 1024
 _MAX_FINAL_DRAIN_POLLS = 2 * math.ceil(MAX_SOURCE_BYTES / MAX_RAW_BYTES_PER_POLL) + 3
 _VERIFIER_EVIDENCE_PREFIX = "verifier/reward-details.json#sha256:"
 _TERMINAL_STATES = frozenset(
@@ -144,6 +146,7 @@ class LiveTrialPublisher:
         agent_name: str,
         model_name: str | None = None,
         scrub: Scrub = shape_scrub,
+        task_dir: Path | None = None,
     ) -> LiveStreamMeta:
         with live_publication_lock(trial):
             return self._publish_locked(
@@ -152,6 +155,7 @@ class LiveTrialPublisher:
                 agent_name=agent_name,
                 model_name=model_name,
                 scrub=scrub,
+                task_dir=task_dir,
             )
 
     def drain(
@@ -162,6 +166,7 @@ class LiveTrialPublisher:
         agent_name: str,
         model_name: str | None = None,
         scrub: Scrub = shape_scrub,
+        task_dir: Path | None = None,
     ) -> LiveStreamMeta:
         """Publish until the bounded agent-to-verifier stream stops advancing."""
         previous = _batch_progress(read_latest_step_batch(trial))
@@ -173,6 +178,7 @@ class LiveTrialPublisher:
                 agent_name=agent_name,
                 model_name=model_name,
                 scrub=scrub,
+                task_dir=task_dir,
             )
             current = _batch_progress(read_latest_step_batch(trial))
             if current == previous and trial not in self._retry_trials:
@@ -189,6 +195,7 @@ class LiveTrialPublisher:
         agent_name: str,
         model_name: str | None,
         scrub: Scrub,
+        task_dir: Path | None = None,
     ) -> LiveStreamMeta:
         """Append one crash-recoverable batch, then advance visible metadata."""
         stream_ref, previous, published, last_step_id = self._durable_state(
@@ -203,6 +210,9 @@ class LiveTrialPublisher:
 
         try:
             result = self._tail(trial, agent_name=agent_name, last_step_id=last_step_id)
+            projected = result.projection.steps
+            if task_dir is not None and last_step_id == 0 and result.cursor is not None:
+                projected = _open_on_the_request(task_dir, projected)
             evidence_digests = (
                 dict(published.evidence_digests) if published is not None else {}
             )
@@ -214,7 +224,7 @@ class LiveTrialPublisher:
             ):
                 candidate_steps, candidate_evidence = _read_verifier_judge_steps(
                     trial,
-                    after_step_id=last_step_id + len(result.projection.steps),
+                    after_step_id=last_step_id + len(projected),
                     published_digests=evidence_digests,
                 )
                 if verifier_stdout_matches_cursor(trial, result.cursor):
@@ -222,9 +232,7 @@ class LiveTrialPublisher:
                     evidence_digests = candidate_evidence
                 else:
                     self._retry_trials.add(trial)
-            steps = _scrub_steps(
-                [*result.projection.steps, *evidence_steps], scrub, last_step_id
-            )
+            steps = _scrub_steps([*projected, *evidence_steps], scrub, last_step_id)
             next_last_step_id = steps[-1]["step_id"] if steps else last_step_id
             projected_model = result.projection.agent.get("model_name")
             safe_model_name = (
@@ -839,6 +847,71 @@ def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
+
+
+def _read_unfollowed(path: Path, limit: int) -> bytes | None:
+    """At most *limit* + 1 bytes of a regular file; the final component is never
+    a link (its directory is the caller's to vouch for)."""
+    if not hasattr(os, "O_NOFOLLOW"):
+        return None
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        payload = bytearray()
+        while len(payload) <= limit:
+            chunk = os.read(descriptor, limit + 1 - len(payload))
+            if not chunk:
+                break
+            payload.extend(chunk)
+        return bytes(payload)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+
+
+def _task_instruction(task_dir: Path) -> str | None:
+    """446: the request Harbor gives the agent, the text the final document opens
+    on; *task_dir* comes from the watcher's validated trial `config.json`."""
+    text = _read_unfollowed(task_dir / "instruction.md", _MAX_INSTRUCTION_BYTES)
+    if not text:
+        return None
+    if len(text) > _MAX_INSTRUCTION_BYTES:
+        cut = text[:_MAX_INSTRUCTION_BYTES].decode("utf-8", errors="ignore")
+        return cut + "\n[instruction truncated for the live preview]"
+    try:
+        return text.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _open_on_the_request(
+    task_dir: Path, steps: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """446: a stream's first steps open on the task instruction unless the harness
+    echoes its own `user` step before its first `agent` step (codex does)."""
+    if not steps:
+        return steps
+    for step in steps:
+        if step.get("source") == "user":
+            return steps
+        if step.get("source") == "agent":
+            break
+    instruction = _task_instruction(task_dir)
+    if instruction is None:
+        return steps
+    request = {
+        "step_id": 1,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "source": "user",
+        "message": instruction,
+    }
+    return [request, *({**step, "step_id": step["step_id"] + 1} for step in steps)]
 
 
 def read_trajectory_source(trial: Path) -> dict[str, Any] | None:

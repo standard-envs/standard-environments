@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-19T20:49:20.122531+00:00",
+    "extracted_at": "2026-09-19T20:57:57.617702+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-19T02:08:05Z",
+      "timestamp": "2026-09-19T18:15:12Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "31855012bb9742378812666a325f043d0361eab25c16ab63f55b00f9d99de5e6",
-        "word_count": 6923,
+        "sha256": "f68d55a6a382398bfcd34adabfa9143da75342f7bbb71e41598bee0c23193d45",
+        "word_count": 7028,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-19T02:08:05Z",
+          "at": "2026-09-19T18:15:12Z",
           "tool": null,
           "metadata": {}
         }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-18T18:46:54Z",
+      "timestamp": "2026-09-19T18:15:38Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2d39773f9806c5c0fafb4d5f4f37fb17648d8b208dbdbbee1e9afb8d14160f92",
+        "sha256": "d537d7f10e759416a864df693457b7bdd48bc4fa99cf5f6fcce97b586a2fff35",
         "word_count": 4037,
         "verified_count": 1
       }
@@ -868,13 +868,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-19T00:58:27Z",
+      "timestamp": "2026-09-19T18:15:12Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "89f6a5361f35c05b406e03e0445ed597250dc9e1c19117d8f907050e66024f5f",
-        "word_count": 2652,
+        "sha256": "223244a7f4c4b3aa757c36d34c2a7a7a1b3f29869f9bcf763cbdbcf272048e4a",
+        "word_count": 2841,
         "verified_count": 1
       }
     },
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-18T18:46:55Z",
+      "timestamp": "2026-09-19T18:15:38Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "621d10d82aa5d5fc558f5ff99727ea66cd0971e727cd6925d978d3bcc280a0e5",
+        "sha256": "52b9c900efe3746f0b15c0a6a1561f37296e59097f8408870e9b498244e0f62b",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-19T00:06:36Z",
+      "timestamp": "2026-09-19T18:15:12Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7ba69470bb040691586317067a29ade94d24c17a80d71ce40564c45d6269e83c",
-        "word_count": 2886,
+        "sha256": "c4279153a1045f621b241e40c50389ceabcbe35ddd478c2b5a249d204be04b53",
+        "word_count": 3076,
         "verified_count": 1
       }
     },
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-18T18:46:55Z",
+      "timestamp": "2026-09-19T18:15:38Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b31ff92f4f76fa17abb8b62b32f0e7ad365e18e9d50d26d4721233c2b211eb01",
+        "sha256": "314eb7538c39a56db01ce58a8a08417e1fe8e9bb7adabdbea7ac4994dd3452e9",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -11977,7 +11977,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 605,
+        "line_number": 614,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -17941,7 +17941,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 127,
+        "line_number": 146,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -17955,7 +17955,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 226,
+        "line_number": 245,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17969,7 +17969,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 289,
+        "line_number": 308,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

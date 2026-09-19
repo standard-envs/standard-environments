@@ -117,6 +117,13 @@ class _Vm:
         )
         await self._push.sync(self.output)
 
+    def retry(self) -> None:
+        """A Spot retry: a fresh VM disk and push process, the same bucket."""
+        import shutil
+
+        shutil.rmtree(self.trial / ".ge-live")
+        self._push = LiveRelayPush(self.store, job_id=self.job_id, phase="agent")
+
     async def ship(self, job: JobSubmission, steps: list[dict]) -> None:
         """Harbor's own trajectory, unscrubbed, then the phase upload's handle."""
         (self.trial / "agent" / "trajectory.json").write_text(
@@ -224,6 +231,35 @@ async def test_a_finished_batch_trial_streams_from_the_bucket_with_no_run_folder
     # The VM never seals: the final document is the shipped tree's, scrubbed here.
     assert "final answer" in events and SECRET not in events
     assert not (tmp_path / "worker").exists()
+
+
+async def test_a_viewer_past_a_retried_vms_steps_is_reset_and_shown_the_retry(
+    client, session, api_app, users, stream_task, tmp_path
+) -> None:
+    """448: a viewer at step 3 got none of a Spot retry's steps 1-3. The stream
+    now says `reset` first, because the client refuses an id at or below its cursor."""
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    for step_id in (1, 2, 3):
+        await vm.step(step_id, f"first execution {step_id}")
+    vm.retry()
+    for step_id in (1, 2):
+        await vm.step(step_id, f"retry {step_id}")
+    await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
+    await _finish(session, job, stream_task)
+
+    response = await client.get(
+        f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+        headers={**as_user("dev-contributor"), "Last-Event-ID": "3"},
+    )
+
+    assert response.status_code == 200, response.text
+    events = response.text
+    assert "first execution" not in events
+    assert events.count("event: reset\n") == 1
+    assert events.index("event: reset\n") < events.index('"message":"retry 1"')
+    assert events.index('"message":"retry 1"') < events.index('"message":"retry 2"')
+    assert events.count("id: 1\n") == 1 and events.count("id: 2\n") == 1
+    assert "event: complete" in events
 
 
 async def test_a_resumed_bucket_stream_repeats_nothing(

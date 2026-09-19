@@ -362,6 +362,11 @@ async def stream_trial(
                             "detail": f"live preview is waiting on {stalled_at}",
                         }
                     )
+                if getattr(relay.reader, "restarted", False):
+                    # 448: a retried VM starts over at step 1; ids at or below the
+                    # viewer's cursor are a protocol error until it is told to reset.
+                    cursor = 0
+                    yield _sse("reset", {"reason": "execution_restarted"})
                 for step in steps:
                     cursor = step["step_id"]
                     yield _sse("step", step, event_id=cursor)

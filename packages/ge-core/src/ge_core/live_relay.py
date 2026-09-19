@@ -162,6 +162,8 @@ class LiveRelayReader:
         self._prefix = live_prefix(job_id, phase)
         #: The batch object the last read stopped at, unreadable; None when it ran on.
         self.stalled_at: str | None = None
+        #: 448: the last `steps` read crossed a retried VM's first batch.
+        self.restarted = False
 
     async def trials(self) -> list[str]:
         """Trial names from the push's index; a full listing only before an
@@ -257,13 +259,19 @@ class LiveRelayReader:
         self, trial: str, *, after_sequence: int, after_step: int
     ) -> tuple[list[dict[str, Any]], int]:
         """(steps with an id past *after_step*, the sequence now reached). A Spot
-        retry pushes from step 1 again: one read never splices two executions."""
+        retry pushes from step 1 again: `restarted` says so and its steps start over."""
         steps: list[dict[str, Any]] = []
         reached = after_sequence
+        self.restarted = False
+        seen_steps = after_sequence > 0
         for sequence, batch in await self.batches(trial, after_sequence=after_sequence):
             reached = sequence
             if batch.steps and batch.steps[0].get("step_id") == 1:
                 steps = []
+                if seen_steps:
+                    # 448: the viewer's cursor belongs to the execution that died.
+                    self.restarted, after_step = True, 0
+            seen_steps = seen_steps or bool(batch.steps)
             steps.extend(
                 step
                 for step in batch.steps

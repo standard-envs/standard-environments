@@ -391,6 +391,45 @@ async def test_reader_never_splices_a_retried_vms_stream_onto_the_first(
     assert meta is not None and meta.last_step_id == 2
 
 
+async def test_a_viewer_already_past_the_retrys_steps_is_told_to_start_over(
+    tmp_path: Path,
+) -> None:
+    """448: a viewer at step 3 used to see nothing of a retry until it passed 3;
+    the reader now reports the restart and returns the retry from its step 1."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    for step in (1, 2, 3):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    seen, sequence = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert [s["step_id"] for s in seen] == [1, 2, 3]
+    assert reader.restarted is False  # a stream's own first batch is not a restart
+
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    retried = _trial(retry_out)
+    for step in (1, 2):
+        _publish_step(retried, step, message=f"retry step {step}")
+    retry_push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)  # one per VM
+    await retry_push.sync(retry_out)
+
+    steps, reached = await reader.steps(
+        "task__trial", after_sequence=sequence, after_step=3
+    )
+    assert reader.restarted is True
+    assert [(s["step_id"], s["message"]) for s in steps] == [
+        (1, "retry step 1"),
+        (2, "retry step 2"),
+    ]
+
+    _publish_step(retried, 3, message="retry step 3")
+    await retry_push.sync(retry_out)
+    steps, _ = await reader.steps("task__trial", after_sequence=reached, after_step=2)
+    assert reader.restarted is False
+    assert [s["step_id"] for s in steps] == [3]
+
+
 async def test_reader_takes_a_capped_page_of_unseen_batches_and_keeps_its_place(
     tmp_path: Path,
 ) -> None:

@@ -2104,6 +2104,29 @@ describe("useWorkspace with a live trial", () => {
     mounted.unmount();
   });
 
+  it("drops the dead execution's steps when the stream resets (448)", async () => {
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      for (const id of [1, 2, 3]) {
+        await onEvent({ type: "step", id, data: { step_id: id, source: "agent", message: `first run ${id}` } });
+      }
+      await onEvent({ type: "reset" });
+      await onEvent({ type: "step", id: 1, data: { step_id: 1, source: "agent", message: "retry 1" } });
+      await new Promise(() => {});
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps.map((s) => s.detail)).toEqual([
+        "retry 1",
+      ]),
+    );
+    mounted.unmount();
+  });
+
   it("gives every tool call its own row, with its input, result and failure tone", () => {
     const transcript = transcriptFromAtif(
       liveRef,

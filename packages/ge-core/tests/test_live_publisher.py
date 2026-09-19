@@ -1623,3 +1623,121 @@ def test_concurrent_publishers_cannot_append_the_same_steps_twice(
 
     assert all(outcome.last_step_id == 1 for outcome in outcomes)
     assert [step["message"] for step in read_steps(trial)] == ["publish once"]
+
+
+def _with_task(trial: Path, instruction: str) -> Path:
+    """The task directory the watcher hands down from the trial's `config.json`."""
+    task = trial.parent / "task-bundle"
+    task.mkdir(exist_ok=True)
+    (task / "instruction.md").write_text(instruction)
+    return task
+
+
+def test_a_stream_opens_on_the_task_instruction_for_a_harness_that_never_echoes_it(
+    tmp_path: Path,
+) -> None:
+    """446: claude-code's log starts on the agent; the preview had no request."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "Fix the failing parser test.\n")
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+
+    LiveTrialPublisher().drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+
+    steps = read_steps(trial)
+    assert (steps[0]["step_id"], steps[0]["source"]) == (1, "user")
+    assert steps[0]["message"] == "Fix the failing parser test.\n"
+    assert steps[1]["tool_calls"][0]["function_name"] == "Read"
+    assert [s["step_id"] for s in steps] == list(range(1, len(steps) + 1))
+    assert [s["source"] for s in steps].count("agent") == 24
+
+
+def test_the_task_instruction_is_published_once_across_polls_and_a_restart(
+    tmp_path: Path,
+) -> None:
+    """446: the shifted ids must survive the tail's own resume, poll after poll."""
+    lines = _CLAUDE_FIXTURE.read_text().splitlines(keepends=True)
+    whole, transcript = _raw_trial(tmp_path / "whole", agent="claude-code")
+    task = _with_task(whole, "Fix the failing parser test.\n")
+    transcript.write_text("".join(lines))
+    job_id = uuid4()
+    drain = {"job_id": job_id, "agent_name": "claude-code", "task_dir": task}
+    LiveTrialPublisher().drain(whole, **drain)
+
+    polled, transcript = _raw_trial(tmp_path / "polled", agent="claude-code")
+    publisher = LiveTrialPublisher()
+    for cut in (len(lines) // 3, 2 * len(lines) // 3):
+        transcript.write_text("".join(lines[:cut]))
+        publisher.drain(polled, **drain)
+    transcript.write_text("".join(lines))
+    LiveTrialPublisher().drain(polled, **drain)
+
+    def shape(trial: Path) -> list[tuple[int, str, str]]:
+        return [(s["step_id"], s["source"], s["message"]) for s in read_steps(trial)]
+
+    assert shape(polled) == shape(whole)
+    assert [source for _, source, _ in shape(polled)].count("user") == 2
+
+
+def test_a_harness_that_echoes_its_prompt_is_not_given_a_second_one(
+    tmp_path: Path,
+) -> None:
+    """446: codex writes its own user step before the agent's first step."""
+    trial, native = _native_trial(tmp_path)
+    task = _with_task(trial, "Fix the failing parser test.\n")
+    native.write_text(
+        _event("session_meta", {"cli_version": "1.2.3", "originator": "codex"})
+        + "\n"
+        + _message("user", "Fix the failing parser test.\n")
+        + "\n"
+        + _message("assistant", "Reading the parser.")
+        + "\n"
+    )
+
+    LiveTrialPublisher().drain(trial, job_id=uuid4(), agent_name="codex", task_dir=task)
+
+    steps = read_steps(trial)
+    assert [s["source"] for s in steps].count("user") == 1
+    assert [s["step_id"] for s in steps] == list(range(1, len(steps) + 1))
+
+
+def test_an_instruction_the_publisher_must_not_follow_is_left_out(
+    tmp_path: Path,
+) -> None:
+    """446: the instruction is never read through a link, like every live source."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "unused")
+    secret = tmp_path / "host-secret"
+    secret.write_text("not for the preview")
+    (task / "instruction.md").unlink()
+    (task / "instruction.md").symlink_to(secret)
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+
+    LiveTrialPublisher().drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+
+    steps = read_steps(trial)
+    assert steps[0]["source"] == "agent"
+    assert all("not for the preview" not in s["message"] for s in steps)
+
+
+def test_an_oversized_instruction_is_cut_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """446: the preview never carries an unbounded prompt, and never hides the cut."""
+    monkeypatch.setattr(publisher_module, "_MAX_INSTRUCTION_BYTES", 16)
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "Fix the failing parser test, all of it.\n")
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+
+    LiveTrialPublisher().drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+
+    first = read_steps(trial)[0]
+    assert first["source"] == "user"
+    assert first["message"] == (
+        "Fix the failing \n[instruction truncated for the live preview]"
+    )
