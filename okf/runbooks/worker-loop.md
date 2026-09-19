@@ -98,7 +98,20 @@ than a growing if-chain: Codex reads its rollout JSONL tree with
 `agent/codex.txt` (exec JSONL) as the declared fallback; goose, claude-code
 (stream-json) and grok-build fold their own `agent/<name>.txt` in place, since
 Harbor's goose ATIF otherwise collapses a whole run into one oversize step
-(tickets 181, 414). On the docker lane the worker's `TrialWatcher` runs the
+(tickets 181, 414). Most harness logs never echo the prompt they were started
+with, so the preview used to open on the agent's first message. Since ticket 446
+the watcher reads `task.path` from the trial `config.json` it already validates
+and the publisher puts that task's `instruction.md` first, as `user` step 1,
+unless the harness writes its own `user` step before its first `agent` step
+(codex does). The decision is made once, on the first batch that has steps,
+because published step ids never change; a first batch holding only `system`
+steps gets the instruction. The text is read without following a link, capped at
+256 KiB and scrubbed like every step, and it is the same text Harbor's final
+document opens on, so the ids line up and the finished page shows it once
+(`test_a_stream_opens_on_the_task_instruction_for_a_harness_that_never_echoes_it`,
+`test_the_task_instruction_is_published_once_across_polls_and_a_restart`,
+`test_a_harness_that_echoes_its_prompt_is_not_given_a_second_one`).
+On the docker lane the worker's `TrialWatcher` runs the
 publisher over the shared job directory. On gcpbatch and awsbatch the VM runs
 the same watcher beside Harbor (`ge_core.live.vm.VmLivePublication`, agent
 phase only, one-second tick) and `LiveRelayPush` mirrors each durable step

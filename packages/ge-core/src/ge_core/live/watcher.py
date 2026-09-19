@@ -41,6 +41,8 @@ class _TrialCandidate:
     agent_name: str | None
     model_name: str | None
     publish_when_unavailable: bool = True
+    #: 446: `task.path` from the validated config; where `instruction.md` lives.
+    task_dir: Path | None = None
 
 
 class TrialWatcher:
@@ -118,6 +120,7 @@ class TrialWatcher:
                     agent_name=candidate.agent_name,
                     model_name=candidate.model_name,
                     scrub=scrub,
+                    task_dir=candidate.task_dir,
                 )
             except Exception:  # noqa: BLE001 -- isolate one untrusted trial
                 logger.warning("live trial publication failed safely", exc_info=True)
@@ -167,6 +170,7 @@ class TrialWatcher:
                         agent_name=candidate.agent_name,
                         model_name=candidate.model_name,
                         scrub=scrub,
+                        task_dir=candidate.task_dir,
                     )
                 except Exception:  # noqa: BLE001 -- terminal sealing still proceeds
                     logger.warning(
@@ -272,7 +276,14 @@ def _read_candidate(
     model_name = agent.get("model_name")
     if model_name is not None and not isinstance(model_name, str):
         return _TrialCandidate(output_dir / name, None, None)
-    return _TrialCandidate(output_dir / name, agent["name"], model_name)
+    task = config.get("task")
+    task_path = task.get("path") if isinstance(task, dict) else None
+    return _TrialCandidate(
+        output_dir / name,
+        agent["name"],
+        model_name,
+        task_dir=Path(task_path) if isinstance(task_path, str) and task_path else None,
+    )
 
 
 def _read_config(trial_fd: int) -> dict[str, Any]:
