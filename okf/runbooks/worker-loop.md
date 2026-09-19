@@ -105,7 +105,13 @@ and the publisher puts that task's `instruction.md` first, as `user` step 1,
 unless the harness writes its own `user` step before its first `agent` step
 (codex does). The decision is made once, on the first batch that has steps,
 because published step ids never change; a first batch holding only `system`
-steps gets the instruction. The text is read without following a link, capped at
+steps gets the instruction. Only an absolute `task.path` is used: our runner always records one (337 of
+337 run configs on the dev host), and a relative one, which an imported CLI run
+carries, is relative to Harbor's working directory and would otherwise resolve
+against the worker's
+(`test_a_relative_task_path_is_never_resolved_against_the_workers_directory`).
+The file's final component is never a link; its directory is vouched for by the
+validated config. The text is capped at
 256 KiB and scrubbed like every step, and it is the same text Harbor's final
 document opens on, so the ids line up and the finished page shows it once
 (`test_a_stream_opens_on_the_task_instruction_for_a_harness_that_never_echoes_it`,

@@ -651,3 +651,29 @@ def test_the_watcher_hands_the_configured_task_to_the_stream(tmp_path: Path) -> 
         "Fix the failing parser test.\n",
     )
     assert steps[1]["source"] == "agent"
+
+
+def test_a_relative_task_path_is_never_resolved_against_the_workers_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """446 (PR 442 review): an imported CLI run records a relative `task.path`
+    (`data/harbor/...`); the worker's cwd is not Harbor's, so it names nothing here."""
+    output = tmp_path / "jobs" / str(JOB_ID)
+    claude = Path(__file__).parent / "fixtures" / "claude-code-2.1.190-stream.jsonl"
+    trial = _trial(
+        output, "task__abc", agent="claude-code", transcript=claude.read_text()
+    )
+    elsewhere = tmp_path / "cwd"
+    (elsewhere / "data" / "task").mkdir(parents=True)
+    (elsewhere / "data" / "task" / "instruction.md").write_text("someone else's task")
+    monkeypatch.chdir(elsewhere)
+    config = json.loads((trial / "config.json").read_text())
+    (trial / "config.json").write_text(
+        json.dumps({**config, "task": {"path": "data/task"}})
+    )
+
+    TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    steps = read_steps(trial)
+    assert steps[0]["source"] == "agent"
+    assert all("someone else's task" not in step["message"] for step in steps)

@@ -850,7 +850,8 @@ def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
 
 
 def _read_unfollowed(path: Path, limit: int) -> bytes | None:
-    """At most *limit* + 1 bytes of a regular file, never through a link."""
+    """At most *limit* + 1 bytes of a regular file; the final component is never
+    a link (its directory is the caller's to vouch for)."""
     if not hasattr(os, "O_NOFOLLOW"):
         return None
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)

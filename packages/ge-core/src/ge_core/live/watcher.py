@@ -282,8 +282,17 @@ def _read_candidate(
         output_dir / name,
         agent["name"],
         model_name,
-        task_dir=Path(task_path) if isinstance(task_path, str) and task_path else None,
+        task_dir=_absolute_task_dir(task_path),
     )
+
+
+def _absolute_task_dir(task_path: Any) -> Path | None:
+    """446: our runner records an absolute `task.path`; a relative one (an imported
+    CLI run) is relative to Harbor's cwd, never this process's, so it names nothing."""
+    if not isinstance(task_path, str) or not task_path:
+        return None
+    path = Path(task_path)
+    return path if path.is_absolute() else None
 
 
 def _read_config(trial_fd: int) -> dict[str, Any]:
