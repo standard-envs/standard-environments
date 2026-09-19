@@ -538,11 +538,11 @@ async def resolve_retained_output_lease(
     async def requirements() -> tuple[int, int] | None:
         manifest = source_digest or digest
         raw = await storage.get_prefix(manifest, _MAX_ARTIFACT_MANIFEST_BYTES + 1)
-        if (
-            len(raw) > _MAX_ARTIFACT_MANIFEST_BYTES
-            or await asyncio.to_thread(digest_bytes, raw) != manifest
-        ):
+        if len(raw) > _MAX_ARTIFACT_MANIFEST_BYTES:
             return None
+        if await asyncio.to_thread(digest_bytes, raw) != manifest:
+            # A prefix read cannot verify itself: corrupt is an outage, not a miss.
+            raise ValueError("object content does not match digest")
         # A slice reserves room for what it fetches, not for the tree it skips.
         entries = selected_entries(
             await asyncio.to_thread(decode_layer_manifest, raw), select

@@ -1243,6 +1243,51 @@ async def test_a_lane_bucket_in_another_estate_is_unavailable_not_missing(
     assert "unavailable" in response.json()["detail"]
 
 
+async def test_a_corrupt_lane_manifest_is_unavailable_not_missing(
+    session, users, tmp_path
+) -> None:
+    """PR 441 review (445 B7): a bounded prefix read cannot verify itself, so the
+    lease's own digest check is where a corrupt manifest must be reported."""
+    import shutil
+
+    from ge_api.services.run_outputs import LaneOutputUnavailable
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="corrupt-lane", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    shipped = await LocalFileStorage(tmp_path / "lane-bucket").put_dir_layered(tree)
+    shutil.rmtree(tree)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    class _CorruptBucket:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            return b"not the manifest that was shipped"
+
+    async def lane_output_storage(job, phase: str):
+        return _CorruptBucket()
+
+    with pytest.raises(LaneOutputUnavailable, match="ValueError"):
+        await resolve_job_output_lease(
+            session,
+            job,
+            artifact_cache_root=tmp_path / "cache",
+            lane_output_storage=lane_output_storage,
+            trial_name=trial.trial_name,
+        )
+
+
 async def test_a_lane_bucket_outage_on_the_artifact_routes_is_unavailable(
     client, session, users, tmp_path, api_app
 ) -> None:
