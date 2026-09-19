@@ -255,9 +255,30 @@ def _tree_bytes(root: Path) -> int:
     return total
 
 
-async def prunable_batch_trees(session: AsyncSession) -> list[PrunableTree]:
+async def _bucket_holds(
+    job: JobSubmission, phases: dict[str, str], lane_output_storage: LaneOutputStorage
+) -> bool:
+    """Every phase's shipped object answers `exists` right now; any doubt is a no."""
+    for phase, digest in phases.items():
+        storage = None
+        try:
+            storage = await lane_output_storage(job, phase)
+            if storage is None or not await storage.exists(digest):
+                return False
+        except Exception:  # noqa: BLE001 -- an unconfirmed copy is never deleted over
+            return False
+        finally:
+            close = getattr(storage, "close", None)
+            if close is not None:
+                await close()
+    return True
+
+
+async def prunable_batch_trees(
+    session: AsyncSession, *, lane_output_storage: LaneOutputStorage | None = None
+) -> list[PrunableTree]:
     """445 S5: batch jobs whose local phase trees are safe to delete from this host:
-    terminal, ingested, and every tree still on disk has its digest in the bucket."""
+    terminal, ingested, each tree's digest recorded and, given storage, present."""
     jobs = await session.scalars(
         sa.select(JobSubmission)
         .join(Job, Job.job_id == JobSubmission.job_id)
@@ -279,7 +300,12 @@ async def prunable_batch_trees(session: AsyncSession) -> list[PrunableTree]:
         )
         digests = phase_output_digests(job, list(phases))
         on_disk = [name for name in _PHASE_ORDER if (job_dir / name).is_dir()]
-        if on_disk and all(digests.get(name) for name in on_disk):
+        shipped = {name: digests.get(name) or "" for name in on_disk}
+        if not on_disk or not all(shipped.values()):
+            continue
+        if lane_output_storage is None or await _bucket_holds(
+            job, shipped, lane_output_storage
+        ):
             size = sum(_tree_bytes(job_dir / name) for name in on_disk)
             found.append(PrunableTree(job.job_id, job_dir, size))
     return found

@@ -53,5 +53,7 @@ def discard_phase_trees(job_dir: Path) -> list[str]:
             shutil.rmtree(path, ignore_errors=True)
         else:
             path.unlink(missing_ok=True)
-        removed.append(path.name)
+        # Only what is really gone is reported; a survivor is for the next pass.
+        if not path.exists():
+            removed.append(path.name)
     return removed

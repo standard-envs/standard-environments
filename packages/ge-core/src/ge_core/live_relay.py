@@ -160,6 +160,8 @@ class LiveRelayReader:
     def __init__(self, store: NamedObjectStore, *, job_id: UUID | str, phase: str):
         self._store = store
         self._prefix = live_prefix(job_id, phase)
+        #: The batch object the last read stopped at, unreadable; None when it ran on.
+        self.stalled_at: str | None = None
 
     async def trials(self) -> list[str]:
         """Trial names from the push's index; a full listing only before an
@@ -232,6 +234,7 @@ class LiveRelayReader:
                 ordered.append((int(match.group(1)), name))
         read: list[tuple[int, LiveStepBatch]] = []
         budget = MAX_READ_BYTES
+        self.stalled_at = None
         for sequence, name in sorted(ordered):
             try:
                 raw = await self._store.read_prefix(name, _MAX_BATCH_OBJECT_BYTES + 1)
@@ -242,6 +245,7 @@ class LiveRelayReader:
                 batch = LiveStepBatch.model_validate_json(raw)
             except (NamedObjectMissing, ValueError) as exc:
                 logger.warning("live relay batch %s unreadable: %s", name, exc)
+                self.stalled_at = name.rsplit("/", 1)[-1]
                 break
             budget -= len(raw)
             read.append((sequence, batch))

@@ -353,6 +353,15 @@ async def stream_trial(
                 )
                 # One read is a capped page: more may be waiting right behind it.
                 advanced, sequence = reached > sequence, reached
+                stalled_at = getattr(relay.reader, "stalled_at", None)
+                if stalled_at is not None and meta.state is LiveStreamState.RUNNING:
+                    # Review finding 4: a wedged preview is not a quiet one.
+                    meta = meta.model_copy(
+                        update={
+                            "state": LiveStreamState.DEGRADED,
+                            "detail": f"live preview is waiting on {stalled_at}",
+                        }
+                    )
                 for step in steps:
                     cursor = step["step_id"]
                     yield _sse("step", step, event_id=cursor)

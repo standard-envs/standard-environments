@@ -1096,6 +1096,8 @@ async def test_job_output_lease_reads_the_digest_from_the_handle_before_any_inge
     ("failure", "outcome"),
     [
         (RuntimeError("503 backend error"), "unavailable"),
+        # Review finding 2 (445): a corrupt object is not "no such trial" either.
+        (ValueError("object content does not match digest"), "unavailable"),
         (FileNotFoundError("no object"), "missing"),
     ],
 )
@@ -1147,7 +1149,7 @@ async def test_a_lane_bucket_outage_is_unavailable_and_only_absence_is_missing(
         )
 
     if outcome == "unavailable":
-        with pytest.raises(LaneOutputUnavailable, match="RuntimeError"):
+        with pytest.raises(LaneOutputUnavailable, match=type(failure).__name__):
             await resolve()
     else:
         recovered, _, digest, lease = await resolve()

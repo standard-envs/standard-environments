@@ -512,3 +512,29 @@ async def test_reader_streams_a_trial_from_the_store_without_touching_a_disk(
     # Nothing was mirrored: every file is the VM's own or an object in the bucket.
     after = sorted(p for p in tmp_path.rglob("*") if p.is_file())
     assert all({"vm", "bucket"} & set(p.relative_to(tmp_path).parts[:1]) for p in after)
+
+
+async def test_reader_says_when_an_unreadable_batch_is_holding_the_stream(
+    tmp_path: Path,
+) -> None:
+    """Review finding 4 (445): a read that stops at an unreadable batch looked exactly
+    like a quiet VM; the reader now names it, and clears it once the batch reads."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    second = f"{live_prefix(JOB_ID, PHASE)}task__trial/batches/00000002.jsonl"
+    good = await store.read(second)
+    await store.write(second, b"not json\n")
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+
+    steps, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert [s["step_id"] for s in steps] == [1] and reached == 1
+    assert reader.stalled_at == "00000002.jsonl"
+
+    await store.write(second, good)
+    steps, reached = await reader.steps("task__trial", after_sequence=1, after_step=1)
+    assert [s["step_id"] for s in steps] == [2] and reader.stalled_at is None

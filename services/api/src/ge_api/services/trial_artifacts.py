@@ -578,9 +578,9 @@ async def resolve_retained_output_lease(
         return recovered, artifact_cache_root, digest, lease
     except Exception as exc:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
         logger.warning("leased retained snapshot recovery failed", exc_info=True)
-        # Adapters raise FileNotFoundError for an absent object, ValueError for a
-        # malformed one; anything else is the bucket failing, not the tree missing.
-        if surface_outage and not isinstance(exc, (FileNotFoundError, ValueError)):
+        # Adapters raise FileNotFoundError for an absent object; a corrupt one or an
+        # outage is the bucket failing, never "no such trial" (review finding 2).
+        if surface_outage and not isinstance(exc, FileNotFoundError):
             raise LaneOutputUnavailable(
                 f"the job's bucket could not be read: {type(exc).__name__}"
             ) from exc

@@ -73,3 +73,42 @@ async def test_only_finished_ingested_batch_trees_with_a_bucket_copy_are_prunabl
     assert [tree.job_id for tree in trees] == [prunable]
     assert trees[0].job_dir == runs / str(prunable)
     assert trees[0].size_bytes == 2 * 1024
+
+
+async def test_a_tree_whose_bucket_copy_cannot_be_confirmed_is_never_prunable(
+    session, users, tmp_path
+) -> None:
+    """Review finding 9 (445): a recorded digest says a copy was shipped, not that it
+    is still there; `--apply` would have deleted the only copy left."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    runs = tmp_path / "runs"
+    kept = await _job(session, runs)
+    bucket = LocalFileStorage(tmp_path / "bucket")  # holds neither phase's object
+
+    async def lane_output_storage(job, phase: str):
+        return bucket
+
+    assert (
+        await prunable_batch_trees(session, lane_output_storage=lane_output_storage)
+        == []
+    )
+    assert (runs / str(kept) / "grader").is_dir()
+
+    source = tmp_path / "shipped"
+    source.mkdir()
+    (source / "result.json").write_text("{}")
+    shipped = await bucket.put_dir_layered(source)
+    job = await session.get(JobSubmission, kept)
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "agent": {"output_digest": shipped.digest},
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    trees = await prunable_batch_trees(session, lane_output_storage=lane_output_storage)
+    assert [tree.job_id for tree in trees] == [kept]

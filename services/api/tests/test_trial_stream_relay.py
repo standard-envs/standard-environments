@@ -599,3 +599,44 @@ async def test_an_uningested_two_vm_trial_ends_with_the_agent_trees_document(
 
     assert response.status_code == 200, response.text
     assert "event: failed" in response.text and "agent final" in response.text
+
+
+async def test_a_stream_held_by_an_unreadable_batch_says_so(
+    client, session, api_app, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Review finding 4 (445): the viewer of a wedged preview saw a quiet one. Red
+    before: no `degraded` event, just steps that stop."""
+    from ge_api.routers import trials as trials_router
+    from ge_core.live_relay import live_prefix
+
+    monkeypatch.setattr(trials_router, "_RELAY_POLL_SECONDS", 0.01)
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    await vm.step(1, "preview one")
+    await vm.step(2, "preview two")
+    second = f"{live_prefix(job.job_id, 'agent')}{TRIAL_NAME}/batches/00000002.jsonl"
+    await vm.store.write(second, b"not json\n")
+    read_database = trials_router.relay_stream_meta
+    polls = 0
+
+    async def the_run_ends_on_the_second_poll(*args, **kwargs):
+        nonlocal polls
+        polls += 1
+        if polls == 2:
+            await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
+            await _finish(session, job, stream_task)
+        return await read_database(*args, **kwargs)
+
+    monkeypatch.setattr(
+        trials_router, "relay_stream_meta", the_run_ends_on_the_second_poll
+    )
+
+    response = await client.get(
+        f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+        headers=as_user("dev-contributor"),
+    )
+
+    text = response.text
+    assert "preview one" in text and "preview two" not in text
+    assert "event: degraded" in text and "waiting on 00000002.jsonl" in text
+    # The finished document still arrives: a stalled preview never blocks the result.
+    assert text.index("event: degraded") < text.index("event: complete")

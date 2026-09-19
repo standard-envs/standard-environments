@@ -104,3 +104,28 @@ async def test_discard_leaves_only_the_runners_own_files(tmp_path: Path) -> None
     ]
     assert sorted(p.name for p in job_dir.iterdir()) == ["handle.json", "manifests"]
     assert discard_phase_trees(job_dir) == []
+
+
+async def test_discard_reports_only_what_it_actually_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review finding 8 (445): `rmtree(ignore_errors=True)` then an unconditional
+    append called a tree removed that was still on disk."""
+    import ge_core.batch_scratch as batch_scratch
+
+    bucket, digest = await _shipped(tmp_path)
+    job_dir = tmp_path / "job"
+    for phase in ("agent", "grader"):
+        await extract_phase_tree(bucket, digest, job_dir / phase)
+    real = batch_scratch.shutil.rmtree
+
+    def cannot_remove_the_grader(path, **kwargs):
+        if Path(path).name != "grader":
+            real(path, **kwargs)
+
+    monkeypatch.setattr(batch_scratch.shutil, "rmtree", cannot_remove_the_grader)
+
+    removed = discard_phase_trees(job_dir)
+
+    assert "grader" not in removed and "agent" in removed
+    assert (job_dir / "grader").is_dir()

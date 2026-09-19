@@ -2010,6 +2010,51 @@ async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
     assert again.json()["recovered_job_ids"] == []
 
 
+@pytest.mark.parametrize("first", ["recover", "rerun"])
+async def test_free_recovery_and_a_paid_rerun_never_both_act_on_one_run(
+    client, session, users, first
+) -> None:
+    """Review finding 10 (445) said nothing coordinates the two. Both take the run
+    group's row lock, and each removes the run from the other's selection: recovery
+    makes it RUNNING (a rerun needs FAILED); a rerun makes its replacement the slot's
+    current execution (recovery reads only current executions)."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key=f"recover-or-rerun-{first}"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await _ingest_failed_source(session, created)
+    rerun_body = {
+        "idempotency_key": f"recover-or-rerun-{first}-1",
+        "max_replacements": 4,
+        "spend_ceiling_usd": "100.00",
+    }
+
+    async def recover() -> list[str]:
+        response = await client.post(
+            f"/run-groups/{group_id}/recover-results", headers=as_user(USER)
+        )
+        assert response.status_code == 202, response.text
+        return response.json()["recovered_job_ids"]
+
+    async def rerun() -> int:
+        response = await client.post(
+            f"/run-groups/{group_id}/retry", json=rerun_body, headers=as_user(USER)
+        )
+        assert response.status_code in (202, 409), response.text
+        return response.json().get("created_count", 0)
+
+    if first == "recover":
+        assert await recover() == [str(source.job_id)]
+        assert await rerun() == 0
+    else:
+        assert await rerun() > 0
+        assert await recover() == []
+
+
 async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) -> None:
     response = await client.get("/openapi.json")
 
@@ -8586,3 +8631,23 @@ async def test_a_max_concurrency_past_the_column_range_is_refused_not_a_500(
     response = await client.post("/run-groups", json=request, headers=as_user(USER))
 
     assert response.status_code == 422, response.text
+
+
+async def test_every_declaration_of_the_operator_retry_reasons_agrees(session) -> None:
+    """Review finding 11 (445): the set lived in four places and the ORM literal had
+    already drifted. Core declares it once; the API enum and the live database
+    constraint are held to it here, the web list in `run-groups-client.test.ts`."""
+    import re
+
+    from ge_api.schemas import OperatorRetryReason
+    from ge_core.retry_policy import OPERATOR_RETRYABLE_SYSTEM_ERRORS
+
+    declared = [kind.value for kind in OPERATOR_RETRYABLE_SYSTEM_ERRORS]
+    assert [reason.value for reason in OperatorRetryReason] == declared
+    definition = await session.scalar(
+        sa.text(
+            "select pg_get_constraintdef(oid) from pg_constraint where conname = "
+            "'ck_run_group_operator_retry_reasons_reason_retryable'"
+        )
+    )
+    assert sorted(re.findall(r"'([a-z0-9_]+)'", definition)) == sorted(declared)

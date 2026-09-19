@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  OPERATOR_RUN_GROUP_RETRY_REASONS,
   RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
   fetchRunGroupCohort,
@@ -19,6 +22,17 @@ const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("names exactly the operator retry reasons the API contract declares", () => {
+  // Review finding 11 (445): the generated contract, not a second hand-kept list,
+  // is what this list is held to; the API side is held to ge-core the same way.
+  const contract = JSON.parse(
+    readFileSync("../services/api/openapi.json", "utf8"),
+  ) as { components: { schemas: Record<string, { enum?: string[] }> } };
+  const { OperatorRetryReason, SystemErrorKind } = contract.components.schemas;
+  expect([...OPERATOR_RUN_GROUP_RETRY_REASONS]).toEqual(OperatorRetryReason.enum);
+  expect([...RUN_GROUP_RETRY_REASONS]).toEqual(SystemErrorKind.enum);
+});
 
 it("exposes the complete retained retry reason registry", () => {
   expect(RUN_GROUP_RETRY_REASONS).toEqual([

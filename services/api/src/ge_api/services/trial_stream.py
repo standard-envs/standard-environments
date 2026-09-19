@@ -455,9 +455,8 @@ async def resolve_trial_stream(
         and job.environment in REMOTE_PHASE_LANES
         and job.status in _TERMINAL_STATE
     ):
-        # 445: an ingested batch trial nothing was pushed for under a name we know
-        # (ingested before the name link, or its live objects are gone): the
-        # database is the state and the shipped tree is the document.
+        # 445: ingested, but nothing pushed under a name we know (pre-link, or aged
+        # out): the database is the state and the shipped tree is the document.
         return ResolvedTrialStream(
             trial_dir=None,
             meta=LiveStreamMeta(

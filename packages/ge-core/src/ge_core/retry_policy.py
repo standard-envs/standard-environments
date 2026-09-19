@@ -49,6 +49,11 @@ _RETRY_ELIGIBLE_SYSTEM_ERRORS = frozenset(
         SystemErrorKind.PLATFORM_FAILURE,
     }
 )
+#: The one declaration of what an operator may rerun, in enum order. The API enum,
+#: the ORM check and the web list are each held to it by a contract test (445).
+OPERATOR_RETRYABLE_SYSTEM_ERRORS = tuple(
+    kind for kind in SystemErrorKind if kind in _RETRY_ELIGIBLE_SYSTEM_ERRORS
+)
 _FAIL_FAST_SYSTEM_ERRORS = frozenset(
     {
         SystemErrorKind.AUTHENTICATION_FAILURE,

@@ -169,3 +169,44 @@ async def test_put_file_conflict_then_loss_verifies_the_winner(tmp_path):
     )
     assert stored.size_bytes == len(body)
     assert client.attempts == 2
+
+
+async def test_a_selective_materialisation_fetches_only_what_it_selects(tmp_path):
+    """Pre-push review (445): `S3Storage.materialise_dir(select=...)` shipped with no
+    behaviour verified; the AWS lane's slice reads and ingest extraction use it."""
+    source = tmp_path / "source"
+    (source / "keep").mkdir(parents=True)
+    (source / "keep" / "result.json").write_text("{}")
+    (source / "skip").mkdir()
+    big = b"x" * 4096
+    (source / "skip" / "apex_final.tar.gz").write_bytes(big)
+    local = LocalFileStorage(tmp_path / "local")
+    receipt = await local.put_dir_layered(source)
+
+    class RecordingS3(S3):
+        def __init__(self):
+            super().__init__()
+            self.fetched: list[str] = []
+
+        def get_object(self, *, Bucket, Key, **kwargs):
+            self.fetched.append(Key)
+            return super().get_object(Bucket=Bucket, Key=Key, **kwargs)
+
+        def download_file(self, bucket, key, path):
+            self.fetched.append(key)
+            super().download_file(bucket, key, path)
+
+    client = RecordingS3()
+    target = S3Storage("bucket", client=client)
+    await copy_bundle(local, target, receipt.digest)
+    big_key = next(key for key, body in client.objects.items() if body == big)
+    client.fetched.clear()
+
+    output = tmp_path / "output"
+    await target.materialise_dir(
+        receipt.digest, output, select=lambda entry: not entry.path.startswith("skip/")
+    )
+
+    assert (output / "keep" / "result.json").read_text() == "{}"
+    assert not (output / "skip" / "apex_final.tar.gz").exists()
+    assert big_key not in client.fetched
