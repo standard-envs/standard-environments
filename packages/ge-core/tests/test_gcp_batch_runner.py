@@ -5522,8 +5522,9 @@ async def test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle(
     removed = h.runner.discard_output(spec.job_id)
 
     job_dir = h.runner.job_dir(spec.job_id)
-    assert sorted(removed) == ["agent", "grader"]
+    assert sorted(removed) == [".agent.manifest", ".grader.manifest", "agent", "grader"]
     assert [p.name for p in job_dir.iterdir() if p.is_dir()] == []
+    assert not list(job_dir.glob(".*.manifest"))
     assert (job_dir / "handle.json").is_file()
     assert await h.runner.collect(handle)  # the bucket still answers
     assert (handle.output_dir / "result.json").is_file()

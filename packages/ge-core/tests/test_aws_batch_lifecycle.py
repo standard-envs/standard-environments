@@ -740,16 +740,16 @@ async def test_aws_materialise_replaces_whatever_the_phase_tree_held(tmp_path):
     leftover.parent.mkdir(parents=True)
     leftover.write_text('{"sequence": 2}')
 
-    async def materialise_dir(digest, into):
-        assert not into.exists(), "the archive lands in an empty tree"
-        (into / "jobs" / str(typed.job_id)).mkdir(parents=True)
-        (into / "jobs" / str(typed.job_id) / "result.json").write_text(
-            json.dumps({"failure": "agent failed"})
-        )
+    from ge_core.adapters.local_storage import LocalFileStorage
 
-    runner._cas = lambda region, prefix: SimpleNamespace(
-        materialise_dir=materialise_dir
+    shipped_tree = tmp_path / "vm" / "agent"
+    (shipped_tree / "jobs" / str(typed.job_id)).mkdir(parents=True)
+    (shipped_tree / "jobs" / str(typed.job_id) / "result.json").write_text(
+        json.dumps({"failure": "agent failed"})
     )
+    bucket = LocalFileStorage(tmp_path / "bucket")
+    typed.agent.output_digest = (await bucket.put_dir_layered(shipped_tree)).digest
+    runner._cas = lambda region, prefix: bucket
     await runner._materialise(typed)
 
     assert typed.materialised

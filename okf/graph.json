@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-18T23:32:01.646935+00:00",
+    "extracted_at": "2026-09-19T00:06:37.199927+00:00",
     "root_path": ".",
     "node_count": 367,
     "edge_count": 896,
@@ -468,13 +468,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-18T23:32:01Z",
+      "timestamp": "2026-09-19T00:06:36Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "63b32ac753c51c3c0033f56aa2f81bc4bfee57fdf0dc7309b2fdc267c330c88f",
-        "word_count": 2594,
+        "sha256": "a7739f3b5f79f825830d83ca360caa0e08c2743b5aa6404400d5910f8eb884af",
+        "word_count": 2609,
         "verified_count": 1
       }
     },
@@ -868,13 +868,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-18T23:32:01Z",
+      "timestamp": "2026-09-19T00:06:36Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c23b0379750538ed9f0f05f5d6b16d2d17af0e33aef25ffc2bbda2b7290df6cb",
-        "word_count": 2522,
+        "sha256": "b0942c1f839f4eedb6bc32210ff9a2dbbf11a00a019620fff7f6575f73fd6b11",
+        "word_count": 2624,
         "verified_count": 1
       }
     },
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-18T23:32:01Z",
+      "timestamp": "2026-09-19T00:06:36Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b7e79ca43001835fdf9021b28604303804ac57f219a3c80d26788afcc2279c2b",
-        "word_count": 2869,
+        "sha256": "7ba69470bb040691586317067a29ade94d24c17a80d71ce40564c45d6269e83c",
+        "word_count": 2886,
         "verified_count": 1
       }
     },
@@ -17800,7 +17800,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 126,
+        "line_number": 127,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -17814,7 +17814,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 225,
+        "line_number": 226,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17828,7 +17828,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 288,
+        "line_number": 289,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

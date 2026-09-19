@@ -747,7 +747,7 @@ class GcpBatchRunner:
     async def _materialise_digest(self, digest: str, target: Path) -> None:
         await self._provider_read(
             "cas.materialise",
-            lambda clients: clients.batch_cas.materialise_dir(digest, target),
+            lambda clients: extract_phase_tree(clients.batch_cas, digest, target),
         )
 
     async def _ensure_secret(
@@ -2382,9 +2382,7 @@ class GcpBatchRunner:
                     continue
                 # 445: no marker means no tree; the bucket is the record, so whatever
                 # is here is replaced, never a refusal.
-                await extract_phase_tree(
-                    target, record.output_digest, self._materialise_digest
-                )
+                await self._materialise_digest(record.output_digest, target)
         return typed.model_copy(update={"materialised": True})
 
     async def _delete_secret(self, typed: GcpBatchHandle) -> GcpBatchHandle:

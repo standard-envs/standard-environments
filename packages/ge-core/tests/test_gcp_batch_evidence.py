@@ -295,3 +295,72 @@ def test_agent_phase_window_comes_from_the_source_trial(tmp_path: Path) -> None:
     }
     # A local tree (no handle.json two levels up) is left alone.
     assert agent_phase_window(agent_dir) is None
+
+
+class SlicedTree(Tree):
+    """445 D6: the same job as a worker now holds it. The VM's trees carry a large
+    output file; each is shipped, and `extract_phase_tree` brings back the slice."""
+
+    BIG = b"x" * 4096
+
+    @classmethod
+    async def ship(cls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SlicedTree:
+        import ge_core.harbor.batch_evidence as batch_evidence
+        from ge_core.batch_scratch import extract_phase_tree
+
+        monkeypatch.setattr(batch_evidence, "INGEST_ARTIFACT_MAX_BYTES", 1024)
+        tree = cls(tmp_path / "vm")
+        for out in (tree.agent_out, tree.grader_out):
+            trial = next(p for p in out.iterdir() if p.is_dir())
+            (trial / "artifacts" / "tmp").mkdir()
+            (trial / "artifacts" / "tmp" / "apex_final.tar.gz").write_bytes(cls.BIG)
+        tree.write_handle()  # the digests the VM reported, big file included
+        bucket = LocalFileStorage(tmp_path / "bucket")
+        for phase in ("agent", "grader"):
+            shipped = await bucket.put_dir_layered(tree.job_dir / phase)
+            shutil.rmtree(tree.job_dir / phase)
+            await extract_phase_tree(bucket, shipped.digest, tree.job_dir / phase)
+        return tree
+
+    def big_files(self) -> list[Path]:
+        return list(self.job_dir.rglob("apex_final.tar.gz"))
+
+
+async def test_a_sliced_tree_is_attested_without_the_large_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker never downloads a trial's large outputs, and every file ingest reads
+    is still proven to be the shipped one. Red before: a digest mismatch."""
+    tree = await SlicedTree.ship(tmp_path, monkeypatch)
+
+    assert tree.big_files() == []
+    assert (tree.grader_out / "result.json").is_file()
+    assert next(tree.grader_out.glob("*/artifacts/manifest.json")).is_file()
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    ["rewrite_a_result", "delete_a_small_file", "add_a_file", "swap_the_receipt"],
+)
+async def test_a_sliced_tree_that_is_not_the_shipped_one_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tamper: str
+) -> None:
+    tree = await SlicedTree.ship(tmp_path, monkeypatch)
+    trial = next(p for p in tree.grader_out.iterdir() if p.is_dir())
+    if tamper == "rewrite_a_result":
+        payload = json.loads((trial / "result.json").read_text())
+        payload["verifier_result"] = {"rewards": {"reward": 0.0}}
+        (trial / "result.json").write_text(json.dumps(payload))
+    elif tamper == "delete_a_small_file":
+        (trial / "lock.json").unlink()
+    elif tamper == "add_a_file":
+        (trial / "verifier").mkdir()
+        (trial / "verifier" / "reward.json").write_text('{"reward": 1.0}')
+    else:
+        from ge_core.harbor.batch_evidence import manifest_receipt
+
+        other = manifest_receipt(tree.job_dir / "agent").read_bytes()
+        manifest_receipt(tree.job_dir / "grader").write_bytes(other)
+
+    assert tree.inspect().reason == "batch_output_digest_mismatch"

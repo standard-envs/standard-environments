@@ -1334,7 +1334,7 @@ class AwsBatchRunner:
                 continue
             target = self.job_dir(typed.job_id) / phase.value
             cas = self._cas(record.region, phase.value)
-            await extract_phase_tree(target, record.output_digest, cas.materialise_dir)
+            await extract_phase_tree(cas, record.output_digest, target)
         typed.materialised = True
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
