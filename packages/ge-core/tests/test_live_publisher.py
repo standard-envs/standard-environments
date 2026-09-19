@@ -1721,3 +1721,23 @@ def test_an_instruction_the_publisher_must_not_follow_is_left_out(
     steps = read_steps(trial)
     assert steps[0]["source"] == "agent"
     assert all("not for the preview" not in s["message"] for s in steps)
+
+
+def test_an_oversized_instruction_is_cut_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """446: the preview never carries an unbounded prompt, and never hides the cut."""
+    monkeypatch.setattr(publisher_module, "_MAX_INSTRUCTION_BYTES", 16)
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "Fix the failing parser test, all of it.\n")
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+
+    LiveTrialPublisher().drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+
+    first = read_steps(trial)[0]
+    assert first["source"] == "user"
+    assert first["message"] == (
+        "Fix the failing \n[instruction truncated for the live preview]"
+    )
