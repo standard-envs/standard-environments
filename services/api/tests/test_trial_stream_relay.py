@@ -315,6 +315,35 @@ async def test_a_job_read_finds_its_live_trials_in_the_bucket(
     assert not (tmp_path / "worker").exists()
 
 
+async def test_a_job_read_survives_a_bucket_that_fails_mid_listing(
+    client, session, api_app, users, stream_task, tmp_path
+) -> None:
+    """PR 441 review: the job read is polled every second, so a transport failure
+    listing live trials lists none and must not fail the read."""
+    job, _vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    closed: list[bool] = []
+
+    class _FailingStore:
+        async def read_prefix(self, _name: str, _max_bytes: int) -> bytes:
+            raise RuntimeError("503 backend error")
+
+        async def close(self) -> None:
+            closed.append(True)
+
+    async def live_relay_store(job, phase: str):
+        return _FailingStore()
+
+    api_app.state.live_relay_store = live_relay_store
+
+    response = await client.get(
+        f"/jobs/{job.job_id}", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["live_trial_ids"] == []
+    assert closed == [True]
+
+
 async def test_a_batch_job_that_pushed_nothing_still_answers_from_its_shipped_tree(
     client, session, api_app, users, stream_task, tmp_path
 ) -> None:

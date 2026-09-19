@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -23,6 +24,8 @@ from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import list_live_streams, make_stream_ref
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
 
 #: (job, phase) -> read-side storage of that phase's output bucket, or None.
 #: The caller owns the handle and closes it (`job_logs.phase_storage` opens one).
@@ -63,6 +66,9 @@ async def live_trial_refs(
         reader = LiveRelayReader(store, job_id=job.job_id, phase=LIVE_RELAY_PHASE)
         try:
             names = await reader.trials()
+        except Exception as exc:  # noqa: BLE001 -- a polled read outlives a bucket blip
+            logger.warning("live trial listing failed (%s)", type(exc).__name__)
+            names = []
         finally:
             close = getattr(store, "close", None)
             if close is not None:
