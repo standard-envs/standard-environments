@@ -57,3 +57,16 @@ async def test_conditional_delete_surfaces_a_real_storage_failure():
     store = S3NamedObjectStore("bucket", client=client)
     with pytest.raises(ClientError):
         await store.delete("marker", etag="version")
+
+
+async def test_close_releases_the_client_its_reader_opened():
+    """445 (PR 441 review): the API opens one client per read and closes the store
+    by duck type; with no `close` every poll left a connection pool behind."""
+    client = MagicMock()
+    store = S3NamedObjectStore("bucket", client=client, prefix="agent")
+
+    close = getattr(store, "close", None)
+    assert close is not None
+    await close()
+
+    client.close.assert_called_once_with()

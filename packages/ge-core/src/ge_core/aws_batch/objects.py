@@ -25,6 +25,9 @@ class S3NamedObjectStore:
             raise ValueError("unsafe object name")
         return "/".join(filter(None, (self.prefix, name)))
 
+    async def close(self) -> None:
+        await asyncio.to_thread(self.client.close)
+
     async def read_version(self, name: str) -> tuple[bytes, str]:
         def read() -> tuple[bytes, str]:
             try:
