@@ -1969,6 +1969,9 @@ async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
     assert created.status_code == 202, created.text
     group_id = created.json()["group_id"]
     source = await _ingest_failed_source(session, created)
+    # What the runner's terminal proof recorded on the six runs of 2026-09-18.
+    source.terminal_error = "output not materialised: unexpected files under /runs/x"
+    await session.flush()
     jobs_before = await session.scalar(
         sa.select(sa.func.count()).select_from(JobSubmission)
     )
@@ -1994,6 +1997,9 @@ async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
     assert source.terminal_status is RunStatus.SUCCEEDED
     assert source.terminalization_attempts == 0
     assert source.lease_token is None and source.finished_at is None
+    # Walk, 2026-09-18: the recovered runs succeeded but still showed this text,
+    # because the lane re-stamps `last_error` from the terminal proof's error.
+    assert source.terminal_error is None and source.last_error is None
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
         == jobs_before

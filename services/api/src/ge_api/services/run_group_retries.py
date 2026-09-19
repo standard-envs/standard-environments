@@ -550,6 +550,8 @@ async def recover_run_group_results(
         source.lease_token = None
         source.lease_expires_at = None
         source.last_error = None
+        # A succeeded proof's only error is the extraction complaint being redone.
+        source.terminal_error = None
         source.failure_stage = None
         source.failure_reason = None
         source.failure_retryable = None
