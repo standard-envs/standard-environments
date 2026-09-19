@@ -452,7 +452,7 @@ class LiveTrialPublisher:
                     )
                 }
             )
-        trajectory = _read_authoritative_source(trial)
+        trajectory = read_trajectory_source(trial)
         authoritative: dict[str, Any] | None = None
         detail = None
         try:
@@ -841,7 +841,7 @@ def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
             os.close(descriptor)
 
 
-def _read_authoritative_source(trial: Path) -> dict[str, Any] | None:
+def read_trajectory_source(trial: Path) -> dict[str, Any] | None:
     if (
         not hasattr(os, "O_DIRECTORY")
         or not hasattr(os, "O_NOFOLLOW")

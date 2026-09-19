@@ -15,7 +15,6 @@ import json
 import logging
 import os
 import random
-import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -27,6 +26,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from ge_core import build_info
+from ge_core.batch_scratch import discard_phase_trees, extract_phase_tree
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.client import (
@@ -95,7 +95,6 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
-from ge_core.live_relay import LiveRelayPull, stash_live_state
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
@@ -748,7 +747,7 @@ class GcpBatchRunner:
     async def _materialise_digest(self, digest: str, target: Path) -> None:
         await self._provider_read(
             "cas.materialise",
-            lambda clients: clients.batch_cas.materialise_dir(digest, target),
+            lambda clients: extract_phase_tree(clients.batch_cas, digest, target),
         )
 
     async def _ensure_secret(
@@ -2381,30 +2380,10 @@ class GcpBatchRunner:
                 marker = target / LOCAL_JOBS_SUBDIR / str(archive_job) / "result.json"
                 if marker.is_file():
                     continue
-                stash = None
-                if target.is_dir():
-                    # The worker's relay pull wrote `.ge-live/` here (414);
-                    # it steps aside and comes back over the archive's copy.
-                    stash = stash_live_state(
-                        target, into=self.job_dir(typed.job_id) / f".live-{phase.value}"
-                    )
-                    if any(p.is_file() for p in target.rglob("*")):
-                        stash.restore()
-                        raise RuntimeError(f"unexpected files under {target}")
-                    shutil.rmtree(target)  # the placeholder the watcher needed
-                try:
-                    await self._materialise_digest(record.output_digest, target)
-                finally:
-                    # A failed extraction retries next poll; the pulled state
-                    # must be back where the pull and the API look for it.
-                    if stash is not None:
-                        stash.restore()
+                # 445: no marker means no tree; the bucket is the record, so whatever
+                # is here is replaced, never a refusal.
+                await self._materialise_digest(record.output_digest, target)
         return typed.model_copy(update={"materialised": True})
-
-    async def live_relay(self, job_id: UUID) -> LiveRelayPull:
-        """The worker's pull of what the agent VM pushed (414 layer 3)."""
-        clients = await self._c()
-        return LiveRelayPull(clients.named, job_id=job_id, phase=BatchPhase.AGENT.value)
 
     async def _delete_secret(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         if typed.secret_deleted or typed.secret_id is None:
@@ -2666,10 +2645,23 @@ class GcpBatchRunner:
         output_dir = handle.output_dir or self._output_dir(handle.job_id)
         result_path = Path(output_dir) / "result.json"
         if not result_path.exists():
+            # 445: the bucket is the record; redo an extraction a poll missed. The
+            # durable handle, so a replica that never held `handle.json` recovers.
+            try:
+                typed = self._rehydrate(handle)
+            except GcpBatchRefused:
+                typed = None
+            if typed is not None:
+                self._write_handle(await self._materialise(typed))
+        if not result_path.exists():
             raise FileNotFoundError(
                 f"no Harbor result at {result_path}; job may still be running"
             )
         return json.loads(result_path.read_text())
+
+    def discard_output(self, job_id: UUID) -> list[str]:
+        """445: the phase trees were scratch for ingest; the bucket keeps the record."""
+        return discard_phase_trees(self.job_dir(job_id))
 
     def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
         """The only secret the lane holds is in Secret Manager; it is deleted

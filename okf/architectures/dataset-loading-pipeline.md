@@ -14,6 +14,8 @@ tags:
 status: stable
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
+  - "services/api/src/ge_api/services/run_outputs.py"
+  - "services/api/src/ge_api/deps.py"
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
@@ -29,6 +31,7 @@ sources:
   - resource: "services/api/src/ge_api/services/cli_run_artifact_storage.py"
   - resource: "services/api/src/ge_api/services/trial_artifacts.py"
   - resource: "services/api/src/ge_api/services/trial_stream.py"
+  - resource: "services/api/src/ge_api/services/run_outputs.py"
   - resource: "services/api/src/ge_api/routers/trials.py"
   - resource: "services/api/src/ge_api/routers/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/db/tables/dataset_pipelines.py"
@@ -47,11 +50,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-18T18:45:30Z"
+  at: "2026-09-19T02:08:05Z"
 verified:
   by: "controller"
   at: "2026-09-17T15:26:03Z"
-  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: 423: service.py's only change here is a new pre-claim Studio-load-failure handler in the tick loop; 420: the worker now resyncs the CheaperInference platform catalog every GE_WORKER_CHEAPERINFERENCE_SYNC_INTERVAL_SECONDS (default 6h) via the existing tick loop, syncing immediately at startup only when recorded prices already outrun that cadence, giving the 24h admission freshness window several refresh attempts before it lapses; failures log and back off without raising, a lock keeps two syncs from ever overlapping (ge_worker/service.py, ge_worker/settings.py); five new red-then-green worker tests green, ge-core cheaperinference-sync and litellm-proxy suites green, ruff and mypy clean.; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 426 / PR 424 (rebased onto #418, 2026-09-17T11:35:55Z): runner contract is the manifest schema plus the Harbor pin; the snapshot probes its own contract before a build; ge-core runner/contract/provenance suites 264 passed; then as before: 414 layer 2 r3: project_oversized_transcript opens the harness's mapped log name (agent_log_name, cline.txt for cline-cli) instead of agent/<agent>.txt; test_a_harness_with_a_mapped_log_name_folds_from_its_own_file red then green; dataset loading and outcome classification unchanged; then as before: Trial stream re-read after quiet watch ticks (414): test_trial_stream 35 focused API tests passed, the worker live acceptance test passes on macOS again; dataset loading paths unchanged; then as before: ticket 419 part A: the trial SSE stream distinguishes an absent trajectory.json (agent without Harbor ATIF capability, e.g. pi) from a refused one; absent on a completed, non-failed attempt ends the stream complete with trajectory null, refused still ends failed (test_stream_completes_a_finished_trial_with_no_authoritative_trajectory red then green; the hardlink refusal test unchanged); nothing about dataset loading changed; then as before: Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation from merged main: trials router sets grading_judge_switchable; dataset loading paths unchanged; then as before: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
+  method: "PR 441 review round 1: the lane-bucket miss rule still named ValueError as a miss; corrected against trial_artifacts.py after two fixes (the artifact routes now surface an outage, a corrupt manifest raises) and run_outputs.live_trial_refs (a listing failure lists none on the polled job read); focused API suites green, not a full-suite run. Earlier: 445 pre-push review, OKF 12 and 13: the shared-seam sentence was wrong (resolve_trial_artifacts calls job_output_reference directly and closes its own handle) and is corrected against trial_artifacts.py; run_outputs.py is now a declared source, not only covered; the lane-bucket miss rule now says only a missing object is a miss. Earlier: ticket 445 walk: added the agent-trial-name link ingest records and the nothing-pushed finished path, after the dev-stack walk returned 404 for a finished two-VM trial by id; re-read against results.py, trial_stream.py and the three two_vm tests. Earlier: ticket 445 second half: the sentence saying the live preview was not yet bucket-first is replaced by what resolve_trial_stream, RelayTrialStream, relay_final_trajectory and the lane-bucket outage rule now do; re-read against trial_stream.py, routers/trials.py and trial_artifacts.py. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: 423: service.py's only change here is a new pre-claim Studio-load-failure handler in the tick loop; 420: the worker now resyncs the CheaperInference platform catalog every GE_WORKER_CHEAPERINFERENCE_SYNC_INTERVAL_SECONDS (default 6h) via the existing tick loop, syncing immediately at startup only when recorded prices already outrun that cadence, giving the 24h admission freshness window several refresh attempts before it lapses; failures log and back off without raising, a lock keeps two syncs from ever overlapping (ge_worker/service.py, ge_worker/settings.py); five new red-then-green worker tests green, ge-core cheaperinference-sync and litellm-proxy suites green, ruff and mypy clean.; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 426 / PR 424 (rebased onto #418, 2026-09-17T11:35:55Z): runner contract is the manifest schema plus the Harbor pin; the snapshot probes its own contract before a build; ge-core runner/contract/provenance suites 264 passed; then as before: 414 layer 2 r3: project_oversized_transcript opens the harness's mapped log name (agent_log_name, cline.txt for cline-cli) instead of agent/<agent>.txt; test_a_harness_with_a_mapped_log_name_folds_from_its_own_file red then green; dataset loading and outcome classification unchanged; then as before: Trial stream re-read after quiet watch ticks (414): test_trial_stream 35 focused API tests passed, the worker live acceptance test passes on macOS again; dataset loading paths unchanged; then as before: ticket 419 part A: the trial SSE stream distinguishes an absent trajectory.json (agent without Harbor ATIF capability, e.g. pi) from a refused one; absent on a completed, non-failed attempt ends the stream complete with trajectory null, refused still ends failed (test_stream_completes_a_finished_trial_with_no_authoritative_trajectory red then green; the hardlink refusal test unchanged); nothing about dataset loading changed; then as before: Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation from merged main: trials router sets grading_judge_switchable; dataset loading paths unchanged; then as before: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -68,7 +71,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-18T18:45:30Z"
+timestamp: "2026-09-19T02:08:05Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -400,6 +403,63 @@ apply reports still count already-observed task runs for that publication. A
 non-empty plan resolves its publication once before resolving any trials, and
 observed counts join each task-run projection to its exact import-provenance
 publication rather than counting every publication that shares the task.
+
+A batch lane's finished run is served through the same cache (ticket 445,
+`services/api/src/ge_api/services/run_outputs.py`). `job_output_reference` returns
+the job's own `output_dir` only while this host holds a complete tree (the runner's
+`result.json` marker, since `materialise_dir` writes in place and a killed extraction
+leaves a non-empty one), and otherwise the grader phase's shipped tree (the agent's for a job that never
+graded), addressed by `phase_output_digests` and opened through
+`job_logs.phase_storage`, the opener retained job logs already used for GCP and
+AWS. The job's directory sits at `jobs/<job_id>` inside that tree. The API never
+rebuilds the whole tree: `trial_slice` selects job-level files and the requested
+trial's own, each under the cap its reader already enforces (`MAX_SOURCE_BYTES` for
+traces, `MAX_OUTPUT_ARCHIVE_BYTES` under `artifacts/`), and
+`ObjectStorage.materialise_dir(..., select=)` rebuilds only those, never reading
+another entry's blob. A measured grader tree is 33 files of which one 1.4 GB output
+archive is all but the whole size; the page already refused to open it, so the
+listing is identical without it. A slice has its own cache directory (keyed by the
+tree digest, the trial and the caps) and reserves room for what it fetches, not for
+the tree it skips.
+A batch handle this estate cannot open (another bucket or project after a
+migration) raises `LaneOutputUnavailable` and the routes answer 503, never the 404
+that means "no such trial". `run_outputs.job_output_reference` is the one seam all three readers share:
+`resolve_trial_artifacts` calls it directly and closes the lane handle itself, while
+`resolve_trial_stream` and `prepare_trial_analysis` reach it through
+`resolve_job_output_lease`, which closes the handle it opened. On a lane bucket only a
+missing object is a miss; a corrupt object or an outage raises `LaneOutputUnavailable`. The byte, entry and eviction limits below apply unchanged, so
+an API container that never held a run directory serves it within a capped cache.
+A running batch job's live preview is bucket-first too (ticket 445):
+`resolve_trial_stream` opens the named store the agent VM pushes to
+(`live_relay_store_for`, `LiveRelayReader`) and returns a `RelayTrialStream`
+instead of a trial directory; the stream route turns its batches into the same
+SSE events and, when the database says the job is terminal, loads the final
+trajectory from the trial's slice of the shipped tree
+(`relay_final_trajectory`), scrubbed with `job_logs.credential_scrubber`. No exact
+scrub, or a bucket outage, ends the stream as `failed`, never with the raw
+document. On the two-VM lanes the agent VM pushes under the agent trial's name while
+the ingested row is the grader's regrade trial, so ingest records the link
+(`results.AGENT_TRIAL_NAME_KEY`, `_ge_agent_trial_name`, read from the grader
+trial's `lock.json` by `agent_phase_trial_dir`): a trial id resolves to its pushed
+name, a pushed name resolves to its trial id, and the final document is read from
+the graded trial in the grader tree, or from the agent tree (`phases=("agent",)`)
+for a trial that was never ingested. An ingested batch trial with nothing pushed
+under a name it is known by (ingested before the link existed, or its live
+objects are gone) streams no steps and ends with its document; it is never a 404
+(found on the dev-stack walk, 2026-09-18, job `35adaf19`). A batch job that pushed
+nothing and has no ingested trial falls through to the slice path above.
+On a lane bucket only `FileNotFoundError` means "not there"; any other recovery
+failure raises `LaneOutputUnavailable` (503) rather than reading as a missing
+trial. That includes a corrupt object: a manifest whose bytes do not hash to the
+requested digest raises `ValueError` from the lease's own check, because the
+bounded prefix read cannot verify itself. A tree over the cache caps is still a
+refusal, not an outage. The artifact routes (`resolve_trial_artifacts`) apply the
+same rule as the transcript and stream paths, so a failing bucket is never a 200
+with an empty listing. CLI-imported snapshots keep their older rule that an
+unavailable store leaves the unavailable path. The job read is the one
+deliberate exception: `live_trial_refs` logs a listing failure and lists no live
+trials for that poll, since the page polls it every second. The docker lane still reads the
+worker's files, by design.
 
 The stored `output_dir` keeps the importer host's content-addressed cache path.
 After authorization, another API host decodes its digest, closes the database

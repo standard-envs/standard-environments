@@ -31,6 +31,8 @@ class SystemErrorKind(StrEnum):
     SANDBOX_STARTUP_LOSS = "sandbox_startup_loss"
     WORKER_LEASE_LOSS = "worker_lease_loss"
     CAPACITY_UNAVAILABLE = "capacity_unavailable"
+    # 445: any failed run an operator asks to rerun; never an automatic reason.
+    PLATFORM_FAILURE = "platform_failure"
     AUTHENTICATION_FAILURE = "authentication_failure"
     CONFIGURATION_FAILURE = "configuration_failure"
     SCHEMA_FAILURE = "schema_failure"
@@ -44,7 +46,13 @@ _RETRY_ELIGIBLE_SYSTEM_ERRORS = frozenset(
         SystemErrorKind.SANDBOX_STARTUP_LOSS,
         SystemErrorKind.WORKER_LEASE_LOSS,
         SystemErrorKind.CAPACITY_UNAVAILABLE,
+        SystemErrorKind.PLATFORM_FAILURE,
     }
+)
+#: The one declaration of what an operator may rerun, in enum order. The API enum,
+#: the ORM check and the web list are each held to it by a contract test (445).
+OPERATOR_RETRYABLE_SYSTEM_ERRORS = tuple(
+    kind for kind in SystemErrorKind if kind in _RETRY_ELIGIBLE_SYSTEM_ERRORS
 )
 _FAIL_FAST_SYSTEM_ERRORS = frozenset(
     {

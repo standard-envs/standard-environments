@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-16T23:30:00Z"
+timestamp: "2026-09-19T00:58:27Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -23,10 +23,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/live/vm.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
+  - resource: "packages/ge-core/src/ge_core/batch_scratch.py"
 verified:
   by: "controller"
-  at: "2026-09-17T15:22:51Z"
-  method: "ticket 427: reviewed against this note after a change to a file this concept is also mapped to (defer the gcpbatch registry liveness probe to the worker); nothing this note documents changed; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 426 / PR 424 (rebased onto #418, 2026-09-17T11:35:55Z): runner contract is the manifest schema plus the Harbor pin; the snapshot probes its own contract before a build; ge-core runner/contract/provenance suites 264 passed; then as before: PR 418 r4 (2026-09-17T02:55:00Z): live_relay.py, live/vm.py and gcp_batch/objects.py declared as sources; one relay pull is budgeted across trials (16 trials in rotation, 64 batches, 32 MiB, bounded discovery listing) and the worker settles the pull before status and cancel; relay, GCP runner live and worker durability suites green, repo-wide mypy clean; then as before: 414 layer 3: the worker pulls the relay prefix into the job's output dir on every poll and once more before the terminal seal; _materialise keeps the pulled .ge-live and harbor.log.tail across archive extraction on both batch lanes; the relayed tail is scrubbed on the VM and streamed by the API with the unterminated last line dropped; ge-core, worker durability/live/aws and API job-log suites green, ruff and mypy clean; then as before: 414 layer 1 (PR 416): run_phase runs VmLivePublication beside Harbor on the agent phase and pushes scrubbed live objects through the relay prefix; live modules in the runner contract; test_gcp_batch_runner_live and test_live_vm green, ge-core CI-style suite 2595 passed; then as before: PR 392 r1: estate cap boot_disk_gb_max at preflight; worker group placement fits by the job's disk; then as before: ticket 415: boot disk default 50 GB, per-launch sandbox.disk_gb rides handle, Batch request and placement fit; then as before: per-job materialise lock: two concurrent terminal polls of one job materialise once with no error (test_two_concurrent_terminal_polls_materialise_once_without_error); ge-core gcpbatch suites 221 passed; then as before: PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Reviewed shared Settings diff for AWS-only schema isolation; GcpBatchSettings validation and placement behavior are unchanged. Focused config regressions passed. No GCP deployment or live acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
+  at: "2026-09-19T00:58:27Z"
+  method: "445 pre-push review, finding 4: a read stalled on an unreadable batch is named and streamed as degraded; sentence added and re-read against live_relay.py and routers/trials.py relay_events. Earlier: ticket 445 D6: the scratch-tree paragraph now states the sliced extraction, the manifest receipt and the attested_tree rule with its four refusals; re-read against batch_scratch.py, batch_evidence.py and test_gcp_batch_evidence.py. Earlier: ticket 445 second half: the live relay paragraph was rewritten after deleting LiveRelayPull, the rotation cursor and stash_live_state; it now states that the API reads the relay prefix through LiveRelayReader with bounded reads, that _materialise stages and renames and replaces an unmarked tree, that ingest still needs the whole tree because batch_evidence._job_reason re-hashes it, and that discard_output runs after the terminal ack; re-read against live_relay.py, batch_scratch.py, gcp_batch_runner.py and the named tests. Earlier: ticket 445: gcp_batch_runner.py collect() now re-extracts a missing result and live_relay.py stash_live_state moves every pull-written file; the live relay paragraph was rewritten to state both and re-read against the code. Earlier: ticket 427: reviewed against this note after a change to a file this concept is also mapped to (defer the gcpbatch registry liveness probe to the worker); nothing this note documents changed; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 426 / PR 424 (rebased onto #418, 2026-09-17T11:35:55Z): runner contract is the manifest schema plus the Harbor pin; the snapshot probes its own contract before a build; ge-core runner/contract/provenance suites 264 passed; then as before: PR 418 r4 (2026-09-17T02:55:00Z): live_relay.py, live/vm.py and gcp_batch/objects.py declared as sources; one relay pull is budgeted across trials (16 trials in rotation, 64 batches, 32 MiB, bounded discovery listing) and the worker settles the pull before status and cancel; relay, GCP runner live and worker durability suites green, repo-wide mypy clean; then as before: 414 layer 3: the worker pulls the relay prefix into the job's output dir on every poll and once more before the terminal seal; _materialise keeps the pulled .ge-live and harbor.log.tail across archive extraction on both batch lanes; the relayed tail is scrubbed on the VM and streamed by the API with the unterminated last line dropped; ge-core, worker durability/live/aws and API job-log suites green, ruff and mypy clean; then as before: 414 layer 1 (PR 416): run_phase runs VmLivePublication beside Harbor on the agent phase and pushes scrubbed live objects through the relay prefix; live modules in the runner contract; test_gcp_batch_runner_live and test_live_vm green, ge-core CI-style suite 2595 passed; then as before: PR 392 r1: estate cap boot_disk_gb_max at preflight; worker group placement fits by the job's disk; then as before: ticket 415: boot disk default 50 GB, per-launch sandbox.disk_gb rides handle, Batch request and placement fit; then as before: per-job materialise lock: two concurrent terminal polls of one job materialise once with no error (test_two_concurrent_terminal_polls_materialise_once_without_error); ge-core gcpbatch suites 221 passed; then as before: PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Reviewed shared Settings diff for AWS-only schema isolation; GcpBatchSettings validation and placement behavior are unchanged. Focused config regressions passed. No GCP deployment or live acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -261,26 +262,63 @@ directory, writing every trial's `.ge-live/` exactly as the worker does, then
 object store: one object per durable step batch, `meta.json` on change and a
 bounded `harbor.log.tail`. A failed tick is logged and never ends the phase or
 the loop (`test_a_failing_tick_does_not_end_the_publication_loop`). The
-scrubber comes from the VM's own secret payload, the VM never seals (the worker
-seals with the trial id once the phase tree is materialised), and the grader
+scrubber comes from the VM's own secret payload, the VM never seals (the API
+builds the final document when the stream closes, below), and the grader
 phase publishes nothing. The live modules and every projector are part of the
 runner contract digest, so a VM whose image lags the worker refuses the job as
 before.
 
-On the worker, `GcpBatchRunner.live_relay(job_id)` returns a `LiveRelayPull`
-bound to the same named store; the worker loop pulls it into the job's grader
-output directory on every poll and once more before the terminal seal, so the
-API streams a Batch trial while the VM is still in the agent phase. The VM
-pushes its `harbor.log` tail already scrubbed, with any line cut by the tail
-window or still being written dropped, and the worker writes it beside the
-trials as `harbor.log.tail` for the job-log route. `_materialise` extracts the
-phase archive into a tree the pull already wrote into: the pulled `.ge-live/`
-directories and every file the pull writes beside the trials (`_PULL_FILE_NAMES`:
-the tail and the `.ge-live-relay-position.json` rotation cursor) step aside
-(`stash_live_state`), the archive lands, and they are restored over the
-archive's own unsealed copy, which lacks the relay cursor
-(`test_materialise_keeps_the_live_state_the_worker_pulled`). `_materialise`
-refuses a tree with any file left in it, so a pull-written file missing from
-that set fails every job whose phase was pulled even once; the position file was
-missing until 2026-09-18 (`test_stash_leaves_nothing_a_real_pull_wrote`). The
+Nothing on the worker sits between that prefix and the browser (ticket 445). The
+API opens the same named store (`job_logs.phase_named_store`, behind the estate
+check every bucket read shares) and `LiveRelayReader` turns the pushed batches
+into the stream route's `step` events, lists a job's live trials, and reads the
+`harbor.log.tail` the job-log route serves while the VM runs. The VM pushes that
+tail already scrubbed, with any line cut by the tail window or still being
+written dropped. One read does a bounded amount of work whatever the VM pushed:
+`MAX_BATCHES_PER_READ` batches listed past the caller's sequence cursor,
+`MAX_READ_BYTES` of batch data, a `MAX_DISCOVERY_NAMES` listing when the trial
+index is missing, and a tail read capped at `LOG_TAIL_BYTES + 1` so an oversized
+object is never downloaded. A read stops at the first unreadable batch and names
+it (`stalled_at`), which the stream route reports as a `degraded` state so a wedged
+preview is never mistaken for a quiet one; the final document still arrives. A
+batch that starts again at step 1 (a Spot retry reran the phase) drops what the
+read had collected, so one read never splices two executions
+(`test_reader_never_splices_a_retried_vms_stream_onto_the_first`). Because the VM
+never seals, the stream's final document is the trial's slice of the shipped
+tree, scrubbed by the API with the job's captured credentials
+(`trial_stream.relay_final_trajectory`); the database supplies the trial id and
+the terminal state. The worker's `LiveRelayPull`, its rotation cursor and
+`stash_live_state` are deleted, and with them the refusal that failed six
+succeeded runs on 2026-09-18 (`unexpected files under <tree>`).
+
+The phase trees on the worker are scratch (`ge_core.batch_scratch`). `_materialise`
+extracts each archive into a staging directory beside its target and renames it
+in, so a killed extraction never leaves something that looks like a tree, and
+anything already at the target with no `result.json` marker is replaced, never a
+reason to refuse (`test_materialise_discards_whatever_an_unfinished_tree_holds`).
+The extraction is a slice, not the tree (445 D6, principal 2026-09-18):
+`batch_scratch.extract_phase_tree` materialises what `batch_evidence.ingest_slice`
+selects, which is everything except a trial's `artifacts/` files over
+`INGEST_ARTIFACT_MAX_BYTES` (8 MiB; a 1.4 GB `apex_final.tar.gz` stays in the
+bucket, where the API serves it), and keeps the shipped manifest beside the tree
+as `.<phase>.manifest`. Ingest's attestation (`attested_tree`, called by
+`_job_reason`) no longer needs the whole tree: the receipt must hash to the
+digest the VM reported, every local file must equal its manifest entry, no local
+file may be absent from the manifest, and only entries the slice skips may be
+missing. A rewritten result, a deleted small file, an added file and a swapped
+receipt are each `batch_output_digest_mismatch`
+(`test_a_sliced_tree_that_is_not_the_shipped_one_is_refused`); a tree with no
+receipt is still re-hashed whole, as before. After the terminal ack
+the worker calls `discard_output` and only `handle.json` and the runner's small
+files remain (`test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle`).
+`collect` re-runs `_materialise` when the local `result.json` is missing (ticket
+445), resolving the handle through `_rehydrate` (the local `handle.json`, else the
+durable `external_ref` column, as `status` and `cancel` do), so the replica that
+claims the row need not be the one that ran it
+(`test_collect_on_another_worker_recovers_from_the_durable_handle`). A terminal poll
+that failed to extract is therefore healed by any worker's next result-processing
+attempt, or by an operator's free result recovery, instead of ending as "harbor
+reported success but wrote no result"
+(`test_collect_fetches_a_result_the_terminal_poll_failed_to_extract`). The bucket
+is the record; the run directory on the worker is a cache of it. The
 console is the last 414 layer.

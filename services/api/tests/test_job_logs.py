@@ -572,70 +572,98 @@ async def test_running_docker_job_streams_its_growing_log(tmp_path):
     assert "boot" in (logs[0].content or "")
 
 
-async def test_running_batch_job_streams_the_relayed_log_tail(tmp_path):
-    """While a Batch VM runs, the worker pulls `harbor.log.tail` into the
-    job's output dir; the API serves it as the streaming agent-phase log."""
-    from ge_api.services import job_logs
-    from ge_core.live_relay import LOG_TAIL_NAME
+async def _running_batch_job(tmp_path, monkeypatch, tail: bytes | None):
+    """445: the VM pushes `harbor.log.tail` to its bucket and the API reads it there;
+    the job's `output_dir` names a worker folder that does not exist."""
+    import json
 
-    output = tmp_path / "grader" / "jobs" / "job"
-    output.mkdir(parents=True)
-    (output / LOG_TAIL_NAME).write_bytes(b"vm boot\nkey sk-test-1234567890abcdef\n")
+    from ge_api.services import job_logs
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+    from ge_core.live_relay import LOG_TAIL_NAME, live_prefix
+
     job = SimpleNamespace(
         environment="gcpbatch",
         status="running",
-        output_dir=str(output),
+        output_dir=str(tmp_path / "worker" / "never-created"),
         job_id=uuid4(),
-        external_ref=None,
+        external_ref=json.dumps({"bucket": "ge-dev-batch", "project": "ge-dev"}),
+    )
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    if tail is not None:
+        await store.write(f"{live_prefix(job.job_id, 'agent')}{LOG_TAIL_NAME}", tail)
+    monkeypatch.setattr(job_logs, "phase_named_store", AsyncMock(return_value=store))
+    return job
+
+
+async def test_running_batch_job_streams_the_relayed_log_tail(tmp_path, monkeypatch):
+    """Rewritten for 445 (was: the worker's pulled file): the streaming agent-phase
+    log is the bucket object, scrubbed, with no worker disk involved."""
+    from ge_api.services import job_logs
+
+    job = await _running_batch_job(
+        tmp_path, monkeypatch, b"vm boot\nkey sk-test-1234567890abcdef\n"
     )
     logs = await job_logs.read_job_logs(job, [], None, None, scrub)
     assert [log.phase for log in logs] == ["agent"]
     assert logs[0].status == "available" and logs[0].streaming is True
     assert "sk-test-1234567890abcdef" not in (logs[0].content or "")
     assert "vm boot" in (logs[0].content or "")
+    assert not (tmp_path / "worker").exists()
 
 
-async def test_a_full_relayed_window_drops_its_cut_first_line(tmp_path):
+async def test_a_full_relayed_window_drops_its_cut_first_line(tmp_path, monkeypatch):
     """Codex security (PR 424): a VM image from before 414 layer 3 pushes the
     raw last 256 KiB, so the window can open mid-credential; the API drops
     that cut line itself. Red before: the key's tail reached the response."""
     from ge_api.services import job_logs
-    from ge_core.live_relay import LOG_TAIL_BYTES, LOG_TAIL_NAME
+    from ge_core.live_relay import LOG_TAIL_BYTES
 
-    output = tmp_path / "grader" / "jobs" / "job"
-    output.mkdir(parents=True)
     # "key sk-test-" fell before the window; only the key's tail is in it.
     head = b"1234567890abcdef\n"
     padding = b"x" * 63 + b"\n"
     body = head + padding * ((LOG_TAIL_BYTES - len(head)) // len(padding))
     body = body + b"y" * (LOG_TAIL_BYTES - len(body) - 1) + b"\n"
     assert len(body) == LOG_TAIL_BYTES
-    (output / LOG_TAIL_NAME).write_bytes(body)
-    job = SimpleNamespace(
-        environment="gcpbatch",
-        status="running",
-        output_dir=str(output),
-        job_id=uuid4(),
-        external_ref=None,
-    )
+    job = await _running_batch_job(tmp_path, monkeypatch, body)
     logs = await job_logs.read_job_logs(job, [], None, None, scrub)
     assert logs[0].status == "available"
     assert "1234567890abcdef" not in (logs[0].content or "")
     assert (logs[0].content or "").startswith("x")
 
 
-async def test_running_batch_job_without_a_pulled_tail_is_pending(tmp_path):
+async def test_running_batch_job_before_the_first_push_is_pending(
+    tmp_path, monkeypatch
+):
     from ge_api.services import job_logs
 
-    job = SimpleNamespace(
-        environment="gcpbatch",
-        status="running",
-        output_dir=str(tmp_path / "missing"),
-        job_id=uuid4(),
-        external_ref=None,
-    )
+    job = await _running_batch_job(tmp_path, monkeypatch, None)
     logs = await job_logs.read_job_logs(job, [], None, None, scrub)
     assert [(log.phase, log.status) for log in logs] == [("agent", "pending")]
+
+
+async def test_running_batch_job_with_no_handle_yet_is_pending(tmp_path, monkeypatch):
+    from ge_api.services import job_logs
+
+    job = await _running_batch_job(tmp_path, monkeypatch, None)
+    job.external_ref = None
+    logs = await job_logs.read_job_logs(job, [], None, None, scrub)
+    assert [(log.phase, log.status) for log in logs] == [("agent", "pending")]
+    job_logs.phase_named_store.assert_not_awaited()
+
+
+async def test_a_relayed_tail_in_a_bucket_this_estate_cannot_open_is_unavailable(
+    tmp_path, monkeypatch
+):
+    from ge_api.services import job_logs
+
+    job = await _running_batch_job(tmp_path, monkeypatch, b"vm boot\n")
+    monkeypatch.setattr(
+        job_logs,
+        "phase_named_store",
+        AsyncMock(side_effect=ValueError("phase storage does not match")),
+    )
+    logs = await job_logs.read_job_logs(job, [], None, None, scrub)
+    assert [(log.phase, log.status) for log in logs] == [("agent", "unavailable")]
 
 
 @pytest.mark.anyio
@@ -908,11 +936,10 @@ async def test_excess_companion_files_keep_bounded_diagnostics(
         assert log.content.count("failure") <= 3
 
 
-async def test_streaming_reads_drop_the_unterminated_last_line(tmp_path):
+async def test_streaming_reads_drop_the_unterminated_last_line(tmp_path, monkeypatch):
     """A running log's last line may be mid-write; a half-written credential
     would not match the scrubber, so streaming reads stop at the last newline."""
     from ge_api.services import job_logs
-    from ge_core.live_relay import LOG_TAIL_NAME
 
     job_id = uuid4()
     output = tmp_path / "jobs" / str(job_id)
@@ -924,14 +951,7 @@ async def test_streaming_reads_drop_the_unterminated_last_line(tmp_path):
     logs = await job_logs.read_job_logs(docker, [], None, None, scrub)
     assert logs[0].content == "boot\n"
 
-    (output / LOG_TAIL_NAME).write_bytes(b"vm boot\nkey sk-test-12")
-    batch = SimpleNamespace(
-        environment="gcpbatch",
-        status="running",
-        output_dir=str(output),
-        job_id=job_id,
-        external_ref=None,
-    )
+    batch = await _running_batch_job(tmp_path, monkeypatch, b"vm boot\nkey sk-test-12")
     logs = await job_logs.read_job_logs(batch, [], None, None, scrub)
     assert logs[0].content == "vm boot\n"
 

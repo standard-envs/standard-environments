@@ -88,6 +88,7 @@ from ge_api.services.job_log_redaction import (
     purge_revoked_job_log_contexts,
     record_job_log_redaction_context,
 )
+from ge_api.services.job_logs import REMOTE_PHASE_LANES, lane_output_storage_for
 from ge_api.services.jobs import (
     WORKER_LOCAL_ENVIRONMENTS,
     bounded_tree_digest,
@@ -174,6 +175,7 @@ from ge_core.ports.runner import (
     RuntimeState,
 )
 from ge_core.ports.secrets import SecretNotFound
+from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
     agent_failure_is_retryable,
     grading_failure_is_retryable,
@@ -657,7 +659,12 @@ class JobService:
                     user_id=job.submitted_by,
                     model=row.model,
                     max_budget_usd=row.max_budget_usd,
-                    extra_models=(row.judge_model,) if row.judge_model else (),
+                    # 445: a regrade's judge-only route names its judge as both.
+                    extra_models=(
+                        (row.judge_model,)
+                        if row.judge_model and row.judge_model != row.model
+                        else ()
+                    ),
                     deployment_alias=row.deployment_alias,
                     upstream_model=row.upstream_model,
                     upstream_api_base=(
@@ -1035,22 +1042,10 @@ class JobService:
 
     async def _runner_status(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
         runner = self._runner_for(job)
-        await self._settle_live_pull(job, runner)
         return await self._with_observer(job, runner, runner.status, handle)
-
-    async def _settle_live_pull(self, job: JobSubmission, runner: JobRunner) -> None:
-        """A terminal status or cancel materialises the tree the pull writes
-        into, so an in-flight pull finishes first (never cancelled: 418 r2)."""
-        if getattr(runner, "live_relay", None) is None:
-            return
-        task = self._preview_tasks.get(job.job_id)
-        if task is None or task.done():
-            return
-        await asyncio.gather(task, return_exceptions=True)
 
     async def _runner_cancel(self, job: JobSubmission, handle: RunHandle) -> RunHandle:
         runner = self._runner_for(job)
-        await self._settle_live_pull(job, runner)
         return await self._with_observer(job, runner, runner.cancel, handle)
 
     async def _with_placement_candidate(
@@ -1453,6 +1448,7 @@ class JobService:
                     artifact_cache_root=(
                         self._services.settings.bundle_root / "trial-artifacts"
                     ),
+                    lane_output_storage=self._lane_output_storage,
                     max_snapshot_bytes=api_settings.trial_artifact_snapshot_max_bytes,
                     max_cache_bytes=api_settings.trial_artifact_cache_max_bytes,
                     max_snapshot_files=api_settings.trial_artifact_snapshot_max_files,
@@ -2150,6 +2146,14 @@ class JobService:
             )
             return
         await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
+
+    async def _lane_output_storage(
+        self, job: JobSubmission, phase: str
+    ) -> ObjectStorage | None:
+        """445: read side of a batch phase's output bucket (the API's own opener)."""
+        return await lane_output_storage_for(
+            self._services.settings, self._services.secrets
+        )(job, phase)
 
     async def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
         """Destroy local material off-loop without widening the runner protocol.
@@ -3026,6 +3030,7 @@ class JobService:
 
         job.last_error = current.error
         await self._ack_terminal(session, job, status=current.status)
+        await self._discard_run_output(job)
         await self._fail_fast_group_if_lane_failure(session, job, current.error)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
@@ -3081,17 +3086,9 @@ class JobService:
         state: LiveStreamState,
         scrub: Callable[[str], str],
     ) -> None:
-        if not job.output_dir:
+        if not job.output_dir or job.environment in REMOTE_PHASE_LANES:
+            # 445: a batch VM publishes to its bucket and the API reads it there.
             return
-        try:
-            # Whatever the VM pushed last lands before the seal (414 layer 3).
-            await self._pull_live_relay(job)
-        except Exception as exc:  # noqa: BLE001 -- the seal still proceeds
-            logger.warning(
-                "final live relay pull failed safely for %s (%s)",
-                job.job_id,
-                type(exc).__name__,
-            )
         try:
             rows = await session.execute(
                 sa.select(Trial.trial_name, Trial.trial_id).where(
@@ -3229,31 +3226,43 @@ class JobService:
                 "retained state requires janitor or manual remediation",
                 job.job_id,
             )
+        if job.failure_reason is None:
+            # 445: never automatic (no relaunch spend); the operator may rerun it.
+            job.failure_stage = _retry_failure_stage(job)
+            job.failure_reason = "terminal_result_processing_failed"
+            job.failure_retryable = False
         await self._ack_terminal(session, job, status=RunStatus.FAILED)
+        await self._discard_run_output(job)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
+
+    async def _discard_run_output(self, job: JobSubmission) -> None:
+        """445: a batch job's local trees were scratch for ingest; the bucket is the
+        record and every reader goes there, so a finished job keeps only its handle."""
+        if job.environment not in REMOTE_PHASE_LANES:
+            return
+        discard = self._runner_attr(job, "discard_output")
+        if discard is None:
+            return
+        try:
+            removed = await asyncio.to_thread(discard, job.job_id)
+        except Exception as exc:  # noqa: BLE001 -- scratch cleanup cannot fail a job
+            logger.warning(
+                "run output cleanup failed safely for %s (%s)",
+                job.job_id,
+                type(exc).__name__,
+            )
+            return
+        if removed:
+            logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
     # -- poll ------------------------------------------------------------
 
-    async def _pull_live_relay(self, job: JobSubmission) -> bool:
-        """Batch lanes replay what the VM pushed instead of tailing files (414)."""
-        if not job.output_dir:
-            return False
-        relay = getattr(self._runner_for(job), "live_relay", None)
-        if relay is None:
-            return False
-        pull = await relay(job.job_id)
-        if pull is None:
-            return False
-        await pull.pull(Path(job.output_dir))
-        return True
-
     async def _refresh_live_previews(self, job: JobSubmission) -> None:
         """Best-effort telemetry using the exact job credential scrubber."""
-        if not job.output_dir:
+        if not job.output_dir or job.environment in REMOTE_PHASE_LANES:
+            # 445: a batch VM publishes to its bucket and the API reads it there.
             return
         try:
-            if await self._pull_live_relay(job):
-                return
             async with self._sessionmaker() as session:
                 scrub = await self._live_preview_scrubber(session, job)
             if scrub is None:

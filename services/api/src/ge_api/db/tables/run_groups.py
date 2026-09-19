@@ -11,7 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check, pg_enum
 from ge_api.db.job_env_sql import render_exact_selector_check
-from ge_core.retry_policy import SystemErrorKind
+from ge_core.retry_policy import OPERATOR_RETRYABLE_SYSTEM_ERRORS, SystemErrorKind
 
 
 class RunGroup(Base):
@@ -500,8 +500,9 @@ class RunGroupOperatorRetryReason(Base):
     __tablename__ = "run_group_operator_retry_reasons"
     __table_args__ = (
         sa.CheckConstraint(
-            "reason_code IN ('rate_limit', 'transient_provider_5xx', "
-            "'sandbox_startup_loss', 'worker_lease_loss')",
+            "reason_code IN ("
+            + ", ".join(f"'{kind.value}'" for kind in OPERATOR_RETRYABLE_SYSTEM_ERRORS)
+            + ")",
             name="reason_retryable",
         ),
     )

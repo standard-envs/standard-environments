@@ -18,7 +18,12 @@ from typing import Any
 from botocore.exceptions import ClientError
 
 from ge_core.adapters.local_storage import LocalFileStorage, _sha256_file
-from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.layer_manifest import (
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    selected_entries,
+)
 from ge_core.ports.storage import (
     ObjectStorage,
     StoredObject,
@@ -277,9 +282,15 @@ class S3Storage:
             count = await self._publish_local(local, result.digest)
             return result.model_copy(update={"size_bytes": count})
 
-    async def materialise_dir(self, digest: str, target: Path) -> None:
+    async def materialise_dir(
+        self,
+        digest: str,
+        target: Path,
+        *,
+        select: Callable[[LayerEntry], bool] | None = None,
+    ) -> None:
         raw = await self.get_bytes(digest)
-        entries = decode_layer_manifest(raw)
+        entries = selected_entries(decode_layer_manifest(raw), select)
         enforce_materialisation_logical_size(e.size or 0 for e in entries)
         with tempfile.TemporaryDirectory() as directory:
             local = LocalFileStorage(Path(directory))
@@ -289,7 +300,7 @@ class S3Storage:
                     path = local._path_for(entry.digest)
                     path.parent.mkdir(parents=True, exist_ok=True)
                     await self._download(entry.digest, path)
-            await local.materialise_dir(digest, target)
+            await local.materialise_dir(digest, target, select=select)
 
     async def extract_dir(self, digest: str, target: Path) -> None:
         with tempfile.TemporaryDirectory() as directory:

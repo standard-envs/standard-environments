@@ -75,10 +75,6 @@ _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
-_OPERATOR_RETRY_DECISIONS = (
-    RetryScheduleReason.RETRY_COUNT_EXHAUSTED.value,
-    RetryScheduleReason.SPEND_CEILING_EXCEEDED.value,
-)
 
 
 class RunGroupCredentialRefused(RunGroupRefused):
@@ -89,16 +85,41 @@ class RunGroupCredentialRefused(RunGroupRefused):
 
 
 def _operator_retry_eligible_clause() -> sa.ColumnElement[bool]:
+    """445: the operator may act once the automatic scheduler has decided, whatever
+    it decided; an undecided registry failure is still the scheduler's."""
+    return RunGroupAttemptExecution.automatic_retry_decision.is_not(None)
+
+
+def _retained_retryable_clause() -> sa.ColumnElement[bool]:
+    return sa.and_(
+        JobSubmission.failure_retryable.is_(True),
+        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
+            tuple(_RETAINED_SYSTEM_FAILURES)
+        ),
+    )
+
+
+def _platform_failure_clause() -> sa.ColumnElement[bool]:
+    """445: a failed run the registry does not retry, a model's own failure
+    included (models are not deterministic); the operator may always rerun it."""
+    return sa.not_(sa.func.coalesce(_retained_retryable_clause(), sa.false()))
+
+
+def _recoverable_result_clause() -> sa.ColumnElement[bool]:
+    """445: the VM succeeded and only result processing failed, so the finished
+    result is still in the bucket and costs nothing to read again."""
+    return sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.terminal_status == RunStatus.SUCCEEDED,
+        JobSubmission.cancel_requested_at.is_(None),
+        sa.not_(sa.exists().where(Job.job_id == JobSubmission.job_id)),
+    )
+
+
+def _operator_selectable_clause() -> sa.ColumnElement[bool]:
     return sa.or_(
-        RunGroupAttemptExecution.automatic_retry_decision.in_(
-            _OPERATOR_RETRY_DECISIONS
-        ),
-        sa.and_(
-            RunGroupAttemptExecution.automatic_retry_decision == _REPLACEMENT_REFUSED,
-            RunGroupAttemptExecution.automatic_retry_error.startswith(
-                _CREDENTIAL_REFUSAL_PREFIX, autoescape=True
-            ),
-        ),
+        sa.and_(_retained_retryable_clause(), _operator_retry_eligible_clause()),
+        _platform_failure_clause(),
     )
 
 
@@ -146,6 +167,13 @@ class GroupOperatorRetryStateRead:
     pending_count: int
     retryable_count: int
     unavailable_count: int
+    recoverable_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ResultRecoveryResult:
+    group_id: UUID
+    recovered_job_ids: tuple[UUID, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,21 +438,17 @@ def _operator_retry_reason(
         not is_current
         or source.status != RunStatus.FAILED
         or source.cancel_requested_at is not None
-        or not (
-            execution.automatic_retry_decision in _OPERATOR_RETRY_DECISIONS
-            or (
-                execution.automatic_retry_decision == _REPLACEMENT_REFUSED
-                and (execution.automatic_retry_error or "").startswith(
-                    _CREDENTIAL_REFUSAL_PREFIX
-                )
-            )
-        )
     ):
         return None
     try:
-        reason = _retained_retry_classification(source).reason
-    except (RunGroupRetryPending, RunGroupRefused):
+        reason = _operator_retry_classification(source).reason
+    except RunGroupRefused:
         return None
+    if (
+        reason is not SystemErrorKind.PLATFORM_FAILURE
+        and execution.automatic_retry_decision is None
+    ):
+        return None  # the automatic scheduler still owns a registry reason
     return reason if isinstance(reason, SystemErrorKind) else None
 
 
@@ -449,22 +473,13 @@ async def read_run_group_operator_retry_state(
     )
     active = JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
     failed = JobSubmission.status == RunStatus.FAILED
-    retained_retryable = sa.and_(
-        failed,
-        JobSubmission.cancel_requested_at.is_(None),
-        JobSubmission.failure_retryable.is_(True),
-        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
-            tuple(_RETAINED_SYSTEM_FAILURES)
-        ),
-    )
+    uncancelled = sa.and_(failed, JobSubmission.cancel_requested_at.is_(None))
     pending = sa.and_(
-        retained_retryable,
+        uncancelled,
+        _retained_retryable_clause(),
         RunGroupAttemptExecution.automatic_retry_decision.is_(None),
     )
-    retryable = sa.and_(
-        retained_retryable,
-        _operator_retry_eligible_clause(),
-    )
+    retryable = sa.and_(uncancelled, _operator_selectable_clause())
     row = (
         await session.execute(
             sa.select(
@@ -472,6 +487,7 @@ async def read_run_group_operator_retry_state(
                 sa.func.count().filter(pending),
                 sa.func.count().filter(retryable),
                 sa.func.count().filter(failed),
+                sa.func.count().filter(_recoverable_result_clause()),
             )
             .select_from(RunGroupAttemptCurrentExecution)
             .join(RunGroupAttemptExecution, current_join)
@@ -482,7 +498,7 @@ async def read_run_group_operator_retry_state(
             .where(RunGroupAttemptExecution.group_id == group_id)
         )
     ).one()
-    active_count, pending_count, retryable_count, failed_count = (
+    active_count, pending_count, retryable_count, failed_count, recoverable_count = (
         int(value) for value in row
     )
     return GroupOperatorRetryStateRead(
@@ -490,7 +506,74 @@ async def read_run_group_operator_retry_state(
         pending_count=pending_count,
         retryable_count=retryable_count,
         unavailable_count=failed_count - pending_count - retryable_count,
+        recoverable_count=recoverable_count,
     )
+
+
+async def replacement_estimates(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> list[tuple[str | None, float]]:
+    """(submitter, summed estimate) of the jobs a rerun just created: what the route
+    puts to the account ceiling, exactly as a first submit does (Codex, PR 441)."""
+    rows = await session.execute(
+        sa.select(
+            JobSubmission.submitted_by,
+            sa.func.sum(sa.func.coalesce(JobSubmission.estimated_usd, 0.0)),
+        )
+        .where(JobSubmission.job_id.in_(job_ids))
+        .group_by(JobSubmission.submitted_by)
+    )
+    return [(submitter, float(total or 0.0)) for submitter, total in rows.tuples()]
+
+
+async def recover_run_group_results(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> ResultRecoveryResult:
+    """445: hand each current failed run whose VM succeeded back to the worker's
+    result-processing lane; no VM runs, and a second press finds nothing to do."""
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+    )
+    if group is None or not (
+        principal.is_admin or group.submitted_by == principal.user_id
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    sources = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.job_id.in_(
+                    sa.select(RunGroupAttemptCurrentExecution.job_id)
+                    .join(
+                        RunGroupAttemptSlot,
+                        RunGroupAttemptSlot.slot_id
+                        == RunGroupAttemptCurrentExecution.slot_id,
+                    )
+                    .where(RunGroupAttemptSlot.group_id == group_id)
+                ),
+                _recoverable_result_clause(),
+            )
+            .order_by(JobSubmission.job_id)
+            .with_for_update(of=JobSubmission)
+        )
+    )
+    recovered: list[UUID] = []
+    for source in sources:
+        # The worker's terminalization lane claims RUNNING rows with a terminal status.
+        source.status = RunStatus.RUNNING
+        source.finished_at = None
+        source.terminalization_attempts = 0
+        source.lease_token = None
+        source.lease_expires_at = None
+        source.last_error = None
+        # A succeeded proof's only error is the extraction complaint being redone.
+        source.terminal_error = None
+        source.failure_stage = None
+        source.failure_reason = None
+        source.failure_retryable = None
+        recovered.append(source.job_id)
+    await session.flush()
+    return ResultRecoveryResult(group_id=group_id, recovered_job_ids=tuple(recovered))
 
 
 def _retry_request_digest(
@@ -568,6 +651,16 @@ def _retained_retry_classification(source: JobSubmission) -> RetryClassification
             "logical attempt has no retained retryable system failure"
         )
     return classify_retry_outcome(SystemError(kind))
+
+
+def _operator_retry_classification(source: JobSubmission) -> RetryClassification:
+    """445: an operator may rerun any failed run; the caller checks it is failed."""
+    kind = _RETAINED_SYSTEM_FAILURES.get(
+        (source.failure_reason or "", source.failure_stage or "")
+    )
+    if source.failure_retryable is True and kind is not None:
+        return classify_retry_outcome(SystemError(kind))
+    return classify_retry_outcome(SystemError(SystemErrorKind.PLATFORM_FAILURE))
 
 
 def _is_grader_regrade(source: JobSubmission) -> bool:
@@ -1035,7 +1128,11 @@ async def _create_run_group_attempt_replacement(
         source.status is RunStatus.FAILED or source.terminal_status is RunStatus.FAILED
     ):
         raise RunGroupRefused("only a terminal failed execution can be replaced")
-    classification = _retained_retry_classification(source)
+    classification = (
+        _retained_retry_classification(source)
+        if operator_request_id is None
+        else _operator_retry_classification(source)
+    )
     # 194: the frozen automatic ceiling is extra spend; an operator ceiling is
     # already absolute (retained + extra at request time, below).
     absolute_ceiling_usd = spend_ceiling_usd
@@ -1197,19 +1294,21 @@ async def _retryable_reason_codes_present(
                     RunGroupAttemptExecution.group_id == group_id,
                     JobSubmission.status == RunStatus.FAILED,
                     JobSubmission.cancel_requested_at.is_(None),
-                    JobSubmission.failure_retryable.is_(True),
                 )
+                .add_columns(JobSubmission.failure_retryable)
                 .distinct()
             )
         )
         .tuples()
         .all()
     )
-    kinds = {
-        _RETAINED_SYSTEM_FAILURES[(reason or "", stage or "")]
-        for reason, stage in pairs
-        if (reason or "", stage or "") in _RETAINED_SYSTEM_FAILURES
-    }
+    kinds = set()
+    for reason, stage, retryable in pairs:
+        kind = _RETAINED_SYSTEM_FAILURES.get((reason or "", stage or ""))
+        if retryable is True and kind is not None:
+            kinds.add(kind)
+        else:
+            kinds.add(SystemErrorKind.PLATFORM_FAILURE)
     return tuple(sorted(kinds, key=lambda kind: kind.value))
 
 
@@ -1370,7 +1469,7 @@ async def retry_run_group_failures(
                         RunGroupAttemptSlot.group_id == group_id,
                         JobSubmission.status == RunStatus.FAILED,
                         JobSubmission.cancel_requested_at.is_(None),
-                        _operator_retry_eligible_clause(),
+                        _operator_selectable_clause(),
                     )
                     .order_by(
                         RunGroupAttemptSlot.task_id,
@@ -1386,7 +1485,7 @@ async def retry_run_group_failures(
     rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}
     for row in rows:
         try:
-            classification = _retained_retry_classification(row.source)
+            classification = _operator_retry_classification(row.source)
         except RunGroupRefused:
             continue
         if classification.reason in selected_reasons:

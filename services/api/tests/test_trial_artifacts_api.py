@@ -921,6 +921,517 @@ async def test_imported_trial_rematerialises_snapshot_from_object_storage(
     assert output.json()["text"] == "portable retained output\n"
 
 
+async def test_a_batch_trial_is_served_from_the_lane_bucket_when_the_disk_is_empty(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """445: an API container never held the run directory; the grader tree in the
+    lane bucket, addressed by `job_provider_phases.output_digest`, serves the trial."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="bucket-first", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    local_output = Path(job.output_dir)  # <root>/<job>/jobs/<job>
+    _write_output_file(local_output / trial.trial_name, payload=b"from the bucket\n")
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    # The grader tree as `GcpBatchRunner` ships it: harbor.log beside `jobs/`.
+    shipped = await lane_bucket.put_dir_layered(local_output.parent.parent)
+    job.environment = "gcpbatch"
+    job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    import shutil
+
+    shutil.rmtree(local_output.parent.parent)
+    opened: list[str] = []
+
+    async def lane_output_storage(job, phase: str):
+        opened.append(f"{job.environment}:{phase}")
+        return lane_bucket
+
+    api_app.state.lane_output_storage = lane_output_storage
+    try:
+        listing = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+        )
+        output = await client.get(
+            f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert listing.status_code == 200, listing.text
+    assert {row["name"] for row in listing.json()} >= {
+        "agent/trajectory.json",
+        f"agent/{AGENT}.txt",
+        "harbor.log",
+        "artifacts/final.md",
+    }
+    assert output.status_code == 200, output.text
+    assert output.json()["text"] == "from the bucket\n"
+    assert set(opened) == {"gcpbatch:grader"}
+
+
+async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_agent(
+    session, users, tmp_path
+) -> None:
+    """445: a host with the finished run directory never touches the bucket; one
+    without reads the grader tree, or the agent tree of a job that never graded."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="lease-order", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    # A finished run: Harbor's `result.json` is what marks the tree complete.
+    (Path(job.output_dir) / "result.json").write_text("{}")
+    tree = Path(job.output_dir).parent.parent
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(tree)
+    job.environment = "gcpbatch"
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="agent",
+            provider="gcpbatch",
+            external_job_name="ge-agent",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    reads: list[str] = []
+
+    async def lane_output_storage(job, phase: str):
+        reads.append(f"{job.environment}:{phase}")
+        return lane_bucket
+
+    cache = tmp_path / "cache"
+    local, _, digest, lease = await resolve_job_output_lease(
+        session,
+        job,
+        artifact_cache_root=cache,
+        lane_output_storage=lane_output_storage,
+    )
+    assert (local, digest, lease, reads) == (Path(job.output_dir), None, None, [])
+
+    import shutil
+
+    shutil.rmtree(tree)
+    recovered, root, digest, lease = await resolve_job_output_lease(
+        session,
+        job,
+        artifact_cache_root=cache,
+        lane_output_storage=lane_output_storage,
+    )
+    try:
+        assert (root, digest, reads) == (cache, shipped.digest, ["gcpbatch:agent"])
+        assert recovered.parts[-2:] == ("jobs", str(job.job_id))
+        assert (recovered / trial.trial_name / "agent" / "trajectory.json").is_file()
+    finally:
+        assert lease is not None
+        lease.close()
+
+
+async def test_job_output_lease_reads_the_digest_from_the_handle_before_any_ingest(
+    session, users, tmp_path
+) -> None:
+    """445: a run whose result processing failed has no `job_provider_phases` rows
+    (six, 2026-09-18); the handle in `external_ref` carries each `output_digest`."""
+    import shutil
+
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="handle-digest", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(tree)
+    shutil.rmtree(tree)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "agent": {"output_digest": "sha256:" + "0" * 64},
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    async def lane_output_storage(job, phase: str):
+        assert phase == "grader"
+        return lane_bucket
+
+    recovered, _, digest, lease = await resolve_job_output_lease(
+        session,
+        job,
+        artifact_cache_root=tmp_path / "cache",
+        lane_output_storage=lane_output_storage,
+    )
+    try:
+        assert digest == shipped.digest
+        assert (recovered / trial.trial_name / "agent" / "trajectory.json").is_file()
+    finally:
+        assert lease is not None
+        lease.close()
+
+
+@pytest.mark.parametrize(
+    ("failure", "outcome"),
+    [
+        (RuntimeError("503 backend error"), "unavailable"),
+        # Review finding 2 (445): a corrupt object is not "no such trial" either.
+        (ValueError("object content does not match digest"), "unavailable"),
+        (FileNotFoundError("no object"), "missing"),
+    ],
+)
+async def test_a_lane_bucket_outage_is_unavailable_and_only_absence_is_missing(
+    session, users, tmp_path, failure, outcome
+) -> None:
+    """Review follow-on / B7 (445): the recovery's broad `except` sat under every
+    batch read, so a bucket outage read as "no such trial". Red before: both
+    cases returned the local path and the page said 404."""
+    import shutil
+
+    from ge_api.services.run_outputs import LaneOutputUnavailable
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(
+        session, name=f"outage-{outcome}", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    shipped = await LocalFileStorage(tmp_path / "lane-bucket").put_dir_layered(tree)
+    shutil.rmtree(tree)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    class _FailingBucket:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            raise failure
+
+    async def lane_output_storage(job, phase: str):
+        return _FailingBucket()
+
+    async def resolve():
+        return await resolve_job_output_lease(
+            session,
+            job,
+            artifact_cache_root=tmp_path / "cache",
+            lane_output_storage=lane_output_storage,
+            trial_name=trial.trial_name,
+        )
+
+    if outcome == "unavailable":
+        with pytest.raises(LaneOutputUnavailable, match=type(failure).__name__):
+            await resolve()
+    else:
+        recovered, _, digest, lease = await resolve()
+        assert digest is None and lease is None and not recovered.exists()
+
+
+async def test_a_partially_extracted_local_tree_is_not_the_record(
+    session, users, tmp_path
+) -> None:
+    """Review I2 (445): `materialise_dir` writes in place, so a killed extraction
+    leaves a non-empty tree; only the runner's own `result.json` marker completes it."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="partial-tree", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    output = Path(job.output_dir)
+    (output / "result.json").write_text("{}")
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(output.parent.parent)
+    job.environment = "gcpbatch"
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    # The extraction died after the transcript and before the marker.
+    (output / "result.json").unlink()
+    (output / trial.trial_name / "agent" / "trajectory.json").unlink()
+
+    async def lane_output_storage(job, phase: str):
+        return lane_bucket
+
+    recovered, _, digest, lease = await resolve_job_output_lease(
+        session,
+        job,
+        artifact_cache_root=tmp_path / "cache",
+        lane_output_storage=lane_output_storage,
+    )
+    try:
+        assert digest == shipped.digest
+        assert (recovered / trial.trial_name / "agent" / "trajectory.json").is_file()
+    finally:
+        assert lease is not None
+        lease.close()
+
+
+async def test_a_lane_bucket_in_another_estate_is_unavailable_not_missing(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """Review I1 (445): after a bucket migration a scored trial must say its
+    outputs are unavailable, never 404 as "no trial"."""
+    import shutil
+
+    from ge_api.services.job_logs import lane_output_storage_for
+
+    task = await _task(session, name="estate-moved", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    shutil.rmtree(Path(job.output_dir).parent.parent)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "the-old-bucket",
+            "project": "the-old-project",
+            "grader": {"output_digest": "sha256:" + "1" * 64},
+        }
+    )
+    await session.flush()
+    services = api_app.state.services
+    api_app.state.lane_output_storage = lane_output_storage_for(
+        services.settings, services.secrets
+    )
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 503, response.text
+    assert "unavailable" in response.json()["detail"]
+
+
+async def test_a_corrupt_lane_manifest_is_unavailable_not_missing(
+    session, users, tmp_path
+) -> None:
+    """PR 441 review (445 B7): a bounded prefix read cannot verify itself, so the
+    lease's own digest check is where a corrupt manifest must be reported."""
+    import shutil
+
+    from ge_api.services.run_outputs import LaneOutputUnavailable
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="corrupt-lane", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    shipped = await LocalFileStorage(tmp_path / "lane-bucket").put_dir_layered(tree)
+    shutil.rmtree(tree)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    class _CorruptBucket:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            return b"not the manifest that was shipped"
+
+    async def lane_output_storage(job, phase: str):
+        return _CorruptBucket()
+
+    with pytest.raises(LaneOutputUnavailable, match="ValueError"):
+        await resolve_job_output_lease(
+            session,
+            job,
+            artifact_cache_root=tmp_path / "cache",
+            lane_output_storage=lane_output_storage,
+            trial_name=trial.trial_name,
+        )
+
+
+async def test_a_lane_bucket_outage_on_the_artifact_routes_is_unavailable(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """PR 441 review (445 B7): the artifact routes resolve the lease themselves and
+    left the outage unsurfaced, so a failing bucket read as "no trial"."""
+    import shutil
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(session, name="outage-route", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    shipped = await LocalFileStorage(tmp_path / "lane-bucket").put_dir_layered(tree)
+    shutil.rmtree(tree)
+    job.environment = "gcpbatch"
+    job.external_ref = json.dumps(
+        {
+            "bucket": "ge-dev-batch",
+            "project": "ge-dev",
+            "grader": {"output_digest": shipped.digest},
+        }
+    )
+    await session.flush()
+
+    class _FailingBucket:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            raise RuntimeError("503 backend error")
+
+    async def lane_output_storage(job, phase: str):
+        return _FailingBucket()
+
+    api_app.state.lane_output_storage = lane_output_storage
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 503, response.text
+    assert "RuntimeError" in response.json()["detail"]
+
+
+async def test_a_bucket_read_never_fetches_what_the_page_cannot_serve(
+    client, session, users, tmp_path, api_app, monkeypatch
+) -> None:
+    """445: a real grader tree is 33 files, one a 1.4 GB output archive the page
+    already refuses to open; the listing must match the local one without it."""
+    import shutil
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services import trial_artifacts
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    # The page's own cap, scaled down so the fixture is kilobytes, not gigabytes.
+    monkeypatch.setattr(trial_artifacts, "MAX_OUTPUT_ARCHIVE_BYTES", 4096)
+    task = await _task(session, name="slice", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    output = Path(job.output_dir)
+    (output / "result.json").write_text("{}")
+    trial_dir = output / trial.trial_name
+    _write_output_file(trial_dir, payload=b"small output\n")
+    huge = trial_dir / "artifacts" / "tmp" / "apex_final.tar.gz"
+    huge.parent.mkdir(parents=True)
+    huge.write_bytes(os.urandom(8192))
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    records = json.loads(manifest.read_text())
+    records.append(
+        {
+            "destination": "artifacts/tmp/apex_final.tar.gz",
+            "type": "file",
+            "status": "ok",
+        }
+    )
+    manifest.write_text(json.dumps(records))
+    other = output / "other__trial" / "agent"
+    other.mkdir(parents=True)
+    # Distinct bytes: the store dedupes by content, and these blobs get deleted.
+    (other / "trajectory.json").write_text('{"trial": "the other one"}')
+
+    local_listing = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    assert local_listing.status_code == 200, local_listing.text
+
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(output.parent.parent)
+    entries = decode_layer_manifest(await lane_bucket.get_bytes(shipped.digest))
+    # Deleting the blobs proves they are never read, not merely not kept.
+    for entry in entries:
+        unwanted = entry.path.endswith(".tar.gz") or "other__trial" in entry.path
+        if unwanted and entry.digest is not None:
+            lane_bucket._path_for(entry.digest).unlink(missing_ok=True)
+    shutil.rmtree(output.parent.parent)
+    job.environment = "gcpbatch"
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+
+    async def lane_output_storage(job, phase: str):
+        return lane_bucket
+
+    api_app.state.lane_output_storage = lane_output_storage
+    try:
+        bucket_listing = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+        )
+        small = await client.get(
+            f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert bucket_listing.status_code == 200, bucket_listing.text
+
+    def shape(rows):
+        return sorted((row["name"], row["kind"], row["size_bytes"]) for row in rows)
+
+    assert shape(bucket_listing.json()) == shape(local_listing.json())
+    assert small.json()["text"] == "small output\n"
+    cached = [
+        path.name
+        for path in (
+            api_app.state.services.settings.bundle_root / "trial-artifacts"
+        ).rglob("*")
+        if path.is_file()
+    ]
+    assert "apex_final.tar.gz" not in cached
+    assert not any("other__trial" in str(path) for path in cached)
+
+
 @pytest.mark.parametrize("separate_store", [False, True])
 @pytest.mark.parametrize("original_present", [False, True])
 @pytest.mark.parametrize("probe_failure", [False, True])

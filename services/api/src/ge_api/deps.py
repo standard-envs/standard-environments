@@ -35,6 +35,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.job_logs import (
+    lane_output_storage_for,
+    live_relay_store_for,
+)
+from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_object_storage, build_services
@@ -112,6 +117,28 @@ def get_artifact_storage(request: Request) -> ObjectStorage:
         storage = build_object_storage(get_services(request).settings)
         request.app.state.artifact_storage = storage
     return cast(ObjectStorage, storage)
+
+
+def get_lane_output_storage(request: Request) -> LaneOutputStorage:
+    """445: read-side storage of a batch phase's output bucket."""
+    cached = getattr(request.app.state, "lane_output_storage", None)
+    if cached is not None:
+        return cast(LaneOutputStorage, cached)
+    services = get_services(request)
+    lane_output_storage = lane_output_storage_for(services.settings, services.secrets)
+    request.app.state.lane_output_storage = lane_output_storage
+    return lane_output_storage
+
+
+def get_live_relay_store(request: Request) -> LiveRelayStore:
+    """445: the bucket a batch phase's VM pushes its live stream to."""
+    cached = getattr(request.app.state, "live_relay_store", None)
+    if cached is not None:
+        return cast(LiveRelayStore, cached)
+    services = get_services(request)
+    live_relay_store = live_relay_store_for(services.settings, services.secrets)
+    request.app.state.live_relay_store = live_relay_store
+    return live_relay_store
 
 
 def get_original_artifact_storage(request: Request) -> ObjectStorage:
@@ -276,6 +303,8 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
 ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_config)]
 ArtifactStorage = Annotated[ObjectStorage, Depends(get_artifact_storage)]
+LaneOutputs = Annotated[LaneOutputStorage, Depends(get_lane_output_storage)]
+LiveRelays = Annotated[LiveRelayStore, Depends(get_live_relay_store)]
 OriginalArtifactStorage = Annotated[
     ObjectStorage, Depends(get_original_artifact_storage)
 ]

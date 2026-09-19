@@ -40,7 +40,9 @@ from ge_core.harbor.evidence import (
     FilesystemEvidence,
 )
 from ge_core.layer_manifest import (
+    LayerEntry,
     LayerManifestError,
+    decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
     tree_entries,
@@ -112,6 +114,55 @@ def read_batch_handle(job_dir: Path) -> GcpBatchHandle | AwsBatchHandle | None:
         return GcpBatchHandle.model_validate(payload)
     except (OSError, ValueError):
         return None
+
+
+#: 445 D6: the worker ingests results, never outputs. A trial's `artifacts/` files over
+#: this size stay in the bucket, where the API serves them from.
+INGEST_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024
+_OUTPUTS_DIR = "artifacts"
+
+
+def ingest_slice(entry: LayerEntry) -> bool:
+    """What of a shipped phase tree a worker extracts; the attestation below lets
+    exactly the rest be absent. Layout: `jobs/<job>/<trial>/artifacts/...`."""
+    parts = entry.path.split("/")
+    is_output = (
+        len(parts) > 4 and parts[0] == LOCAL_JOBS_SUBDIR and parts[3] == _OUTPUTS_DIR
+    )
+    return (
+        entry.directory
+        or not is_output
+        or (entry.size or 0) <= INGEST_ARTIFACT_MAX_BYTES
+    )
+
+
+def manifest_receipt(phase_root: Path) -> Path:
+    """Where the shipped manifest is kept beside a sliced phase tree."""
+    return phase_root.with_name(f".{phase_root.name}.manifest")
+
+
+def attested_tree(phase_root: Path, digest: str) -> bool:
+    """The local tree is the shipped one: whole and re-hashed to *digest*, or a slice
+    whose every file is an entry of the manifest that hashes to *digest* (445 D6)."""
+    try:
+        raw = manifest_receipt(phase_root).read_bytes()
+    except FileNotFoundError:
+        return tree_digest(phase_root) == digest
+    except OSError:
+        return False
+    try:
+        if digest_bytes(raw) != digest:
+            return False
+        shipped = {entry.path: entry for entry in decode_layer_manifest(raw)}
+        local = {entry.path: entry for entry in tree_entries(phase_root)}
+    except (OSError, LayerManifestError):
+        return False
+    if any(shipped.get(path) != entry for path, entry in local.items()):
+        return False
+    # Only what the slice skips may be missing; a deleted result is a mismatch.
+    return not any(
+        ingest_slice(entry) for path, entry in shipped.items() if path not in local
+    )
 
 
 def tree_digest(root: Path) -> str | None:
@@ -231,7 +282,9 @@ def _job_reason(
         (BatchPhase.GRADER, grader),
     ):
         root = job_dir / phase.value
-        if record.output_digest is None or tree_digest(root) != record.output_digest:
+        if record.output_digest is None or not attested_tree(
+            root, record.output_digest
+        ):
             return "batch_output_digest_mismatch"
     for phase in BatchPhase:
         if _shim_state_dir(job_dir / phase.value) is None:

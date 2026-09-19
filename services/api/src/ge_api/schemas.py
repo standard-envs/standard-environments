@@ -1002,19 +1002,20 @@ class OperatorRetryReason(StrEnum):
     SANDBOX_STARTUP_LOSS = SystemErrorKind.SANDBOX_STARTUP_LOSS
     WORKER_LEASE_LOSS = SystemErrorKind.WORKER_LEASE_LOSS
     CAPACITY_UNAVAILABLE = SystemErrorKind.CAPACITY_UNAVAILABLE
+    PLATFORM_FAILURE = SystemErrorKind.PLATFORM_FAILURE
 
 
 class RunGroupOperatorRetryRequest(BaseModel):
     """Select typed failed slots under one explicit operator authority.
 
-    182: omitting `reason_codes` is "retry retryable failures" -- every
-    registry-retryable reason currently present in the group is selected.
+    182/445: omitting `reason_codes` selects every reason an operator may
+    rerun that the group's current failures carry.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=200)
-    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=5)
+    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=6)
     max_replacements: int = Field(ge=1, le=256)
     spend_ceiling_usd: RetrySpendCeiling
 
@@ -1060,6 +1061,13 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     pending_count: int = Field(ge=0)
     retryable_count: int = Field(ge=0)
     unavailable_count: int = Field(ge=0)
+    #: 445: failed runs whose finished result can be read again at no cost.
+    recoverable_count: int = Field(default=0, ge=0)
+
+
+class RunGroupResultRecoveryRead(BaseModel):
+    group_id: UUID
+    recovered_job_ids: list[UUID]
 
 
 class RunGroupAttemptExecutionRead(BaseModel):
@@ -1678,9 +1686,8 @@ class TrialDetail(TrialRead):
     """
 
     rewards: list[TrialRewardRead] = Field(default_factory=list)
-    #: False when the source judge is a self-hosted route a regrade can only
-    #: clone; the web hides the judge picker then. Detail-only: it needs the
-    #: source job, which the list projection never loads.
+    #: 445: always True, since a regrade rebuilds the route for a switched judge;
+    #: kept so a web build one release behind still reads the field.
     grading_judge_switchable: bool = True
     #: The source job's `REWARDKIT_JUDGE`; None when it ran without a judge,
     #: so a judge-graded task regraded as-is finishes unscored again.

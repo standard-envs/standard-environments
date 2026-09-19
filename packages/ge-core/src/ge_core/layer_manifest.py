@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -31,6 +31,13 @@ class LayerEntry:
     size: int | None = None
     directory: bool = False
     mode: int | None = None
+
+
+def selected_entries(
+    entries: Sequence[LayerEntry], select: Callable[[LayerEntry], bool] | None
+) -> Sequence[LayerEntry]:
+    """445: the entries a selective materialisation rebuilds; all when unselective."""
+    return entries if select is None else [entry for entry in entries if select(entry)]
 
 
 def digest_bytes(data: bytes) -> str:

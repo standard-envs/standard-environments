@@ -35,6 +35,7 @@ from ge_api.services.credentials import (
     select_credentials_for_job,
     unusable_reason,
 )
+from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     DEFAULT_ARTIFACT_CACHE_MAX_FILES,
@@ -43,7 +44,7 @@ from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     SnapshotLease,
     read_artifact,
-    resolve_retained_output_lease,
+    resolve_job_output_lease,
 )
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialHealth, CredentialRole
@@ -471,6 +472,7 @@ async def prepare_trial_analysis(
     *,
     storage: ObjectStorage | None = None,
     artifact_cache_root: Path | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
@@ -498,10 +500,13 @@ async def prepare_trial_analysis(
         cache_root,
         snapshot_digest,
         snapshot_lease,
-    ) = await resolve_retained_output_lease(
-        source_job.output_dir,
+    ) = await resolve_job_output_lease(
+        session,
+        source_job,
         storage=storage,
         artifact_cache_root=artifact_cache_root,
+        lane_output_storage=lane_output_storage,
+        trial_name=trial_name,
         before_recovery=before_recovery,
         max_snapshot_bytes=max_snapshot_bytes,
         max_cache_bytes=max_cache_bytes,

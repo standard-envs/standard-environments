@@ -7,14 +7,13 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import {
   fetchJob,
-  type JudgeSourceCatalog,
   type PlatformJobStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
@@ -226,12 +225,6 @@ export function TrialGradingRetryControl({
   );
 }
 
-/** Judges a grader-only regrade can reach: everything but a credentialless
- *  self-hosted route, which needs a gateway route the regrade only clones. */
-export function regradeCanReachJudge(source: JudgeSourceCatalog): boolean {
-  return source.judgeSelector !== "provider_route" || source.credentialRequired;
-}
-
 /** The launcher's judge picker, mounted only while a regrade is being
  *  configured so a trial view does not fetch the vault and catalog by default. */
 function JudgeRegradePicker({
@@ -246,12 +239,9 @@ function JudgeRegradePicker({
   onCancel: () => void;
 }) {
   const judge = useJudgeSetup(devUserId);
-  // A regrade clones the source's gateway route and cannot build one, so a
-  // credentialless self-hosted judge is never a valid pick here (Codex, PR 395 r2).
-  const regradeSources = useMemo(
-    () => judge.judgeSources.filter(regradeCanReachJudge),
-    [judge.judgeSources],
-  );
+  // 445: a regrade rebuilds the gateway route for a switched judge, so every
+  // judge a fresh run offers is offered here, gateway-routed ones included.
+  const regradeSources = judge.judgeSources;
   const refusal =
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(

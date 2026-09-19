@@ -3288,6 +3288,73 @@ async def test_a_success_with_no_result_file_is_retried(
     assert len(runner.submissions) == 1
 
 
+async def test_exhausted_result_processing_names_its_failure(
+    session, users, runner, worker_settings
+) -> None:
+    """Six runs of 2026-09-18 ended FAILED with no stage, reason or verdict, so
+    the API read them as "classification pending" for ever (445)."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = FileNotFoundError("no result.json")
+
+    outcome = await service.poll(session, job)
+    for _ in range(job.max_attempts):
+        if outcome.status is not RunStatus.RUNNING:
+            break
+        await session.refresh(job)
+        outcome = await service.poll(session, job)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.terminal_status is RunStatus.SUCCEEDED
+    assert (job.failure_stage, job.failure_reason, job.failure_retryable) == (
+        "agent",
+        "terminal_result_processing_failed",
+        False,
+    )
+
+
+async def test_a_recovered_run_is_ingested_by_the_terminalization_lane(
+    session, users, runner, worker_settings
+) -> None:
+    """445: `recover_run_group_results` hands a failed run back as RUNNING with
+    its terminal status kept; the next tick must ingest it without a launch."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = FileNotFoundError("no result.json")
+    outcome = await service.poll(session, job)
+    for _ in range(job.max_attempts):
+        if outcome.status is not RunStatus.RUNNING:
+            break
+        await session.refresh(job)
+        outcome = await service.poll(session, job)
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+
+    # The exact fields the API's recovery resets.
+    job.status = RunStatus.RUNNING
+    job.finished_at = None
+    job.terminalization_attempts = 0
+    job.lease_token = None
+    job.lease_expires_at = None
+    job.last_error = None
+    job.failure_stage = job.failure_reason = job.failure_retryable = None
+    await session.commit()
+    runner.collect_error = None
+    runner.result = job_result([trial_result()])
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    assert len(runner.submissions) == 1  # no relaunch, no new spend
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+
 async def test_tick_drives_the_whole_loop(
     session, users, runner, worker_settings
 ) -> None:
@@ -4949,171 +5016,90 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     assert polled == [first_id, second_id]
 
 
-class _RecordingPull:
-    def __init__(self) -> None:
-        self.calls: list[Path] = []
-
-    async def pull(self, output_dir: Path):
-        self.calls.append(Path(output_dir))
-        return SimpleNamespace(trials=[], batches_applied=0, log_tail=None)
-
-
-class RelayRunner(FakeRunner):
-    """A batch-lane runner: the VM pushes, the worker pulls (414 layer 3)."""
-
-    def __init__(self, **kwargs) -> None:
-        super().__init__(**kwargs)
-        self.pull = _RecordingPull()
-        self.relay_requests: list[UUID] = []
-
-    async def live_relay(self, job_id: UUID):
-        self.relay_requests.append(job_id)
-        return self.pull
-
-
-async def test_running_poll_pulls_the_relay_instead_of_watching(
-    session, users, worker_settings
+@pytest.mark.parametrize(("lane", "discards"), [("gcpbatch", 1), ("docker", 0)])
+async def test_a_finished_batch_job_discards_its_local_trees(
+    session, users, worker_settings, monkeypatch, lane, discards
 ) -> None:
-    runner = RelayRunner()
-    watcher = RecordingTrialWatcher()
-    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
-    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
-    assert job is not None and job.output_dir is not None
+    """445 S4: after the terminal ack a batch lane's trees are scratch; the docker
+    lane's run folder is its record and is never touched."""
 
-    outcome = await service.poll(session, job)
-    await _drain_live_previews(service)
+    class DiscardingRunner(FakeRunner):
+        def __init__(self, **kwargs) -> None:
+            super().__init__(**kwargs)
+            self.trees_discarded: list[UUID] = []
 
-    assert outcome.status is RunStatus.RUNNING
-    assert runner.pull.calls == [Path(job.output_dir)]
-    assert runner.relay_requests == [job.job_id]
-    assert watcher.calls == []
+        def discard_output(self, job_id: UUID) -> list[str]:
+            self.trees_discarded.append(job_id)
+            return ["agent", "grader"]
 
-
-async def test_terminal_reconcile_pulls_the_relay_once_more_before_sealing(
-    session, users, worker_settings
-) -> None:
-    runner = RelayRunner(result=job_result([trial_result()]))
-    watcher = RecordingTrialWatcher()
-    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
-    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
-    assert job is not None and job.output_dir is not None
-    await service.poll(session, job)
-    await _drain_live_previews(service)
-    runner.status_value = RunStatus.SUCCEEDED
-
-    outcome = await service.poll(session, job)
-    await _drain_live_previews(service)
-
-    assert outcome.status is RunStatus.SUCCEEDED
-    assert runner.pull.calls == [Path(job.output_dir), Path(job.output_dir)]
-    assert len(watcher.reconciliations) == 1
-    assert watcher.reconciliations[0][3] is LiveStreamState.COMPLETE
-
-
-class _BlockingPull:
-    """A pull that outlasts the poll interval, recording what happened to it."""
-
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
-
-    async def pull(self, output_dir: Path):
-        self.events.append("pull started")
-        if self.started.is_set():
-            return SimpleNamespace(trials=[], batches_applied=0, log_tail=None)
-        self.started.set()
-        try:
-            await self.release.wait()  # the first pull is slow, not stuck
-        except asyncio.CancelledError:
-            self.events.append("pull cancelled")
-            raise
-        self.events.append("pull finished")
-        return SimpleNamespace(trials=[], batches_applied=0, log_tail=None)
-
-
-class SlowRelayRunner(FakeRunner):
-    def __init__(self, **kwargs) -> None:
-        super().__init__(**kwargs)
-        self.events: list[str] = []
-        self.pull = _BlockingPull(self.events)
-
-    async def live_relay(self, job_id: UUID):
-        return self.pull
-
-    async def status(self, handle: RunHandle) -> RunHandle:
-        self.events.append(f"status {self.status_value.value}")
-        return await super().status(handle)
-
-
-async def test_a_poll_waits_for_the_in_flight_relay_pull_before_asking_the_runner(
-    session, users, worker_settings
-) -> None:
-    """The runner's terminal status materialises `job.output_dir`; a pull still
-    writing into it would race the extraction (Codex, 418). The poll lets the
-    pull finish first: cancelling it every poll would restart a slow pull from
-    scratch forever (Codex, 418 r2)."""
-    runner = SlowRelayRunner(result=job_result([trial_result()]))
+    runner = DiscardingRunner(result=job_result([trial_result()]))
     service = make_service(
         session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
     )
+    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await service.claim_and_launch(session)
     assert job is not None
-    await service.poll(session, job)
-    await asyncio.wait_for(runner.pull.started.wait(), 5)
-    runner.status_value = RunStatus.SUCCEEDED
-    asyncio.get_running_loop().call_later(0.05, runner.pull.release.set)
-
-    outcome = await asyncio.wait_for(service.poll(session, job), 10)
-    await _drain_live_previews(service)
-
-    assert outcome.status is RunStatus.SUCCEEDED
-    assert runner.events[:4] == [
-        "status running",
-        "pull started",
-        "pull finished",
-        "status succeeded",
-    ]
-
-
-class SlowRelayCancelRunner(SlowRelayRunner):
-    async def runtime_state(self, job_id: UUID) -> RuntimeState:
-        return RuntimeState.ACTIVE
-
-    async def cancel(self, handle: RunHandle) -> RunHandle:
-        self.events.append("cancel")
-        return await super().cancel(handle)
-
-
-async def test_a_cancel_waits_for_the_in_flight_relay_pull_before_asking_the_runner(
-    session, users, worker_settings
-) -> None:
-    """The runner's cancel can find the provider already terminal and
-    materialise `job.output_dir` too, so it waits for the pull like a status
-    does (CodeRabbit, 418 r4)."""
-    runner = SlowRelayCancelRunner(result=job_result([trial_result()]))
-    service = make_service(
-        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
-    )
-    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
-    assert job is not None
-    await service.poll(session, job)
-    await asyncio.wait_for(runner.pull.started.wait(), 5)
-    job.cancel_requested_at = datetime.now(UTC)
+    job.environment = lane
     await session.flush()
-    asyncio.get_running_loop().call_later(0.05, runner.pull.release.set)
+    await service.poll(session, job)
+    assert runner.trees_discarded == []  # never while the job runs
+    runner.status_value = RunStatus.SUCCEEDED
 
-    outcome = await asyncio.wait_for(service.poll(session, job), 10)
+    finished = await service.poll(session, job)
     await _drain_live_previews(service)
 
-    assert outcome.status is RunStatus.CANCELLED
-    assert runner.events[:4] == [
-        "status running",
-        "pull started",
-        "pull finished",
-        "cancel",
-    ]
+    assert finished.status is RunStatus.SUCCEEDED
+    assert runner.trees_discarded == [job.job_id] * discards
+
+
+async def test_an_unserved_batch_lane_skips_the_scratch_discard(
+    session, users, worker_settings, monkeypatch
+) -> None:
+    """445: the discard runs after the ack, so a lane this worker does not serve
+    is skipped rather than raised (PR 441 review)."""
+    from ge_worker.service import UnservedEnvironment
+
+    runner = FakeRunner(result=job_result([trial_result()]))
+    service = make_service(
+        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
+    )
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.environment = "gcpbatch"
+
+    def unserved(job):
+        raise UnservedEnvironment(job.environment)
+
+    monkeypatch.setattr(service, "_runner_for", unserved)
+
+    await service._discard_run_output(job)
+
+
+async def test_a_batch_lane_job_gets_no_preview_work_from_the_worker(
+    session, users, worker_settings, monkeypatch
+) -> None:
+    """445: a batch VM publishes its preview to the bucket and the API reads it
+    there, so the worker neither watches, pulls, nor seals for that lane. Replaces
+    the four relay-pull tests (pull each poll, pull before sealing, and the two
+    waits for an in-flight pull): there is no pull left to order against."""
+    runner = FakeRunner(result=job_result([trial_result()]))
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None and job.output_dir is not None
+    job.environment = "gcpbatch"
+    await session.flush()
+
+    running = await service.poll(session, job)
+    await _drain_live_previews(service)
+    runner.status_value = RunStatus.SUCCEEDED
+    finished = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert running.status is RunStatus.RUNNING
+    assert finished.status is RunStatus.SUCCEEDED
+    assert watcher.calls == [] and watcher.reconciliations == []

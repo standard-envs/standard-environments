@@ -1,5 +1,5 @@
-"""The live relay: a VM pushes its `.ge-live/` files to a lane's object prefix, the
-worker pulls them into the same file contract the API already reads (414)."""
+"""The live relay: a VM pushes its `.ge-live/` files to a lane's object prefix (414)
+and a reader streams them from there (445); no worker mirror sits between."""
 
 from __future__ import annotations
 
@@ -12,15 +12,13 @@ from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import (
     LOG_TAIL_BYTES,
     LOG_TAIL_NAME,
-    MAX_BATCHES_PER_PULL,
+    MAX_BATCHES_PER_READ,
     MAX_DISCOVERY_NAMES,
-    MAX_PULL_BYTES,
-    MAX_TRIALS_PER_PULL,
+    MAX_READ_BYTES,
     TRIAL_INDEX_NAME,
-    LiveRelayPull,
     LiveRelayPush,
+    LiveRelayReader,
     live_prefix,
-    stash_live_state,
 )
 from ge_core.live_trajectory import (
     LiveStepBatch,
@@ -29,12 +27,9 @@ from ge_core.live_trajectory import (
     LiveTailCursor,
     append_step_batch,
     make_stream_ref,
-    read_latest_step_batch,
     read_meta,
-    read_relay_cursor,
     read_steps,
     write_meta,
-    write_relay_cursor,
 )
 
 JOB_ID = uuid4()
@@ -107,7 +102,14 @@ class _CountingStore(LocalNamedObjectStore):
         await super().write(name, data)
 
 
-async def test_push_then_pull_reproduces_the_live_directory(tmp_path: Path) -> None:
+async def _read_all(reader: LiveRelayReader, trial: str = "task__trial") -> list[int]:
+    steps, _ = await reader.steps(trial, after_sequence=0, after_step=0)
+    return [step["step_id"] for step in steps]
+
+
+async def test_push_then_read_reproduces_the_stream(tmp_path: Path) -> None:
+    """Rewritten for 445 (was push-then-pull): the reader, not a worker mirror, is
+    the other end of the relay."""
     source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
     trial = _trial(source_out)
     _publish_step(trial, 1)
@@ -127,31 +129,19 @@ async def test_push_then_pull_reproduces_the_live_directory(tmp_path: Path) -> N
     # Nothing changed: nothing is re-uploaded.
     assert await push.sync(source_out) == 0
 
-    worker_out = tmp_path / "worker" / "grader" / "jobs" / str(JOB_ID)
-    worker_out.mkdir(parents=True)
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
-    report = await pull.pull(worker_out)
-    assert report.trials == ["task__trial"]
-    assert report.batches_applied == 2
-    mirrored = worker_out / "task__trial"
-    assert read_steps(mirrored) == read_steps(trial)
-    assert read_meta(mirrored) == read_meta(trial)
-    assert read_latest_step_batch(mirrored) == read_latest_step_batch(trial)
-
-    # Pull is idempotent, with or without its cursor file.
-    assert (await pull.pull(worker_out)).batches_applied == 0
-    (mirrored / ".ge-live" / "relay-cursor.json").unlink()
-    assert (
-        await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
-    ).batches_applied == 0
-    assert len(read_steps(mirrored)) == 2
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, sequence = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert steps == read_steps(trial) and sequence == 2
+    assert await reader.meta("task__trial") == read_meta(trial)
+    # Reading again from where it stopped finds nothing new.
+    assert await reader.steps("task__trial", after_sequence=2, after_step=2) == ([], 2)
 
     # A third step on the VM lands as one more object and one more step.
     _publish_step(trial, 3)
     assert await push.sync(source_out) == 2  # the batch and the changed meta
-    assert (await pull.pull(worker_out)).batches_applied == 1
-    assert [s["step_id"] for s in read_steps(mirrored)] == [1, 2, 3]
-    assert read_meta(mirrored).last_step_id == 3
+    later, sequence = await reader.steps("task__trial", after_sequence=2, after_step=2)
+    assert [s["step_id"] for s in later] == [3] and sequence == 3
+    assert (await reader.meta("task__trial")).last_step_id == 3
 
 
 async def test_push_ships_a_bounded_log_tail_only_when_it_changes(
@@ -172,23 +162,8 @@ async def test_push_ships_a_bounded_log_tail_only_when_it_changes(
     with harbor_log.open("a") as stream:
         stream.write("more\n")
     assert await push.sync(source_out, harbor_log=harbor_log) == 1
-    report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(source_out)
-    assert report.log_tail is not None and report.log_tail.endswith(b"END\nmore\n")
-
-
-async def test_pull_never_regresses_a_sealed_stream(tmp_path: Path) -> None:
-    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
-    trial = _trial(source_out)
-    _publish_step(trial, 1)
-    store = LocalNamedObjectStore(tmp_path / "bucket")
-    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
-
-    worker_out = tmp_path / "worker"
-    mirrored = _trial(worker_out)
-    _publish_step(mirrored, 1, state=LiveStreamState.COMPLETE)
-
-    await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
-    assert read_meta(mirrored).state is LiveStreamState.COMPLETE
+    read = await LiveRelayReader(store, job_id=JOB_ID, phase=PHASE).log_tail()
+    assert read is not None and read.endswith(b"END\nmore\n")
 
 
 async def test_push_skips_trials_without_live_files_and_foreign_names(
@@ -202,21 +177,21 @@ async def test_push_skips_trials_without_live_files_and_foreign_names(
     assert store.writes == []
 
 
-async def test_pull_ignores_objects_that_are_not_valid_batches(tmp_path: Path) -> None:
+async def test_reader_ignores_objects_that_are_not_valid_batches(
+    tmp_path: Path,
+) -> None:
     store = LocalNamedObjectStore(tmp_path / "bucket")
     prefix = live_prefix(JOB_ID, PHASE)
     await store.write(f"{prefix}task__trial/batches/00000001.jsonl", b"not json\n")
     await store.write(
         f"{prefix}task__trial/meta.json", json.dumps({"bogus": 1}).encode()
     )
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
-    assert report.batches_applied == 0
-    assert read_meta(worker_out / "task__trial") is None
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    assert await reader.steps("task__trial", after_sequence=0, after_step=0) == ([], 0)
+    assert await reader.meta("task__trial") is None
 
 
-async def test_pull_stops_at_an_unreadable_batch_and_retries_it_next_time(
+async def test_reader_stops_at_an_unreadable_batch_and_retries_it_next_time(
     tmp_path: Path, caplog
 ) -> None:
     """A bad batch followed by a good one must not advance the cursor past it."""
@@ -231,19 +206,15 @@ async def test_pull_stops_at_an_unreadable_batch_and_retries_it_next_time(
     good = await store.read(first)
     await store.write(first, b"not json\n")
 
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
     with caplog.at_level("WARNING", logger="ge_core.live_relay"):
-        report = await pull.pull(worker_out)
-    assert report.batches_applied == 0
-    assert read_steps(worker_out / "task__trial") == []
+        held = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert held == ([], 0)  # step 2 is never delivered before step 1
     assert any("00000001.jsonl unreadable" in r.message for r in caplog.records)
 
-    # The object is readable on the next poll: both batches land, in order.
+    # The object is readable on the next poll: both batches arrive, in order.
     await store.write(first, good)
-    assert (await pull.pull(worker_out)).batches_applied == 2
-    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2]
+    assert await _read_all(reader) == [1, 2]
 
 
 async def test_push_keeps_its_sequence_when_the_steps_file_is_rewritten(
@@ -256,10 +227,6 @@ async def test_push_keeps_its_sequence_when_the_steps_file_is_rewritten(
     store = LocalNamedObjectStore(tmp_path / "bucket")
     push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
     await push.sync(source_out)
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
-    assert (await pull.pull(worker_out)).batches_applied == 2
 
     # The file is rewritten shorter, holding only a newer record.
     _publish_step(trial, 3)
@@ -269,8 +236,8 @@ async def test_push_keeps_its_sequence_when_the_steps_file_is_rewritten(
     prefix = live_prefix(JOB_ID, PHASE)
     names = [n async for n in store.names(f"{prefix}task__trial/batches/")]
     assert names[-1] == f"{prefix}task__trial/batches/00000003.jsonl"
-    assert (await pull.pull(worker_out)).batches_applied == 1
-    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2, 3]
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    assert await _read_all(reader) == [1, 2, 3]
 
 
 async def test_push_resumes_the_sequence_a_previous_process_left_in_the_store(
@@ -298,118 +265,10 @@ async def test_push_resumes_the_sequence_a_previous_process_left_in_the_store(
     assert await store.read(f"{prefix}task__trial/batches/00000002.jsonl") == second
 
 
-async def test_pull_defers_meta_until_every_earlier_batch_applied(
-    tmp_path: Path,
-) -> None:
-    """Meta advertising last_step_id=2 must not land while step 1 is unreadable."""
-    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
-    trial = _trial(source_out)
-    _publish_step(trial, 1)
-    _publish_step(trial, 2)
-    store = LocalNamedObjectStore(tmp_path / "bucket")
-    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
-    prefix = live_prefix(JOB_ID, PHASE)
-    first = f"{prefix}task__trial/batches/00000001.jsonl"
-    good = await store.read(first)
-    await store.write(first, b"not json\n")
-
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
-    await pull.pull(worker_out)
-    assert read_meta(worker_out / "task__trial") is None
-
-    await store.write(first, good)
-    await pull.pull(worker_out)
-    mirrored = read_meta(worker_out / "task__trial")
-    assert mirrored is not None and mirrored.last_step_id == 2
-
-
-async def test_pull_writes_the_log_tail_beside_the_trials(tmp_path: Path) -> None:
-    """The worker serves the relayed `harbor.log` tail from the job's output
-    dir while the VM runs (layer 3), so the pull must land it there."""
-    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
-    trial = _trial(source_out)
-    _publish_step(trial, 1)
-    harbor_log = tmp_path / "vm" / "harbor.log"
-    harbor_log.write_text("harbor started\ntrial task__trial running\n")
-    store = LocalNamedObjectStore(tmp_path / "bucket")
-    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(
-        source_out, harbor_log=harbor_log
-    )
-
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
-
-    assert report.log_tail == harbor_log.read_bytes()
-    assert (worker_out / LOG_TAIL_NAME).read_bytes() == harbor_log.read_bytes()
-
-
-def test_stash_moves_live_state_aside_and_restores_it_over_the_archived_copy(
-    tmp_path: Path,
-) -> None:
-    """`_materialise` extracts the phase archive into a tree the pull already
-    wrote `.ge-live/` into: the pulled state steps aside, the archive lands,
-    and the pulled state (which has the relay cursor) replaces the archive's."""
-    tree = tmp_path / "grader"
-    out = tree / "jobs" / str(JOB_ID)
-    trial = _trial(out)
-    _publish_step(trial, 1)
-    (out / LOG_TAIL_NAME).write_bytes(b"tail")
-
-    stash = stash_live_state(tree, into=tmp_path / "stash")
-
-    assert not any(p.is_file() for p in tree.rglob("*"))
-    assert sorted(stash.relative) == [
-        f"jobs/{JOB_ID}/{LOG_TAIL_NAME}",
-        f"jobs/{JOB_ID}/task__trial/.ge-live",
-    ]
-    # The archive carries the VM's own (older, cursorless) copy plus results.
-    (out / "result.json").parent.mkdir(parents=True, exist_ok=True)
-    (out / "result.json").write_text("{}")
-    archived = out / "task__trial" / ".ge-live"
-    archived.mkdir(parents=True)
-    (archived / "meta.json").write_text("stale")
-
-    stash.restore()
-
-    assert (out / "result.json").read_text() == "{}"
-    assert (out / LOG_TAIL_NAME).read_bytes() == b"tail"
-    assert read_meta(trial) is not None  # the pulled copy, not "stale"
-    assert not (tmp_path / "stash").exists() or not any((tmp_path / "stash").rglob("*"))
-
-
-async def test_stash_leaves_nothing_a_real_pull_wrote(tmp_path: Path) -> None:
-    """`_materialise` refuses a tree with files left in it, so every file
-    `LiveRelayPull.pull` writes must step aside (six runs failed on 2026-09-18)."""
-    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
-    _publish_step(_trial(source_out), 1)
-    harbor_log = tmp_path / "vm" / "harbor.log"
-    harbor_log.write_text("harbor started\n")
-    store = LocalNamedObjectStore(tmp_path / "bucket")
-    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(
-        source_out, harbor_log=harbor_log
-    )
-    tree = tmp_path / "grader"
-    out = tree / "jobs" / str(JOB_ID)
-    out.mkdir(parents=True)
-    await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(out)
-    (out / f".{LOG_TAIL_NAME}.partial").write_bytes(b"cut")  # a killed write
-
-    stash = stash_live_state(tree, into=tmp_path / "stash")
-
-    assert [p for p in tree.rglob("*") if p.is_file()] == []
-    stash.restore()
-    assert (out / LOG_TAIL_NAME).read_bytes() == b"harbor started\n"
-
-
 async def test_push_scrubs_the_log_tail_and_drops_partial_lines(tmp_path: Path) -> None:
     """The relay prefix must hold no credential material (414 acceptance): the
     tail is scrubbed with the VM's scrubber, and a line cut by the tail window
     or still being written (a half-written key) is not pushed at all."""
-    from ge_core.live_relay import LOG_TAIL_BYTES
-
     secret = "sk-live-0123456789abcdefghijklmnopqrstuv"
     source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
     _trial(source_out)
@@ -433,11 +292,11 @@ async def test_push_scrubs_the_log_tail_and_drops_partial_lines(tmp_path: Path) 
 
 
 class _ListingStore(LocalNamedObjectStore):
-    """Records every listing and bounded read the pull asks for."""
+    """Records every listing and bounded read the reader asks for."""
 
     def __init__(self, root: Path) -> None:
         super().__init__(root)
-        self.listings: list[tuple[str, str]] = []
+        self.listings: list[tuple[str, str, int | None]] = []
         self.bounded_reads: list[tuple[str, int]] = []
         self.reads: list[str] = []
 
@@ -457,30 +316,25 @@ class _ListingStore(LocalNamedObjectStore):
         return await super().read_prefix(name, max_bytes)
 
 
-async def test_pull_refuses_an_oversized_log_tail_without_downloading_it(
+async def test_reader_refuses_an_oversized_log_tail_without_downloading_it(
     tmp_path: Path,
 ) -> None:
     """A VM that puts a huge object at the tail's key must not make the shared
-    worker read it whole on every poll (Codex P1, 418 r2)."""
+    API read it whole on every request (Codex P1, 418 r2)."""
     store = _ListingStore(tmp_path / "bucket")
     prefix = live_prefix(JOB_ID, PHASE)
     await store.write(f"{prefix}{LOG_TAIL_NAME}", b"x" * (LOG_TAIL_BYTES * 4))
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
 
-    report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
+    tail = await LiveRelayReader(store, job_id=JOB_ID, phase=PHASE).log_tail()
 
-    assert report.log_tail is None
-    assert not (worker_out / LOG_TAIL_NAME).exists()
+    assert tail is None
     assert f"{prefix}{LOG_TAIL_NAME}" not in store.reads
-    assert (f"{prefix}{LOG_TAIL_NAME}", LOG_TAIL_BYTES + 1) in store.bounded_reads
-    assert all(size <= LOG_TAIL_BYTES + 1 for _, size in store.bounded_reads)
+    assert store.bounded_reads == [(f"{prefix}{LOG_TAIL_NAME}", LOG_TAIL_BYTES + 1)]
 
 
-async def test_pull_lists_only_the_objects_after_its_cursor(tmp_path: Path) -> None:
-    """Work per poll must follow what is new, not the whole history: the push
-    keeps a trial index and the pull lists each trial's batches past its
-    cursor (Codex security, 418 r2)."""
+async def test_reader_lists_only_the_objects_after_its_cursor(tmp_path: Path) -> None:
+    """Work per read must follow what is new, not the whole history: each read
+    lists the trial's batches past its sequence cursor (Codex security, 418 r2)."""
     source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
     trial = _trial(source_out)
     _publish_step(trial, 1)
@@ -488,201 +342,89 @@ async def test_pull_lists_only_the_objects_after_its_cursor(tmp_path: Path) -> N
     store = _ListingStore(tmp_path / "bucket")
     push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
     await push.sync(source_out)
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
-    assert (await pull.pull(worker_out)).batches_applied == 2
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    _, sequence = await reader.steps("task__trial", after_sequence=0, after_step=0)
     _publish_step(trial, 3)
     await push.sync(source_out)
     store.listings.clear()
 
-    assert (await pull.pull(worker_out)).batches_applied == 1
+    steps, _ = await reader.steps("task__trial", after_sequence=sequence, after_step=2)
 
     prefix = live_prefix(JOB_ID, PHASE)
     assert store.listings == [
         (
             f"{prefix}task__trial/batches/",
             f"{prefix}task__trial/batches/00000002.jsonl",
-            MAX_BATCHES_PER_PULL,
+            MAX_BATCHES_PER_READ,
         )
     ]
-    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2, 3]
+    assert [s["step_id"] for s in steps] == [3]
 
 
-async def test_pull_starts_the_stream_over_when_a_retried_vm_pushes_from_step_one(
+async def test_reader_never_splices_a_retried_vms_stream_onto_the_first(
     tmp_path: Path,
 ) -> None:
     """A Spot retry reruns the phase from scratch: its steps restart at 1 while
-    the push continues the object sequence; the mirror must restart with it,
-    never splice two executions (Codex, 418 r2)."""
+    the push continues the object sequence; a fresh read shows the retry's
+    execution only, never two spliced (Codex, 418 r2)."""
     first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
     trial = _trial(first_out)
-    _publish_step(trial, 1)
-    _publish_step(trial, 2)
-    _publish_step(trial, 3)
+    for step in (1, 2, 3):
+        _publish_step(trial, step)
     store = LocalNamedObjectStore(tmp_path / "bucket")
     await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
-    await pull.pull(worker_out)
-    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2, 3]
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    assert await _read_all(reader) == [1, 2, 3]
 
     retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
     retried = _trial(retry_out)
     _publish_step(retried, 1, message="retry step 1")  # a different execution
     retry_push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
     await retry_push.sync(retry_out)
-    await pull.pull(worker_out)
-    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1]
+    steps, _ = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert [(s["step_id"], s["message"]) for s in steps] == [(1, "retry step 1")]
 
     _publish_step(retried, 2, message="retry step 2")
     await retry_push.sync(retry_out)
-    await pull.pull(worker_out)
-    assert [s["step_id"] for s in read_steps(worker_out / "task__trial")] == [1, 2]
-    meta = read_meta(worker_out / "task__trial")
+    assert await _read_all(reader) == [1, 2]
+    meta = await reader.meta("task__trial")
     assert meta is not None and meta.last_step_id == 2
 
 
-def test_restore_keeps_the_archives_newer_live_state(tmp_path: Path) -> None:
-    """The VM finishes its stream before archiving, so the archive can hold
-    final batches the worker never pulled; a failed last pull must not let the
-    older stash erase them (Codex, 418 r2)."""
-    tree = tmp_path / "agent"
-    out = tree / "jobs" / str(JOB_ID)
-    trial = _trial(out)
-    _publish_step(trial, 1)
-    _publish_step(trial, 2)
-    write_relay_cursor(trial, 2)
-    stash = stash_live_state(tree, into=tmp_path / "stash")
-    # The archive lands: the VM's own, fuller copy of the same trial.
-    _publish_step(trial, 1)
-    _publish_step(trial, 2)
-    _publish_step(trial, 3, state=LiveStreamState.COMPLETE)
-
-    stash.restore()
-
-    assert [s["step_id"] for s in read_steps(trial)] == [1, 2, 3]
-    meta = read_meta(trial)
-    assert meta is not None and meta.state is LiveStreamState.COMPLETE
-    assert read_relay_cursor(trial) == 2  # the stash's cursor survives
-
-
-async def test_pull_takes_a_capped_page_of_unseen_batches_and_keeps_its_place(
+async def test_reader_takes_a_capped_page_of_unseen_batches_and_keeps_its_place(
     tmp_path: Path,
 ) -> None:
-    """A VM that mints keys without end must not make the worker buffer them
-    all: one pull lists and applies a bounded page, persists the cursor, and
-    the next pull continues from there (Codex P1, 418 r3)."""
+    """A VM that mints keys without end must not make the API buffer them all:
+    one read lists a bounded page and returns the sequence it reached, and the
+    next read continues from there (Codex P1, 418 r3)."""
     source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
     trial = _trial(source_out)
-    total = MAX_BATCHES_PER_PULL + 5
+    total = MAX_BATCHES_PER_READ + 5
     for step in range(1, total + 1):
         _publish_step(trial, step)
     store = _ListingStore(tmp_path / "bucket")
     await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
     store.listings.clear()
 
-    first = await pull.pull(worker_out)
+    first, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
 
-    assert first.batches_applied == MAX_BATCHES_PER_PULL
-    assert all(limit == MAX_BATCHES_PER_PULL for _, _, limit in store.listings)
-    mirrored = worker_out / "task__trial"
-    assert read_relay_cursor(mirrored) == MAX_BATCHES_PER_PULL
-    assert read_meta(mirrored) is None  # meta waits until the page is drained
+    assert len(first) == MAX_BATCHES_PER_READ and reached == MAX_BATCHES_PER_READ
+    assert all(limit == MAX_BATCHES_PER_READ for _, _, limit in store.listings)
 
-    second = await pull.pull(worker_out)
+    second, reached = await reader.steps(
+        "task__trial", after_sequence=reached, after_step=first[-1]["step_id"]
+    )
 
-    assert second.batches_applied == 5
-    assert [s["step_id"] for s in read_steps(mirrored)] == list(range(1, total + 1))
-    meta = read_meta(mirrored)
-    assert meta is not None and meta.last_step_id == total
+    assert [s["step_id"] for s in first + second] == list(range(1, total + 1))
+    assert reached == total
 
 
-async def test_pull_shares_one_batch_budget_across_trials_and_rotates(
-    tmp_path: Path,
-) -> None:
-    """The batch budget is per pull, not per trial, and the next pull picks up
-    where the last one stopped, so no trial starves (Codex P1, 418 r4)."""
-    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
-    each = 40
-    for name in ("task__a", "task__b", "task__c"):
-        trial = _trial(source_out, name)
-        for step in range(1, each + 1):
-            _publish_step(trial, step)
-    store = _ListingStore(tmp_path / "bucket")
-    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
-    store.listings.clear()
-
-    first = await pull.pull(worker_out)
-
-    assert first.batches_applied == MAX_BATCHES_PER_PULL
-    assert first.trials == ["task__a", "task__b"]
-    limits = [limit for prefix, _, limit in store.listings if "/batches/" in prefix]
-    assert limits == [MAX_BATCHES_PER_PULL, MAX_BATCHES_PER_PULL - each]
-    assert read_relay_cursor(worker_out / "task__b") == MAX_BATCHES_PER_PULL - each
-    assert read_meta(worker_out / "task__a") is not None
-    assert read_meta(worker_out / "task__b") is None
-
-    second = await pull.pull(worker_out)
-
-    assert second.trials == ["task__c", "task__a", "task__b"]  # b, cut off, waits a lap
-    assert second.batches_applied == 3 * each - MAX_BATCHES_PER_PULL
-    for name in ("task__a", "task__b", "task__c"):
-        assert [s["step_id"] for s in read_steps(worker_out / name)] == list(
-            range(1, each + 1)
-        )
-        meta = read_meta(worker_out / name)
-        assert meta is not None and meta.last_step_id == each
-
-    assert (await pull.pull(worker_out)).batches_applied == 0
-
-
-async def test_pull_visits_a_bounded_number_of_trials_and_serves_the_rest_later(
-    tmp_path: Path,
-) -> None:
-    """An index naming thousands of trials costs one pull a fixed number of
-    listings; the trials it did not reach come up on later pulls (Codex P1,
-    418 r4)."""
-    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
-    _publish_step(_trial(source_out, "task__zz"), 1)
-    store = _ListingStore(tmp_path / "bucket")
-    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
-    prefix = live_prefix(JOB_ID, PHASE)
-    named = [f"task__{i:04d}" for i in range(6 * MAX_TRIALS_PER_PULL)] + ["task__zz"]
-    await store.write(f"{prefix}{TRIAL_INDEX_NAME}", json.dumps(named).encode())
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
-    store.listings.clear()
-
-    first = await pull.pull(worker_out)
-
-    assert first.batches_applied == 0
-    assert len(first.trials) == MAX_TRIALS_PER_PULL
-    batch_listings = [p for p, _, _ in store.listings if "/batches/" in p]
-    assert len(batch_listings) == MAX_TRIALS_PER_PULL
-    assert not any(f"{prefix}task__zz/" in name for name, _ in store.bounded_reads)
-    assert not (worker_out / "task__0000").exists()  # nothing pushed, nothing made
-
-    applied = 0
-    for _ in range(6):
-        applied += (await pull.pull(worker_out)).batches_applied
-    assert applied == 1
-    assert [s["step_id"] for s in read_steps(worker_out / "task__zz")] == [1]
-
-
-async def test_pull_stops_at_its_byte_budget_and_resumes_next_time(
+async def test_reader_stops_at_its_byte_budget_and_resumes_next_time(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """Sixty-four batches of eight megabytes is still half a gigabyte: a pull
-    also stops at a byte budget and the cursor keeps its place (Codex P1,
+    """Sixty-four batches of eight megabytes is still half a gigabyte: a read
+    also stops at a byte budget and its sequence keeps the place (Codex P1,
     418 r4)."""
     import ge_core.live_relay as relay
 
@@ -698,30 +440,27 @@ async def test_pull_stops_at_its_byte_budget_and_resumes_next_time(
         )
     )
     assert one > 400
-    monkeypatch.setattr(relay, "MAX_PULL_BYTES", one * 2 - 1)
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    monkeypatch.setattr(relay, "MAX_READ_BYTES", one * 2 - 1)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
 
-    first = await pull.pull(worker_out)
+    seen: list[int] = []
+    sequence = 0
+    pages = []
+    for _ in range(3):
+        steps, sequence = await reader.steps(
+            "task__trial", after_sequence=sequence, after_step=seen[-1] if seen else 0
+        )
+        pages.append(len(steps))
+        seen.extend(step["step_id"] for step in steps)
 
-    assert first.batches_applied == 2
-    mirrored = worker_out / "task__trial"
-    assert read_relay_cursor(mirrored) == 2
-    assert read_meta(mirrored) is None
-
-    assert (await pull.pull(worker_out)).batches_applied == 2
-    assert (await pull.pull(worker_out)).batches_applied == 1
-    assert [s["step_id"] for s in read_steps(mirrored)] == [1, 2, 3, 4, 5]
-    meta = read_meta(mirrored)
-    assert meta is not None and meta.last_step_id == 5
-    assert MAX_PULL_BYTES >= MAX_BATCHES_PER_PULL * 64 * 1024
+    assert pages == [2, 2, 1] and seen == [1, 2, 3, 4, 5]
+    assert MAX_READ_BYTES >= MAX_BATCHES_PER_READ * 64 * 1024
 
 
-async def test_pull_bounds_the_discovery_listing_when_the_index_is_missing(
+async def test_reader_bounds_the_discovery_listing_when_the_index_is_missing(
     tmp_path: Path,
 ) -> None:
-    """Without an index the pull still never lists a prefix without end
+    """Without an index the reader still never lists a prefix without end
     (Codex P1, 418 r4)."""
     source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
     _publish_step(_trial(source_out), 1)
@@ -729,38 +468,73 @@ async def test_pull_bounds_the_discovery_listing_when_the_index_is_missing(
     await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
     prefix = live_prefix(JOB_ID, PHASE)
     (tmp_path / "bucket" / prefix / TRIAL_INDEX_NAME).unlink()
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
     store.listings.clear()
 
-    report = await LiveRelayPull(store, job_id=JOB_ID, phase=PHASE).pull(worker_out)
+    trials = await LiveRelayReader(store, job_id=JOB_ID, phase=PHASE).trials()
 
-    assert report.batches_applied == 1
-    assert (prefix, "", MAX_DISCOVERY_NAMES) in store.listings
-    assert all(limit is not None for _, _, limit in store.listings)
+    assert trials == ["task__trial"]
+    assert store.listings == [(prefix, "", MAX_DISCOVERY_NAMES)]
 
 
-async def test_a_trial_that_never_drains_does_not_starve_the_others(
+async def test_reader_streams_a_trial_from_the_store_without_touching_a_disk(
     tmp_path: Path,
 ) -> None:
-    """A VM minting more batches than one budget every poll must not keep the
-    other trials off the screen: the rotation moves past a cut-off trial and
-    serves it again next lap (self-review, 418 r4)."""
+    """445: the VM already put the scrubbed stream in the bucket; a reader lists the
+    batches after its cursor and reads them, and nothing is mirrored to files."""
     source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
-    busy = _trial(source_out, "task__a")
-    for step in range(1, MAX_BATCHES_PER_PULL + 37):
-        _publish_step(busy, step)
-    _publish_step(_trial(source_out, "task__b"), 1)
-    store = _ListingStore(tmp_path / "bucket")
+    trial = _trial(source_out)
+    harbor_log = tmp_path / "vm" / "harbor.log"
+    harbor_log.write_text("harbor started\n")
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    await push.sync(source_out, harbor_log=harbor_log)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    assert await reader.trials() == ["task__trial"]
+    meta = await reader.meta("task__trial")
+    assert meta is not None and meta.last_step_id == 2
+    steps, sequence = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert [step["step_id"] for step in steps] == [1, 2]
+    assert await reader.log_tail() == b"harbor started\n"
+
+    _publish_step(trial, 3)
+    await push.sync(source_out, harbor_log=harbor_log)
+    later, newest = await reader.steps(
+        "task__trial", after_sequence=sequence, after_step=2
+    )
+    assert [step["step_id"] for step in later] == [3] and newest > sequence
+    # A reconnect that lost its sequence but kept `Last-Event-ID` sees no repeats.
+    replay, _ = await reader.steps("task__trial", after_sequence=0, after_step=2)
+    assert [step["step_id"] for step in replay] == [3]
+    assert await reader.meta("no__such") is None
+
+    # Nothing was mirrored: every file is the VM's own or an object in the bucket.
+    after = sorted(p for p in tmp_path.rglob("*") if p.is_file())
+    assert all({"vm", "bucket"} & set(p.relative_to(tmp_path).parts[:1]) for p in after)
+
+
+async def test_reader_says_when_an_unreadable_batch_is_holding_the_stream(
+    tmp_path: Path,
+) -> None:
+    """Review finding 4 (445): a read that stops at an unreadable batch looked exactly
+    like a quiet VM; the reader now names it, and clears it once the batch reads."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    _publish_step(trial, 1)
+    _publish_step(trial, 2)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
     await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
-    worker_out = tmp_path / "worker"
-    worker_out.mkdir()
-    pull = LiveRelayPull(store, job_id=JOB_ID, phase=PHASE)
+    second = f"{live_prefix(JOB_ID, PHASE)}task__trial/batches/00000002.jsonl"
+    good = await store.read(second)
+    await store.write(second, b"not json\n")
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
 
-    first = await pull.pull(worker_out)
-    second = await pull.pull(worker_out)
+    steps, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
 
-    assert first.trials == ["task__a"]
-    assert second.trials == ["task__b", "task__a"]
-    assert second.batches_applied == 37
-    assert [s["step_id"] for s in read_steps(worker_out / "task__b")] == [1]
+    assert [s["step_id"] for s in steps] == [1] and reached == 1
+    assert reader.stalled_at == "00000002.jsonl"
+
+    await store.write(second, good)
+    steps, reached = await reader.steps("task__trial", after_sequence=1, after_step=1)
+    assert [s["step_id"] for s in steps] == [2] and reader.stalled_at is None

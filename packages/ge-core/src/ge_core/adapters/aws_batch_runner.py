@@ -6,7 +6,6 @@ import asyncio
 import copy
 import json
 import logging
-import shutil
 import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -40,6 +39,7 @@ from ge_core.aws_batch.registry_credentials import (
     RegistryCredentials,
     WorkerTokenSource,
 )
+from ge_core.batch_scratch import discard_phase_trees, extract_phase_tree
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.gcp_batch.egress import require_workload_image_names, sidecar_local_name
 from ge_core.gcp_batch.manifest import (
@@ -60,7 +60,6 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.registry import RegistryImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
-from ge_core.live_relay import LiveRelayPull, stash_live_state
 from ge_core.models.sandbox_images import require_registry_digest
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
@@ -1334,29 +1333,9 @@ class AwsBatchRunner:
                     raise ValueError("cannot collect incomplete phase evidence")
                 continue
             target = self.job_dir(typed.job_id) / phase.value
-            stash = None
-            if target.exists():
-                # The worker's relay pull wrote `.ge-live/` here (414).
-                stash = stash_live_state(
-                    target, into=self.job_dir(typed.job_id) / f".live-{phase.value}"
-                )
-                shutil.rmtree(target)
-            try:
-                await self._cas(record.region, phase.value).materialise_dir(
-                    record.output_digest, target
-                )
-            finally:
-                if stash is not None:
-                    stash.restore()  # a failed extraction retries; keep the pull
+            cas = self._cas(record.region, phase.value)
+            await extract_phase_tree(cas, record.output_digest, target)
         typed.materialised = True
-
-    async def live_relay(self, job_id: UUID) -> LiveRelayPull | None:
-        """The worker's pull of what the agent VM pushed (414 layer 3)."""
-        typed = self._handles.get(job_id) or await self._load(job_id)
-        if typed is None:
-            return None
-        store = self._named(typed.agent.region, BatchPhase.AGENT.value)
-        return LiveRelayPull(store, job_id=job_id, phase=BatchPhase.AGENT.value)
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
         typed = await self._load(handle.job_id)
@@ -1459,6 +1438,10 @@ class AwsBatchRunner:
             await self._materialise(typed)
             await self._save(typed)
         return json.loads(result.read_text())
+
+    def discard_output(self, job_id: UUID) -> list[str]:
+        """445: the phase trees were scratch for ingest; the bucket keeps the record."""
+        return discard_phase_trees(self.job_dir(job_id))
 
     def provider_metadata(self, job_id: UUID) -> dict[str, Any] | None:
         typed = self._handles.get(job_id)

@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  OPERATOR_RUN_GROUP_RETRY_REASONS,
   RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
   fetchRunGroupCohort,
@@ -20,6 +23,17 @@ const JOB_ID = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("names exactly the operator retry reasons the API contract declares", () => {
+  // Review finding 11 (445): the generated contract, not a second hand-kept list,
+  // is what this list is held to; the API side is held to ge-core the same way.
+  const contract = JSON.parse(
+    readFileSync("../services/api/openapi.json", "utf8"),
+  ) as { components: { schemas: Record<string, { enum?: string[] }> } };
+  const { OperatorRetryReason, SystemErrorKind } = contract.components.schemas;
+  expect([...OPERATOR_RUN_GROUP_RETRY_REASONS]).toEqual(OperatorRetryReason.enum);
+  expect([...RUN_GROUP_RETRY_REASONS]).toEqual(SystemErrorKind.enum);
+});
+
 it("exposes the complete retained retry reason registry", () => {
   expect(RUN_GROUP_RETRY_REASONS).toEqual([
     "rate_limit",
@@ -27,6 +41,7 @@ it("exposes the complete retained retry reason registry", () => {
     "sandbox_startup_loss",
     "worker_lease_loss",
     "capacity_unavailable",
+    "platform_failure",
     "authentication_failure",
     "configuration_failure",
     "schema_failure",
@@ -155,6 +170,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
         pending_count: 2,
         retryable_count: 3,
         unavailable_count: 4,
+        recoverable_count: 2,
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     ),
@@ -168,6 +184,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
     pendingCount: 2,
     retryableCount: 3,
     unavailableCount: 4,
+    recoverableCount: 2,
   });
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl(`/run-groups/${GROUP_ID}/retry-state`),

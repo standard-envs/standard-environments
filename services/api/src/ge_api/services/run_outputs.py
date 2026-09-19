@@ -1,0 +1,317 @@
+"""445: where a job's finished output lives when this host's disk lacks it. A batch
+lane ships each phase tree to its bucket by digest; the bucket is the record."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
+from ge_core.bundle import bundle_path
+from ge_core.gcp_batch.objects import NamedObjectStore
+from ge_core.harbor.batch_evidence import batch_job_dir
+from ge_core.layer_manifest import LayerEntry
+from ge_core.live_relay import LiveRelayReader
+from ge_core.live_trajectory import list_live_streams, make_stream_ref
+from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
+
+#: (job, phase) -> read-side storage of that phase's output bucket, or None.
+#: The caller owns the handle and closes it (`job_logs.phase_storage` opens one).
+LaneOutputStorage = Callable[[JobSubmission, str], Awaitable[ObjectStorage | None]]
+
+#: (job, phase) -> the named store that phase's VM pushes its live stream to, or
+#: None for a lane with no relay. The caller owns the handle and closes it.
+LiveRelayStore = Callable[[JobSubmission, str], Awaitable[NamedObjectStore | None]]
+
+
+class LaneOutputUnavailable(RuntimeError):
+    """The job's shipped tree exists but this deployment cannot open its bucket
+    (another estate after a migration); never the same as "no such trial"."""
+
+
+#: Lanes whose phases ship their output tree to a bucket (`job_logs.phase_storage`).
+REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
+#: The agent phase is the only one that publishes a live stream (414).
+LIVE_RELAY_PHASE = "agent"
+
+
+async def live_trial_refs(
+    job: JobSubmission, live_relay_store: LiveRelayStore | None
+) -> list[str]:
+    """445: a job's live streams; a batch lane's are listed from its bucket, and a
+    bucket this estate cannot open lists none rather than failing the job read."""
+    if not job.output_dir:
+        return []
+    try:
+        store = (
+            await live_relay_store(job, LIVE_RELAY_PHASE)
+            if live_relay_store is not None
+            else None
+        )
+    except LaneOutputUnavailable:
+        store = None
+    if store is not None:
+        reader = LiveRelayReader(store, job_id=job.job_id, phase=LIVE_RELAY_PHASE)
+        try:
+            names = await reader.trials()
+        except Exception as exc:  # noqa: BLE001 -- a polled read outlives a bucket blip
+            logger.warning("live trial listing failed (%s)", type(exc).__name__)
+            names = []
+        finally:
+            close = getattr(store, "close", None)
+            if close is not None:
+                await close()
+        if names:
+            return [make_stream_ref(job.job_id, name) for name in names]
+    streams = await asyncio.to_thread(
+        list_live_streams, Path(job.output_dir), job.job_id
+    )
+    return [meta.stream_ref for meta in streams]
+
+
+#: A phase tree holds Harbor's job directory here (`LOCAL_JOBS_SUBDIR`).
+_JOBS_SUBDIR = "jobs"
+#: The grader tree is the finished result; an agent-only job has just the agent's.
+_PHASE_ORDER = ("grader", "agent")
+#: Part of every slice's cache key: change it when `trial_slice` selects differently.
+_SLICE_VERSION = "trial-slice-v1"
+_OUTPUTS_DIR = "artifacts"
+
+
+def trial_slice(
+    job_id: object, trial_name: str, *, trace_file_cap: int, output_file_cap: int
+) -> Callable[[LayerEntry], bool]:
+    """445: the part of a phase tree one trial's pages can ever serve: job-level
+    files and this trial's, each under the cap its reader already enforces."""
+    job_prefix = (_JOBS_SUBDIR, str(job_id))
+
+    def select(entry: LayerEntry) -> bool:
+        parts = tuple(entry.path.split("/"))
+        in_job = parts[:2] == job_prefix
+        child = parts[2] if in_job and len(parts) > 2 else None
+        # A directory below the job directory is a trial; only this one is wanted.
+        nested = child is not None and (entry.directory or len(parts) > 3)
+        if nested and child != trial_name:
+            return False
+        if entry.directory:
+            return True
+        is_output = child == trial_name and parts[3:4] == (_OUTPUTS_DIR,)
+        return (entry.size or 0) <= (output_file_cap if is_output else trace_file_cap)
+
+    return select
+
+
+def _slice_key(
+    digest: str, job_id: object, trial_name: str, caps: tuple[int, int]
+) -> str:
+    material = "\n".join(
+        (_SLICE_VERSION, digest, str(job_id), trial_name, *map(str, caps))
+    )
+    return f"sha256:{hashlib.sha256(material.encode()).hexdigest()}"
+
+
+def phase_output_digests(
+    job: JobSubmission, phases: Iterable[JobProviderPhase | tuple[str, str | None]]
+) -> dict[str, str | None]:
+    """Each phase's shipped-tree digest: the ingested row, else the runner's own
+    handle, which carries it before (or without) an ingest."""
+    digests: dict[str, str | None] = {}
+    for phase in phases:
+        name, digest = (
+            phase if isinstance(phase, tuple) else (phase.phase, phase.output_digest)
+        )
+        digests[name] = digest
+    try:
+        reference = json.loads(job.external_ref or "{}")
+        for name in ("agent", "grader"):
+            record = reference.get(name)
+            if isinstance(record, dict) and not digests.get(name):
+                digests[name] = record.get("output_digest")
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return digests
+
+
+@dataclass(frozen=True, slots=True)
+class JobOutputReference:
+    """What `resolve_retained_output_lease` needs, plus where inside the
+    recovered tree the job's own output directory sits."""
+
+    reference: str
+    storage: ObjectStorage | None
+    subpath: PurePosixPath | None = None
+    #: A lane handle opened for this read; the resolver closes it.
+    owned: bool = False
+    #: Set for a slice: the tree the manifest is read from (`reference` then names
+    #: the slice's own cache directory) and which of its entries are rebuilt.
+    source_digest: str | None = None
+    select: Callable[[LayerEntry], bool] | None = None
+
+    def locate(self, recovered: Path) -> Path:
+        return recovered / self.subpath if self.subpath is not None else recovered
+
+    async def close(self) -> None:
+        # `ObjectStorage` has no `close`; the bucket clients a lane opens do.
+        close = getattr(self.storage, "close", None) if self.owned else None
+        if close is not None:
+            await close()
+
+
+def _complete(output_dir: Path) -> bool:
+    """The runner's own completeness marker (`_materialise` trusts the same file):
+    `materialise_dir` writes in place, so non-empty is not extracted."""
+    try:
+        return (output_dir / "result.json").is_file()
+    except OSError:
+        return False
+
+
+async def job_output_reference(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    default_storage: ObjectStorage | None,
+    artifact_cache_root: Path | None,
+    lane_output_storage: LaneOutputStorage | None,
+    trial_name: str | None = None,
+    trace_file_cap: int = 0,
+    output_file_cap: int = 0,
+    phases: tuple[str, ...] = _PHASE_ORDER,
+) -> JobOutputReference | None:
+    """The local tree while this host still has it, else the shipped phase tree:
+    one trial's slice of it when *trial_name* is given, never the whole tree."""
+    if job.output_dir is None:
+        return None
+    local = JobOutputReference(job.output_dir, default_storage)
+    # The local tree is the grader's; a caller naming another phase wants the bucket.
+    if (
+        artifact_cache_root is None
+        or lane_output_storage is None
+        or (phases == _PHASE_ORDER and _complete(Path(job.output_dir)))
+    ):
+        return local
+    rows = (
+        await session.execute(
+            sa.select(JobProviderPhase.phase, JobProviderPhase.output_digest).where(
+                JobProviderPhase.job_id == job.job_id
+            )
+        )
+    ).tuples()
+    digests = phase_output_digests(job, list(rows))
+    phase = next((name for name in phases if digests.get(name)), None)
+    if phase is None:
+        return local
+    storage = await lane_output_storage(job, phase)
+    if storage is None:
+        return local
+    digest = digests[phase]
+    assert digest is not None
+    subpath = PurePosixPath(_JOBS_SUBDIR) / str(job.job_id)
+    if trial_name is None:
+        return JobOutputReference(
+            str(bundle_path(artifact_cache_root, digest)), storage, subpath, owned=True
+        )
+    caps = (trace_file_cap, output_file_cap)
+    return JobOutputReference(
+        str(
+            bundle_path(
+                artifact_cache_root, _slice_key(digest, job.job_id, trial_name, caps)
+            )
+        ),
+        storage,
+        subpath,
+        owned=True,
+        source_digest=digest,
+        select=trial_slice(
+            job.job_id,
+            trial_name,
+            trace_file_cap=trace_file_cap,
+            output_file_cap=output_file_cap,
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PrunableTree:
+    job_id: UUID
+    job_dir: Path
+    size_bytes: int
+
+
+def _tree_bytes(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+async def _bucket_holds(
+    job: JobSubmission, phases: dict[str, str], lane_output_storage: LaneOutputStorage
+) -> bool:
+    """Every phase's shipped object answers `exists` right now; any doubt is a no."""
+    for phase, digest in phases.items():
+        storage = None
+        try:
+            storage = await lane_output_storage(job, phase)
+            if storage is None or not await storage.exists(digest):
+                return False
+        except Exception:  # noqa: BLE001 -- an unconfirmed copy is never deleted over
+            return False
+        finally:
+            close = getattr(storage, "close", None)
+            if close is not None:
+                await close()
+    return True
+
+
+async def prunable_batch_trees(
+    session: AsyncSession, *, lane_output_storage: LaneOutputStorage | None = None
+) -> list[PrunableTree]:
+    """445 S5: batch jobs whose local phase trees are safe to delete from this host:
+    terminal, ingested, each tree's digest recorded and, given storage, present."""
+    jobs = await session.scalars(
+        sa.select(JobSubmission)
+        .join(Job, Job.job_id == JobSubmission.job_id)
+        .where(
+            JobSubmission.environment.in_(REMOTE_PHASE_LANES),
+            JobSubmission.status.in_(
+                (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+            ),
+            JobSubmission.output_dir.is_not(None),
+        )
+    )
+    found = []
+    for job in jobs:
+        job_dir = batch_job_dir(Path(job.output_dir or ""))
+        if job_dir is None or job_dir.name != str(job.job_id):
+            continue
+        phases = await session.scalars(
+            sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job.job_id)
+        )
+        digests = phase_output_digests(job, list(phases))
+        on_disk = [name for name in _PHASE_ORDER if (job_dir / name).is_dir()]
+        shipped = {name: digests.get(name) or "" for name in on_disk}
+        if not on_disk or not all(shipped.values()):
+            continue
+        if lane_output_storage is None or await _bucket_holds(
+            job, shipped, lane_output_storage
+        ):
+            size = sum(_tree_bytes(job_dir / name) for name in on_disk)
+            found.append(PrunableTree(job.job_id, job_dir, size))
+    return found

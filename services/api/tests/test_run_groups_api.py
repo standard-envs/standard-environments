@@ -1814,7 +1814,7 @@ async def test_operator_retry_can_add_fresh_spend_after_automatic_spend_exhausti
 @pytest.mark.parametrize(
     "decision", ["schedule_window_exceeded", "replacement_refused"]
 )
-async def test_operator_retry_does_not_override_nonbudget_automatic_refusals(
+async def test_operator_retry_may_follow_any_finished_automatic_decision(
     client, session, users, decision
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
@@ -1858,9 +1858,11 @@ async def test_operator_retry_does_not_override_nonbudget_automatic_refusals(
         headers=as_user(USER),
     )
 
+    # 445 reverses 154 here: once the scheduler has decided, however it decided,
+    # the run is the operator's to retry ("everything should be retryable").
     assert response.status_code == 202, response.text
-    assert response.json()["affected_count"] == 0
-    assert response.json()["created_count"] == 0
+    assert response.json()["affected_count"] == 4
+    assert response.json()["created_count"] == 4
 
 
 async def test_operator_retry_rejects_a_fail_fast_reason_before_group_lookup(
@@ -1881,6 +1883,222 @@ async def test_operator_retry_rejects_a_fail_fast_reason_before_group_lookup(
     assert response.json()["detail"][0]["loc"][-2:] == ["reason_codes", 0]
 
 
+async def _ingest_failed_source(session, created) -> JobSubmission:
+    """The shape the six runs of 2026-09-18 hold in the dev database: the VM
+    succeeded, terminal bookkeeping gave up, and nothing classified the failure."""
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.SUCCEEDED
+    source.terminalization_attempts = 3
+    source.last_error = "harbor reported success but wrote no result"
+    assert source.failure_stage is None and source.failure_reason is None
+    assert source.failure_retryable is None
+    await session.flush()
+    return source
+
+
+async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-unclassified"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await _ingest_failed_source(session, created)
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.json() == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 4,
+        "unavailable_count": 0,
+        "recoverable_count": 4,
+    }
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-unclassified-1",
+            "max_replacements": 4,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert (body["affected_count"], body["created_count"]) == (4, 4)
+    replay = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-unclassified-1",
+            "max_replacements": 4,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+    assert replay.json()["replayed"] is True
+    assert replay.json()["replacement_job_ids"] == body["replacement_job_ids"]
+    reasons = set(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution.reason_code).where(
+                RunGroupAttemptExecution.predecessor_job_id == source.job_id
+            )
+        )
+    )
+    assert reasons == {SystemErrorKind.PLATFORM_FAILURE}
+
+
+async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
+    client, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="recover-results"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await _ingest_failed_source(session, created)
+    # What the runner's terminal proof recorded on the six runs of 2026-09-18.
+    source.terminal_error = "output not materialised: unexpected files under /runs/x"
+    await session.flush()
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.json()["recoverable_count"] == 4
+
+    hidden = await client.post(
+        f"/run-groups/{group_id}/recover-results", headers=as_user("dev-reviewer")
+    )
+    assert hidden.status_code == 404
+    response = await client.post(
+        f"/run-groups/{group_id}/recover-results", headers=as_user(USER)
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["recovered_job_ids"] == [str(source.job_id)]
+
+    await session.refresh(source)
+    # Exactly what `store.claim_terminalization` scans for.
+    assert source.status is RunStatus.RUNNING
+    assert source.terminal_status is RunStatus.SUCCEEDED
+    assert source.terminalization_attempts == 0
+    assert source.lease_token is None and source.finished_at is None
+    # Walk, 2026-09-18: the recovered runs succeeded but still showed this text,
+    # because the lane re-stamps `last_error` from the terminal proof's error.
+    assert source.terminal_error is None and source.last_error is None
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == jobs_before
+    )
+    again = await client.post(
+        f"/run-groups/{group_id}/recover-results", headers=as_user(USER)
+    )
+    assert again.json()["recovered_job_ids"] == []
+
+
+async def test_an_operator_rerun_is_held_to_the_account_ceiling(
+    client, api_app, session, users
+) -> None:
+    """Codex security, PR 441: the first submit calls the meter on the aggregate
+    estimate; a rerun inserted replacement jobs without asking. Red before: 202."""
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="rerun-over-ceiling"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await _ingest_failed_source(session, created)
+    source.estimated_usd = 5.0
+    await session.flush()
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=0.01)),
+    )
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "rerun-over-ceiling-1",
+            "max_replacements": 4,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 402, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == jobs_before
+    )
+
+
+@pytest.mark.parametrize("first", ["recover", "rerun"])
+async def test_free_recovery_and_a_paid_rerun_never_both_act_on_one_run(
+    client, session, users, first
+) -> None:
+    """Review finding 10 (445) said nothing coordinates the two. Both take the run
+    group's row lock, and each removes the run from the other's selection: recovery
+    makes it RUNNING (a rerun needs FAILED); a rerun makes its replacement the slot's
+    current execution (recovery reads only current executions)."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key=f"recover-or-rerun-{first}"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await _ingest_failed_source(session, created)
+    rerun_body = {
+        "idempotency_key": f"recover-or-rerun-{first}-1",
+        "max_replacements": 4,
+        "spend_ceiling_usd": "100.00",
+    }
+
+    async def recover() -> list[str]:
+        response = await client.post(
+            f"/run-groups/{group_id}/recover-results", headers=as_user(USER)
+        )
+        assert response.status_code == 202, response.text
+        return response.json()["recovered_job_ids"]
+
+    async def rerun() -> int:
+        response = await client.post(
+            f"/run-groups/{group_id}/retry", json=rerun_body, headers=as_user(USER)
+        )
+        assert response.status_code in (202, 409), response.text
+        return response.json().get("created_count", 0)
+
+    if first == "recover":
+        assert await recover() == [str(source.job_id)]
+        assert await rerun() == 0
+    else:
+        assert await rerun() > 0
+        assert await recover() == []
+
+
 async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) -> None:
     response = await client.get("/openapi.json")
 
@@ -1892,6 +2110,7 @@ async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) 
         "sandbox_startup_loss",
         "worker_lease_loss",
         "capacity_unavailable",
+        "platform_failure",
     ]
 
 
@@ -2025,9 +2244,7 @@ async def test_operator_retry_conceals_another_principals_group(
     assert response.status_code == 404, response.text
 
 
-async def test_operator_retry_does_not_select_a_model_failure(
-    client, session, users
-) -> None:
+async def test_operator_retry_selects_a_model_failure(client, session, users) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -2049,7 +2266,9 @@ async def test_operator_retry_does_not_select_a_model_failure(
         f"/run-groups/{created.json()['group_id']}/retry",
         json={
             "idempotency_key": "operator-retry-model-failure-1",
-            "reason_codes": ["sandbox_startup_loss"],
+            # Principal, 2026-09-18: "models are non deterministic one fail today
+            # might be one that passes in 5 mins" -- a model failure is retryable.
+            "reason_codes": ["platform_failure"],
             "max_replacements": 4,
             "spend_ceiling_usd": "1.00",
         },
@@ -2057,14 +2276,9 @@ async def test_operator_retry_does_not_select_a_model_failure(
     )
 
     assert response.status_code == 202, response.text
-    assert response.json() == {
-        "group_id": created.json()["group_id"],
-        "affected_count": 0,
-        "created_count": 0,
-        "skipped_count": 0,
-        "replayed": False,
-        "replacement_job_ids": [],
-    }
+    body = response.json()
+    assert (body["affected_count"], body["created_count"]) == (4, 4)
+    assert len(body["replacement_job_ids"]) == 4
 
 
 async def test_operator_retry_selects_only_requested_retryable_reasons(
@@ -3509,6 +3723,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 0,
         "retryable_count": 0,
         "unavailable_count": 0,
+        "recoverable_count": 0,
     }
 
     source.status = RunStatus.FAILED
@@ -3525,6 +3740,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 4,
         "retryable_count": 0,
         "unavailable_count": 0,
+        "recoverable_count": 0,
     }
 
     await session.execute(
@@ -3544,9 +3760,32 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
+        "recoverable_count": 0,
     }
 
+    # 445 reverses 182 here: a failure the registry will not retry is still the
+    # operator's to rerun, a model's own failure included; only a cancel is final.
     source.failure_retryable = False
+    await session.flush()
+    narrowed = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert narrowed.json() == {
+        "active_count": 0,
+        "pending_count": 0,
+        "retryable_count": 4,
+        "unavailable_count": 0,
+        "recoverable_count": 0,
+    }
+
+    source.failure_reason = "agent_execution"
+    await session.flush()
+    model_failure = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert model_failure.json()["retryable_count"] == 4
+
+    source.cancel_requested_at = datetime.now(UTC)
     await session.flush()
     unavailable = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
@@ -3556,6 +3795,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         "pending_count": 0,
         "retryable_count": 0,
         "unavailable_count": 4,
+        "recoverable_count": 0,
     }
     hidden = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user("dev-reviewer")
@@ -7802,8 +8042,8 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
 async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retryable(
     client, session, users
 ) -> None:
-    """182: the one-click default refuses cleanly rather than silently
-    doing nothing when no current failure is registry-retryable."""
+    """182/445: the one-click default refuses cleanly rather than silently doing
+    nothing; since 445 "nothing" means no failed run at all, not a model failure."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -7811,15 +8051,6 @@ async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retry
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
-    source_id = UUID(created.json()["children"][0]["job_id"])
-    source = await session.get(JobSubmission, source_id)
-    assert source is not None
-    source.status = RunStatus.FAILED
-    source.terminal_status = RunStatus.FAILED
-    source.failure_stage = "agent"
-    source.failure_reason = "agent_execution"
-    source.failure_retryable = True
-    await session.flush()
 
     response = await client.post(
         f"/run-groups/{created.json()['group_id']}/retry",
@@ -8444,3 +8675,23 @@ async def test_a_max_concurrency_past_the_column_range_is_refused_not_a_500(
     response = await client.post("/run-groups", json=request, headers=as_user(USER))
 
     assert response.status_code == 422, response.text
+
+
+async def test_every_declaration_of_the_operator_retry_reasons_agrees(session) -> None:
+    """Review finding 11 (445): the set lived in four places and the ORM literal had
+    already drifted. Core declares it once; the API enum and the live database
+    constraint are held to it here, the web list in `run-groups-client.test.ts`."""
+    import re
+
+    from ge_api.schemas import OperatorRetryReason
+    from ge_core.retry_policy import OPERATOR_RETRYABLE_SYSTEM_ERRORS
+
+    declared = [kind.value for kind in OPERATOR_RETRYABLE_SYSTEM_ERRORS]
+    assert [reason.value for reason in OperatorRetryReason] == declared
+    definition = await session.scalar(
+        sa.text(
+            "select pg_get_constraintdef(oid) from pg_constraint where conname = "
+            "'ck_run_group_operator_retry_reasons_reason_retryable'"
+        )
+    )
+    assert sorted(re.findall(r"'([a-z0-9_]+)'", definition)) == sorted(declared)

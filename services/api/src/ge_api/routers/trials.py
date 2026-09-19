@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 from contextlib import suppress
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -42,6 +43,8 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     ImageLivenessDep,
+    LaneOutputs,
+    LiveRelays,
     OriginalArtifactStorage,
 )
 from ge_api.schemas import (
@@ -67,7 +70,6 @@ from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
     JobSubmissionRefused,
     grading_evidence_refusal,
-    grading_judge_switchable,
     grading_replacement_is_active,
     grading_replacement_order,
     grading_source_judge,
@@ -80,6 +82,7 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
+from ge_api.services.run_outputs import LaneOutputStorage, LaneOutputUnavailable
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -103,9 +106,12 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
+    RelayTrialStream,
     ResolvedTrialStream,
     current_attempt_failure,
     may_continue_trial_stream,
+    relay_final_trajectory,
+    relay_stream_meta,
     resolve_trial_stream,
 )
 from ge_api.services.trial_stream_auth_cache import (
@@ -114,6 +120,7 @@ from ge_api.services.trial_stream_auth_cache import (
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
+    LiveStreamMeta,
     LiveStreamState,
     TrajectoryAvailability,
     read_meta,
@@ -149,22 +156,11 @@ async def _analysis_read(
 _PROJECTION_SLOTS = asyncio.Semaphore(2)
 
 
-async def _authoritative_or_projected_trajectory(
-    resolved: ResolvedTrialStream,
-) -> tuple[dict[str, Any] | None, TrajectoryAvailability]:
-    """The sealed trajectory (text bounded) or its structured re-fold (181),
-    plus whether a `None` result means absent (419) or refused."""
-    availability, trajectory = await asyncio.to_thread(
-        resolved.authoritative_trajectory_state
-    )
-    if trajectory is None:
-        return None, availability
-    async with _PROJECTION_SLOTS:
-        projected = await asyncio.to_thread(
-            project_oversized_transcript, resolved.trial_dir, resolved.meta.agent_name
-        )
+def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
+    """The sealed document bounded, or its structured re-fold (181) when it is one
+    oversized agent step."""
     if projected is None:
-        return bound_trajectory(trajectory), availability
+        return bound_trajectory(trajectory)
     folded = projected.model_dump(mode="json")
     # Top-level metadata stays authoritative; empty sealed agent fields defer to fold
     agent = trajectory.get("agent")
@@ -173,23 +169,100 @@ async def _authoritative_or_projected_trajectory(
         for key, value in (agent if isinstance(agent, dict) else {}).items()
         if value not in (None, {}, "")
     }
-    return (
-        bound_trajectory(
-            {
-                **trajectory,
-                "schema_version": folded["schema_version"],
-                "agent": {**folded["agent"], **sealed_agent},
-                "steps": folded["steps"],
-            }
-        ),
-        availability,
+    return bound_trajectory(
+        {
+            **trajectory,
+            "schema_version": folded["schema_version"],
+            "agent": {**folded["agent"], **sealed_agent},
+            "steps": folded["steps"],
+        }
     )
+
+
+async def _authoritative_or_projected_trajectory(
+    resolved: ResolvedTrialStream, trial_dir: Path
+) -> tuple[dict[str, Any] | None, TrajectoryAvailability]:
+    """The sealed trajectory or its re-fold, plus whether a `None` result means
+    absent (419) or refused."""
+    availability, trajectory = await asyncio.to_thread(
+        resolved.authoritative_trajectory_state
+    )
+    if trajectory is None:
+        return None, availability
+    async with _PROJECTION_SLOTS:
+        projected = await asyncio.to_thread(
+            project_oversized_transcript, trial_dir, resolved.meta.agent_name
+        )
+    return _fold_into(trajectory, projected), availability
+
+
+_CLOSING_STATES = frozenset(
+    {LiveStreamState.COMPLETE, LiveStreamState.FAILED, LiveStreamState.CANCELLED}
+)
+
+
+async def _closing_failure(
+    meta: LiveStreamMeta, resolved: ResolvedTrialStream, stream_sessionmaker: Any
+) -> dict[str, Any] | None:
+    """166: ingest can commit after resolve, so a frozen attempt_failure would
+    miss the failure; re-read it once the trial id is known."""
+    if meta.state is not LiveStreamState.COMPLETE or meta.trial_id is None:
+        return resolved.attempt_failure
+    async with stream_sessionmaker() as attempt_session:
+        return await current_attempt_failure(attempt_session, meta.trial_id)
+
+
+def _closing_events(
+    meta: LiveStreamMeta,
+    trajectory: dict[str, Any] | None,
+    availability: TrajectoryAvailability,
+    failure: dict[str, Any] | None,
+) -> list[str]:
+    """The event that ends a stream; one shape for the file and the bucket path."""
+    if meta.state is not LiveStreamState.COMPLETE:
+        payload = _public_meta(meta)
+        if trajectory is not None:
+            payload["trajectory"] = trajectory
+        return [_sse(meta.state.value, payload)]
+    # 419: an absent (never-written) trajectory is not a refusal; it falls to
+    # the attempt-failure check below.
+    if trajectory is None and availability is TrajectoryAvailability.REFUSED:
+        return [
+            _sse(
+                "failed",
+                {"state": "failed", "detail": "authoritative trajectory unavailable"},
+            )
+        ]
+    trial_id = str(meta.trial_id) if meta.trial_id else None
+    if failure is not None:
+        return [
+            _sse(
+                "failed",
+                {
+                    "state": "failed",
+                    "detail": failure.get("message")
+                    or failure.get("code")
+                    or "attempt failed",
+                    "attempt_failure": failure,
+                    "trial_id": trial_id,
+                    "trajectory": trajectory,
+                },
+            )
+        ]
+    return [
+        _sse(
+            "complete",
+            {"state": "complete", "trial_id": trial_id, "trajectory": trajectory},
+        )
+    ]
 
 
 class EventStreamResponse(StreamingResponse):
     media_type = "text/event-stream"
 
 
+#: How often an open bucket stream asks for batches past its cursor.
+_RELAY_POLL_SECONDS = 1.5
 #: Watch timeouts (250 ms each) tolerated before the meta is re-read unprompted.
 _QUIET_TICKS_BEFORE_REREAD = 4
 
@@ -205,21 +278,30 @@ async def stream_trial(
     session: DbSession,
     services: CoreServices,
     artifact_storage: ArtifactStorage,
+    lane_outputs: LaneOutputs,
+    live_relays: LiveRelays,
     settings: ApiConfig,
     trial_id: str,
 ) -> StreamingResponse:
-    """Stream normalized preview steps, then the worker-sealed ATIF document."""
-    resolved = await resolve_trial_stream(
-        session,
-        principal,
-        trial_id,
-        storage=artifact_storage,
-        artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
-        max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
-        max_cache_bytes=settings.trial_artifact_cache_max_bytes,
-        max_snapshot_files=settings.trial_artifact_snapshot_max_files,
-        max_cache_files=settings.trial_artifact_cache_max_files,
-    )
+    """Stream normalized preview steps, then the final ATIF document: a batch
+    lane's from its bucket (445), the docker lane's from the worker's files."""
+    output_lease: dict[str, Any] = {
+        "storage": artifact_storage,
+        "artifact_cache_root": services.settings.bundle_root / "trial-artifacts",
+        "lane_output_storage": lane_outputs,
+        "max_snapshot_bytes": settings.trial_artifact_snapshot_max_bytes,
+        "max_cache_bytes": settings.trial_artifact_cache_max_bytes,
+        "max_snapshot_files": settings.trial_artifact_snapshot_max_files,
+        "max_cache_files": settings.trial_artifact_cache_max_files,
+    }
+    try:
+        resolved = await resolve_trial_stream(
+            session, principal, trial_id, live_relay_store=live_relays, **output_lease
+        )
+    except LaneOutputUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -235,11 +317,108 @@ async def stream_trial(
     except ValueError:
         cursor = 0
 
-    async def unleased_events():
+    async def reauthorize() -> bool:
+        async with stream_sessionmaker() as authorization_session:
+            return await may_continue_trial_stream(
+                authorization_session, principal, resolved
+            )
+
+    async def still_authorized() -> bool:
+        """A draft's editors change while a stream is open; a run's owner does not."""
+        if resolved.draft_id is None:
+            return True
+        cache = getattr(
+            request.app.state,
+            "trial_stream_authorization_cache",
+            trial_stream_authorization_cache,
+        )
+        return await cache.authorize(
+            (principal.user_id, resolved.task_id or resolved.draft_id), reauthorize
+        )
+
+    async def relay_events(relay: RelayTrialStream):
+        """445: bucket batches become `step` events; the database says when the
+        trial is over, and the shipped tree supplies the final document."""
+        nonlocal cursor
+        sequence = 0
+        degraded_announced = False
+        previous_meta: LiveStreamMeta | None = None
+        meta = resolved.meta
+        try:
+            while True:
+                if not await still_authorized():
+                    return
+                steps, reached = await relay.reader.steps(
+                    relay.trial_name, after_sequence=sequence, after_step=cursor
+                )
+                # One read is a capped page: more may be waiting right behind it.
+                advanced, sequence = reached > sequence, reached
+                stalled_at = getattr(relay.reader, "stalled_at", None)
+                if stalled_at is not None and meta.state is LiveStreamState.RUNNING:
+                    # Review finding 4: a wedged preview is not a quiet one.
+                    meta = meta.model_copy(
+                        update={
+                            "state": LiveStreamState.DEGRADED,
+                            "detail": f"live preview is waiting on {stalled_at}",
+                        }
+                    )
+                for step in steps:
+                    cursor = step["step_id"]
+                    yield _sse("step", step, event_id=cursor)
+                if meta != previous_meta:
+                    yield _sse("state", _public_meta(meta))
+                    previous_meta = meta
+                if meta.state is LiveStreamState.UNSUPPORTED:
+                    yield _sse(meta.state.value, _public_meta(meta))
+                    return
+                if meta.state is not LiveStreamState.DEGRADED:
+                    degraded_announced = False
+                elif not degraded_announced:
+                    yield _sse(meta.state.value, _public_meta(meta))
+                    degraded_announced = True
+                if meta.state in _CLOSING_STATES and not advanced:
+                    async with stream_sessionmaker() as closing_session:
+                        (
+                            availability,
+                            trajectory,
+                            projected,
+                        ) = await relay_final_trajectory(
+                            closing_session,
+                            resolved,
+                            secrets=services.secrets,
+                            trial_id=meta.trial_id,
+                            **output_lease,
+                        )
+                    document = (
+                        _fold_into(trajectory, projected)
+                        if trajectory is not None
+                        else None
+                    )
+                    failure = await _closing_failure(
+                        meta, resolved, stream_sessionmaker
+                    )
+                    for closing in _closing_events(
+                        meta, document, availability, failure
+                    ):
+                        yield closing
+                    return
+                if await request.is_disconnected():
+                    return
+                if not advanced:
+                    await asyncio.sleep(_RELAY_POLL_SECONDS)
+                pushed = await relay.reader.meta(relay.trial_name)
+                async with stream_sessionmaker() as meta_session:
+                    meta = await relay_stream_meta(
+                        meta_session, resolved.job_id, relay.trial_name, pushed or meta
+                    )
+        finally:
+            await relay.close()
+
+    async def unleased_events(trial_dir: Path):
         nonlocal cursor
         degraded_announced = False
         watcher = awatch(
-            resolved.trial_dir,
+            trial_dir,
             debounce=50,
             step=10,
             rust_timeout=250,
@@ -247,15 +426,9 @@ async def stream_trial(
         )
         next_change = asyncio.create_task(anext(watcher))
 
-        async def reauthorize() -> bool:
-            async with stream_sessionmaker() as authorization_session:
-                return await may_continue_trial_stream(
-                    authorization_session, principal, resolved
-                )
-
         try:
             await asyncio.sleep(0)
-            initial_snapshot = await asyncio.to_thread(read_meta, resolved.trial_dir)
+            initial_snapshot = await asyncio.to_thread(read_meta, trial_dir)
             if initial_snapshot is None:
                 yield _sse(
                     "failed",
@@ -267,26 +440,14 @@ async def stream_trial(
             quiet_ticks = 0
             yield _sse("state", _public_meta(previous_meta))
             while True:
-                if resolved.draft_id is not None and not await getattr(
-                    request.app.state,
-                    "trial_stream_authorization_cache",
-                    trial_stream_authorization_cache,
-                ).authorize(
-                    (
-                        principal.user_id,
-                        resolved.task_id or resolved.draft_id,
-                    ),
-                    reauthorize,
-                ):
+                if not await still_authorized():
                     return
                 if files_changed:
                     if initial_snapshot is not None:
                         meta = initial_snapshot
                         initial_snapshot = None
                     else:
-                        refreshed = await asyncio.to_thread(
-                            read_meta, resolved.trial_dir
-                        )
+                        refreshed = await asyncio.to_thread(read_meta, trial_dir)
                         if refreshed is None:
                             yield _sse(
                                 "failed",
@@ -299,7 +460,7 @@ async def stream_trial(
                         meta = refreshed
                     if meta.last_step_id > cursor:
                         steps = await asyncio.to_thread(
-                            read_steps, resolved.trial_dir, after=cursor
+                            read_steps, trial_dir, after=cursor
                         )
                         for step in steps:
                             cursor = step["step_id"]
@@ -316,76 +477,20 @@ async def stream_trial(
                             degraded_announced = True
                     else:
                         degraded_announced = False
-                    if meta.state is LiveStreamState.COMPLETE:
+                    if meta.state in _CLOSING_STATES:
                         (
                             trajectory,
                             availability,
-                        ) = await _authoritative_or_projected_trajectory(resolved)
-                        # 419: an absent (never-written) trajectory is not a
-                        # refusal — it falls to the attempt-failure check below.
-                        if (
-                            trajectory is None
-                            and availability is TrajectoryAvailability.REFUSED
+                        ) = await _authoritative_or_projected_trajectory(
+                            resolved, trial_dir
+                        )
+                        failure = await _closing_failure(
+                            meta, resolved, stream_sessionmaker
+                        )
+                        for closing in _closing_events(
+                            meta, trajectory, availability, failure
                         ):
-                            yield _sse(
-                                "failed",
-                                {
-                                    "state": "failed",
-                                    "detail": "authoritative trajectory unavailable",
-                                },
-                            )
-                        else:
-                            # 166: ingest can commit after resolve, so a
-                            # frozen attempt_failure would miss the failure.
-                            failure = resolved.attempt_failure
-                            if meta.trial_id is not None:
-                                async with stream_sessionmaker() as attempt_session:
-                                    failure = await current_attempt_failure(
-                                        attempt_session, meta.trial_id
-                                    )
-                            if failure is not None:
-                                yield _sse(
-                                    "failed",
-                                    {
-                                        "state": "failed",
-                                        "detail": failure.get("message")
-                                        or failure.get("code")
-                                        or "attempt failed",
-                                        "attempt_failure": failure,
-                                        "trial_id": (
-                                            str(meta.trial_id)
-                                            if meta.trial_id
-                                            else None
-                                        ),
-                                        "trajectory": trajectory,
-                                    },
-                                )
-                            else:
-                                yield _sse(
-                                    "complete",
-                                    {
-                                        "state": "complete",
-                                        "trial_id": (
-                                            str(meta.trial_id)
-                                            if meta.trial_id
-                                            else None
-                                        ),
-                                        "trajectory": trajectory,
-                                    },
-                                )
-                        return
-                    if meta.state in {
-                        LiveStreamState.FAILED,
-                        LiveStreamState.CANCELLED,
-                    }:
-                        payload = _public_meta(meta)
-                        (
-                            trajectory,
-                            _availability,
-                        ) = await _authoritative_or_projected_trajectory(resolved)
-                        if trajectory is not None:
-                            payload["trajectory"] = trajectory
-                        yield _sse(meta.state.value, payload)
+                            yield closing
                         return
                 if await request.is_disconnected():
                     return
@@ -407,13 +512,18 @@ async def stream_trial(
             await watcher.aclose()
 
     async def events():
+        if resolved.relay is not None:
+            async for event in relay_events(resolved.relay):
+                yield event
+            return
+        assert resolved.trial_dir is not None
         with resolved.cache_lease():
-            async for event in unleased_events():
+            async for event in unleased_events(resolved.trial_dir):
                 yield event
 
     return EventStreamResponse(
         events(),
-        background=BackgroundTask(resolved.close),
+        background=BackgroundTask(resolved.aclose),
         headers={
             "Cache-Control": "private, no-store",
             "Vary": "X-Dev-User",
@@ -630,9 +740,6 @@ async def get_trial(
         # Evidence and eligibility are the root's; the grading settings a
         # regrade keeps are this trial's own job (Codex PR 397 r2).
         detail.grading_source_judge = await grading_source_judge(session, source_job)
-        detail.grading_judge_switchable = grading_judge_switchable(
-            detail.grading_source_judge
-        )
         retry_job = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.retry_of_trial_id == root.trial_id)
@@ -701,6 +808,7 @@ async def retry_trial_grading(
     services: CoreServices,
     trial_id: UUID,
     image_liveness: ImageLivenessDep,
+    settings: ApiConfig,
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
     request = body or GradingRetryRequest()
@@ -716,6 +824,10 @@ async def retry_trial_grading(
             env=request.env,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
             image_liveness=image_liveness,
+            estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=(
+                settings.job_blended_usd_per_million_tokens
+            ),
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc
@@ -892,6 +1004,7 @@ async def list_trial_artifacts(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> list[TrialArtifactRead]:
@@ -914,6 +1027,7 @@ async def list_trial_artifacts(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -937,6 +1051,7 @@ async def get_trial_projected_transcript(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
 ) -> ProjectedTranscriptRead:
@@ -950,6 +1065,7 @@ async def get_trial_projected_transcript(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -984,6 +1100,7 @@ async def download_trial_output(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
@@ -997,6 +1114,7 @@ async def download_trial_output(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -1029,6 +1147,7 @@ async def get_trial_output(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
@@ -1042,6 +1161,7 @@ async def get_trial_output(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -1069,6 +1189,7 @@ async def download_trial_artifact(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
     name: str,
@@ -1086,6 +1207,7 @@ async def download_trial_artifact(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -1118,6 +1240,7 @@ async def get_trial_artifact(
     services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
     name: str,
@@ -1138,6 +1261,7 @@ async def get_trial_artifact(
         original_artifact_storage,
         settings,
         trial_id,
+        lane_outputs=lane_outputs,
     )
     if resolved is None:
         raise HTTPException(
@@ -1185,6 +1309,36 @@ async def _resolve_trial_artifacts(
     original_artifact_storage: OriginalArtifactStorage,
     settings: ApiConfig,
     trial_id: UUID,
+    *,
+    lane_outputs: LaneOutputStorage | None = None,
+) -> ResolvedTrialArtifacts | None:
+    try:
+        return await _resolve_trial_artifacts_or_raise(
+            session,
+            principal,
+            services,
+            artifact_storage,
+            original_artifact_storage,
+            settings,
+            trial_id,
+            lane_outputs=lane_outputs,
+        )
+    except LaneOutputUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+
+async def _resolve_trial_artifacts_or_raise(
+    session: DbSession,
+    principal: Principal,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
+    *,
+    lane_outputs: LaneOutputStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
     return await resolve_trial_artifacts(
         session,
@@ -1193,6 +1347,7 @@ async def _resolve_trial_artifacts(
         storage=artifact_storage,
         original_storage=original_artifact_storage,
         artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+        lane_output_storage=lane_outputs,
         max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
         max_cache_bytes=settings.trial_artifact_cache_max_bytes,
         max_snapshot_files=settings.trial_artifact_snapshot_max_files,

@@ -153,6 +153,8 @@ _JOB_STAT_COLUMNS = (
 )
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _GRADER_WINDOW = "_ge_grader_window"
+#: 445: the agent VM streams under ITS trial's name; the ingested row is the grader's.
+AGENT_TRIAL_NAME_KEY = "_ge_agent_trial_name"
 _EVIDENCE_REASON = "_ge_evidence_reason"
 #: What the gateway logged against the job's virtual key (166); job-scoped.
 GATEWAY_USAGE_KEY = "_ge_gateway_usage"
@@ -239,6 +241,7 @@ class _TrialEvidence:
     replay_payload_hmac: Callable[[object], str | None] | None = None
     #: Batch regrade trial's own window; the row carries the agent trial's.
     grader_window: Mapping[str, Any] | None = None
+    agent_trial_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,6 +441,7 @@ def _read_trial_results(
         agent_model_calls_digest = None
         verifier_stdout = None
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
+        agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
         if evidence.sidecars_allowed:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
@@ -484,6 +488,7 @@ def _read_trial_results(
                     agent_record=agent_record,
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
+                    agent_trial_name=agent_trial.name if agent_trial else None,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -1170,6 +1175,8 @@ async def ingest_trial_result(
     harbor_payload.update(evidence_projection)
     if evidence.grader_window:
         harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
+    if evidence.agent_trial_name:
+        harbor_payload[AGENT_TRIAL_NAME_KEY] = evidence.agent_trial_name
     if _gateway_usage is not None:
         harbor_payload[GATEWAY_USAGE_KEY] = _gateway_usage.projection()
     if attempt_failure is not None:

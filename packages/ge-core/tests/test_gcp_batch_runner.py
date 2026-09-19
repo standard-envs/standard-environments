@@ -5465,109 +5465,84 @@ def test_preflight_caps_a_launch_named_boot_disk_at_the_estate_maximum() -> None
     assert any("not a whole number" in r for r in bad)
 
 
-async def test_materialise_keeps_the_live_state_the_worker_pulled(
+async def test_materialise_discards_whatever_an_unfinished_tree_holds(
     tmp_path: Path,
 ) -> None:
-    """The worker pulls `.ge-live/` into the grader tree while the VM runs
-    (414 layer 3); terminal materialisation must keep it, not refuse the tree."""
-    from ge_core.live_relay import LOG_TAIL_NAME
-
-    h = Harness(tmp_path)
-    spec = h.spec()
-    handle = await h.launch(spec)
-    agent_name = h.job_name(spec.job_id, BatchPhase.AGENT)
-    h.batch.set_state(agent_name, SUCCEEDED)
-    await h.ship_done(spec.job_id, BatchPhase.AGENT)
-    handle = await h.runner.status(handle)
-    assert _typed(handle).phase is BatchPhase.GRADER
-    assert handle.output_dir is not None
-    pulled = handle.output_dir / "task__trial" / ".ge-live"
-    pulled.mkdir(parents=True)
-    (pulled / "relay-cursor.json").write_text('{"sequence": 3}')
-    (handle.output_dir / LOG_TAIL_NAME).write_bytes(b"tail")
-
-    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
-    await h.ship_done(spec.job_id, BatchPhase.GRADER)
-    handle = await h.runner.status(handle)
-
-    assert handle.status is RunStatus.SUCCEEDED
-    assert _typed(handle).materialised
-    assert (handle.output_dir / "result.json").is_file()
-    assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 3}'
-    assert (handle.output_dir / LOG_TAIL_NAME).read_bytes() == b"tail"
-
-
-async def test_live_relay_pulls_the_agent_phase_objects_into_the_output_dir(
-    tmp_path: Path,
-) -> None:
-    """The runner hands the worker a pull bound to the lane's named store."""
-    from ge_core.live_relay import LiveRelayPush
-    from ge_core.live_trajectory import (
-        LiveStepBatch,
-        LiveTailCursor,
-        append_step_batch,
-        make_stream_ref,
-        read_meta,
-    )
-
-    h = Harness(tmp_path)
-    spec = h.spec()
-    handle = await h.launch(spec)
-    vm_out = tmp_path / "vm" / "jobs" / str(spec.job_id)
-    trial = vm_out / "task__trial"
-    (trial / "agent").mkdir(parents=True)
-    append_step_batch(
-        trial,
-        LiveStepBatch(
-            stream_ref=make_stream_ref(spec.job_id, "task__trial"),
-            cursor=LiveTailCursor(
-                source="agent/x.txt",
-                device=1,
-                inode=1,
-                offset=10,
-                checkpoint_sha256="sha256:" + "0" * 64,
-                event_count=1,
-            ),
-            steps=[
-                {"step_id": 1, "timestamp": None, "source": "agent", "message": "hi"}
-            ],
-            last_step_id=1,
-        ),
-    )
-    await LiveRelayPush(h.named, job_id=spec.job_id, phase="agent").sync(vm_out)
-
-    pull = await h.runner.live_relay(spec.job_id)
-    assert pull is not None
-    assert handle.output_dir is not None
-    report = await pull.pull(handle.output_dir)
-
-    assert report.trials == ["task__trial"]
-    assert report.batches_applied == 1
-    assert read_meta(handle.output_dir / "task__trial") is None  # meta not pushed
-    assert (handle.output_dir / "task__trial" / ".ge-live").is_dir()
-
-
-async def test_a_failed_materialisation_restores_the_pulled_live_state(
-    tmp_path: Path,
-) -> None:
-    """A transient extraction failure must leave the pulled `.ge-live/` where the
-    next attempt (and the API) finds it, not stranded in the stash (Codex, 418)."""
-    from ge_core.live_relay import LOG_TAIL_NAME
-
+    """445: the bucket is the record. Six succeeded runs failed on 2026-09-18 when
+    `_materialise` refused a tree holding a file it did not expect; now anything in
+    a tree with no `result.json` marker is thrown away and the archive extracted.
+    Replaces the three stash tests: no worker writes previews here any more."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
     handle = await h.runner.status(handle)
+    assert _typed(handle).phase is BatchPhase.GRADER
     assert handle.output_dir is not None
-    pulled = handle.output_dir / "task__trial" / ".ge-live"
-    pulled.mkdir(parents=True)
-    (pulled / "relay-cursor.json").write_text('{"sequence": 3}')
-    (handle.output_dir / LOG_TAIL_NAME).write_bytes(b"tail")
+    # What an older worker build left behind, plus a file nobody can name.
+    leftovers = [
+        handle.output_dir / ".ge-live-relay-position.json",
+        handle.output_dir / "harbor.log.tail",
+        handle.output_dir / "task__trial" / ".ge-live" / "relay-cursor.json",
+        handle.output_dir / "stray.bin",
+    ]
+    for leftover in leftovers:
+        leftover.parent.mkdir(parents=True, exist_ok=True)
+        leftover.write_bytes(b"left behind")
+
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
 
+    assert handle.status is RunStatus.SUCCEEDED, handle.error
+    assert _typed(handle).materialised
+    assert (handle.output_dir / "result.json").is_file()
+    assert not any(leftover.exists() for leftover in leftovers)
+
+
+async def test_a_finished_job_keeps_nothing_on_the_worker_but_its_handle(
+    tmp_path: Path,
+) -> None:
+    """445 S4: a full two-phase run, then the worker's post-ack discard. 61 GB of
+    these trees had piled up; the bucket is the record, so `collect` can always
+    bring one back (a recovery, a second replica)."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED and handle.output_dir is not None
+    assert (handle.output_dir / "result.json").is_file()
+
+    removed = h.runner.discard_output(spec.job_id)
+
+    job_dir = h.runner.job_dir(spec.job_id)
+    assert sorted(removed) == [".agent.manifest", ".grader.manifest", "agent", "grader"]
+    assert [p.name for p in job_dir.iterdir() if p.is_dir()] == []
+    assert not list(job_dir.glob(".*.manifest"))
+    assert (job_dir / "handle.json").is_file()
+    assert await h.runner.collect(handle)  # the bucket still answers
+    assert (handle.output_dir / "result.json").is_file()
+
+
+async def test_collect_fetches_a_result_the_terminal_poll_failed_to_extract(
+    tmp_path: Path,
+) -> None:
+    """The bucket is the record: six succeeded runs failed on 2026-09-18 because
+    `collect` read only the local tree a failed extraction had left empty (445)."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
     real = h.runner._materialise_digest
     calls = 0
 
@@ -5580,13 +5555,50 @@ async def test_a_failed_materialisation_restores_the_pulled_live_state(
 
     h.runner._materialise_digest = flaky  # type: ignore[method-assign]
     handle = await h.runner.status(handle)  # terminal; the extraction failed
-    assert "output not materialised" in (handle.error or "")
-    assert not _typed(handle).materialised
-    assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 3}'
-    assert (handle.output_dir / LOG_TAIL_NAME).read_bytes() == b"tail"
-    assert not (h.runner.job_dir(spec.job_id) / ".live-grader").exists()
+    assert handle.output_dir is not None
+    assert not (handle.output_dir / "result.json").exists()
 
-    typed = await h.runner._materialise(_typed(handle))  # the retry
-    assert typed.materialised
+    result = await h.runner.collect(handle)
+
+    assert isinstance(result, dict) and result
     assert (handle.output_dir / "result.json").is_file()
-    assert (pulled / "relay-cursor.json").read_text() == '{"sequence": 3}'
+    typed = h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.materialised
+
+
+async def test_collect_on_another_worker_recovers_from_the_durable_handle(
+    tmp_path: Path,
+) -> None:
+    """Review C1 (445): recovery lands on whichever replica claims the row, which
+    never held `handle.json`; `external_ref` is the handle, as `status` reads it."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.external_ref is not None
+
+    replica = GcpBatchRunner(
+        tmp_path / "another-worker-runs",
+        settings=h.settings,
+        task_cas=CasLocation(bucket="proj-cas", project=PROJECT),
+        clients=h._clients,
+        n_concurrent_trials=2,
+        clock=lambda: h.now,
+    )
+    # What the worker's terminalization lane builds from the database row.
+    claimed = RunHandle(
+        job_id=spec.job_id,
+        status=RunStatus.RUNNING,
+        external_ref=handle.external_ref,
+        output_dir=replica._output_dir(spec.job_id),
+    )
+
+    result = await replica.collect(claimed)
+
+    assert isinstance(result, dict) and result
+    assert (replica._output_dir(spec.job_id) / "result.json").is_file()

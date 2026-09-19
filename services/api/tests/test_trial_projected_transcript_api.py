@@ -62,7 +62,7 @@ async def test_cancelled_projection_wait_releases_resolved_snapshot_lease(
     monkeypatch.setattr(router, "_PROJECTION_SLOTS", asyncio.Semaphore(0))
     request = asyncio.create_task(
         router.get_trial_projected_transcript(
-            None, None, None, None, None, None, resolved.trial_id
+            None, None, None, None, None, None, None, resolved.trial_id
         )
     )
     await resolved_ready.wait()

@@ -183,9 +183,9 @@ it("names a judge failure that will repeat and regrades with a picked judge", as
   vi.restoreAllMocks();
 });
 
-it("hides credentialless self-hosted judges from the regrade picker", async () => {
-  // Codex PR 395 r2: a regrade clones the source's gateway route, so a
-  // self-hosted judge (provider_route, no credential) can never be reached.
+it("offers credentialless self-hosted judges in the regrade picker (445)", async () => {
+  // 445 reverses PR 395 r2: a regrade rebuilds the gateway route for a switched
+  // judge, so a self-hosted judge (provider_route, no credential) is a valid pick.
   vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([
     ...JUDGE_SOURCES,
     {
@@ -225,8 +225,8 @@ it("hides credentialless self-hosted judges from the regrade picker", async () =
   await screen.findByRole("option", { name: "codex — Codex CLI" });
 
   expect(
-    screen.queryByRole("option", { name: "self-hosted — your servers" }),
-  ).not.toBeInTheDocument();
+    screen.getByRole("option", { name: "self-hosted — your servers" }),
+  ).toBeInTheDocument();
   vi.restoreAllMocks();
 });
 
