@@ -844,6 +844,10 @@ it("offers a free result recovery for runs that finished on the VM (445)", async
   expect(
     await screen.findByText("6 finished on the VM; only reading the result failed"),
   ).toBeVisible();
+  const listReads = () =>
+    fetchMock.mock.calls.filter(([input]) => String(input).includes("/run-groups?"))
+      .length;
+  const listReadsBefore = listReads();
   fireEvent.click(screen.getByRole("button", { name: "Recover results (free)" }));
 
   await waitFor(() =>
@@ -854,6 +858,8 @@ it("offers a free result recovery for runs that finished on the VM (445)", async
   expect(
     fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/recover-results")),
   ).toHaveLength(1);
+  // PR 441 review: recovery moves failed rows to succeeded, so the list re-reads.
+  await waitFor(() => expect(listReads()).toBeGreaterThan(listReadsBefore));
 });
 
 it("retries only current typed failures and reports affected, created, and skipped counts", async () => {

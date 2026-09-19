@@ -261,6 +261,9 @@ function GroupRow({
           exact: true,
         }),
         queryClient.invalidateQueries({
+          queryKey: ["run-groups", devUserId, datasetId],
+        }),
+        queryClient.invalidateQueries({
           queryKey: ["run-group-retry-state", devUserId, group.groupId],
         }),
         queryClient.invalidateQueries({ queryKey: ["runs"] }),
