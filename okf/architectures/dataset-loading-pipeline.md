@@ -408,8 +408,17 @@ A batch lane's finished run is served through the same cache (ticket 445,
 `services/api/src/ge_api/services/run_outputs.py`). `job_output_reference` returns
 the job's own `output_dir` only while this host holds a complete tree (the runner's
 `result.json` marker, since `materialise_dir` writes in place and a killed extraction
-leaves a non-empty one), and otherwise the grader phase's shipped tree (the agent's for a job that never
-graded), addressed by `phase_output_digests` and opened through
+leaves a non-empty one) that is not scratch, and otherwise the grader phase's shipped
+tree (the agent's for a job that never graded). Scratch is a tree with its
+`.grader.manifest` receipt beside it (ticket 449): since 445 D6 that tree is only
+the ingest slice and the worker deletes it right after the terminal ack, so a
+read that started on it could lose its files mid-request or list fewer artifacts
+than the bucket slice. A whole tree from before 445 has no receipt and is still
+read locally, so unpruned old jobs neither re-download nor depend on their
+bucket. When the bucket cannot be opened (`LaneOutputUnavailable`) a complete
+scratch tree is still returned, because it beats a 503
+(`test_a_scratch_tree_is_never_the_record_while_the_bucket_can_serve`). The shipped
+tree is addressed by `phase_output_digests` and opened through
 `job_logs.phase_storage`, the opener retained job logs already used for GCP and
 AWS. The job's directory sits at `jobs/<job_id>` inside that tree. The API never
 rebuilds the whole tree: `trial_slice` selects job-level files and the requested

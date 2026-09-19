@@ -1045,6 +1045,65 @@ async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_
         lease.close()
 
 
+@pytest.mark.parametrize("bucket", ["serves", "cannot be opened"])
+async def test_a_scratch_tree_is_never_the_record_while_the_bucket_can_serve(
+    session, users, tmp_path, bucket
+) -> None:
+    """449: since D6 the worker's tree is an ingest slice it deletes after the ack
+    (its `.grader.manifest` receipt says so); a read must not start on it."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.run_outputs import LaneOutputUnavailable
+    from ge_api.services.trial_artifacts import resolve_job_output_lease
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.harbor.batch_evidence import manifest_receipt
+
+    task = await _task(
+        session, name=f"scratch-{bucket[:6]}", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    (Path(job.output_dir) / "result.json").write_text("{}")
+    tree = Path(job.output_dir).parent.parent
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(tree)
+    # What `extract_phase_tree` leaves beside a slice: the shipped manifest's bytes.
+    manifest_receipt(tree).write_bytes(await lane_bucket.get_bytes(shipped.digest))
+    job.environment = "gcpbatch"
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+
+    async def lane_output_storage(job, phase: str):
+        if bucket == "cannot be opened":
+            raise LaneOutputUnavailable("the job's bucket is in another estate")
+        return lane_bucket
+
+    path, _, digest, lease = await resolve_job_output_lease(
+        session,
+        job,
+        artifact_cache_root=tmp_path / "cache",
+        lane_output_storage=lane_output_storage,
+    )
+    try:
+        if bucket == "serves":
+            assert digest == shipped.digest
+            assert tmp_path / "cache" in path.parents
+        else:
+            # Nothing better exists: the slice still on disk beats a 503.
+            assert (path, digest) == (Path(job.output_dir), None)
+    finally:
+        if lease is not None:
+            lease.close()
+
+
 async def test_job_output_lease_reads_the_digest_from_the_handle_before_any_ingest(
     session, users, tmp_path
 ) -> None:

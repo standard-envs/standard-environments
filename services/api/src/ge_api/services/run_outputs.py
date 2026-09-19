@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
 from ge_core.bundle import bundle_path
 from ge_core.gcp_batch.objects import NamedObjectStore
-from ge_core.harbor.batch_evidence import batch_job_dir
+from ge_core.harbor.batch_evidence import batch_job_dir, manifest_receipt
 from ge_core.layer_manifest import LayerEntry
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import list_live_streams, make_stream_ref
@@ -178,6 +178,15 @@ def _complete(output_dir: Path) -> bool:
         return False
 
 
+def _scratch(output_dir: Path) -> bool:
+    """449: a batch tree with its manifest receipt is an ingest slice the worker
+    deletes after the ack, so it is never the record while the bucket can serve."""
+    try:
+        return manifest_receipt(output_dir.parent.parent).is_file()
+    except OSError:
+        return False
+
+
 async def job_output_reference(
     session: AsyncSession,
     job: JobSubmission,
@@ -196,10 +205,11 @@ async def job_output_reference(
         return None
     local = JobOutputReference(job.output_dir, default_storage)
     # The local tree is the grader's; a caller naming another phase wants the bucket.
+    complete = phases == _PHASE_ORDER and _complete(Path(job.output_dir))
     if (
         artifact_cache_root is None
         or lane_output_storage is None
-        or (phases == _PHASE_ORDER and _complete(Path(job.output_dir)))
+        or (complete and not _scratch(Path(job.output_dir)))
     ):
         return local
     rows = (
@@ -213,7 +223,12 @@ async def job_output_reference(
     phase = next((name for name in phases if digests.get(name)), None)
     if phase is None:
         return local
-    storage = await lane_output_storage(job, phase)
+    try:
+        storage = await lane_output_storage(job, phase)
+    except LaneOutputUnavailable:
+        if complete:
+            return local  # 449: the slice still on disk beats "unavailable"
+        raise
     if storage is None:
         return local
     digest = digests[phase]
