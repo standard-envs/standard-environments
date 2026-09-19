@@ -373,6 +373,8 @@ export type TerminalTrialState =
 export type TrialStreamEvent =
   | { readonly type: "state"; readonly data: LiveTrialState }
   | { readonly type: "step"; readonly id: number; readonly data: AtifStep }
+  // 448: a retried VM starts over at step 1; the viewer clears its steps and cursor.
+  | { readonly type: "reset" }
   | { readonly type: "complete"; readonly data: z.infer<typeof completeSchema> }
   | { readonly type: "failed"; readonly data: z.infer<typeof failedSchema> }
   | { readonly type: "cancelled"; readonly data: z.infer<typeof cancelledSchema> }
@@ -475,6 +477,7 @@ async function consumeFrames(
       if (frame.length > 0) {
         const event = parseFrame(frame, cursor);
         if (event.type === "step") cursor = event.id;
+        if (event.type === "reset") cursor = 0;
         await onEvent(event);
         if (isTerminalEvent(event)) return true;
       }
@@ -554,7 +557,7 @@ async function consumeFrames(
 }
 
 function isTerminalEvent(event: TrialStreamEvent): boolean {
-  return !["state", "step", "degraded"].includes(event.type);
+  return !["state", "step", "degraded", "reset"].includes(event.type);
 }
 
 function parseFrame(lines: readonly string[], cursor: number): TrialStreamEvent {
@@ -589,6 +592,8 @@ function parseFrame(lines: readonly string[], cursor: number): TrialStreamEvent 
         }
         return { type: "step", id, data: step };
       }
+      case "reset":
+        return { type: "reset" };
       case "complete":
         return { type: "complete", data: completeSchema.parse(payload) };
       case "failed":

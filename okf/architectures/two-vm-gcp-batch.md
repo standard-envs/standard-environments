@@ -285,7 +285,21 @@ it (`stalled_at`), which the stream route reports as a `degraded` state so a wed
 preview is never mistaken for a quiet one; the final document still arrives. A
 batch that starts again at step 1 (a Spot retry reran the phase) drops what the
 read had collected, so one read never splices two executions
-(`test_reader_never_splices_a_retried_vms_stream_onto_the_first`). Because the VM
+(`test_reader_never_splices_a_retried_vms_stream_onto_the_first`). A viewer that
+was already watching has a cursor from the execution that died, and the client
+ends a stream on any step id at or below its cursor, so re-sending steps alone
+would break it. Since ticket 448 the reader sets `restarted` when a step-1 batch
+arrives after it has already seen steps (or a nonzero sequence) and returns the
+retry from its own step 1; the SSE loop then emits `reset`
+(`{"reason": "execution_restarted"}`) and sets its cursor to 0 before the steps,
+and the web client clears its preview steps and cursor on `reset`. A viewer that
+reconnects with `Last-Event-ID` re-walks the bucket from sequence 0, meets the
+restart batch again and gets the same `reset`, so an old cursor is never
+resurrected. The web and the API ship together; a client from before the event
+would treat `reset` as a protocol error. The docker lane has no such event: a
+worker retry there is a new job with a new trial directory
+(`test_a_viewer_already_past_the_retrys_steps_is_told_to_start_over`,
+`test_a_viewer_past_a_retried_vms_steps_is_reset_and_shown_the_retry`). Because the VM
 never seals, the stream's final document is the trial's slice of the shipped
 tree, scrubbed by the API with the job's captured credentials
 (`trial_stream.relay_final_trajectory`); the database supplies the trial id and

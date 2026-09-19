@@ -124,6 +124,35 @@ describe("streamTrial", () => {
     );
   });
 
+  it("accepts a retried execution's steps from 1 again after a reset (448)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        streamedResponse([
+          'id: 1\nevent: step\ndata: {"step_id":1,"source":"agent","message":"first run 1"}\n\n',
+          'id: 2\nevent: step\ndata: {"step_id":2,"source":"agent","message":"first run 2"}\n\n',
+          'event: reset\ndata: {"reason":"execution_restarted"}\n\n',
+          'id: 1\nevent: step\ndata: {"step_id":1,"source":"agent","message":"retry 1"}\n\n',
+          'event: complete\ndata: {"state":"complete","trial_id":null,"trajectory":null}\n\n',
+        ]),
+      ),
+    );
+    const events: TrialStreamEvent[] = [];
+
+    await streamTrial("trial-ref", (event) => {
+      events.push(event);
+    });
+
+    expect(events.map((event) => event.type)).toEqual([
+      "step",
+      "step",
+      "reset",
+      "step",
+      "complete",
+    ]);
+    expect(events[3]).toMatchObject({ type: "step", id: 1 });
+  });
+
   it("rejects a step whose SSE id does not bind its ATIF step id", async () => {
     vi.stubGlobal(
       "fetch",

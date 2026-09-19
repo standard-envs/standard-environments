@@ -1163,6 +1163,13 @@ export function useLiveTranscript(
         schedulePreview();
         return;
       }
+      if (event.type === "reset") {
+        // 448: what follows is a new execution; the old steps are not its history.
+        cursor = 0;
+        steps = [];
+        schedulePreview();
+        return;
+      }
       if (event.type === "degraded") {
         state = event.data;
         if (previewTimer !== undefined) {
