@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-19T02:08:17.825013+00:00",
+    "extracted_at": "2026-09-19T20:49:20.122531+00:00",
     "root_path": ".",
-    "node_count": 368,
-    "edge_count": 898,
-    "density": 0.006649,
+    "node_count": 370,
+    "edge_count": 903,
+    "density": 0.006614,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -778,12 +778,12 @@
       "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
       "resource": null,
       "timestamp": "2026-09-18T20:20:26Z",
-      "stale_after": "2026-09-19T00:00:00-04:00",
+      "stale_after": "2026-12-18T00:00:00-05:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9d500616e14900e4425d3b11befd53bfbb2a89343e74978db9fa93f5ad8eb2af",
-        "word_count": 5373,
+        "sha256": "a78d869d737cb8656f133df8559bcda40431ef9795ffc5b27b7b0410460a3b6e",
+        "word_count": 7269,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -4343,6 +4343,63 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "label": "Live Trajectory",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/live_trajectory.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/job_logs.py",
+      "label": "Job Logs",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/job_logs.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/job_logs.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/runner_contract.py",
+      "label": "Runner Contract",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/runner_contract.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/runner_contract.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
       "label": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
       "concept_type": "ExternalResource",
@@ -4867,25 +4924,6 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/tickets/functional/137-streaming-everywhere.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "packages/ge-core/src/ge_core/live_trajectory.py",
-      "label": "Live Trajectory",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-core/src/ge_core/live_trajectory.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-core/src/ge_core/live_trajectory.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -13115,6 +13153,66 @@
     },
     {
       "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/live_relay.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live_relay.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/live_trajectory.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/live_trajectory.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "services/api/src/ge_api/services/job_logs.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/job_logs.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/runner_contract.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/runner_contract.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
+      "target": "packages/ge-core/src/ge_core/config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/config.py"
+      }
+    },
+    {
+      "source": "okf/architectures/security-threat-model.md",
       "target": "infra/control-plane/modules/cloud-sql/main.tf",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -13315,7 +13413,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 469,
+        "line_number": 518,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -13329,7 +13427,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 470,
+        "line_number": 519,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -13343,7 +13441,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 471,
+        "line_number": 520,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -13357,7 +13455,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 472,
+        "line_number": 521,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -13371,7 +13469,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 473,
+        "line_number": 522,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -13385,7 +13483,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 474,
+        "line_number": 523,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -13399,7 +13497,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 475,
+        "line_number": 524,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -13413,7 +13511,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 476,
+        "line_number": 525,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -13427,7 +13525,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 477,
+        "line_number": 526,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -13441,7 +13539,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 478,
+        "line_number": 527,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -13455,7 +13553,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 479,
+        "line_number": 528,
         "raw_target": "https://ourlifeos.ai/"
       }
     },
