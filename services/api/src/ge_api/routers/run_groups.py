@@ -56,6 +56,7 @@ from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
     read_run_group_operator_retry_state,
     recover_run_group_results,
+    replacement_estimates,
     retry_run_group_failures,
 )
 from ge_api.services.run_groups import (
@@ -538,22 +539,35 @@ async def retry_run_group_route(
     body: RunGroupOperatorRetryRequest,
 ) -> RunGroupOperatorRetryRead:
     try:
-        result = await retry_run_group_failures(
-            session,
-            group_id,
-            principal,
-            idempotency_key=body.idempotency_key,
-            reason_codes=(
-                tuple(SystemErrorKind(reason) for reason in body.reason_codes)
-                if body.reason_codes is not None
-                else None
-            ),
-            max_replacements=body.max_replacements,
-            spend_ceiling_usd=body.spend_ceiling_usd,
-            now=datetime.now(UTC),
-            gateway_route_lifecycle=services.gateway_route_lifecycle,
-            image_liveness=image_liveness,
-        )
+        # A refused rerun leaves no replacement behind, whatever owns the session.
+        async with session.begin_nested():
+            result = await retry_run_group_failures(
+                session,
+                group_id,
+                principal,
+                idempotency_key=body.idempotency_key,
+                reason_codes=(
+                    tuple(SystemErrorKind(reason) for reason in body.reason_codes)
+                    if body.reason_codes is not None
+                    else None
+                ),
+                max_replacements=body.max_replacements,
+                spend_ceiling_usd=body.spend_ceiling_usd,
+                now=datetime.now(UTC),
+                gateway_route_lifecycle=services.gateway_route_lifecycle,
+                image_liveness=image_liveness,
+            )
+            if not result.replayed and result.replacement_job_ids:
+                # The same gate as a first submit: a rerun is new spend (Codex, PR 441).
+                replacements = await replacement_estimates(
+                    session, result.replacement_job_ids
+                )
+                for submitted_by, estimated_usd in replacements:
+                    await enforce_ceiling(
+                        services.meter,
+                        user_id=submitted_by,
+                        estimated_usd=estimated_usd,
+                    )
         return RunGroupOperatorRetryRead(
             group_id=result.group_id,
             affected_count=result.affected_count,
@@ -569,6 +583,10 @@ async def retry_run_group_route(
     except RunGroupRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except SpendRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
         ) from exc
 
 

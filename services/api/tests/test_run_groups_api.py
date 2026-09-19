@@ -2010,6 +2010,50 @@ async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
     assert again.json()["recovered_job_ids"] == []
 
 
+async def test_an_operator_rerun_is_held_to_the_account_ceiling(
+    client, api_app, session, users
+) -> None:
+    """Codex security, PR 441: the first submit calls the meter on the aggregate
+    estimate; a rerun inserted replacement jobs without asking. Red before: 202."""
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="rerun-over-ceiling"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await _ingest_failed_source(session, created)
+    source.estimated_usd = 5.0
+    await session.flush()
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=0.01)),
+    )
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "rerun-over-ceiling-1",
+            "max_replacements": 4,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 402, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == jobs_before
+    )
+
+
 @pytest.mark.parametrize("first", ["recover", "rerun"])
 async def test_free_recovery_and_a_paid_rerun_never_both_act_on_one_run(
     client, session, users, first

@@ -510,6 +510,22 @@ async def read_run_group_operator_retry_state(
     )
 
 
+async def replacement_estimates(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> list[tuple[str | None, float]]:
+    """(submitter, summed estimate) of the jobs a rerun just created: what the route
+    puts to the account ceiling, exactly as a first submit does (Codex, PR 441)."""
+    rows = await session.execute(
+        sa.select(
+            JobSubmission.submitted_by,
+            sa.func.sum(sa.func.coalesce(JobSubmission.estimated_usd, 0.0)),
+        )
+        .where(JobSubmission.job_id.in_(job_ids))
+        .group_by(JobSubmission.submitted_by)
+    )
+    return [(submitter, float(total or 0.0)) for submitter, total in rows.tuples()]
+
+
 async def recover_run_group_results(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> ResultRecoveryResult:
