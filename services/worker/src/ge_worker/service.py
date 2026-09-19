@@ -3240,7 +3240,7 @@ class JobService:
         record and every reader goes there, so a finished job keeps only its handle."""
         if job.environment not in REMOTE_PHASE_LANES:
             return
-        discard = getattr(self._runner_for(job), "discard_output", None)
+        discard = self._runner_attr(job, "discard_output")
         if discard is None:
             return
         try:

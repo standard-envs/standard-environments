@@ -5053,6 +5053,30 @@ async def test_a_finished_batch_job_discards_its_local_trees(
     assert runner.trees_discarded == [job.job_id] * discards
 
 
+async def test_an_unserved_batch_lane_skips_the_scratch_discard(
+    session, users, worker_settings, monkeypatch
+) -> None:
+    """445: the discard runs after the ack, so a lane this worker does not serve
+    is skipped rather than raised (PR 441 review)."""
+    from ge_worker.service import UnservedEnvironment
+
+    runner = FakeRunner(result=job_result([trial_result()]))
+    service = make_service(
+        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
+    )
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.environment = "gcpbatch"
+
+    def unserved(job):
+        raise UnservedEnvironment(job.environment)
+
+    monkeypatch.setattr(service, "_runner_for", unserved)
+
+    await service._discard_run_output(job)
+
+
 async def test_a_batch_lane_job_gets_no_preview_work_from_the_worker(
     session, users, worker_settings, monkeypatch
 ) -> None:
