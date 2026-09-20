@@ -74,6 +74,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_core.config import get_settings
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -510,14 +511,13 @@ def _read_trial_results(
 
 def _task_dir(trial_dir: Path, task_bundle_root: Path | None) -> Path | None:
     """The trial's task bundle under our own root; its recorded path is not trusted."""
-    if task_bundle_root is None:
-        return None
+    root = task_bundle_root or get_settings().bundle_root
     try:
         config = json.loads((trial_dir / "config.json").read_text())
         name = Path(config["task"]["path"]).name
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    bundle = task_bundle_root / name
+    bundle = root / name
     return bundle if name not in {"", ".", ".."} and bundle.is_dir() else None
 
 

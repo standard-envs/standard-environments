@@ -898,3 +898,21 @@ def test_a_recorded_task_path_outside_our_bundle_root_is_not_read(tmp_path) -> N
     details = candidate.evidence.reward_details
     assert details is not None
     assert details["reward"]["criteria"][0]["description"] is None
+
+
+def test_the_configured_bundle_root_is_the_default_so_no_caller_can_forget_it(
+    tmp_path, monkeypatch
+) -> None:
+    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
+    _write_apex_trial(jobs, bundles)
+    monkeypatch.setattr(
+        results, "get_settings", lambda: type("S", (), {"bundle_root": bundles})()
+    )
+
+    [candidate] = _read_trial_results(jobs).candidates
+
+    details = candidate.evidence.reward_details
+    assert details is not None
+    assert (
+        details["reward"]["criteria"][0]["description"] == "States the impact is $7.1M"
+    )
