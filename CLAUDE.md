@@ -50,6 +50,11 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
 4. Every opened non-draft PR enters `/compound-engineering:ce-babysit-pr`.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
+6. Before a branch becomes a PR, a Claude Code session runs `/compound-engineering:ce-code-review` headlessly on Opus through the `sr` alias and fixes or records its findings, and a Codex session runs the same skill through its own subprocess:
+   ```
+   mkdir -p .review && sr -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
+   ```
+   The report is the `result` field of the last event whose `type` is `result`.
 
 ## Agents
 

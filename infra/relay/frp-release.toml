@@ -1,5 +1,5 @@
 # The one frp release the platform ships to users and runs itself.
-# Pinned exactly (CLAUDE.md rule 1) and at least 14 days old when adopted
+# Pinned exactly (CLAUDE.md Dependencies rule 1) and at least 14 days old when adopted
 # (intuition 12). Digests computed from the GitHub release assets on
 # 2026-09-02; re-verify with `sha256sum` before bumping.
 version = "0.71.0"

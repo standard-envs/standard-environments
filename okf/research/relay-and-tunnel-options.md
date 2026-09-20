@@ -18,8 +18,8 @@ sources:
   - "packages/ge-core/src/ge_core/relay/plugin_protocol.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-02T14:00:00Z"
-  method: "docs review by the ticket-144 research lane; frp 0.71.0 downloaded, digest-checked, and run locally on 2026-09-02"
+  at: "2026-09-20T00:00:00Z"
+  method: "docs review by the ticket-144 research lane; frp 0.71.0 downloaded, digest-checked, and run locally on 2026-09-02; re-read against infra/relay/frp-release.toml on 2026-09-20 after CLAUDE.md's rewrite to one-sentence-per-rule format renumbered the rule the toml file cites in its comment (now 'CLAUDE.md Dependencies rule 1'); the 0.71.0 pin and the 14-day quarantine are unchanged"
   status: pass
 stale_after: "2027-09-02"
 related:

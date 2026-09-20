@@ -13,7 +13,7 @@ okf_summary_path: okf/datasets/apex-adapter.md
 
 **Goal:** Turn a strict Harbor dataset tree into a V1 canonical envelope without inventing a single field, publish the frozen 20-item cross-corpus sample into two independently created databases with byte-identical projections, and publish all 480 `apex-agents` tasks in Harbor `dataset.toml` ordinal order through the merged M2/M3 write path — then make SMB unavailable and prove every materialized byte, every declared Harbor digest, and a stock `harbor` run come back from GCS alone.
 
-**Architecture:** One new production module, `harbor_dataset_curate`, sits *before* the merged importer and produces exactly the artifact the importer already consumes: a directory holding `harbor-dataset-manifest.v1.json`, an `objects/sha256/aa/bb/<hex>` inventory, and the strict Harbor task and component trees. Nothing downstream changes — `ge-ingest dataset --expected-digest` reads that envelope with the same `LocalManifestReader`, uploads through the same receipt-verified `upload` phase, and publishes in the same single transaction. The curator's one structural idea is that the envelope's task trees are **hardlinks into its own object store**, so a 169.50 GB logical corpus occupies about 12 GB of local disk and every shared world byte exists once before anything is uploaded. That is the same move CLAUDE.md standing intuition #1 records: the duplication is removed by the storage tier, not by buying disk. Curation fields the corpus does not declare come from a checked-in per-dataset TOML file that a human wrote and a reviewer can read; a field that is neither observed nor curated is a refusal, never a default.
+**Architecture:** One new production module, `harbor_dataset_curate`, sits *before* the merged importer and produces exactly the artifact the importer already consumes: a directory holding `harbor-dataset-manifest.v1.json`, an `objects/sha256/aa/bb/<hex>` inventory, and the strict Harbor task and component trees. Nothing downstream changes — `ge-ingest dataset --expected-digest` reads that envelope with the same `LocalManifestReader`, uploads through the same receipt-verified `upload` phase, and publishes in the same single transaction. The curator's one structural idea is that the envelope's task trees are **hardlinks into its own object store**, so a 169.50 GB logical corpus occupies about 12 GB of local disk and every shared world byte exists once before anything is uploaded. That is the same move recorded elsewhere: the duplication is removed by the storage tier, not by buying disk. Curation fields the corpus does not declare come from a checked-in per-dataset TOML file that a human wrote and a reviewer can read; a field that is neither observed nor curated is a refusal, never a default.
 
 **Tech Stack:** Python 3.12, asyncio, Pydantic v2, `rfc8785` canonical JSON, SQLAlchemy 2 async ORM, PostgreSQL deferred constraint triggers, Alembic, `ObjectStorage` (`LocalFileStorage`/native `GcsStorage`), pytest, argparse CLI, stock `harbor` for validation only.
 
@@ -30,10 +30,10 @@ okf_summary_path: okf/datasets/apex-adapter.md
 - **Shared state-dump values are repeated per app** (M3 ruling 3). V1 is not reopened to add a shared block.
 - **An empty `tools` array is accepted** (principal ruling, 2026-08-25, carried from M3). Nine of the eleven APEX MCP servers are curated with tools; a resources-only server with `tools = []` is complete, not incomplete.
 - **The strict Harbor tree is immutable input.** No `bundle_path`, `task.toml` byte, `docker_image`, `[[environment.mcp_servers]]` entry, `[verifier]` mode, artifact path, healthcheck, timeout, resource limit, or ordinal is rewritten. No `gs://`, `s3://`, `https://`, or signed URL appears in any task file, database row, or manifest field. Task 9 greps for exactly that.
-- **No paid agents or judges.** Every `harbor` invocation uses the nop or oracle agent. `[verifier.env]` in APEX carries `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `CODEX_*`, and `REWARDKIT_*`; all stay unset and the plan claims validation and materialization only, never a graded score. A step that needs a paid credential is marked, skipped, and reported (CLAUDE.md standing intuition #7).
+- **No paid agents or judges.** Every `harbor` invocation uses the nop or oracle agent. `[verifier.env]` in APEX carries `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `CODEX_*`, and `REWARDKIT_*`; all stay unset and the plan claims validation and materialization only, never a graded score. A step that needs a paid credential is marked, skipped, and reported (CLAUDE.md Evidence rule 3).
 - **No destructive cleanup.** No `dropdb`, `DELETE`, `TRUNCATE`, `gsutil rm`, or removal of a staged envelope. Databases, GCS objects, and the local envelope are immutable evidence.
 - Keep human-authored production additions at or below **2,300** lines; **2,500** is a hard stop (M3 ruling 4, restated by the principal for M4). Tests, the curation TOML files, and any generated migration are measured separately. The curation files are data, not code, and are deliberately outside the measured paths — Task 9 states their size explicitly so that exemption is visible rather than convenient.
-- Use a unique database name for every implementation, review, and acceptance run (CLAUDE.md rule 10).
+- Use a unique database name for every implementation, review, and acceptance run (CLAUDE.md Tests rule 5).
 
 ## Measured corpus facts this plan is built on
 
@@ -61,7 +61,7 @@ Measured against `/Volumes/datasets/harbor-datasets/apex-agents` on 2026-08-25 b
 
 Two of these deserve their own line because the plan turns on them.
 
-**The 169.50 GB figure has three independent confirmations.** The world-weighted join above; the inventory's recorded "169 GB, rank 1/36" for this bundle; and the merged CLI's own `--no-layers` help text, written during an earlier measured run, which says "169.5 GB of logical content in 11.32 GB of store". Three methods sharing no code agree (CLAUDE.md standing intuition #2). The unique-byte floor derived here, 11.84 GB, is slightly above the 11.32 GB that run recorded — expected, because the per-world representative counts each world's shared bytes once but does not dedup across worlds or across per-task overlays. Task 6 measures the real number; the prediction exists so a wrong one is visible.
+**The 169.50 GB figure has three independent confirmations.** The world-weighted join above; the inventory's recorded "169 GB, rank 1/36" for this bundle; and the merged CLI's own `--no-layers` help text, written during an earlier measured run, which says "169.5 GB of logical content in 11.32 GB of store". Three methods sharing no code agree. The unique-byte floor derived here, 11.84 GB, is slightly above the 11.32 GB that run recorded — expected, because the per-world representative counts each world's shared bytes once but does not dedup across worlds or across per-task overlays. Task 6 measures the real number; the prediction exists so a wrong one is visible.
 
 **`find -type f -links +1` returns zero.** The README says task `environment/` uploads are hardlinked into `world/`, and the sizes prove the sharing is real — `cw134-aditi-01` and `cw134-aditi-03` are both exactly 25,436,593 bytes over 108 files, `law-world-423-dm-03/04/05` are all exactly 161,411,996 bytes over 194 files. But this SMB export does not present link counts above 1. **The curator must therefore deduplicate by content digest and must not look at `st_nlink` at all.** A hardlink-detecting implementation would silently upload 169.50 GB. Task 4 has a test that pins this.
 
@@ -1280,7 +1280,7 @@ sudo fs_usage -w -f filesys "$PYTEST_PID" 2>/dev/null \
 wait "$PYTEST_PID"
 ```
 
-Expected: `0` in `/tmp/p116-m4-fsusage-hits.txt`, and the pytest run exits 0. **If `fs_usage`/`opensnoop` cannot run without an SIP change or a credential this step is marked, skipped, and reported as skipped** — method 1 stands alone and the handoff says the offline claim rests on one method, not two (CLAUDE.md standing intuition #7).
+Expected: `0` in `/tmp/p116-m4-fsusage-hits.txt`, and the pytest run exits 0. **If `fs_usage`/`opensnoop` cannot run without an SIP change or a credential this step is marked, skipped, and reported as skipped** — method 1 stands alone and the handoff says the offline claim rests on one method, not two (CLAUDE.md Evidence rule 3).
 
 - [ ] **Step 4: Run stock Harbor against the three representative materialized tasks**
 
@@ -1709,7 +1709,7 @@ uv run pytest services/api/tests/test_harbor_dataset_curate.py \
 make check
 ```
 
-Expected: both exit 0. Record the Python, Vitest, and Playwright counts and the Docker deselection count — loudly, per CLAUDE.md rule 2.
+Expected: both exit 0. Record the Python, Vitest, and Playwright counts and the Docker deselection count — loudly, per CLAUDE.md Tests rule 1.
 
 - [ ] **Step 7: Write the evidence summary into the handoff**
 
@@ -1729,7 +1729,7 @@ Record, with the real numbers from the files above and not from this plan's pred
 
 - [ ] **Step 8: Hosted Devin Review after push**
 
-Push the branch, open the PR, and let the hosted Devin Review reach a terminal state. Answer and resolve every inline thread. A ticket is incomplete until that evidence exists (CLAUDE.md rule 6).
+Push the branch, open the PR, and let the hosted Devin Review reach a terminal state. Answer and resolve every inline thread. A ticket is incomplete until that evidence exists (CLAUDE.md Git and pull requests rule 4).
 
 ---
 
