@@ -1092,7 +1092,7 @@ async def test_reconcile_deletes_only_what_no_live_job_explains(tmp_path: Path) 
 
 
 def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
-    from ge_core.gcp_batch.client import WORK_DIR, GoogleBatchClient
+    from ge_core.gcp_batch.client import METADATA_GUARD, WORK_DIR, GoogleBatchClient
 
     client = GoogleBatchClient.__new__(GoogleBatchClient)
     request = BatchJobRequest(
@@ -1113,7 +1113,16 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
         subnetwork="s",
     )
     job = client._build(request)
-    container = job.task_groups[0].task_spec.runnables[0].container
+    guard, runner = job.task_groups[0].task_spec.runnables
+    # 454: the VM's identity token is the runner's alone. The host rule drops a
+    # bridged (agent) container's TCP to the metadata address, DNS excepted.
+    assert guard.script.text == METADATA_GUARD
+    assert "-I DOCKER-USER -d 169.254.169.254 -p tcp ! --dport 53 -j DROP" in (
+        guard.script.text
+    )
+    container = runner.container
+    # The host network is outside DOCKER-USER, so the runner keeps the token.
+    assert container.options == "--network host"
     assert list(container.volumes) == [
         "/var/run/docker.sock:/var/run/docker.sock",
         f"{WORK_DIR}:{WORK_DIR}",

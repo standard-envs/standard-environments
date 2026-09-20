@@ -22,6 +22,11 @@ from ge_core.gcp_batch.credentials import service_account_credentials
 
 #: The runner's working root, identical on the VM host and in its container.
 WORK_DIR = "/work"
+#: 454: the VM's identity token is the runner's alone. Bridged (agent) containers
+#: lose TCP to the metadata address; DNS lives there too, so port 53 stays open.
+METADATA_GUARD = (
+    "iptables -I DOCKER-USER -d 169.254.169.254 -p tcp ! --dport 53 -j DROP"
+)
 
 #: Batch job states as strings, so callers never import the SDK enum.
 QUEUED = "QUEUED"
@@ -235,7 +240,10 @@ class GoogleBatchClient:
                 "/var/run/docker.sock:/var/run/docker.sock",
                 f"{WORK_DIR}:{WORK_DIR}",
             ],
+            # 454: the host network is outside DOCKER-USER; the runner keeps the token.
+            options="--network host",
         )
+        guard = batch_v1.Runnable(script=batch_v1.Runnable.Script(text=METADATA_GUARD))
         runnable = batch_v1.Runnable(container=container)
         environment = batch_v1.Environment(
             variables=dict(request.plain_env),
@@ -243,7 +251,7 @@ class GoogleBatchClient:
         )
         spot = request.provisioning_model == "SPOT"
         task = batch_v1.TaskSpec(
-            runnables=[runnable],
+            runnables=[guard, runnable],
             environment=environment,
             max_run_duration={"seconds": request.max_run_seconds},
             # Spot: rerun only after VM preemption (Batch exit 50001); an

@@ -196,10 +196,26 @@ resource "google_storage_bucket" "batch" {
   }
 }
 
-resource "google_storage_bucket_iam_member" "runner_batch_bucket" {
-  bucket = google_storage_bucket.batch.name
-  role   = "roles/storage.objectAdmin"
-  member = "serviceAccount:${google_service_account.runner.email}"
+# 454: a Batch VM reads and creates stored run trees, and can never delete or overwrite one.
+# `jobs/` is live scratch (log tail, live meta, done.json), which the VM does rewrite.
+locals {
+  batch_objects = "projects/_/buckets/${google_storage_bucket.batch.name}/objects"
+  runner_batch_grants = {
+    trees_read   = { role = "roles/storage.objectViewer", prefix = "sha256/" }
+    trees_create = { role = "roles/storage.objectCreator", prefix = "sha256/" }
+    jobs_scratch = { role = "roles/storage.objectAdmin", prefix = "jobs/" }
+  }
+}
+
+resource "google_storage_bucket_iam_member" "runner_batch" {
+  for_each = local.runner_batch_grants
+  bucket   = google_storage_bucket.batch.name
+  role     = each.value.role
+  member   = "serviceAccount:${google_service_account.runner.email}"
+  condition {
+    title      = "runner-${each.key}"
+    expression = "resource.name.startsWith(\"${local.batch_objects}/${each.value.prefix}\")"
+  }
 }
 
 resource "google_storage_bucket_iam_member" "worker_batch_bucket" {

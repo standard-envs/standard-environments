@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-20T21:19:51.190507+00:00",
+    "extracted_at": "2026-09-20T22:42:38.979378+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -868,13 +868,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-20T15:44:00Z",
+      "timestamp": "2026-09-20T22:42:38Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "68034f5c80be65300a784ad947151d7c4c8afc27717f4addc04013948ffb0336",
-        "word_count": 2960,
+        "sha256": "c09f2d698896de8525afa4dfa91fbd12667c0a0334fe311711419d0fe24bf31e",
+        "word_count": 3136,
         "verified_count": 1
       }
     },
@@ -14265,7 +14265,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 210,
+        "line_number": 224,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -14279,7 +14279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 217,
+        "line_number": 231,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14293,7 +14293,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 249,
+        "line_number": 263,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
