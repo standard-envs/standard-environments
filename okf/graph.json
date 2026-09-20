@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-20T22:42:38.979378+00:00",
+    "extracted_at": "2026-09-20T22:45:31.740972+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -873,8 +873,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c09f2d698896de8525afa4dfa91fbd12667c0a0334fe311711419d0fe24bf31e",
-        "word_count": 3136,
+        "sha256": "5cd265f0a5119bb7865d87e5fb72f75c53ce1f56181baa095c3d775d7c260ace",
+        "word_count": 3166,
         "verified_count": 1
       }
     },
@@ -14265,7 +14265,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 224,
+        "line_number": 227,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -14279,7 +14279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 231,
+        "line_number": 234,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14293,7 +14293,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 263,
+        "line_number": 266,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }

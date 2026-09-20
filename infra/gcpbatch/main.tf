@@ -196,19 +196,25 @@ resource "google_storage_bucket" "batch" {
   }
 }
 
-# 454: a Batch VM reads and creates stored run trees, and can never delete or overwrite one.
-# `jobs/` is live scratch (log tail, live meta, done.json), which the VM does rewrite.
+# 454: a Batch VM reads the bucket and creates stored run trees, and can never delete or
+# overwrite one. `jobs/` is live scratch (log tail, live meta, done.json), which it rewrites.
+# Reading is unconditional because GCS evaluates `objects.list` on the bucket, not a prefix.
+resource "google_storage_bucket_iam_member" "runner_batch_read" {
+  bucket = google_storage_bucket.batch.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.runner.email}"
+}
+
 locals {
   batch_objects = "projects/_/buckets/${google_storage_bucket.batch.name}/objects"
-  runner_batch_grants = {
-    trees_read   = { role = "roles/storage.objectViewer", prefix = "sha256/" }
+  runner_batch_writes = {
     trees_create = { role = "roles/storage.objectCreator", prefix = "sha256/" }
     jobs_scratch = { role = "roles/storage.objectAdmin", prefix = "jobs/" }
   }
 }
 
-resource "google_storage_bucket_iam_member" "runner_batch" {
-  for_each = local.runner_batch_grants
+resource "google_storage_bucket_iam_member" "runner_batch_write" {
+  for_each = local.runner_batch_writes
   bucket   = google_storage_bucket.batch.name
   role     = each.value.role
   member   = "serviceAccount:${google_service_account.runner.email}"

@@ -7,6 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 MAIN_TF = ROOT / "infra/gcpbatch/main.tf"
+#: Roles that hold `storage.objects.delete`, which is also what an overwrite needs.
+_CAN_DELETE = ("objectAdmin", "objectUser", "storage.admin", "legacyObjectOwner")
 
 
 def _runner_grants_on_the_batch_bucket(text: str) -> list[str]:
@@ -21,19 +23,18 @@ def _runner_grants_on_the_batch_bucket(text: str) -> list[str]:
     ]
 
 
-def test_every_runner_grant_on_the_batch_bucket_is_scoped_to_a_prefix() -> None:
+def test_the_only_unconditional_runner_grant_is_read_only() -> None:
     grants = _runner_grants_on_the_batch_bucket(MAIN_TF.read_text())
-    assert grants, "the runner has no grant on the batch bucket at all"
-    assert all("condition {" in grant for grant in grants)
+    unconditional = [grant for grant in grants if "condition {" not in grant]
+    assert len(grants) > len(unconditional) > 0
+    assert all('"roles/storage.objectViewer"' in grant for grant in unconditional)
 
 
-def test_the_stored_trees_prefix_never_carries_a_role_that_can_delete() -> None:
+def test_a_role_that_can_delete_is_never_granted_on_the_stored_trees() -> None:
     text = MAIN_TF.read_text()
-    rows = dict(
-        re.findall(r'(\w+)\s*=\s*\{ role = "([^"]+)", prefix = "sha256/" \}', text)
-    )
-    # objectViewer reads, objectCreator creates; neither holds storage.objects.delete.
-    assert rows == {
-        "trees_read": "roles/storage.objectViewer",
-        "trees_create": "roles/storage.objectCreator",
-    }
+    rows = re.findall(r'(\w+)\s*=\s*\{ role = "([^"]+)", prefix = "([^"]+)" \}', text)
+    assert rows, "the runner's write grants are no longer a prefix table"
+    by_prefix = {prefix: role for _name, role, prefix in rows}
+    assert by_prefix["sha256/"] == "roles/storage.objectCreator"
+    deleters = {p for p, role in by_prefix.items() if role.endswith(_CAN_DELETE)}
+    assert deleters == {"jobs/"}

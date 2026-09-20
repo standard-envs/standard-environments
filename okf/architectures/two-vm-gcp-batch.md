@@ -190,10 +190,13 @@ skips.
    holding create, delete, get and list on the whole bucket; after, it is refused while DNS and
    internet access still work.
 5. **A VM token cannot delete or alter a stored run (454)**: `infra/gcpbatch/main.tf` grants the
-   runner identity `objectViewer` and `objectCreator` under `sha256/` (trees are uploaded with
-   `if_generation_match=0`, never overwritten) and `objectAdmin` only under `jobs/`, the live
-   scratch it does rewrite (`live/harbor.log.tail`, `live/<trial>/meta.json`, `done.json`).
-   `test_run_bucket_access.py` fails if a runner grant on the bucket loses its prefix condition.
+   runner identity `objectViewer` on the bucket, `objectCreator` only under `sha256/` (trees are
+   uploaded with `if_generation_match=0`, never overwritten) and `objectAdmin` only under `jobs/`,
+   the live scratch it does rewrite (`live/harbor.log.tail`, `live/<trial>/meta.json`,
+   `done.json`). Reading is unconditional because GCS evaluates `objects.list` on the bucket, and
+   `LiveRelayPush._highest_sequence` lists `jobs/<job>/<phase>/live/<trial>/batches/` to resume
+   after a preemption: a prefix-conditioned viewer was probed and refused every list with 403.
+   `test_run_bucket_access.py` fails if a role that can delete reaches `sha256/`.
 
 ## Per-task source builds (GE-265)
 
