@@ -34,6 +34,17 @@ class VerifierDetailsBackfillReport:
     skipped_trial_ids: list[UUID] = field(default_factory=list)
 
 
+def _attestation(
+    trial: Trial, job: Job, resolved: ResolvedTrialArtifacts
+) -> Callable[[], bool]:
+    """A bucket slice is bound to the phase digest ingest recorded, and verified
+    against it when materialised; only a worker-local tree is re-attested."""
+    authority = (trial.harbor_payload or {}).get("_ge_evidence_authority")
+    if authority == "batch_attested" and resolved.snapshot_digest is not None:
+        return lambda: True
+    return retained_evidence_validator(trial, job, resolved)
+
+
 def _retained_details(
     resolved: ResolvedTrialArtifacts,
     task_bundle_root: Path | None,
@@ -88,7 +99,7 @@ async def backfill_verifier_details(
                 _retained_details,
                 resolved,
                 task_bundle_root,
-                retained_evidence_validator(trial, job, resolved),
+                _attestation(trial, job, resolved),
             )
         finally:
             resolved.close()

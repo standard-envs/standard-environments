@@ -110,7 +110,7 @@ async def _stored_trial(session, *, authority: str | None = "batch_attested") ->
     return trial
 
 
-def _resolver(tmp_path: Path, trial: Trial):
+def _resolver(tmp_path: Path, trial: Trial, *, snapshot_digest: str | None = None):
     trial_dir = _write_tree(tmp_path, trial.job_id)
 
     async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
@@ -120,6 +120,7 @@ def _resolver(tmp_path: Path, trial: Trial):
             trial_dir=trial_dir,
             job_dir=tmp_path,
             agent_name="claude-code",
+            snapshot_digest=snapshot_digest,
         )
 
     return resolve
@@ -221,3 +222,37 @@ async def test_an_unattested_trial_is_never_considered(
     )
 
     assert report.considered == 0
+
+
+async def test_a_bucket_slice_is_trusted_by_its_digest_not_by_the_worker_layout(
+    session, users, tmp_path, attested
+) -> None:
+    """Production: the API holds one phase tree, with no batch handle to inspect."""
+    trial = await _stored_trial(session)
+    attested["ok"] = False
+
+    report = await backfill_verifier_details(
+        session,
+        _resolver(tmp_path, trial, snapshot_digest="sha256:" + "3e" * 32),
+        task_bundle_root=tmp_path / "bundles",
+        job_id=trial.job_id,
+    )
+
+    assert report.backfilled_trial_ids == [trial.trial_id]
+    assert len(await _criteria(session, trial)) == 1
+
+
+async def test_a_host_attested_snapshot_is_still_re_attested(
+    session, users, tmp_path, attested
+) -> None:
+    trial = await _stored_trial(session, authority="host_attested")
+    attested["ok"] = False
+
+    report = await backfill_verifier_details(
+        session,
+        _resolver(tmp_path, trial, snapshot_digest="sha256:" + "3e" * 32),
+        task_bundle_root=None,
+        job_id=trial.job_id,
+    )
+
+    assert report.skipped_trial_ids == [trial.trial_id]
