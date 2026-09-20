@@ -664,10 +664,15 @@ projection remains an explicit legacy opt-in.
 
 The trace catalog stays closed: five named kinds, plus outputs from the retained manifest. That
 left most of a run unreachable (4 of 34 shipped files for job `55380b97`), and people who
-collect results for training need the whole tree. Four routes now expose it under the trial's
-own visibility: `GET /trials/{id}/files` lists it, `/files/content?path=` previews one text
-file, `/files/download?path=` serves one file whole, and `/files/archive` streams the folder as
-one `tar.gz`.
+collect results for training need the whole tree. Four routes now expose it:
+`GET /trials/{id}/files` lists it, `/files/content?path=` previews one text file,
+`/files/download?path=` serves one file whole, and `/files/archive` streams the folder as one
+`tar.gz`.
+
+The folder is the submitter's and an admin's only (`viewer_owns`), decided before any tree is
+fetched. It is narrower than trace visibility on purpose: a public benchmark trial shows its
+traces to everyone, while the folder holds `config.json`, sessions and logs, which is the run
+configuration the trial detail route redacts for other viewers (PR 445 review).
 
 The folder is Harbor's own job directory, `jobs/<job>/`: its top-level files, this trial's
 tree, and `harbor.log`. It is never the storage root above that directory, which holds
@@ -677,15 +682,24 @@ generated listing, so a path the walk did not produce never reaches the filesyst
 open goes through the same descriptor-relative, `O_NOFOLLOW`, owner-checked reader as the
 catalog. Every byte served is scrubbed, including each archive member.
 
+A requested path is parsed straight into an entry (a job file, or a file under this trial's
+directory; no empty, dot or hidden segment), so one read does not walk the folder. Only the
+listing and the archive walk it.
+
 A file is previewable when its media type is text or its first 8 KiB decode as UTF-8 without
 a NUL (`.jsonl` and extensionless logs have no useful media type). Previews serve the last
-4 MiB; binaries are download-only and refused above `MAX_OUTPUT_MEMBER_BYTES`, because a
-binary that large cannot be scrubbed in memory and nothing is served raw. The listing marks such
-a file `downloadable: false`, and an archive that leaves files out names them in an
-`OMITTED.txt` member, so the gap is never silent. The listing
-stops at `MAX_RUN_FILES` (5,000) and 16 directory levels, and an archive whose scrubbed
-content would pass `MAX_RUN_ARCHIVE_BYTES` (1 GiB) is refused with 413. The archive is built
-in a temporary file while the cache lease is held, then streamed.
+4 MiB. Two kinds of file are listed but never served, marked `downloadable: false`: a binary
+above `MAX_OUTPUT_MEMBER_BYTES`, which cannot be scrubbed in memory, and any compressed
+container (`.tar.gz`, `.zip` and the rest of `_NESTED_ARCHIVE_SUFFIXES`), because a secret
+inside one is invisible to a scrubber reading its bytes. A declared output archive stays
+reachable member by member through the Outputs catalog, which scrubs each member.
+
+The listing is `{files, truncated}`. It stops at `MAX_RUN_FILES` (5,000) and 16 directory
+levels, and `truncated` says when it was cut. The archive is never silently short: a file that
+was cut, not served, or refused by the reader's safety check is named in an `OMITTED.txt`
+member. An archive whose scrubbed content would pass `MAX_RUN_ARCHIVE_BYTES` (1 GiB) is refused
+with 413. It is built in a temporary file while the cache lease is held, then streamed, and at
+most two builds run at once in a process so concurrent downloads cannot fill the disk.
 
 For a batch trial the API holds that trial's slice of the bucket tree, so the archive is the
 job's files plus this one trial. A multi-trial job is downloaded one trial at a time.

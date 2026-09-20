@@ -539,18 +539,27 @@ the trial: it is `verifiers[].verifier_values.criteria` in the task's
 
 Ingestion finds the task as `<bundle root>/<basename of the trial config's task path>`. The
 recorded path itself is never opened: on a batch VM it is `/work/bundles/...`, and a trial
-tree must not be able to point the reader elsewhere on the host. The bundle root defaults to
-the configured one, so no ingest caller can forget it. A missing task yields criteria
-without descriptions, never a failure.
+tree must not be able to point the reader elsewhere on the host. The bundle and the companion
+file are resolved first, and one that a symlink leads out of the bundle root or out of the task
+is not read. The bundle root defaults to the configured one, so no ingest caller can forget
+it. A missing task yields criteria without descriptions, never a failure.
 
 The verifier panel still prefers the RewardKit file. When the trial has none, it rebuilds the
 same document from the stored criterion rows the trial read already carries
-(`rewardDetailsFromCriteria`), so ingestion is the single path for every other format.
+(`rewardDetailsFromCriteria`), so ingestion is the single path for every other format. A stored
+criterion that errored was never judged: it becomes the dimension's note, not a failed criterion.
 
-`ge-api verifier-details-backfill [--job-id] [--limit] [--dry-run]` stores criteria for
+`ge-api verifier-details-backfill [--job-id] [--limit] [--after] [--dry-run]` stores criteria for
 attested, non-failed trials that have none. A worker-local tree is re-attested before and
 after the read, as the no-answer repair does. A tree the API fetched from the lane bucket
 cannot be re-attested that way, because the batch attestation inspects the worker's two-phase
 layout and the API holds one phase tree. It is trusted by content address instead: it was
 fetched by the phase digest ingestion recorded, and materialisation verifies the manifest and
 every blob against that digest.
+
+A trial counts as backfilled only when `storable_criterion_rows` accepts its details, the same
+parse and dimension-binding check the write applies, so a dry run reports what a run would
+store. Each trial commits on its own. A trial that raises is rolled back, reported as failed
+and passed over, and the command exits 1. With `--limit`, the report names the last trial it
+considered, and `--after` resumes from it, so skipped trials cannot pin every page to the same
+rows.

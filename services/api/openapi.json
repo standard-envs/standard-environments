@@ -13067,6 +13067,27 @@
         "title": "TrialFileContent",
         "type": "object"
       },
+      "TrialFileListing": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TrialFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "truncated"
+        ],
+        "title": "TrialFileListing",
+        "type": "object"
+      },
       "TrialFileRead": {
         "properties": {
           "downloadable": {
@@ -21540,7 +21561,7 @@
     },
     "/trials/{trial_id}/files": {
       "get": {
-        "description": "Harbor's job folder for this trial, under the trial's own visibility.",
+        "description": "Harbor's job folder for this trial, for its submitter or an admin.",
         "operationId": "listTrialFiles",
         "parameters": [
           {
@@ -21559,11 +21580,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/TrialFileRead"
-                  },
-                  "title": "Response Listtrialfiles",
-                  "type": "array"
+                  "$ref": "#/components/schemas/TrialFileListing"
                 }
               }
             },
