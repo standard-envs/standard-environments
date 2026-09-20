@@ -2223,7 +2223,11 @@ def list_run_files(
     entries, truncated = _run_folder(resolved)
     rows: list[TrialFileRead] = []
     for entry, file_stat in entries:
-        read = _run_file_read(entry)
+        # Only a row the answer carries is opened; a deeper one names its directory.
+        shown = directory is None or (
+            PurePosixPath(entry.name).parent == PurePosixPath(directory)
+        )
+        read = _run_file_read(entry) if shown else None
         if read is None:
             rows.append(_unservable_row(entry.name, file_stat))
             continue

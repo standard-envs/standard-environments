@@ -251,7 +251,7 @@ function Directory({
   if (listing.isPending) {
     return (
       <p style={indent} className="py-1.5 font-mono text-[11px] text-faint">
-        loading\u2026
+        loading…
       </p>
     );
   }
@@ -318,7 +318,7 @@ export function RunFolder({
     <section className="border-b border-border">
       {header}
       {listing.isPending ? (
-        <p className="p-3 font-mono text-[11.5px] text-faint">loading run folder\u2026</p>
+        <p className="p-3 font-mono text-[11.5px] text-faint">loading run folder…</p>
       ) : listing.isError ? (
         <p role="alert" className="p-3 font-mono text-[11.5px] text-err">
           Failed to load the run folder: {(listing.error as Error).message}

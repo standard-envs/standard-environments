@@ -2426,6 +2426,38 @@ async def test_a_local_run_folder_is_listed_one_directory_at_a_time(
     ]
 
 
+async def test_a_local_directory_listing_opens_only_that_directorys_files(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """452: a directory click must not open and sniff the whole folder again."""
+    from ge_api.services import trial_artifacts
+
+    task = await _task(session, name="walk-opens", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    opened: list[str] = []
+    real = trial_artifacts._run_file_read
+
+    def recording(entry):
+        opened.append(entry.name)
+        return real(entry)
+
+    monkeypatch.setattr(trial_artifacts, "_run_file_read", recording)
+
+    agent = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": f"{trial.trial_name}/agent"},
+        headers=as_user(RUNNER),
+    )
+
+    assert agent.status_code == 200, agent.text
+    assert sorted(opened) == [
+        f"{trial.trial_name}/agent/{AGENT}.txt",
+        f"{trial.trial_name}/agent/trajectory.json",
+    ]
+    assert agent.json()["directories"] == [f"{trial.trial_name}/agent/sessions"]
+
+
 async def test_a_file_the_reader_refuses_is_listed_and_marked_not_downloadable(
     client, session, users, tmp_path
 ) -> None:

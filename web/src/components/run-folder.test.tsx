@@ -155,3 +155,11 @@ it("names a listing failure", async () => {
 
   expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 503");
 });
+
+it("says a directory is loading with a real ellipsis, never an escape code", async () => {
+  // A listing that never answers keeps the pending text on screen.
+  renderFolder(() => new Promise<Response>(() => {}));
+
+  expect(await screen.findByText("loading run folder…")).toBeInTheDocument();
+  expect(screen.queryByText(/\\u2026/)).toBeNull();
+});
