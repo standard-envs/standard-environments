@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-20T19:47:37.498283+00:00",
+    "extracted_at": "2026-09-20T20:08:36.002649+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -1198,12 +1198,12 @@
       ],
       "description": "Comparison of frp, bore, sish, chisel, cloudflared, ngrok, and Tailscale tsnet as the mechanism that lets a user's model server reach the platform without exposing it, and why frp was chosen.",
       "resource": "infra/relay/frp-release.toml",
-      "timestamp": "2026-09-02T14:00:00Z",
+      "timestamp": "2026-09-20T19:52:02Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b364643f1355fe378be0024a5f065ce5632a176365005dfffbe022ee02319048",
+        "sha256": "a5d294c183a12cc573320ea84ea8a9546e16c25f8e283ef8463af4fd60c92b19",
         "word_count": 869,
         "verified_count": 1
       }

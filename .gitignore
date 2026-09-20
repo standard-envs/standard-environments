@@ -21,3 +21,4 @@ Plans/
 .harbor
 .brooks-lint-history.json
 .env.bak-*
+.review/
