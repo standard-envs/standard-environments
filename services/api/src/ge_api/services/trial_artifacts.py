@@ -1973,6 +1973,7 @@ MAX_RUN_ARCHIVE_BYTES = 1024 * 1024 * 1024
 _MAX_RUN_DEPTH = 16
 _SNIFF_BYTES = 8 * 1024
 _RUN_FILE = "run-file"
+_RUN_ARCHIVE_BUILDS = threading.BoundedSemaphore(2)
 
 
 class RunFolderTooLarge(ValueError):
@@ -1994,39 +1995,52 @@ class TrialFileContent(TrialFileRead):
     text: str
 
 
-def _run_folder(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
-    """Harbor's job folder for this trial: job files, this trial's tree, harbor.log.
+class TrialFileListing(BaseModel):
+    files: list[TrialFileRead]
+    #: True when the folder holds more than `MAX_RUN_FILES` and the rest is not listed.
+    truncated: bool
+
+
+def _run_entry_at(
+    resolved: ResolvedTrialArtifacts, parts: tuple[str, ...]
+) -> _Entry | None:
+    """The entry a run-folder path names: a job file, or a file of this trial's tree."""
+    harbor_job = resolved.trial_dir.parent
+    hidden = any(part in {"", ".", ".."} or part.startswith(".") for part in parts)
+    if not parts or hidden or len(parts) > _MAX_RUN_DEPTH + 2:
+        return None
+    root = harbor_job
+    if len(parts) == 1:
+        if parts[0] == "harbor.log" and not (harbor_job / "harbor.log").is_file():
+            root = resolved.job_dir
+    elif parts[0] != resolved.trial_dir.name:
+        return None
+    return _Entry(
+        name="/".join(parts),
+        kind=_RUN_FILE,
+        root=root,
+        segments=parts[:-1],
+        filename=parts[-1],
+    )
+
+
+def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
+    """Harbor's job folder for this trial, and whether the file cap cut it short.
 
     Never the storage root above it (handle, attestation keys) and no dotfiles.
     """
     harbor_job = resolved.trial_dir.parent
-    trial_name = resolved.trial_dir.name
-    entries: list[_Entry] = []
-
-    def add(parts: tuple[str, ...], root: Path = harbor_job) -> None:
-        entries.append(
-            _Entry(
-                name="/".join(parts),
-                kind=_RUN_FILE,
-                root=root,
-                segments=parts[:-1],
-                filename=parts[-1],
-            )
-        )
-
+    names: list[tuple[str, ...]] = []
     try:
         with os.scandir(harbor_job) as listing:
-            top = sorted(
-                item.name
-                for item in listing
-                if item.is_file(follow_symlinks=False) and not item.name.startswith(".")
+            names.extend(
+                (item.name,) for item in listing if item.is_file(follow_symlinks=False)
             )
     except OSError:
-        return []
-    for name in top:
-        add((name,))
-    if "harbor.log" not in top and resolved.job_dir != harbor_job:
-        add(("harbor.log",), resolved.job_dir)
+        return [], False
+    names.sort()
+    if ("harbor.log",) not in names and resolved.job_dir != harbor_job:
+        names.append(("harbor.log",))
     for current, directories, files in os.walk(resolved.trial_dir, followlinks=False):
         below = Path(current).relative_to(resolved.trial_dir).parts
         directories[:] = sorted(
@@ -2034,13 +2048,13 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             for name in directories
             if not name.startswith(".") and len(below) < _MAX_RUN_DEPTH
         )
-        for name in sorted(files):
-            if name.startswith("."):
-                continue
-            if len(entries) >= MAX_RUN_FILES:
-                return entries
-            add((trial_name, *below, name))
-    return entries
+        names.extend((resolved.trial_dir.name, *below, name) for name in sorted(files))
+    entries = [
+        entry
+        for parts in names
+        if (entry := _run_entry_at(resolved, parts)) is not None
+    ]
+    return entries[:MAX_RUN_FILES], len(entries) > MAX_RUN_FILES
 
 
 def _previewable(descriptor: int, media_type: str) -> bool:
@@ -2071,7 +2085,9 @@ def _run_file_read(entry: _Entry) -> tuple[int, os.stat_result, TrialFileRead] |
             size_bytes=file_stat.st_size,
             modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
             previewable=previewable,
-            downloadable=previewable or file_stat.st_size <= MAX_OUTPUT_MEMBER_BYTES,
+            # A compressed container hides its contents from the scrubber (PR 445 T10).
+            downloadable=not _is_nested_archive(entry.name)
+            and (previewable or file_stat.st_size <= MAX_OUTPUT_MEMBER_BYTES),
         )
     except OSError:
         os.close(descriptor)
@@ -2080,20 +2096,21 @@ def _run_file_read(entry: _Entry) -> tuple[int, os.stat_result, TrialFileRead] |
 
 
 def _run_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
-    return next((entry for entry in _run_folder(resolved) if entry.name == path), None)
+    return _run_entry_at(resolved, tuple(path.split("/")))
 
 
 @_lease_snapshot
-def list_run_files(resolved: ResolvedTrialArtifacts) -> list[TrialFileRead]:
+def list_run_files(resolved: ResolvedTrialArtifacts) -> TrialFileListing:
     """Every retained file of this trial's run folder that is safe to open. Blocking."""
+    entries, truncated = _run_folder(resolved)
     rows: list[TrialFileRead] = []
-    for entry in _run_folder(resolved):
+    for entry in entries:
         read = _run_file_read(entry)
         if read is None:
             continue
         os.close(read[0])
         rows.append(read[2])
-    return rows
+    return TrialFileListing(files=rows, truncated=truncated)
 
 
 @_lease_snapshot
@@ -2126,12 +2143,13 @@ def read_run_file(
 def _scrubbed_run_file(
     descriptor: int, file_stat: os.stat_result, row: TrialFileRead
 ) -> Iterator[str | bytes] | None:
-    """Scrubbed chunks that own *descriptor*; None for a binary over the member cap."""
+    """Scrubbed chunks that own *descriptor*; None for a file that is not served."""
+    if not row.downloadable:
+        os.close(descriptor)
+        return None
     if row.previewable:
         return _scrubbed_chunks(descriptor, file_stat)
     try:
-        if file_stat.st_size > MAX_OUTPUT_MEMBER_BYTES:
-            return None
         payload = _read_exact(descriptor, file_stat)
     except OSError:
         return None
@@ -2172,6 +2190,18 @@ def _archive_chunks(packed: Any) -> Iterator[bytes]:
         packed.close()
 
 
+def _omission_note(omitted: list[str], truncated: bool) -> str:
+    lines = []
+    if truncated:
+        lines.append(
+            f"Only the first {MAX_RUN_FILES} files of this run folder are packed."
+        )
+    if omitted:
+        lines.append("Not packed (compressed, too large to scrub, or unreadable):")
+        lines.extend(omitted)
+    return "\n".join(lines) + "\n"
+
+
 def _pack_member(
     bundle: tarfile.TarFile,
     name: str,
@@ -2203,14 +2233,18 @@ def _pack_member(
 def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownload:
     """The whole run folder as one scrubbed tar.gz, built on disk. Blocking."""
     folder = re.sub(r"[^A-Za-z0-9_.-]+", "-", resolved.trial_dir.parent.name) or "run"
-    packed = tempfile.TemporaryFile()  # noqa: SIM115 - _archive_chunks closes it
+    entries, truncated = _run_folder(resolved)
     total = 0
     omitted: list[str] = []
+    # Each build holds up to the cap on disk, so only a few run at once (PR 445 T2/T17).
+    _RUN_ARCHIVE_BUILDS.acquire()
+    packed = tempfile.TemporaryFile()  # noqa: SIM115 - _archive_chunks closes it
     try:
         with tarfile.open(fileobj=packed, mode="w:gz") as bundle:
-            for entry in _run_folder(resolved):
+            for entry in entries:
                 read = _run_file_read(entry)
                 if read is None:
+                    omitted.append(entry.name)
                     continue
                 descriptor, file_stat, row = read
                 chunks = _scrubbed_run_file(descriptor, file_stat, row)
@@ -2224,19 +2258,20 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
                     chunks,
                     MAX_RUN_ARCHIVE_BYTES - total,
                 )
-            if omitted:
+            if omitted or truncated:
                 # Never a silent gap: the archive says what it does not hold.
-                note = "Not packed (binary too large to scrub, or unreadable):\n"
                 _pack_member(
                     bundle,
                     f"{folder}/OMITTED.txt",
                     datetime.now(tz=UTC).timestamp(),
-                    iter((note + "".join(f"{path}\n" for path in omitted),)),
+                    iter((_omission_note(omitted, truncated),)),
                     MAX_RUN_ARCHIVE_BYTES,
                 )
     except BaseException:
         packed.close()
         raise
+    finally:
+        _RUN_ARCHIVE_BUILDS.release()
     return ArtifactDownload(
         name=folder,
         kind="run-folder",

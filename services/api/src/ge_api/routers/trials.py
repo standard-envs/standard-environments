@@ -97,7 +97,7 @@ from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
     TrialArtifactRead,
     TrialFileContent,
-    TrialFileRead,
+    TrialFileListing,
     TrialOutputMemberContent,
     bound_trajectory,
     list_artifacts,
@@ -1332,7 +1332,7 @@ def _attachment(download: ArtifactDownload) -> StreamingResponse:
 
 @router.get(
     "/{trial_id}/files",
-    response_model=list[TrialFileRead],
+    response_model=TrialFileListing,
     summary="Every retained file of the trial's run folder (451)",
 )
 async def list_trial_files(
@@ -1344,8 +1344,8 @@ async def list_trial_files(
     lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
-) -> list[TrialFileRead]:
-    """Harbor's job folder for this trial, under the trial's own visibility."""
+) -> TrialFileListing:
+    """Harbor's job folder for this trial, for its submitter or an admin."""
     resolved = await _run_folder_of(
         principal,
         session,

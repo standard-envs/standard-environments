@@ -1823,7 +1823,8 @@ async def test_the_run_folder_lists_every_retained_file_and_nothing_above_it(
     )
 
     assert response.status_code == 200, response.text
-    rows = {row["path"]: row for row in response.json()}
+    assert response.json()["truncated"] is False
+    rows = {row["path"]: row for row in response.json()["files"]}
     assert sorted(rows) == [
         "config.json",
         "harbor.log",
@@ -1962,7 +1963,7 @@ async def test_a_binary_too_large_to_scrub_is_marked_and_named_in_the_archive(
         f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
     )
 
-    rows = {row["path"]: row for row in listing.json()}
+    rows = {row["path"]: row for row in listing.json()["files"]}
     assert rows[path]["downloadable"] is False and rows[path]["previewable"] is False
     assert rows["config.json"]["downloadable"] is True
     assert download.status_code == 404
@@ -1998,3 +1999,121 @@ async def test_the_run_folder_is_the_owners_even_where_the_traces_are_public(
         assert await status_of(route, STRANGER, **params) == 404, route
         assert await status_of(route, ADMIN, **params) == 200, route
         assert await status_of(route, RUNNER, **params) == 200, route
+
+
+async def test_a_compressed_container_is_never_served_because_it_cannot_be_scrubbed(
+    client, session, users, tmp_path
+) -> None:
+    """PR 445 T10: a key inside a tar.gz is invisible to a scrubber reading bytes."""
+    task = await _task(session, name="folder-zip", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    _write_output_archive(trial_dir)
+    _private(trial_dir / "artifacts" / "tmp" / "apex_final.tar.gz")
+    path = "widget__abc1234/artifacts/tmp/apex_final.tar.gz"
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/files/download",
+        params={"path": path},
+        headers=as_user(RUNNER),
+    )
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    rows = {row["path"]: row for row in listing.json()["files"]}
+    assert rows[path]["downloadable"] is False
+    assert download.status_code == 404
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        assert f"{trial.job_id}/{path}" not in bundle.getnames()
+        note = bundle.extractfile(f"{trial.job_id}/OMITTED.txt")
+        assert note is not None and path in note.read().decode()
+
+
+async def test_a_file_that_fails_its_safety_check_is_named_not_dropped(
+    client, session, users, tmp_path
+) -> None:
+    """ce-code-review #1 / PR 445 T8: a world-writable file is refused by the reader."""
+    task = await _task(session, name="folder-unsafe", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    (trial_dir / "verifier" / "test-stdout.txt").chmod(0o666)
+
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        note = bundle.extractfile(f"{trial.job_id}/OMITTED.txt")
+        assert note is not None
+        assert "widget__abc1234/verifier/test-stdout.txt" in note.read().decode()
+
+
+async def test_a_run_folder_over_the_archive_cap_is_refused_not_cut_short(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_ARCHIVE_BYTES", 32)
+    task = await _task(session, name="folder-cap", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 413, response.text
+
+
+async def test_a_listing_cut_at_the_file_cap_says_so_in_the_list_and_the_archive(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """PR 445 T13."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 4)
+    task = await _task(session, name="folder-many", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    assert listing.json()["truncated"] is True
+    assert len(listing.json()["files"]) == 4
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        note = bundle.extractfile(f"{trial.job_id}/OMITTED.txt")
+        assert note is not None and "first 4 files" in note.read().decode()
+
+
+def test_one_file_is_found_without_walking_the_folder(tmp_path, monkeypatch) -> None:
+    """ce-code-review #4: a read resolves its path; only the listing walks."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, read_run_file
+
+    trial_dir = tmp_path / "jobs" / "j1" / "widget__abc1234"
+    (trial_dir / "verifier").mkdir(parents=True)
+    (trial_dir / "verifier" / "reward.json").write_text('{"reward": 1.0}')
+    _private(trial_dir / "verifier" / "reward.json")
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=trial_dir, job_dir=tmp_path, agent_name=AGENT
+    )
+
+    def no_walk(*args, **kwargs):
+        raise AssertionError("a single read walked the folder")
+
+    monkeypatch.setattr(trial_artifacts.os, "walk", no_walk)
+
+    content = read_run_file(resolved, "widget__abc1234/verifier/reward.json")
+
+    assert content is not None and content.text == '{"reward": 1.0}'
+    for outside in ("../x", "widget__abc1234/../../x", "other/reward.json", "/abs"):
+        assert read_run_file(resolved, outside) is None
