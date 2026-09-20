@@ -1985,6 +1985,8 @@ class TrialFileRead(BaseModel):
     size_bytes: int
     modified_at: datetime
     previewable: bool
+    #: False for a binary too large to scrub in memory; it is never served raw.
+    downloadable: bool
 
 
 class TrialFileContent(TrialFileRead):
@@ -2013,11 +2015,12 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
         )
 
     try:
-        top = sorted(
-            item.name
-            for item in os.scandir(harbor_job)
-            if item.is_file(follow_symlinks=False) and not item.name.startswith(".")
-        )
+        with os.scandir(harbor_job) as listing:
+            top = sorted(
+                item.name
+                for item in listing
+                if item.is_file(follow_symlinks=False) and not item.name.startswith(".")
+            )
     except OSError:
         return []
     for name in top:
@@ -2061,12 +2064,14 @@ def _run_file_read(entry: _Entry) -> tuple[int, os.stat_result, TrialFileRead] |
     descriptor, file_stat = opened
     try:
         media_type = _media_type(entry.name, entry.kind)
+        previewable = _previewable(descriptor, media_type)
         row = TrialFileRead(
             path=entry.name,
             media_type=media_type,
             size_bytes=file_stat.st_size,
             modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
-            previewable=_previewable(descriptor, media_type),
+            previewable=previewable,
+            downloadable=previewable or file_stat.st_size <= MAX_OUTPUT_MEMBER_BYTES,
         )
     except OSError:
         os.close(descriptor)
@@ -2200,6 +2205,7 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     folder = re.sub(r"[^A-Za-z0-9_.-]+", "-", resolved.trial_dir.parent.name) or "run"
     packed = tempfile.TemporaryFile()  # noqa: SIM115 - _archive_chunks closes it
     total = 0
+    omitted: list[str] = []
     try:
         with tarfile.open(fileobj=packed, mode="w:gz") as bundle:
             for entry in _run_folder(resolved):
@@ -2209,6 +2215,7 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
                 descriptor, file_stat, row = read
                 chunks = _scrubbed_run_file(descriptor, file_stat, row)
                 if chunks is None:
+                    omitted.append(row.path)
                     continue
                 total += _pack_member(
                     bundle,
@@ -2216,6 +2223,16 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
                     file_stat.st_mtime,
                     chunks,
                     MAX_RUN_ARCHIVE_BYTES - total,
+                )
+            if omitted:
+                # Never a silent gap: the archive says what it does not hold.
+                note = "Not packed (binary too large to scrub, or unreadable):\n"
+                _pack_member(
+                    bundle,
+                    f"{folder}/OMITTED.txt",
+                    datetime.now(tz=UTC).timestamp(),
+                    iter((note + "".join(f"{path}\n" for path in omitted),)),
+                    MAX_RUN_ARCHIVE_BYTES,
                 )
     except BaseException:
         packed.close()

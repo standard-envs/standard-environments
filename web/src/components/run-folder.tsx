@@ -184,10 +184,19 @@ export function RunFolder({
                   <span className="font-mono text-[10.5px] text-faint">
                     {formatBytes(file.sizeBytes)}
                   </span>
-                  <Download
-                    label="download"
-                    fetchFile={() => fetchTrialFileDownload(trialId, file.path)}
-                  />
+                  {file.downloadable ? (
+                    <Download
+                      label="download"
+                      fetchFile={() => fetchTrialFileDownload(trialId, file.path)}
+                    />
+                  ) : (
+                    <span
+                      title="A binary this large cannot be scrubbed, so it is not served."
+                      className="font-mono text-[10.5px] uppercase tracking-wide text-faint"
+                    >
+                      too large
+                    </span>
+                  )}
                 </div>
                 {selected ? (
                   <FilePreview trialId={trialId} devUserId={devUserId} file={file} />

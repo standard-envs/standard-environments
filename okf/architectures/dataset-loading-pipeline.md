@@ -679,7 +679,10 @@ catalog. Every byte served is scrubbed, including each archive member.
 
 A file is previewable when its media type is text or its first 8 KiB decode as UTF-8 without
 a NUL (`.jsonl` and extensionless logs have no useful media type). Previews serve the last
-4 MiB; binaries are download-only and refused above `MAX_OUTPUT_MEMBER_BYTES`. The listing
+4 MiB; binaries are download-only and refused above `MAX_OUTPUT_MEMBER_BYTES`, because a
+binary that large cannot be scrubbed in memory and nothing is served raw. The listing marks such
+a file `downloadable: false`, and an archive that leaves files out names them in an
+`OMITTED.txt` member, so the gap is never silent. The listing
 stops at `MAX_RUN_FILES` (5,000) and 16 directory levels, and an archive whose scrubbed
 content would pass `MAX_RUN_ARCHIVE_BYTES` (1 GiB) is refused with 413. The archive is built
 in a temporary file while the cache lease is held, then streamed.

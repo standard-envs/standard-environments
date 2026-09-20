@@ -22,7 +22,11 @@ const FILES = [
     size_bytes: 62_000_000,
     previewable: false,
   },
-].map((file) => ({ ...file, modified_at: "2026-09-20T16:07:13Z" }));
+].map((file) => ({
+  ...file,
+  modified_at: "2026-09-20T16:07:13Z",
+  downloadable: file.size_bytes <= 32 * 1024 * 1024,
+}));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -52,6 +56,7 @@ it("groups files under their directory, the job's own files first", () => {
       sizeBytes: file.size_bytes,
       modifiedAt: file.modified_at,
       previewable: file.previewable,
+      downloadable: file.downloadable,
     })),
   );
   expect(groups.map((group) => group.directory)).toEqual([
@@ -84,6 +89,9 @@ it("lists every file, previews text on click, and offers binaries as download on
   expect(screen.getByRole("button", { name: "download folder" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "apex_final.tar.gz" })).toBeNull();
   expect(screen.getByText("apex_final.tar.gz")).toBeInTheDocument();
+  // Two files can be downloaded; the 62 MB binary says why it cannot.
+  expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(2);
+  expect(screen.getByText("too large")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "grade_details.json" }));
 

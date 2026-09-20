@@ -1933,3 +1933,42 @@ async def test_the_run_folder_follows_run_visibility(
             f"/trials/{trial.trial_id}/{route}", headers=as_user(STRANGER)
         )
         assert response.status_code == 404, (route, response.text)
+
+
+async def test_a_binary_too_large_to_scrub_is_marked_and_named_in_the_archive(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_OUTPUT_MEMBER_BYTES", 8)
+    task = await _task(session, name="folder-big", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    big = trial_dir / "artifacts" / "final.bin"
+    big.parent.mkdir(parents=True, exist_ok=True)
+    big.write_bytes(b"\x00\x01" * 16)
+    _private(big)
+    path = "widget__abc1234/artifacts/final.bin"
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/files/download",
+        params={"path": path},
+        headers=as_user(RUNNER),
+    )
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    rows = {row["path"]: row for row in listing.json()}
+    assert rows[path]["downloadable"] is False and rows[path]["previewable"] is False
+    assert rows["config.json"]["downloadable"] is True
+    assert download.status_code == 404
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        names = bundle.getnames()
+        note = bundle.extractfile(f"{trial.job_id}/OMITTED.txt")
+        assert note is not None
+        assert path in note.read().decode()
+    assert f"{trial.job_id}/{path}" not in names

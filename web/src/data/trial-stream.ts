@@ -816,6 +816,8 @@ export interface TrialFile {
   readonly modifiedAt: string;
   /** Text the content route will serve; anything else is download-only. */
   readonly previewable: boolean;
+  /** False for a binary too large for the server to scrub; it is never served raw. */
+  readonly downloadable: boolean;
 }
 
 export interface TrialFileContent extends TrialFile {
@@ -829,6 +831,7 @@ const trialFileSchema = z.object({
   size_bytes: z.number().int().nonnegative(),
   modified_at: z.string(),
   previewable: z.boolean(),
+  downloadable: z.boolean().default(true),
 });
 
 const trialFileContentSchema = trialFileSchema.extend({
@@ -843,6 +846,7 @@ function toTrialFile(wire: z.infer<typeof trialFileSchema>): TrialFile {
     sizeBytes: wire.size_bytes,
     modifiedAt: wire.modified_at,
     previewable: wire.previewable,
+    downloadable: wire.downloadable,
   };
 }
 
