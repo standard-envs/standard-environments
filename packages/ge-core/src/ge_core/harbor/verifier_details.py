@@ -1,7 +1,6 @@
-"""Read a grader's per-criterion details, whichever file it wrote them to.
+"""A grader's per-criterion details, from whichever registered file it wrote (451).
 
-Each format is one row: the grader's file, an optional companion inside the
-task, and a converter into RewardKit's document shape (451).
+A format is one row: its file, an optional task companion, and a converter.
 """
 
 from __future__ import annotations

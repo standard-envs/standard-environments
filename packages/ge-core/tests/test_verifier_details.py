@@ -1,7 +1,6 @@
 """451: criteria and reasoning come from whichever details file the grader wrote.
 
-The grade_details fixtures keep the exact keys `tests/grade.py` of the
-`apex-agents-v1.1-grader:0.1.0` image wrote for job 55380b97 on 2026-09-20.
+Fixtures keep the keys `apex-agents-v1.1-grader:0.1.0` wrote for job 55380b97.
 """
 
 from __future__ import annotations
