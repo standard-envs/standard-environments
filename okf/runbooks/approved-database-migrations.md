@@ -10,7 +10,7 @@ tags:
   - cloud-sql
   - database
   - migration
-timestamp: "2026-09-17T16:06:06Z"
+timestamp: "2026-09-20T14:32:44Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/github_migrations.tf"
@@ -22,8 +22,8 @@ covers:
   - "infra/control-plane/dev/github_migrations.tf"
 verified:
   by: "terraform/1.16.0 and pytest"
-  at: "2026-09-17T16:06:06Z"
-  method: "PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Terraform validation and mock plan plus workflow security-contract tests"
+  at: "2026-09-20T14:32:44Z"
+  method: "2026-09-20: added that the migration scripts and env.py refuse when no database is named, after the default local URL was removed; re-read against scripts/migrate.py, scripts/migrations_report.py and migrations/env.py; ran migrations_report.py with no URL from an empty directory (refusal, exit 2). Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"
 related:
@@ -60,6 +60,15 @@ locked API environment, runs `scripts/migrate.py`, and requires
 migrations. Migration workflows are serialized and an in-progress migration is
 never cancelled. Alembic also holds a PostgreSQL session advisory lock, so
 operator and workflow invocations cannot migrate the database concurrently.
+
+Neither script has a database to fall back to. `ApiSettings.database_url` has no
+default (2026-09-20: the old one named a local `ge` that development left for Cloud
+SQL, and a process with no `.env` migrated that stale copy as recently as
+2026-09-18). `migrate.starting_database_url` requires `GE_API_DATABASE_URL` unless
+the migrator's own URL is set; with neither, `migrate.py` and
+`migrations_report.py` print the refusal and exit 2, and Alembic's `env.py` raises
+`DatabaseNotConfigured` instead of receiving an empty target
+(`test_nothing_is_migrated_when_no_database_was_named`).
 
 The trust policy binds the immutable actor, repository, and owner IDs and the
 repository's immutable OIDC subject prefix. It also requires the dispatch or

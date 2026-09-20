@@ -9,11 +9,9 @@ settings and none of these. Folding a database URL into `ge_core.Settings` would
 put a service concern into the shared contracts package and make every consumer
 of the ports carry it.
 
-Defaults point at a natively-installed Postgres on `localhost:5432` and at
-filesystem blob storage, so a fresh checkout runs with no environment set at
-all. We deliberately ship no compose file: Docker's job here is running Harbor
-task containers, not standing up a second database beside the one the machine
-already has.
+Blob storage defaults to the filesystem. The database has no default: development
+runs on Cloud SQL through the proxy, and a working local default let a process with
+no `.env` run against a stale copy (2026-09-20). `GE_API_DATABASE_URL` names it.
 """
 
 from __future__ import annotations
@@ -54,6 +52,10 @@ def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
     return []
 
 
+class DatabaseNotConfigured(RuntimeError):
+    """Nothing named a database; there is deliberately no default to fall back to."""
+
+
 class ApiSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="GE_API_",
@@ -63,18 +65,26 @@ class ApiSettings(BaseSettings):
         extra="ignore",
     )
 
-    #: asyncpg DSN pointing at a natively-installed Postgres on the default
-    #: port. We do not ship a compose file: Docker is reserved for running
-    #: Harbor task containers, and standing up a second Postgres beside the one
-    #: already on the machine only creates a port clash and a second thing to
-    #: keep migrated. Override with `GE_API_DATABASE_URL` for any other host.
-    database_url: str = "postgresql+asyncpg://ge:ge@localhost:5432/ge"
+    #: asyncpg DSN from `GE_API_DATABASE_URL`; empty means none was configured.
+    #: Read it through `required_database_url`, which refuses instead of guessing.
+    database_url: str = ""
     #: Emitted SQL, for debugging a query nobody can explain.
     database_echo: bool = False
     #: Pool sizing is deliberately small: the API is IO-bound on Postgres and a
     #: large pool on a laptop mostly buys connection-limit errors.
     database_pool_size: int = 10
     database_max_overflow: int = 5
+
+    def required_database_url(self) -> str:
+        """The configured DSN, or a refusal that says how to configure one."""
+        if not self.database_url:
+            raise DatabaseNotConfigured(
+                "GE_API_DATABASE_URL is not set and there is no default database. "
+                "Development runs on Cloud SQL through the proxy: start from a "
+                "checkout that has the root .env (or copy it), or export the URL. "
+                "Tests set their own through GE_API_TEST_DATABASE_URL."
+            )
+        return self.database_url
 
     # --- service ----------------------------------------------------------
     title: str = "general-environments API"

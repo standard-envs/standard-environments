@@ -17,11 +17,20 @@ from ge_api import cli
 from ge_api.deps import get_api_config
 from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
-from ge_api.testing import configure_test_database_url
+from ge_api.testing import configure_test_database_url, test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import get_settings
 
 GCS_BUCKET = "ticket-119-cas"
+
+
+@pytest.fixture(autouse=True)
+def _a_named_database(monkeypatch) -> None:
+    """These tests start the app, which now refuses without a database URL; they
+    used to land on the old local default without saying so."""
+    monkeypatch.setenv("GE_API_DATABASE_URL", test_database_url())
+
+
 GCS_KWARGS: dict[str, object] = {
     "project": "ticket-119-project",
     "signing_service_account": "storage-signer@example.iam.gserviceaccount.com",

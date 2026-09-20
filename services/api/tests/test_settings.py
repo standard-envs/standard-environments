@@ -83,3 +83,40 @@ def test_an_empty_catalog_key_value_resolves_to_no_key(
     settings = ApiSettings(_env_file=env_file)
 
     assert resolved_catalog_keys(settings) == {}
+
+
+def test_there_is_no_default_database_to_land_on_by_accident(monkeypatch) -> None:
+    """The old default named a local `ge` database that development left for
+    Cloud SQL on 2026-09-04; a process with no `.env` kept working against it."""
+    from ge_api.settings import ApiSettings, DatabaseNotConfigured
+
+    monkeypatch.delenv("GE_API_DATABASE_URL", raising=False)
+    settings = ApiSettings(_env_file=None)
+
+    assert settings.database_url == ""
+    with pytest.raises(DatabaseNotConfigured, match="GE_API_DATABASE_URL"):
+        settings.required_database_url()
+
+
+def test_a_configured_database_url_is_returned_unchanged(monkeypatch) -> None:
+    from ge_api.settings import ApiSettings
+
+    url = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_ci"
+    monkeypatch.setenv("GE_API_DATABASE_URL", url)
+
+    assert ApiSettings(_env_file=None).required_database_url() == url
+
+
+def test_the_engine_refuses_to_start_without_a_database(monkeypatch) -> None:
+    """Importing the app needs no database (the OpenAPI export relies on that);
+    the first thing that asks for one is where the refusal belongs."""
+    from ge_api.db import session as db_session
+    from ge_api.settings import ApiSettings, DatabaseNotConfigured
+
+    monkeypatch.delenv("GE_API_DATABASE_URL", raising=False)
+    monkeypatch.setattr(db_session, "_engine", None)
+    monkeypatch.setattr(db_session, "_sessionmaker", None)
+
+    with pytest.raises(DatabaseNotConfigured):
+        db_session.get_engine(ApiSettings(_env_file=None))
+    assert db_session._engine is None

@@ -155,3 +155,24 @@ def test_the_refusal_says_what_to_do():
     message = migrate.refusal("ge-dev-runtime@proj.iam")
     assert "ge-dev-runtime@proj.iam cannot create tables" in message
     assert "control-plane:db:proxy" in message and "GE_MIGRATE_DATABASE_URL" in message
+
+
+def test_nothing_is_migrated_when_no_database_was_named(monkeypatch) -> None:
+    """There is no default database any more: with neither the app's URL nor the
+    migrator's own set, the script refuses rather than hand Alembic an empty target."""
+    import pytest
+
+    from ge_api.settings import DatabaseNotConfigured, get_api_settings
+
+    migrate = _load()
+    monkeypatch.delenv("GE_API_DATABASE_URL", raising=False)
+    monkeypatch.delenv(migrate.MIGRATOR_URL_ENV, raising=False)
+    monkeypatch.chdir(tempfile.mkdtemp())  # no `.env` to read either
+    get_api_settings.cache_clear()
+    try:
+        with pytest.raises(DatabaseNotConfigured):
+            migrate.starting_database_url({})
+        # The migrator's own URL needs no starting point from the app.
+        assert migrate.starting_database_url({migrate.MIGRATOR_URL_ENV: "x"}) == ""
+    finally:
+        get_api_settings.cache_clear()

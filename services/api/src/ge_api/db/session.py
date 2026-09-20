@@ -33,7 +33,7 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
     if _engine is None:
         resolved = settings or get_api_settings()
         _engine = create_async_engine(
-            resolved.database_url,
+            resolved.required_database_url(),
             echo=resolved.database_echo,
             pool_size=resolved.database_pool_size,
             max_overflow=resolved.database_max_overflow,

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-19T20:57:57.617702+00:00",
+    "extracted_at": "2026-09-20T14:32:44.834778+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-19T18:15:12Z",
+      "timestamp": "2026-09-20T14:31:11Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f68d55a6a382398bfcd34adabfa9143da75342f7bbb71e41598bee0c23193d45",
-        "word_count": 7028,
+        "sha256": "1569393bdfb576e174a7c5b095d1963055eb6ac4019e45d333cdd6454d94cfcb",
+        "word_count": 7100,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-19T18:15:12Z",
+          "at": "2026-09-20T14:31:11Z",
           "tool": null,
           "metadata": {}
         }
@@ -1394,13 +1394,13 @@
       ],
       "description": "Migrate the GE development database after green main CI, on the merge that adds a migration or an explicit owner dispatch.",
       "resource": ".github/workflows/migrate-database.yml",
-      "timestamp": "2026-09-17T16:06:06Z",
+      "timestamp": "2026-09-20T14:32:44Z",
       "stale_after": "2026-10-10T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "39cbe237ade9f9d613933f47e62f7cc5289baba30a756613dc67272e4e35e8dd",
-        "word_count": 623,
+        "sha256": "b5b590081edf7c008a6ec5021bc22afc68df2bbf9d20ecb28196ed5aad4f8931",
+        "word_count": 697,
         "verified_count": 1
       }
     },

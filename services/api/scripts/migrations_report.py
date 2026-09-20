@@ -134,10 +134,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.url:
             url, source = args.url, "--url"
         else:
-            from ge_api.settings import get_api_settings
+            from ge_api.settings import DatabaseNotConfigured
 
+            try:
+                default = migrate.starting_database_url(os.environ)
+            except DatabaseNotConfigured as exc:
+                print(exc, file=sys.stderr)
+                return 2
             url, source = migrate.choose_database_url(
-                os.environ, migrate._process_lines(), get_api_settings().database_url
+                os.environ, migrate._process_lines(), default
             )
         try:
             current = database_revision(migrate.alembic_url(url))
