@@ -807,6 +807,102 @@ export async function fetchTrialOutputDownload(
   };
 }
 
+/** One file of the trial's run folder (451): Harbor's job folder for this trial. */
+export interface TrialFile {
+  readonly path: string;
+  readonly mediaType: string;
+  readonly sizeBytes: number;
+  readonly modifiedAt: string;
+  /** Text the content route will serve; anything else is download-only. */
+  readonly previewable: boolean;
+}
+
+export interface TrialFileContent extends TrialFile {
+  readonly truncated: boolean;
+  readonly text: string;
+}
+
+const trialFileSchema = z.object({
+  path: z.string(),
+  media_type: z.string(),
+  size_bytes: z.number().int().nonnegative(),
+  modified_at: z.string(),
+  previewable: z.boolean(),
+});
+
+const trialFileContentSchema = trialFileSchema.extend({
+  truncated: z.boolean(),
+  text: z.string(),
+});
+
+function toTrialFile(wire: z.infer<typeof trialFileSchema>): TrialFile {
+  return {
+    path: wire.path,
+    mediaType: wire.media_type,
+    sizeBytes: wire.size_bytes,
+    modifiedAt: wire.modified_at,
+    previewable: wire.previewable,
+  };
+}
+
+function trialFilePath(
+  trialId: string,
+  action: "content" | "download",
+  path: string,
+): string {
+  const query = new URLSearchParams({ path });
+  return `/trials/${encodeURIComponent(trialId)}/files/${action}?${query}`;
+}
+
+/** Every retained file of the run folder. Empty when the run left nothing. */
+export async function fetchTrialFiles(
+  trialId: string,
+): Promise<readonly TrialFile[]> {
+  const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/files`);
+  if (payload === null) return [];
+  return z.array(trialFileSchema).parse(payload).map(toTrialFile);
+}
+
+/** One text file, bounded to its tail and scrubbed. `null` when it is gone. */
+export async function fetchTrialFile(
+  trialId: string,
+  path: string,
+): Promise<TrialFileContent | null> {
+  const payload = await traceJson(trialFilePath(trialId, "content", path));
+  if (payload === null) return null;
+  const wire = trialFileContentSchema.parse(payload);
+  return { ...toTrialFile(wire), truncated: wire.truncated, text: wire.text };
+}
+
+async function attachment(path: string, filename: string) {
+  const response = await fetch(`${API_BASE_URL}${path}`, { method: "GET" });
+  if (!response.ok) {
+    throw new Error(`Download failed with HTTP ${response.status}`);
+  }
+  return { filename, blob: await response.blob() };
+}
+
+/** One run-folder file, whole and scrubbed. */
+export function fetchTrialFileDownload(
+  trialId: string,
+  path: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  return attachment(
+    trialFilePath(trialId, "download", path),
+    traceDownloadName(trialId, path),
+  );
+}
+
+/** The whole run folder as one scrubbed tar.gz. */
+export function fetchRunFolderDownload(
+  trialId: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  return attachment(
+    `/trials/${encodeURIComponent(trialId)}/files/archive`,
+    `${trialId}-run-folder.tar.gz`,
+  );
+}
+
 /** What the sealed trajectory read produced: a document, or a tail too big to
  *  parse (which is still evidence, and used to render as nothing at all). */
 export type RecordedTrajectory =

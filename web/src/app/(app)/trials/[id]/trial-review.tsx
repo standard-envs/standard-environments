@@ -24,6 +24,7 @@ import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
+import { RunFolder } from "@/components/run-folder";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
 import { isApiTrialId } from "@/data/client";
@@ -233,6 +234,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 devUserId={identity.userId}
                 rows={traces.data}
               />
+              <RunFolder trialId={trialId} devUserId={identity.userId} />
             </>
           ) : null}
         </OutputLinkBoundary>

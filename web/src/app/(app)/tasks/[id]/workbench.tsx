@@ -11,6 +11,7 @@
 
 import { JobLogs } from "@/components/job-logs";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
+import { RunFolder } from "@/components/run-folder";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 
 import { useRouter } from "next/navigation";
@@ -531,17 +532,20 @@ export function WorkbenchOutputsTab({
       row.kind === "output-file" ||
       (row.kind === "output-archive" && (row.members?.length ?? 0) > 0),
   );
-  if (!hasOutputs) {
-    return (
-      <p className="p-3 text-[12px] text-faint">
-        This run left no retained outputs.
-      </p>
-    );
-  }
   return (
-    <OutputLinkBoundary rows={traces.data}>
-      <TrialOutputs trialId={trialId} devUserId={devUserId} rows={traces.data} />
-    </OutputLinkBoundary>
+    <>
+      {hasOutputs ? (
+        <OutputLinkBoundary rows={traces.data}>
+          <TrialOutputs trialId={trialId} devUserId={devUserId} rows={traces.data} />
+        </OutputLinkBoundary>
+      ) : (
+        <p className="border-b border-border p-3 text-[12px] text-faint">
+          This run left no retained outputs.
+        </p>
+      )}
+      {/* 451: the whole run folder, whatever the agent was asked to retain. */}
+      <RunFolder trialId={trialId} devUserId={devUserId} />
+    </>
   );
 }
 
