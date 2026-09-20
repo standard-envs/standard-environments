@@ -1,0 +1,181 @@
+"""451: criteria and reasoning come from whichever details file the grader wrote.
+
+The grade_details fixtures keep the exact keys `tests/grade.py` of the
+`apex-agents-v1.1-grader:0.1.0` image wrote for job 55380b97 on 2026-09-20.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ge_core.harbor.reward_details import parse_reward_details
+from ge_core.harbor.verifier_details import (
+    VERIFIER_DETAIL_FORMATS,
+    collect_verifier_details,
+)
+from ge_core.models.trial import RewardStatus
+
+_FAILED = "ver_76649e1997c84be4859591a617c9627d"
+_BROKEN = "ver_06d203e730c947048d5667ab2c6c3c06"
+
+
+def _result(verifier_id: str, score: float, grade: str, **over: object) -> dict:
+    return {
+        "verifier_id": verifier_id,
+        "verifier_version": 1,
+        "score": score,
+        "verifier_result_values": {
+            "judge_grade": grade,
+            "grade_rationale": f"## Evidence\nThe final answer was read.\n## Verdict\n{grade}",
+            "evaluated_artifacts": "",
+            "grading_target_unresolved": False,
+        },
+        "status": "ok",
+        "message": "",
+        **over,
+    }
+
+
+def _grade_details(*results: dict, final_score: float) -> dict:
+    return {
+        "grading_run_id": "gr_task_3f38c565dc4b441588e6a6fea6bf9a10",
+        "grading_run_status": "completed",
+        "verifier_results": list(results),
+        "scoring_results": {
+            "final_score": final_score,
+            "scoring_method_result_values": {
+                "task_score": final_score,
+                "universal_penalty": 0.0,
+                "capped_penalty": 0.0,
+                "task_verifier_count": len(results),
+                "universal_verifier_count": 0,
+            },
+        },
+    }
+
+
+def _grading_config(*verifier_ids: str) -> dict:
+    return {
+        "metadata": {"task_id": "task_3f38c565dc4b441588e6a6fea6bf9a10"},
+        "grading_settings": {
+            "llm_judge_model": "vertex_ai/gemini-2.5-flash",
+            "llm_judge_extra_args": None,
+        },
+        "verifiers": [
+            {
+                "verifier_id": verifier_id,
+                "verifier_version": 1,
+                "eval_config_id": "output_llm",
+                "verifier_values": {
+                    "tags": ["Reasoning (numerical)"],
+                    "criteria": f"States the expected impact for {verifier_id}",
+                    "modality": "Free text",
+                    "negative_criteria": "States another value",
+                    "expected_file_type": "Final Answer Only (No Files)",
+                },
+                "verifier_index": index,
+                "verifier_dependencies": [],
+            }
+            for index, verifier_id in enumerate(verifier_ids)
+        ],
+    }
+
+
+def _trial(tmp_path: Path, name: str, document: object) -> Path:
+    verifier = tmp_path / "trial" / "verifier"
+    verifier.mkdir(parents=True)
+    (verifier / name).write_text(json.dumps(document))
+    return verifier
+
+
+def _task(tmp_path: Path, config: object) -> Path:
+    tests = tmp_path / "task" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "grading_config.json").write_text(json.dumps(config))
+    return tmp_path / "task"
+
+
+def test_grade_details_become_criteria_with_the_tasks_own_wording(
+    tmp_path: Path,
+) -> None:
+    verifier = _trial(
+        tmp_path,
+        "grade_details.json",
+        _grade_details(_result(_FAILED, 0.0, "fail"), final_score=0.0),
+    )
+    task = _task(tmp_path, _grading_config(_FAILED))
+
+    details = collect_verifier_details(verifier, task_dir=task)
+
+    assert details is not None
+    (row,) = parse_reward_details(details)
+    assert row.dimension == "reward"
+    assert row.criterion_id == _FAILED
+    assert row.description == f"States the expected impact for {_FAILED}"
+    assert row.score == 0.0 and row.passed is False
+    assert row.raw == "fail"
+    assert row.reasoning is not None and row.reasoning.startswith("## Evidence")
+    assert row.kind == "llm" and row.judge_model == "vertex_ai/gemini-2.5-flash"
+    assert details["reward"]["score"] == 0.0
+
+
+def test_a_missing_task_still_yields_the_verdict_and_reasoning(
+    tmp_path: Path,
+) -> None:
+    verifier = _trial(
+        tmp_path,
+        "grade_details.json",
+        _grade_details(_result(_FAILED, 1.0, "pass"), final_score=1.0),
+    )
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details is not None
+    (row,) = parse_reward_details(details)
+    assert row.description is None
+    assert row.criterion_name == "verifier 1"
+    assert row.passed is True and row.reasoning is not None
+
+
+def test_a_verifier_that_did_not_run_is_an_errored_criterion(tmp_path: Path) -> None:
+    broken = _result(_BROKEN, 0.0, "fail", status="error", message="judge timed out")
+    verifier = _trial(
+        tmp_path,
+        "grade_details.json",
+        _grade_details(broken, _result(_FAILED, 1.0, "pass"), final_score=0.5),
+    )
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details is not None
+    rows = {row.criterion_id: row for row in parse_reward_details(details)}
+    assert rows[_BROKEN].status is RewardStatus.ERRORED
+    assert rows[_BROKEN].error == "judge timed out"
+    assert rows[_FAILED].status is RewardStatus.SCORED
+
+
+def test_rewardkit_details_pass_through_and_win_over_another_format(
+    tmp_path: Path,
+) -> None:
+    rewardkit = {"reward": {"score": 1.0, "criteria": []}}
+    verifier = _trial(tmp_path, "reward-details.json", rewardkit)
+    (verifier / "grade_details.json").write_text(
+        json.dumps(_grade_details(_result(_FAILED, 0.0, "fail"), final_score=0.0))
+    )
+
+    assert collect_verifier_details(verifier, task_dir=None) == rewardkit
+
+
+def test_no_details_file_is_none_and_a_broken_one_is_empty(tmp_path: Path) -> None:
+    verifier = _trial(tmp_path, "reward.json", {"reward": 1.0})
+    assert collect_verifier_details(verifier, task_dir=None) is None
+
+    (verifier / "grade_details.json").write_text('{"verifier_results": "nope"}')
+    assert collect_verifier_details(verifier, task_dir=None) == {}
+
+
+def test_every_format_names_a_distinct_file() -> None:
+    names = [row.filename for row in VERIFIER_DETAIL_FORMATS]
+    assert names[0] == "reward-details.json"
+    assert len(names) == len(set(names))
