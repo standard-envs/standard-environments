@@ -102,6 +102,7 @@ from ge_api.services.trial_artifacts import (
     bound_trajectory,
     list_artifacts,
     list_run_files,
+    list_run_files_from_manifest,
     open_artifact_download,
     open_output_member_download,
     open_run_file_download,
@@ -1289,6 +1290,19 @@ async def get_trial_artifact(
     return artifact
 
 
+async def _owned_run_folder_trial(
+    principal: Principal, session: DbSession, trial_id: UUID
+) -> Trial:
+    """The folder holds the run configuration the detail route redacts, so it is
+    the submitter's and an admin's only, decided before any tree is fetched."""
+    trial = await session.get(Trial, trial_id)
+    if trial is None or not viewer_owns(trial, principal):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    return trial
+
+
 async def _run_folder_of(
     principal: Principal,
     session: DbSession,
@@ -1299,14 +1313,10 @@ async def _run_folder_of(
     settings: ApiConfig,
     trial_id: UUID,
 ) -> ResolvedTrialArtifacts:
-    """The folder holds the run configuration the detail route redacts, so it is
-    the submitter's and an admin's only, decided before any tree is fetched."""
     missing = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
     )
-    trial = await session.get(Trial, trial_id)
-    if trial is None or not viewer_owns(trial, principal):
-        raise missing
+    await _owned_run_folder_trial(principal, session, trial_id)
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
@@ -1344,8 +1354,29 @@ async def list_trial_files(
     lane_outputs: LaneOutputs,
     settings: ApiConfig,
     trial_id: UUID,
+    directory: str | None = None,
 ) -> TrialFileListing:
-    """Harbor's job folder for this trial, for its submitter or an admin."""
+    """Harbor's job folder for this trial, for its submitter or an admin.
+
+    With *directory*, one directory's files and child names (452); a shipped
+    tree is listed from its manifest and never fetched.
+    """
+    trial = await _owned_run_folder_trial(principal, session, trial_id)
+    try:
+        listing = await list_run_files_from_manifest(
+            session,
+            trial,
+            storage=artifact_storage,
+            artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+            lane_output_storage=lane_outputs,
+            directory=directory,
+        )
+    except LaneOutputUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    if listing is not None:
+        return listing
     resolved = await _run_folder_of(
         principal,
         session,
@@ -1356,7 +1387,7 @@ async def list_trial_files(
         settings,
         trial_id,
     )
-    return await _read_resolved_artifact(resolved, list_run_files)
+    return await _read_resolved_artifact(resolved, list_run_files, directory)
 
 
 @router.get(
