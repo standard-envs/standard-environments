@@ -350,3 +350,25 @@ async def test_a_limited_page_names_where_the_next_one_starts(
         if report.page_exhausted:
             break
     assert job_ids and sorted(seen) == [trial.trial_id for trial in trials]
+
+
+async def test_a_rollback_that_itself_fails_is_still_one_failed_trial(
+    session, users, tmp_path, attested, monkeypatch
+) -> None:
+    """Headless review #8: a dropped connection breaks the rollback too."""
+    trial = await _stored_trial(session)
+    trial_id, job_id = trial.trial_id, trial.job_id
+
+    async def broken_rollback() -> None:
+        raise ConnectionError("connection is closed")
+
+    monkeypatch.setattr(session, "rollback", broken_rollback)
+
+    report = await backfill_verifier_details(
+        session,
+        _resolve_each(tmp_path, [trial], broken={trial_id}),
+        task_bundle_root=None,
+        job_id=job_id,
+    )
+
+    assert report.failed_trial_ids == [trial_id]

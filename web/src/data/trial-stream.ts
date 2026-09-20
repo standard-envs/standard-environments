@@ -831,7 +831,7 @@ const trialFileSchema = z.object({
   size_bytes: z.number().int().nonnegative(),
   modified_at: z.string(),
   previewable: z.boolean(),
-  downloadable: z.boolean().default(true),
+  downloadable: z.boolean(),
 });
 
 const trialFileContentSchema = trialFileSchema.extend({
@@ -867,7 +867,7 @@ export interface TrialFileListing {
 
 const trialFileListingSchema = z.object({
   files: z.array(trialFileSchema),
-  truncated: z.boolean().default(false),
+  truncated: z.boolean(),
 });
 
 /** Every retained file of the run folder. Empty when the run left nothing. */

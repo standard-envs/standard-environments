@@ -6,10 +6,13 @@ A format is one row: its file, an optional task companion, and a converter.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 MAX_DETAILS_BYTES = 8 * 1024 * 1024
 MAX_COMPANION_BYTES = 2 * 1024 * 1024
@@ -126,9 +129,11 @@ def _read_object(path: Path | None, limit: int) -> Mapping[str, Any] | None:
         return None
     try:
         if path.stat().st_size > limit:
+            logger.warning("verifier document over %d bytes at %s", limit, path)
             return None
         document = json.loads(path.read_text())
     except (OSError, ValueError, RecursionError):
+        logger.warning("unreadable verifier document at %s", path)
         return None
     return document if isinstance(document, Mapping) else None
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -159,7 +160,9 @@ async def backfill_verifier_details(
             await session.commit()
         except Exception:
             logger.exception("verifier details backfill failed for trial %s", trial_id)
-            await session.rollback()
+            # The session may be what broke; a failed rollback is one failed trial.
+            with suppress(Exception):
+                await session.rollback()
             failed.append(trial_id)
             continue
         (backfilled if stored else skipped).append(trial_id)

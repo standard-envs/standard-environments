@@ -698,8 +698,10 @@ The listing is `{files, truncated}`. It stops at `MAX_RUN_FILES` (5,000) and 16 
 levels, and `truncated` says when it was cut. The archive is never silently short: a file that
 was cut, not served, or refused by the reader's safety check is named in an `OMITTED.txt`
 member. An archive whose scrubbed content would pass `MAX_RUN_ARCHIVE_BYTES` (1 GiB) is refused
-with 413. It is built in a temporary file while the cache lease is held, then streamed, and at
-most two builds run at once in a process so concurrent downloads cannot fill the disk.
+with 413. It is built in a temporary file while the cache lease is held, then streamed. That
+per-request build is an interim: it costs the API a thread and up to the cap on disk for each
+download, and the walk is bounded by the file cap. Ticket 452 replaces it with a listing read
+from the tree's manifest and an archive built once into the bucket and served by signed URL.
 
 For a batch trial the API holds that trial's slice of the bucket tree, so the archive is the
 job's files plus this one trial. A multi-trial job is downloaded one trial at a time.

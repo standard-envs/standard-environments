@@ -204,3 +204,46 @@ def test_a_companion_symlinked_out_of_the_task_is_not_read(tmp_path: Path) -> No
 
     assert details is not None
     assert details["reward"]["criteria"][0]["description"] is None
+
+
+def test_a_details_file_over_its_cap_is_refused_and_one_at_the_cap_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.harbor import verifier_details
+
+    document = _grade_details(_result(_FAILED, 1.0, "pass"), final_score=1.0)
+    verifier = _trial(tmp_path, "grade_details.json", document)
+    size = (verifier / "grade_details.json").stat().st_size
+
+    monkeypatch.setattr(verifier_details, "MAX_DETAILS_BYTES", size)
+    assert collect_verifier_details(verifier, task_dir=None) is not None
+    monkeypatch.setattr(verifier_details, "MAX_DETAILS_BYTES", size - 1)
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(verifier, task_dir=None)
+
+
+def test_an_unreadable_or_oversized_companion_is_logged_not_silent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from ge_core.harbor import verifier_details
+
+    verifier = _trial(
+        tmp_path,
+        "grade_details.json",
+        _grade_details(_result(_FAILED, 1.0, "pass"), final_score=1.0),
+    )
+    task = _task(tmp_path, _grading_config(_FAILED))
+
+    monkeypatch.setattr(verifier_details, "MAX_COMPANION_BYTES", 8)
+    with caplog.at_level("WARNING"):
+        details = collect_verifier_details(verifier, task_dir=task)
+    assert details is not None
+    assert details["reward"]["criteria"][0]["description"] is None
+    assert "over 8 bytes" in caplog.text
+
+    caplog.clear()
+    monkeypatch.undo()
+    (task / "tests" / "grading_config.json").write_text("{not json")
+    with caplog.at_level("WARNING"):
+        collect_verifier_details(verifier, task_dir=task)
+    assert "unreadable verifier document" in caplog.text

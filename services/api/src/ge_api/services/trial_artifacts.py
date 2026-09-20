@@ -1973,7 +1973,6 @@ MAX_RUN_ARCHIVE_BYTES = 1024 * 1024 * 1024
 _MAX_RUN_DEPTH = 16
 _SNIFF_BYTES = 8 * 1024
 _RUN_FILE = "run-file"
-_RUN_ARCHIVE_BUILDS = threading.BoundedSemaphore(2)
 
 
 class RunFolderTooLarge(ValueError):
@@ -2034,7 +2033,9 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
     try:
         with os.scandir(harbor_job) as listing:
             names.extend(
-                (item.name,) for item in listing if item.is_file(follow_symlinks=False)
+                (item.name,)
+                for item in listing
+                if item.is_file(follow_symlinks=False) and not item.name.startswith(".")
             )
     except OSError:
         return [], False
@@ -2048,7 +2049,15 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
             for name in directories
             if not name.startswith(".") and len(below) < _MAX_RUN_DEPTH
         )
-        names.extend((resolved.trial_dir.name, *below, name) for name in sorted(files))
+        names.extend(
+            (resolved.trial_dir.name, *below, name)
+            for name in sorted(files)
+            if not name.startswith(".")
+        )
+        if len(names) > MAX_RUN_FILES:
+            # One past the cap is enough to know the listing is cut.
+            directories[:] = []
+            break
     entries = [
         entry
         for parts in names
@@ -2236,8 +2245,6 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     entries, truncated = _run_folder(resolved)
     total = 0
     omitted: list[str] = []
-    # Each build holds up to the cap on disk, so only a few run at once (PR 445 T2/T17).
-    _RUN_ARCHIVE_BUILDS.acquire()
     packed = tempfile.TemporaryFile()  # noqa: SIM115 - _archive_chunks closes it
     try:
         with tarfile.open(fileobj=packed, mode="w:gz") as bundle:
@@ -2270,8 +2277,6 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     except BaseException:
         packed.close()
         raise
-    finally:
-        _RUN_ARCHIVE_BUILDS.release()
     return ArtifactDownload(
         name=folder,
         kind="run-folder",
