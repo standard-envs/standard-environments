@@ -176,3 +176,13 @@ it("says so inside a directory whose own listing was cut", async () => {
   expect(await screen.findByText("artifacts.tar.gz")).toBeInTheDocument();
   expect(screen.getByText("Not every file in this directory is listed.")).toBeInTheDocument();
 });
+
+it("never calls a cut root listing an empty folder", async () => {
+  // The server's shape when every root name was skipped or the folder could not be read.
+  renderFolder(async () => json({ files: [], truncated: true, directories: [] }));
+
+  expect(
+    await screen.findByText(/holds more files than are listed/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("This run left no retained files.")).toBeNull();
+});

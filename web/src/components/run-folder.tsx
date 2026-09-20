@@ -330,7 +330,7 @@ export function RunFolder({
         <p role="alert" className="p-3 font-mono text-[11.5px] text-err">
           Failed to load the run folder: {(listing.error as Error).message}
         </p>
-      ) : !populated ? (
+      ) : !populated && !root?.truncated ? (
         <p className="p-3 text-[12px] text-faint">This run left no retained files.</p>
       ) : null}
       {root?.truncated ? (
