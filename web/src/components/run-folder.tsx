@@ -263,12 +263,19 @@ function Directory({
     );
   }
   return (
-    <Entries
-      trialId={trialId}
-      devUserId={devUserId}
-      listing={listing.data}
-      depth={depth}
-    />
+    <>
+      {listing.data.truncated ? (
+        <p style={indent} className="py-1 font-mono text-[10.5px] text-warn">
+          Not every file in this directory is listed.
+        </p>
+      ) : null}
+      <Entries
+        trialId={trialId}
+        devUserId={devUserId}
+        listing={listing.data}
+        depth={depth}
+      />
+    </>
   );
 }
 

@@ -1358,9 +1358,8 @@ async def list_trial_files(
 ) -> TrialFileListing:
     """Harbor's job folder for this trial, for its submitter or an admin.
 
-    With *directory*, only that directory's own files and child directory names
-    (452); without it, the whole folder. A shipped tree is listed from its
-    manifest and never fetched; the worker's local tree keeps the bounded walk.
+    With *directory*, one directory's files and child names (452); a shipped
+    tree is listed from its manifest and never fetched.
     """
     trial = await _owned_run_folder_trial(principal, session, trial_id)
     try:

@@ -163,3 +163,16 @@ it("says a directory is loading with a real ellipsis, never an escape code", asy
   expect(await screen.findByText("loading run folder…")).toBeInTheDocument();
   expect(screen.queryByText(/\\u2026/)).toBeNull();
 });
+
+it("says so inside a directory whose own listing was cut", async () => {
+  const user = userEvent.setup();
+  renderFolder(async (url) => {
+    const directory = new URL(url, "http://test").searchParams.get("directory");
+    return directory === TRIAL_DIR ? json({ ...CHILD, truncated: true }) : folder(url);
+  });
+
+  await user.click(await screen.findByRole("button", { name: `${TRIAL_DIR}/` }));
+
+  expect(await screen.findByText("artifacts.tar.gz")).toBeInTheDocument();
+  expect(screen.getByText("Not every file in this directory is listed.")).toBeInTheDocument();
+});

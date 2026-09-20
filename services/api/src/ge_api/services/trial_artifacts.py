@@ -2115,6 +2115,67 @@ def _run_folder(
     return entries[:MAX_RUN_FILES], cut or len(entries) > MAX_RUN_FILES
 
 
+def _run_directory(
+    resolved: ResolvedTrialArtifacts, directory: str
+) -> tuple[list[tuple[_Entry, os.stat_result]], list[str], bool]:
+    """452: one directory of the run folder -- its files, its child directory
+    names, and whether a cap cut it. One scan, never the rest of the tree."""
+    harbor_job = resolved.trial_dir.parent
+    trial_name = resolved.trial_dir.name
+    parts = tuple(directory.split("/")) if directory else ()
+    if parts and (
+        parts[0] != trial_name
+        or len(parts) > _MAX_RUN_DEPTH + 1
+        or not all(map(_listable, parts))
+    ):
+        return [], [], False
+    target = harbor_job
+    for part in parts:
+        target = target / part
+        if target.is_symlink():
+            return [], [], False
+    files: dict[str, os.stat_result] = {}
+    children: list[str] = []
+    cut = False
+    try:
+        with os.scandir(target) as listing:
+            for visited, item in enumerate(listing, start=1):
+                if visited > _MAX_RUN_VISITS * MAX_RUN_FILES:
+                    cut = True
+                    break
+                if not _encodable(item.name):
+                    cut = True
+                elif not _listable(item.name):
+                    continue
+                elif item.is_file(follow_symlinks=False):
+                    files[item.name] = item.stat(follow_symlinks=False)
+                elif item.is_dir(follow_symlinks=False) and (
+                    parts or item.name == trial_name
+                ):
+                    # At the job level every other directory is a sibling trial.
+                    children.append("/".join((*parts, item.name)))
+    except (FileNotFoundError, NotADirectoryError):
+        return [], [], False
+    except OSError:
+        # An unreadable directory is a gap in the listing, never an empty folder.
+        cut = True
+    if not parts and "harbor.log" not in files:
+        fallback = _run_entry_at(resolved, ("harbor.log",))
+        root_log = None if fallback is None else _stat_entry(fallback)
+        if root_log is not None:
+            files["harbor.log"] = root_log
+    entries = [
+        (entry, file_stat)
+        for name, file_stat in sorted(files.items())
+        if (entry := _run_entry_at(resolved, (*parts, name))) is not None
+    ]
+    return (
+        entries[:MAX_RUN_FILES],
+        sorted(children),
+        cut or len(entries) > MAX_RUN_FILES,
+    )
+
+
 #: gzip, zip, bzip2, xz, zstd, 7z, rar: content a byte scrubber cannot see into.
 _COMPRESSED_MAGIC = (
     b"\x1f\x8b",
@@ -2220,20 +2281,20 @@ def list_run_files(
     resolved: ResolvedTrialArtifacts, directory: str | None = None
 ) -> TrialFileListing:
     """Every retained file of this trial's run folder that is safe to open. Blocking."""
-    entries, truncated = _run_folder(resolved)
+    children: list[str] = []
+    if directory is None:
+        entries, truncated = _run_folder(resolved)
+    else:
+        entries, children, truncated = _run_directory(resolved, directory)
     rows: list[TrialFileRead] = []
     for entry, file_stat in entries:
-        # Only a row the answer carries is opened; a deeper one names its directory.
-        shown = directory is None or (
-            PurePosixPath(entry.name).parent == PurePosixPath(directory)
-        )
-        read = _run_file_read(entry) if shown else None
+        read = _run_file_read(entry)
         if read is None:
             rows.append(_unservable_row(entry.name, file_stat))
             continue
         os.close(read[0])
         rows.append(read[2])
-    return _scoped_listing(rows, truncated, directory)
+    return TrialFileListing(files=rows, truncated=truncated, directories=children)
 
 
 #: 452: suffixes the manifest listing calls text without opening the file. The
@@ -2313,7 +2374,7 @@ async def list_run_files_from_manifest(
     directory: str | None = None,
 ) -> TrialFileListing | None:
     """452: the run folder listed from the shipped tree's manifest -- one small
-    object read, no walk, no file cap. ``None`` when the tree has no manifest."""
+    object read, no walk. ``None`` when the tree has no manifest."""
     job = await session.get(JobSubmission, trial.job_id) if trial.job_id else None
     if job is None or job.output_dir is None:
         return None
@@ -2352,6 +2413,9 @@ async def list_run_files_from_manifest(
         trial_name=trial.trial_name,
         select=located.select,
     )
+    if directory is None and len(rows) > MAX_RUN_FILES:
+        # One answer stays bounded; a directory request is as big as its directory.
+        rows, truncated = rows[:MAX_RUN_FILES], True
     return _scoped_listing(rows, truncated, directory)
 
 

@@ -2426,6 +2426,184 @@ async def test_a_local_run_folder_is_listed_one_directory_at_a_time(
     ]
 
 
+async def test_a_big_early_directory_does_not_hide_a_later_one_from_the_walk(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """452 review R4: the file cap is per directory, so a later one still opens."""
+    from ge_api.services import trial_artifacts
+
+    task = await _task(session, name="walk-late", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    (trial_dir / "aaa").mkdir()
+    for index in range(3):
+        (trial_dir / "aaa" / f"{index}.txt").write_text("early\n")
+    (trial_dir / "zzz").mkdir()
+    (trial_dir / "zzz" / "keep.txt").write_text("late\n")
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 2)
+
+    top = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": trial.trial_name},
+        headers=as_user(RUNNER),
+    )
+    late = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": f"{trial.trial_name}/zzz"},
+        headers=as_user(RUNNER),
+    )
+    early = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": f"{trial.trial_name}/aaa"},
+        headers=as_user(RUNNER),
+    )
+
+    assert f"{trial.trial_name}/zzz" in top.json()["directories"]
+    assert [row["path"] for row in late.json()["files"]] == [
+        f"{trial.trial_name}/zzz/keep.txt"
+    ]
+    assert late.json()["truncated"] is False
+    assert len(early.json()["files"]) == 2
+    assert early.json()["truncated"] is True
+
+
+async def test_a_local_directory_listing_scans_only_that_directory(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """452 review R5: a directory click is one scan, never the whole job folder."""
+    from ge_api.services import trial_artifacts
+
+    task = await _task(session, name="walk-scan", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    scanned: list[str] = []
+    real = os.scandir
+
+    def recording(target):
+        scanned.append(str(target))
+        return real(target)
+
+    monkeypatch.setattr(trial_artifacts.os, "scandir", recording)
+
+    agent = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": f"{trial.trial_name}/agent"},
+        headers=as_user(RUNNER),
+    )
+
+    assert agent.status_code == 200, agent.text
+    assert [Path(item) for item in scanned if str(trial_dir.parent) in item] == [
+        trial_dir / "agent"
+    ]
+
+
+async def test_a_sibling_trials_directory_is_never_listed(
+    client, session, users, tmp_path
+) -> None:
+    """452: a directory request outside this trial's tree answers nothing."""
+    task = await _task(session, name="walk-sib", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    sibling = trial_dir.parent / "other__zzz9999"
+    (sibling / "agent").mkdir(parents=True)
+    (sibling / "agent" / "secret.txt").write_text("someone else's trial\n")
+
+    root = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": ""},
+        headers=as_user(RUNNER),
+    )
+    other = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": "other__zzz9999/agent"},
+        headers=as_user(RUNNER),
+    )
+    above = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": ".."},
+        headers=as_user(RUNNER),
+    )
+
+    assert root.json()["directories"] == [trial.trial_name]
+    assert other.json() == {"files": [], "truncated": False, "directories": []}
+    missing = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": f"{trial.trial_name}/never-written"},
+        headers=as_user(RUNNER),
+    )
+    assert missing.json() == {"files": [], "truncated": False, "directories": []}
+    assert above.json() == {"files": [], "truncated": False, "directories": []}
+
+
+async def test_the_whole_folder_manifest_listing_is_capped_but_a_directory_is_not(
+    client, session, users, tmp_path, api_app, monkeypatch
+) -> None:
+    """452 review R1: only the one-answer form is capped; the page's form is not."""
+    from ge_api.services import trial_artifacts
+
+    task = await _task(session, name="man-cap", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 2)
+    try:
+        whole = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+        root = await client.get(
+            f"/trials/{trial.trial_id}/files",
+            params={"directory": ""},
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert len(whole.json()["files"]) == 2
+    assert whole.json()["truncated"] is True
+    assert len(root.json()["files"]) == 3
+    assert root.json()["truncated"] is False
+
+
+@pytest.mark.parametrize("fault", ["wrong-bytes", "too-large", "not-a-manifest"])
+async def test_an_unreadable_run_manifest_is_unavailable_not_an_empty_folder(
+    client, session, users, tmp_path, api_app, monkeypatch, fault
+) -> None:
+    """452 review R3: each manifest refusal is a 503 naming the failure."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services import trial_artifacts
+
+    task = await _task(session, name=f"man-{fault}", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    lane_bucket = await _ship_run_folder(session, api_app, tmp_path, trial)
+    if fault == "wrong-bytes":
+
+        async def tampered(self, digest: str, max_bytes: int) -> bytes:
+            return b'{"entries": []}'
+
+        monkeypatch.setattr(_ManifestOnlyBucket, "get_prefix", tampered)
+    elif fault == "too-large":
+        monkeypatch.setattr(trial_artifacts, "_MAX_ARTIFACT_MANIFEST_BYTES", 8)
+    else:
+        blob = await lane_bucket.put_bytes(b"a tar, not a layer manifest")
+        phase = await session.scalar(
+            sa.select(JobProviderPhase).where(JobProviderPhase.job_id == trial.job_id)
+        )
+        phase.output_digest = blob.digest
+        await session.flush()
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 503, response.text
+    assert "ValueError" in response.json()["detail"]
+
+
 async def test_a_local_directory_listing_opens_only_that_directorys_files(
     client, session, users, tmp_path, monkeypatch
 ) -> None:
