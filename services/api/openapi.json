@@ -13018,6 +13018,115 @@
         "title": "TrialDetail",
         "type": "object"
       },
+      "TrialFileContent": {
+        "properties": {
+          "downloadable": {
+            "title": "Downloadable",
+            "type": "boolean"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "previewable": {
+            "title": "Previewable",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "media_type",
+          "size_bytes",
+          "modified_at",
+          "previewable",
+          "downloadable",
+          "truncated",
+          "text"
+        ],
+        "title": "TrialFileContent",
+        "type": "object"
+      },
+      "TrialFileListing": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TrialFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "truncated"
+        ],
+        "title": "TrialFileListing",
+        "type": "object"
+      },
+      "TrialFileRead": {
+        "properties": {
+          "downloadable": {
+            "title": "Downloadable",
+            "type": "boolean"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "previewable": {
+            "title": "Previewable",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "media_type",
+          "size_bytes",
+          "modified_at",
+          "previewable",
+          "downloadable"
+        ],
+        "title": "TrialFileRead",
+        "type": "object"
+      },
       "TrialOutputMemberContent": {
         "properties": {
           "media_type": {
@@ -21445,6 +21554,183 @@
           }
         },
         "summary": "One trace, whole and scrubbed, as a file",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/files": {
+      "get": {
+        "description": "Harbor's job folder for this trial, for its submitter or an admin.",
+        "operationId": "listTrialFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialFileListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every retained file of the trial's run folder (451)",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/files/archive": {
+      "get": {
+        "operationId": "downloadTrialRunFolder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The whole run folder as one scrubbed tar.gz (451)",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/files/content": {
+      "get": {
+        "operationId": "getTrialFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialFileContent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One text file of the run folder, bounded and scrubbed (451)",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/files/download": {
+      "get": {
+        "operationId": "downloadTrialFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One file of the run folder, whole and scrubbed (451)",
         "tags": [
           "trials"
         ]

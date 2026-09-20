@@ -10,10 +10,11 @@ import { retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import {
+  shouldOfferRunFolder,
   shouldOfferTrialAnalysis,
+  Traces,
   TrialAnalysisControl,
   TrialGradingRetryControl,
-  Traces,
 } from "./trial-review";
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
@@ -47,6 +48,13 @@ const ROW: TrialTrace = {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("offers the run folder only to a viewer the trial is not redacted for", () => {
+  expect(shouldOfferRunFolder(true, { ...BASE_TRANSCRIPT, canAnalyze: true })).toBe(true);
+  expect(shouldOfferRunFolder(true, { ...BASE_TRANSCRIPT, canAnalyze: false })).toBe(false);
+  expect(shouldOfferRunFolder(true, undefined)).toBe(false);
+  expect(shouldOfferRunFolder(false, BASE_TRANSCRIPT)).toBe(false);
+});
 
 it("offers Analyze only for an owned completed API trial", () => {
   expect(

@@ -1785,3 +1785,486 @@ def test_retained_details_refuse_mutation_during_attestation(tmp_path: Path):
         return True
 
     assert read_retained_reward_details(resolved, validate=validate) is None
+
+
+def _write_run_folder(trial: Trial) -> Path:
+    """451: the rest of a Harbor job folder, as job 55380b97's grader tree held it."""
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    harbor_job = trial_dir.parent
+    files = {
+        harbor_job / "result.json": '{"n_total_trials": 1}',
+        harbor_job / "config.json": f'{{"env": "OPENAI_API_KEY={LEAKED}"}}',
+        trial_dir / "result.json": '{"trial_name": "widget__abc1234"}',
+        trial_dir / "verifier" / "grade_details.json": '{"verifier_results": []}',
+        trial_dir / "verifier" / "test-stdout.txt": "[grade] running\n",
+        trial_dir / "agent" / "sessions" / "one.jsonl": '{"type":"user"}\n',
+        # Above Harbor's folder, beside a sibling trial, or hidden: never offered.
+        harbor_job.parent.parent / "handle.json": '{"uid": "ge-1"}',
+        harbor_job.parent.parent / "evidence" / ".harbor-state-1" / "hmac.key": "k",
+        harbor_job / "other__zzz9999" / "result.json": '{"trial_name": "other"}',
+        trial_dir / ".hidden": "nope",
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        _private(path)
+    return trial_dir
+
+
+async def test_the_run_folder_lists_every_retained_file_and_nothing_above_it(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="folder", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["truncated"] is False
+    rows = {row["path"]: row for row in response.json()["files"]}
+    assert sorted(rows) == [
+        "config.json",
+        "harbor.log",
+        "result.json",
+        "widget__abc1234/agent/antigravity-cli.txt",
+        "widget__abc1234/agent/sessions/one.jsonl",
+        "widget__abc1234/agent/trajectory.json",
+        "widget__abc1234/result.json",
+        "widget__abc1234/verifier/grade_details.json",
+        "widget__abc1234/verifier/test-stdout.txt",
+    ]
+    assert rows["widget__abc1234/agent/sessions/one.jsonl"]["previewable"] is True
+    assert all(row["size_bytes"] > 0 for row in rows.values())
+
+
+async def test_a_run_file_is_read_and_downloaded_only_after_scrubbing(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="folder-read", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    read = await client.get(
+        f"/trials/{trial.trial_id}/files/content",
+        params={"path": "config.json"},
+        headers=as_user(RUNNER),
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/files/download",
+        params={"path": "widget__abc1234/verifier/test-stdout.txt"},
+        headers=as_user(RUNNER),
+    )
+
+    assert read.status_code == 200, read.text
+    assert LEAKED not in read.text and "[redacted:" in read.json()["text"]
+    assert download.status_code == 200, download.text
+    assert download.text == "[grade] running\n"
+    assert download.headers["content-disposition"].startswith("attachment;")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../../handle.json",
+        "../../evidence/.harbor-state-1/hmac.key",
+        "other__zzz9999/result.json",
+        "widget__abc1234/.hidden",
+        "/etc/passwd",
+        "widget__abc1234/linked.txt",
+    ],
+)
+async def test_a_path_outside_the_run_folder_is_never_served(
+    client, session, users, tmp_path, path: str
+) -> None:
+    task = await _task(session, name="folder-out", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    (trial_dir / "linked.txt").symlink_to(
+        trial_dir.parent.parent.parent / "handle.json"
+    )
+
+    for route in ("content", "download"):
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files/{route}",
+            params={"path": path},
+            headers=as_user(RUNNER),
+        )
+        assert response.status_code == 404, (route, response.text)
+
+
+async def test_the_run_folder_downloads_as_one_scrubbed_archive(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="folder-tar", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/gzip"
+    assert response.headers["content-disposition"] == (
+        f'attachment; filename="{trial.job_id}-run-folder.tar.gz"'
+    )
+    with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as bundle:
+        members = {member.name: member for member in bundle.getmembers()}
+        config = bundle.extractfile(f"{trial.job_id}/config.json")
+        assert config is not None
+        packed = config.read().decode()
+    assert f"{trial.job_id}/widget__abc1234/verifier/grade_details.json" in members
+    assert f"{trial.job_id}/harbor.log" in members
+    assert not any("hmac" in name or "other__" in name for name in members)
+    assert LEAKED not in packed and "[redacted:" in packed
+
+
+async def test_the_run_folder_follows_run_visibility(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="folder-vis", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    for route in ("files", "files/archive"):
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", headers=as_user(STRANGER)
+        )
+        assert response.status_code == 404, (route, response.text)
+
+
+async def test_a_binary_too_large_to_scrub_is_marked_and_named_in_the_archive(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_OUTPUT_MEMBER_BYTES", 8)
+    task = await _task(session, name="folder-big", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    big = trial_dir / "artifacts" / "final.bin"
+    big.parent.mkdir(parents=True, exist_ok=True)
+    big.write_bytes(b"\x00\x01" * 16)
+    _private(big)
+    path = "widget__abc1234/artifacts/final.bin"
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/files/download",
+        params={"path": path},
+        headers=as_user(RUNNER),
+    )
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    rows = {row["path"]: row for row in listing.json()["files"]}
+    assert rows[path]["downloadable"] is False and rows[path]["previewable"] is False
+    assert rows["config.json"]["downloadable"] is True
+    assert download.status_code == 404
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        names = bundle.getnames()
+        note = bundle.extractfile(f"{trial.job_id}/OMITTED.txt")
+        assert note is not None
+        assert path in note.read().decode()
+    assert f"{trial.job_id}/{path}" not in names
+
+
+async def test_the_run_folder_is_the_owners_even_where_the_traces_are_public(
+    client, session, users, tmp_path
+) -> None:
+    """PR 445 T12/T16: the folder holds the configuration the detail route redacts."""
+    task = await _task(session, name="folder-pub", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    async def status_of(route: str, user: str, **params: str) -> int:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(user)
+        )
+        return response.status_code
+
+    assert await status_of("artifacts", STRANGER) == 200
+    for route, params in (
+        ("files", {}),
+        ("files/content", {"path": "config.json"}),
+        ("files/download", {"path": "config.json"}),
+        ("files/archive", {}),
+    ):
+        assert await status_of(route, STRANGER, **params) == 404, route
+        assert await status_of(route, ADMIN, **params) == 200, route
+        assert await status_of(route, RUNNER, **params) == 200, route
+
+
+async def test_a_compressed_container_is_never_served_because_it_cannot_be_scrubbed(
+    client, session, users, tmp_path
+) -> None:
+    """PR 445 T10: a key inside a tar.gz is invisible to a scrubber reading bytes."""
+    task = await _task(session, name="folder-zip", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    _write_output_archive(trial_dir)
+    _private(trial_dir / "artifacts" / "tmp" / "apex_final.tar.gz")
+    path = "widget__abc1234/artifacts/tmp/apex_final.tar.gz"
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/files/download",
+        params={"path": path},
+        headers=as_user(RUNNER),
+    )
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    rows = {row["path"]: row for row in listing.json()["files"]}
+    assert rows[path]["downloadable"] is False
+    assert download.status_code == 404
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        assert f"{trial.job_id}/{path}" not in bundle.getnames()
+        note = bundle.extractfile(f"{trial.job_id}/OMITTED.txt")
+        assert note is not None and path in note.read().decode()
+
+
+async def test_a_file_that_fails_its_safety_check_is_named_not_dropped(
+    client, session, users, tmp_path
+) -> None:
+    """ce-code-review #1 / PR 445 T8: a world-writable file is refused by the reader."""
+    task = await _task(session, name="folder-unsafe", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    (trial_dir / "verifier" / "test-stdout.txt").chmod(0o666)
+
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        note = bundle.extractfile(f"{trial.job_id}/OMITTED.txt")
+        assert note is not None
+        assert "widget__abc1234/verifier/test-stdout.txt" in note.read().decode()
+
+
+async def test_a_run_folder_over_the_archive_cap_is_refused_not_cut_short(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_ARCHIVE_BYTES", 32)
+    task = await _task(session, name="folder-cap", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 413, response.text
+
+
+async def test_a_listing_cut_at_the_file_cap_says_so_in_the_list_and_the_archive(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """PR 445 T13."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 4)
+    task = await _task(session, name="folder-many", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    assert listing.json()["truncated"] is True
+    assert len(listing.json()["files"]) == 4
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        note = bundle.extractfile(f"{trial.job_id}/OMITTED.txt")
+        assert note is not None and "first 4 files" in note.read().decode()
+
+
+def test_one_file_is_found_without_walking_the_folder(tmp_path, monkeypatch) -> None:
+    """ce-code-review #4: a read resolves its path; only the listing walks."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, read_run_file
+
+    trial_dir = tmp_path / "jobs" / "j1" / "widget__abc1234"
+    (trial_dir / "verifier").mkdir(parents=True)
+    (trial_dir / "verifier" / "reward.json").write_text('{"reward": 1.0}')
+    _private(trial_dir / "verifier" / "reward.json")
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=trial_dir, job_dir=tmp_path, agent_name=AGENT
+    )
+
+    def no_walk(*args, **kwargs):
+        raise AssertionError("a single read walked the folder")
+
+    monkeypatch.setattr(trial_artifacts.os, "walk", no_walk)
+
+    content = read_run_file(resolved, "widget__abc1234/verifier/reward.json")
+
+    assert content is not None and content.text == '{"reward": 1.0}'
+    for outside in ("../x", "widget__abc1234/../../x", "other/reward.json", "/abs"):
+        assert read_run_file(resolved, outside) is None
+
+
+def _resolved_folder(tmp_path: Path, files: dict[str, str]):
+    from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+
+    trial_dir = tmp_path / "jobs" / "j1" / "widget__abc1234"
+    for name, text in files.items():
+        path = trial_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        _private(path)
+    return ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=trial_dir, job_dir=tmp_path, agent_name=AGENT
+    )
+
+
+def test_files_below_the_depth_limit_mark_the_listing_cut(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 445 round 2, N1: a pruned directory is a cut, not a complete listing."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "_MAX_RUN_DEPTH", 1)
+    resolved = _resolved_folder(tmp_path, {"a/keep.txt": "k", "a/b/deep.txt": "d"})
+
+    listing = trial_artifacts.list_run_files(resolved)
+
+    assert [row.path for row in listing.files] == ["widget__abc1234/a/keep.txt"]
+    assert listing.truncated is True
+
+
+def test_enumeration_stops_at_the_cap_instead_of_reading_every_name(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 445 round 2, N2/N5: one huge directory must not be read to the end."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 3)
+    resolved = _resolved_folder(tmp_path, {f"out/f{i:03}.txt": "x" for i in range(50)})
+    seen = 0
+    real_scandir = os.scandir
+
+    def counting_scandir(path):
+        class Counted:
+            def __enter__(self):
+                self.inner = real_scandir(path)
+                return self
+
+            def __exit__(self, *exc):
+                self.inner.close()
+
+            def __iter__(self):
+                nonlocal seen
+                for item in self.inner:
+                    seen += 1
+                    yield item
+
+        return Counted()
+
+    monkeypatch.setattr(trial_artifacts.os, "scandir", counting_scandir)
+
+    listing = trial_artifacts.list_run_files(resolved)
+
+    assert len(listing.files) == 3 and listing.truncated is True
+    assert seen < 20
+
+
+@pytest.mark.parametrize("name", ["pay\\..\\..\\out.txt", "bell\x07.txt", "nl\n.txt"])
+def test_a_name_unsafe_on_another_platform_is_never_listed_or_packed(
+    tmp_path, name: str
+) -> None:
+    """PR 445 round 2, N6: a backslash is a separator to a Windows extractor."""
+    from ge_api.services.trial_artifacts import list_run_files, read_run_file
+
+    resolved = _resolved_folder(tmp_path, {name: "x", "ok.txt": "fine"})
+
+    assert [row.path for row in list_run_files(resolved).files] == [
+        "widget__abc1234/ok.txt"
+    ]
+    assert read_run_file(resolved, f"widget__abc1234/{name}") is None
+
+
+def test_a_credential_shaped_name_is_never_listed(tmp_path) -> None:
+    """PR 445 round 3: a path is served verbatim, so it must survive the scrubber."""
+    from ge_api.services.trial_artifacts import list_run_files, read_run_file
+
+    resolved = _resolved_folder(tmp_path, {f"{LEAKED}.txt": "x", "ok.txt": "fine"})
+
+    listing = list_run_files(resolved)
+
+    assert [row.path for row in listing.files] == ["widget__abc1234/ok.txt"]
+    assert read_run_file(resolved, f"widget__abc1234/{LEAKED}.txt") is None
+
+
+def test_compressed_bytes_under_an_innocent_suffix_are_not_served(tmp_path) -> None:
+    """PR 445 round 3: the container is known by its magic bytes, not its name."""
+    import gzip
+
+    from ge_api.services.trial_artifacts import list_run_files, open_run_file_download
+
+    resolved = _resolved_folder(tmp_path, {"ok.txt": "fine"})
+    hidden = resolved.trial_dir / "notes.dat"
+    hidden.write_bytes(gzip.compress(f"key={LEAKED}".encode()))
+    _private(hidden)
+
+    rows = {row.path: row for row in list_run_files(resolved).files}
+
+    assert rows["widget__abc1234/notes.dat"].downloadable is False
+    assert open_run_file_download(resolved, "widget__abc1234/notes.dat") is None
+    assert rows["widget__abc1234/ok.txt"].downloadable is True
+
+
+def test_an_unreadable_subtree_marks_the_listing_cut(tmp_path) -> None:
+    """PR 445 round 4, C2: a directory the API cannot read is a gap, not absence."""
+    from ge_api.services.trial_artifacts import list_run_files
+
+    resolved = _resolved_folder(tmp_path, {"ok.txt": "fine", "locked/in.txt": "x"})
+    locked = resolved.trial_dir / "locked"
+    locked.chmod(0o000)
+    try:
+        listing = list_run_files(resolved)
+    finally:
+        locked.chmod(0o700)
+
+    assert [row.path for row in listing.files] == ["widget__abc1234/ok.txt"]
+    assert listing.truncated is True
+
+
+def test_directories_count_against_the_scan_so_empty_ones_cannot_stall_it(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 445 round 4, C7."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 2)
+    resolved = _resolved_folder(tmp_path, {"ok.txt": "fine"})
+    for index in range(40):
+        (resolved.trial_dir / f"empty{index:02}").mkdir()
+    scanned: list[str] = []
+    real_scandir = os.scandir
+
+    def recording_scandir(path):
+        scanned.append(str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(trial_artifacts.os, "scandir", recording_scandir)
+
+    listing = trial_artifacts.list_run_files(resolved)
+
+    assert listing.truncated is True
+    assert len(scanned) < 15

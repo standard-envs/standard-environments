@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { GateResult, RealTrialRecord, RewardDetails } from "@/contracts/atif";
 
-import { deriveVerdict, presentGate } from "./verifier";
+import { deriveVerdict, presentGate, rewardDetailsFromCriteria } from "./verifier";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
 import codexSample from "@/data/real/sample-codex.json";
 
@@ -397,4 +397,76 @@ describe("deriveVerdict — task-specific reward-details.json (419)", () => {
     expect(verdict.hasDetails).toBe(true);
     expect(verdict.foreignDetails).toBe(false);
   });
+});
+
+// 451: the row `_ingest_criterion_results` stores for a grade_details.json grader
+// (apex-agents-v1.1, job 55380b97), as `GET /trials/{id}` returns it.
+const STORED_APEX = {
+  dimension: "reward",
+  criterion_id: "ver_76649e1997c84be4859591a617c9627d",
+  criterion_name: "verifier 1",
+  score: 0,
+  weight: 1,
+  raw: "fail",
+  reasoning: "## Evidence\nA different figure.",
+  description: "States the impact is $7.1M",
+  error: null,
+  kind: "llm",
+  judge_agent: null,
+  judge_model: "vertex_ai/gemini-2.5-flash",
+};
+
+it("draws the verdict from stored criteria when the grader wrote no rewardkit file", () => {
+  const reward = { reward: 0, ver_76649e1997c84be4859591a617c9627d: 0 };
+  const details = rewardDetailsFromCriteria([STORED_APEX], reward);
+
+  const verdict = deriveVerdict(reward, details);
+
+  expect(verdict.hasDetails).toBe(true);
+  expect(verdict.criteriaCount).toBe(1);
+  const [criterion] = verdict.dimensions.flatMap((dimension) => dimension.criteria);
+  expect(criterion.label).toBe("States the impact is $7.1M");
+  expect(criterion.reasoning).toBe("## Evidence\nA different figure.");
+  expect(criterion.passed).toBe(false);
+});
+
+it("has no details when no stored criterion binds to a scored dimension", () => {
+  expect(rewardDetailsFromCriteria([], { reward: 1 })).toBeNull();
+  expect(rewardDetailsFromCriteria([STORED_APEX], null)).toBeNull();
+  expect(rewardDetailsFromCriteria([STORED_APEX], { mean_score: 1 })).toBeNull();
+});
+
+it("keeps every stored criterion of one dimension, in order, each with its own text", () => {
+  const second = {
+    ...STORED_APEX,
+    criterion_id: "ver_06d203e730c947048d5667ab2c6c3c06",
+    criterion_name: "verifier 2",
+    score: 1,
+    raw: "pass",
+    description: "Names Rockford, Illinois",
+    reasoning: "## Evidence\nThe city is named.",
+  };
+  const reward = { reward: 0.5 };
+
+  const verdict = deriveVerdict(reward, rewardDetailsFromCriteria([STORED_APEX, second], reward));
+
+  const criteria = verdict.dimensions.flatMap((dimension) => dimension.criteria);
+  expect(criteria.map((criterion) => criterion.label)).toEqual([
+    "States the impact is $7.1M",
+    "Names Rockford, Illinois",
+  ]);
+  expect(criteria.map((criterion) => criterion.passed)).toEqual([false, true]);
+  expect(criteria[1].reasoning).toBe("## Evidence\nThe city is named.");
+});
+
+it("reports an errored criterion as a note, never as a failed criterion", () => {
+  // PR 445 T3: the row a verifier with `status != ok` stores.
+  const errored = { ...STORED_APEX, score: null, raw: null, reasoning: null, error: "judge timed out" };
+  const reward = { reward: 0 };
+
+  const details = rewardDetailsFromCriteria([errored], reward);
+
+  expect(details?.reward.criteria).toEqual([]);
+  expect(details?.reward.note).toBe("verifier 1 errored: judge timed out");
+  expect(deriveVerdict(reward, details).criteriaCount).toBe(0);
 });

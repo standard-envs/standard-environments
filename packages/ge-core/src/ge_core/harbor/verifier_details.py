@@ -1,0 +1,177 @@
+"""A grader's per-criterion details, from whichever registered file it wrote (451).
+
+A format is one row: its file, an optional task companion, and a converter.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+MAX_DETAILS_BYTES = 8 * 1024 * 1024
+MAX_COMPANION_BYTES = 2 * 1024 * 1024
+
+Converter = Callable[[Mapping[str, Any], Mapping[str, Any] | None], dict[str, Any]]
+
+
+class InvalidVerifierDetails(ValueError):
+    """The grader's details file does not have its format's shape."""
+
+
+@dataclass(frozen=True, slots=True)
+class VerifierDetailFormat:
+    filename: str
+    #: Path inside the task that names what each criterion asked for.
+    companion: str | None
+    convert: Converter
+
+
+def _rewardkit(
+    document: Mapping[str, Any], _companion: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    return dict(document)
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _asked(companion: Mapping[str, Any] | None) -> dict[str, str]:
+    """verifier_id -> the criterion's wording in the task's grading config."""
+    verifiers = companion.get("verifiers") if companion else None
+    asked: dict[str, str] = {}
+    for verifier in verifiers if isinstance(verifiers, list) else []:
+        if not isinstance(verifier, Mapping):
+            continue
+        values = verifier.get("verifier_values")
+        wording = _text(values.get("criteria")) if isinstance(values, Mapping) else None
+        verifier_id = verifier.get("verifier_id")
+        if isinstance(verifier_id, str) and wording:
+            asked[verifier_id] = wording
+    return asked
+
+
+def _grade_details(
+    document: Mapping[str, Any], companion: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    results = document.get("verifier_results")
+    if not isinstance(results, list):
+        raise InvalidVerifierDetails("verifier_results must be an array")
+    asked = _asked(companion)
+    criteria: list[dict[str, Any]] = []
+    for index, result in enumerate(results, start=1):
+        if not isinstance(result, Mapping):
+            raise InvalidVerifierDetails("a verifier result must be an object")
+        values = result.get("verifier_result_values")
+        values = values if isinstance(values, Mapping) else {}
+        verifier_id = result.get("verifier_id")
+        criterion: dict[str, Any] = {
+            "id": verifier_id,
+            "name": f"verifier {index}",
+            "value": result.get("score"),
+            "weight": 1.0,
+            "raw": _text(values.get("judge_grade")),
+            "reasoning": _text(values.get("grade_rationale")),
+            "description": asked.get(verifier_id)
+            if isinstance(verifier_id, str)
+            else None,
+        }
+        if result.get("status") != "ok":
+            criterion["error"] = _text(result.get("message")) or "verifier did not run"
+        criteria.append(criterion)
+
+    scoring = document.get("scoring_results")
+    final = scoring.get("final_score") if isinstance(scoring, Mapping) else None
+    if isinstance(final, bool) or not isinstance(final, (int, float)):
+        raise InvalidVerifierDetails("scoring_results.final_score must be numeric")
+    settings = companion.get("grading_settings") if companion else None
+    model = (
+        _text(settings.get("llm_judge_model"))
+        if isinstance(settings, Mapping)
+        else None
+    )
+    return {
+        "reward": {
+            "score": float(final),
+            "kind": "llm",
+            "judge": {"model": model},
+            "criteria": criteria,
+        }
+    }
+
+
+#: Order is precedence: the first file present in a verifier directory is read.
+VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
+    VerifierDetailFormat("reward-details.json", None, _rewardkit),
+    VerifierDetailFormat(
+        "grade_details.json", "tests/grading_config.json", _grade_details
+    ),
+)
+
+
+def _inside(task_dir: Path, relative: str) -> Path | None:
+    """The companion's real path, or None when a symlink leads out of the task."""
+    try:
+        path = (task_dir / relative).resolve(strict=True)
+        return path if path.is_relative_to(task_dir.resolve(strict=True)) else None
+    except OSError:
+        return None
+
+
+def _read_object(path: Path | None, limit: int) -> Mapping[str, Any] | None:
+    if path is None:
+        return None
+    try:
+        if path.stat().st_size > limit:
+            logger.warning("verifier document over %d bytes at %s", limit, path)
+            return None
+        document = json.loads(path.read_text())
+    except (OSError, ValueError, RecursionError):
+        logger.warning("unreadable verifier document at %s", path)
+        return None
+    return document if isinstance(document, Mapping) else None
+
+
+def detail_format(verifier_dir: Path) -> VerifierDetailFormat | None:
+    return next(
+        (
+            row
+            for row in VERIFIER_DETAIL_FORMATS
+            if (verifier_dir / row.filename).is_file()
+        ),
+        None,
+    )
+
+
+def collect_verifier_details(
+    verifier_dir: Path, *, task_dir: Path | None
+) -> dict[str, Any] | None:
+    """RewardKit-shaped details, or None when the grader wrote no details file."""
+    row = detail_format(verifier_dir)
+    if row is None:
+        return None
+    path = verifier_dir / row.filename
+    document = _read_object(path, MAX_DETAILS_BYTES)
+    if document is None:
+        raise InvalidVerifierDetails(f"unreadable verifier details at {path}")
+    companion = (
+        _read_object(_inside(task_dir, row.companion), MAX_COMPANION_BYTES)
+        if task_dir is not None and row.companion is not None
+        else None
+    )
+    return row.convert(document, companion)
+
+
+__all__ = [
+    "VERIFIER_DETAIL_FORMATS",
+    "InvalidVerifierDetails",
+    "VerifierDetailFormat",
+    "collect_verifier_details",
+    "detail_format",
+]

@@ -90,21 +90,29 @@ from ge_api.services.trial_analysis import (
     trial_analysis_readiness,
 )
 from ge_api.services.trial_artifacts import (
+    ArtifactDownload,
     ProjectedTranscriptRead,
     ResolvedTrialArtifacts,
+    RunFolderTooLarge,
     TrialArtifactContent,
     TrialArtifactRead,
+    TrialFileContent,
+    TrialFileListing,
     TrialOutputMemberContent,
     bound_trajectory,
     list_artifacts,
+    list_run_files,
     open_artifact_download,
     open_output_member_download,
+    open_run_file_download,
+    open_run_folder_archive,
     project_oversized_transcript,
     read_artifact,
     read_output_member,
+    read_run_file,
     resolve_trial_artifacts,
 )
-from ge_api.services.trial_projection import trial_read
+from ge_api.services.trial_projection import trial_read, viewer_owns
 from ge_api.services.trial_stream import (
     RelayTrialStream,
     ResolvedTrialStream,
@@ -1279,6 +1287,183 @@ async def get_trial_artifact(
             detail=f"no artifact {name!r} for trial {trial_id}",
         )
     return artifact
+
+
+async def _run_folder_of(
+    principal: Principal,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputStorage | None,
+    settings: ApiConfig,
+    trial_id: UUID,
+) -> ResolvedTrialArtifacts:
+    """The folder holds the run configuration the detail route redacts, so it is
+    the submitter's and an admin's only, decided before any tree is fetched."""
+    missing = HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+    )
+    trial = await session.get(Trial, trial_id)
+    if trial is None or not viewer_owns(trial, principal):
+        raise missing
+    resolved = await _resolve_trial_artifacts(
+        session,
+        principal,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        settings,
+        trial_id,
+        lane_outputs=lane_outputs,
+    )
+    if resolved is None:
+        raise missing
+    return resolved
+
+
+def _attachment(download: ArtifactDownload) -> StreamingResponse:
+    return StreamingResponse(
+        download.chunks,
+        media_type=download.media_type,
+        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
+    )
+
+
+@router.get(
+    "/{trial_id}/files",
+    response_model=TrialFileListing,
+    summary="Every retained file of the trial's run folder (451)",
+)
+async def list_trial_files(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
+    settings: ApiConfig,
+    trial_id: UUID,
+) -> TrialFileListing:
+    """Harbor's job folder for this trial, for its submitter or an admin."""
+    resolved = await _run_folder_of(
+        principal,
+        session,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        lane_outputs,
+        settings,
+        trial_id,
+    )
+    return await _read_resolved_artifact(resolved, list_run_files)
+
+
+@router.get(
+    "/{trial_id}/files/content",
+    response_model=TrialFileContent,
+    summary="One text file of the run folder, bounded and scrubbed (451)",
+)
+async def get_trial_file(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
+    settings: ApiConfig,
+    trial_id: UUID,
+    path: str,
+) -> TrialFileContent:
+    resolved = await _run_folder_of(
+        principal,
+        session,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        lane_outputs,
+        settings,
+        trial_id,
+    )
+    content = await _read_resolved_artifact(resolved, read_run_file, path)
+    if content is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no previewable file {path!r} for trial {trial_id}",
+        )
+    return content
+
+
+@router.get(
+    "/{trial_id}/files/download",
+    summary="One file of the run folder, whole and scrubbed (451)",
+    response_class=StreamingResponse,
+)
+async def download_trial_file(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
+    settings: ApiConfig,
+    trial_id: UUID,
+    path: str,
+) -> StreamingResponse:
+    resolved = await _run_folder_of(
+        principal,
+        session,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        lane_outputs,
+        settings,
+        trial_id,
+    )
+    download = await _read_resolved_artifact(resolved, open_run_file_download, path)
+    if download is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no file {path!r} for trial {trial_id}",
+        )
+    await session.close()
+    return _attachment(download)
+
+
+@router.get(
+    "/{trial_id}/files/archive",
+    summary="The whole run folder as one scrubbed tar.gz (451)",
+    response_class=StreamingResponse,
+)
+async def download_trial_run_folder(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
+    settings: ApiConfig,
+    trial_id: UUID,
+) -> StreamingResponse:
+    resolved = await _run_folder_of(
+        principal,
+        session,
+        services,
+        artifact_storage,
+        original_artifact_storage,
+        lane_outputs,
+        settings,
+        trial_id,
+    )
+    # Packing reads files only: release the pooled connection first.
+    await session.close()
+    try:
+        download = await _read_resolved_artifact(resolved, open_run_folder_archive)
+    except RunFolderTooLarge as refusal:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(refusal)
+        ) from refusal
+    return _attachment(download)
 
 
 async def _read_resolved_artifact(

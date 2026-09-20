@@ -55,8 +55,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
    mkdir -p .review && sr -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
    The report is the `result` field of the last event whose `type` is `result`.
+7. That review is its own `sr` session on Opus, not a delegated agent, so Agents rule 1 does not bind it.
 
 ## Agents
 
-1. Claude Code sessions delegate to Sonnet agents, which must not spawn subagents, teams or workflows.
+1. Agents a Claude Code session delegates to run on Sonnet unless the principal names another model, and never spawn subagents, teams or workflows.
 2. Codex sessions choose their own model and are not bound by rule 1.

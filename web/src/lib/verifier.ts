@@ -190,6 +190,67 @@ function deriveDimension(
   };
 }
 
+/** One stored `trial_criterion_results` row, as the trial read carries it. */
+export interface StoredCriterion {
+  readonly dimension: string;
+  readonly criterion_id: string;
+  readonly criterion_name: string | null;
+  readonly score: number | null;
+  readonly weight: number | null;
+  readonly raw: string | null;
+  readonly reasoning: string | null;
+  readonly description: string | null;
+  readonly error: string | null;
+  readonly kind: string | null;
+  readonly judge_agent: string | null;
+  readonly judge_model: string | null;
+}
+
+/** 451: the details document rebuilt from stored criteria, for a grader that
+ *  wrote no `reward-details.json`. `null` when no row binds to a scored dimension. */
+export function rewardDetailsFromCriteria(
+  rows: readonly StoredCriterion[],
+  reward: Readonly<Record<string, number>> | null,
+): RewardDetails | null {
+  const details: Record<string, RewardDimension> = {};
+  for (const row of rows) {
+    const score = reward?.[row.dimension];
+    if (typeof score !== "number") continue;
+    const dimension = details[row.dimension] ?? {
+      score,
+      kind: row.kind,
+      judge: { agent: row.judge_agent, model: row.judge_model },
+      criteria: [],
+    };
+    // An errored criterion was never judged: it is a note, not a failed criterion.
+    if (row.error !== null || row.score === null) {
+      const name = row.criterion_name ?? row.criterion_id;
+      const errored = `${name} errored: ${row.error ?? "no score"}`;
+      details[row.dimension] = {
+        ...dimension,
+        note: dimension.note ? `${dimension.note}; ${errored}` : errored,
+      };
+      continue;
+    }
+    details[row.dimension] = {
+      ...dimension,
+      criteria: [
+        ...(dimension.criteria ?? []),
+        {
+          id: row.criterion_id,
+          name: row.criterion_name ?? row.criterion_id,
+          value: row.score,
+          weight: row.weight ?? 1,
+          raw: row.raw,
+          description: row.description,
+          reasoning: row.reasoning,
+        },
+      ],
+    };
+  }
+  return Object.keys(details).length > 0 ? details : null;
+}
+
 /**
  * `reward.json` + `reward-details.json` → everything the verifier panel draws.
  *

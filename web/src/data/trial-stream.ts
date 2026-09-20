@@ -9,6 +9,7 @@ import { credentialFromWire, credentialWireSchema } from "@/data/client";
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { rewardDetailsFromCriteria } from "@/lib/verifier";
 
 const DEFAULT_MAX_FRAME_BYTES = 65 * 1024 * 1024;
 const LIVE_TRIAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
@@ -807,6 +808,116 @@ export async function fetchTrialOutputDownload(
   };
 }
 
+/** One file of the trial's run folder (451): Harbor's job folder for this trial. */
+export interface TrialFile {
+  readonly path: string;
+  readonly mediaType: string;
+  readonly sizeBytes: number;
+  readonly modifiedAt: string;
+  /** Text the content route will serve; anything else is download-only. */
+  readonly previewable: boolean;
+  /** False for a binary too large for the server to scrub; it is never served raw. */
+  readonly downloadable: boolean;
+}
+
+export interface TrialFileContent extends TrialFile {
+  readonly truncated: boolean;
+  readonly text: string;
+}
+
+const trialFileSchema = z.object({
+  path: z.string(),
+  media_type: z.string(),
+  size_bytes: z.number().int().nonnegative(),
+  modified_at: z.string(),
+  previewable: z.boolean(),
+  downloadable: z.boolean(),
+});
+
+const trialFileContentSchema = trialFileSchema.extend({
+  truncated: z.boolean(),
+  text: z.string(),
+});
+
+function toTrialFile(wire: z.infer<typeof trialFileSchema>): TrialFile {
+  return {
+    path: wire.path,
+    mediaType: wire.media_type,
+    sizeBytes: wire.size_bytes,
+    modifiedAt: wire.modified_at,
+    previewable: wire.previewable,
+    downloadable: wire.downloadable,
+  };
+}
+
+function trialFilePath(
+  trialId: string,
+  action: "content" | "download",
+  path: string,
+): string {
+  const query = new URLSearchParams({ path });
+  return `/trials/${encodeURIComponent(trialId)}/files/${action}?${query}`;
+}
+
+export interface TrialFileListing {
+  readonly files: readonly TrialFile[];
+  /** True when the folder holds more files than the server lists. */
+  readonly truncated: boolean;
+}
+
+const trialFileListingSchema = z.object({
+  files: z.array(trialFileSchema),
+  truncated: z.boolean(),
+});
+
+/** Every retained file of the run folder. Empty when the run left nothing. */
+export async function fetchTrialFiles(trialId: string): Promise<TrialFileListing> {
+  const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/files`);
+  if (payload === null) return { files: [], truncated: false };
+  const wire = trialFileListingSchema.parse(payload);
+  return { files: wire.files.map(toTrialFile), truncated: wire.truncated };
+}
+
+/** One text file, bounded to its tail and scrubbed. `null` when it is gone. */
+export async function fetchTrialFile(
+  trialId: string,
+  path: string,
+): Promise<TrialFileContent | null> {
+  const payload = await traceJson(trialFilePath(trialId, "content", path));
+  if (payload === null) return null;
+  const wire = trialFileContentSchema.parse(payload);
+  return { ...toTrialFile(wire), truncated: wire.truncated, text: wire.text };
+}
+
+async function attachment(path: string, filename: string) {
+  const response = await fetch(`${API_BASE_URL}${path}`, { method: "GET" });
+  if (!response.ok) {
+    throw new Error(`Download failed with HTTP ${response.status}`);
+  }
+  return { filename, blob: await response.blob() };
+}
+
+/** One run-folder file, whole and scrubbed. */
+export function fetchTrialFileDownload(
+  trialId: string,
+  path: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  return attachment(
+    trialFilePath(trialId, "download", path),
+    traceDownloadName(trialId, path),
+  );
+}
+
+/** The whole run folder as one scrubbed tar.gz. */
+export function fetchRunFolderDownload(
+  trialId: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  return attachment(
+    `/trials/${encodeURIComponent(trialId)}/files/archive`,
+    `${trialId}-run-folder.tar.gz`,
+  );
+}
+
 /** What the sealed trajectory read produced: a document, or a tail too big to
  *  parse (which is still evidence, and used to render as nothing at all). */
 export type RecordedTrajectory =
@@ -971,6 +1082,29 @@ const rewardRowSchema = z.object({
   status: z.enum(["scored", "errored"]),
 });
 
+const storedCriteriaSchema = z
+  .object({
+    criterion_results: z
+      .array(
+        z.object({
+          dimension: z.string().min(1),
+          criterion_id: z.string().min(1),
+          criterion_name: z.string().nullable(),
+          score: z.number().nullable(),
+          weight: z.number().nonnegative().nullable(),
+          raw: z.string().nullable(),
+          reasoning: z.string().nullable(),
+          description: z.string().nullable(),
+          error: z.string().nullable(),
+          kind: z.string().nullable(),
+          judge_agent: z.string().nullable(),
+          judge_model: z.string().nullable(),
+        }),
+      )
+      .default([]),
+  })
+  .passthrough();
+
 const trialExceptionSchema = z
   .object({
     exception_type: z.string().nullable().optional(),
@@ -1120,17 +1254,23 @@ export async function fetchTrialVerifier(
     (row) => row.status === "scored" && row.value !== null,
   );
   const details = await fetchTrialTrace(trialId, "verifier/reward-details.json");
+  // `null`, not `{}`: an empty map is a graded trial whose every dimension
+  // errored, and the panel prints "—" for one and a zero bar for the other.
+  const reward =
+    scored.length > 0
+      ? Object.fromEntries(scored.map((row) => [row.dimension, row.value as number]))
+      : null;
   return {
     trialId,
-    // `null`, not `{}`: an empty map is a graded trial whose every dimension
-    // errored, and the panel prints "—" for one and a zero bar for the other.
-    reward:
-      scored.length > 0
-        ? Object.fromEntries(scored.map((row) => [row.dimension, row.value as number]))
-        : null,
+    reward,
+    // 451: a grader with its own details format has no such file; its criteria
+    // were stored at ingest, and the panel draws the same document from them.
     rewardDetails:
       details === null || details.truncated
-        ? null
+        ? rewardDetailsFromCriteria(
+            storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [],
+            reward,
+          )
         : (safeJson(details.text) as RewardDetails | null),
     exceptionType:
       trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,

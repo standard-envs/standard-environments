@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-20T19:52:02.772290+00:00",
+    "extracted_at": "2026-09-20T20:08:36.002649+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-20T14:31:11Z",
+      "timestamp": "2026-09-20T16:52:09Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1569393bdfb576e174a7c5b095d1963055eb6ac4019e45d333cdd6454d94cfcb",
-        "word_count": 7100,
+        "sha256": "627b3880eff171355cdc03b2b34fcf295be63de60ddbfb1915db72e2af25f26a",
+        "word_count": 7731,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-20T14:31:11Z",
+          "at": "2026-09-20T16:52:09Z",
           "tool": null,
           "metadata": {}
         }
@@ -724,13 +724,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-19T18:15:38Z",
+      "timestamp": "2026-09-20T16:52:09Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d537d7f10e759416a864df693457b7bdd48bc4fa99cf5f6fcce97b586a2fff35",
-        "word_count": 4037,
+        "sha256": "505522eac5a6f5b41faf5c9a8a8ab063e456ff16ac4decbb033d5df3d01ab7da",
+        "word_count": 4599,
         "verified_count": 1
       }
     },
@@ -1560,12 +1560,12 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-15T17:10:42Z",
+      "timestamp": "2026-09-20T16:52:09Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f0a772df41221afe8098d0b042b6a5c99dfbdc70803a2bd535b33eb2ec1f88fe",
+        "sha256": "3edced43cbb1e5af6f530b7cfd9b251911320c801b0f7d342bfa00c37fea2f9b",
         "word_count": 1873,
         "verified_count": 1
       }
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-19T18:15:38Z",
+      "timestamp": "2026-09-20T16:52:09Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "314eb7538c39a56db01ce58a8a08417e1fe8e9bb7adabdbea7ac4994dd3452e9",
+        "sha256": "2f339889c18406509b8b721995e09ad9c7cc29f380d7e1c7ccd7ac018f5306a8",
         "word_count": 2547,
         "verified_count": 1
       }
