@@ -813,7 +813,8 @@ export interface TrialFile {
   readonly path: string;
   readonly mediaType: string;
   readonly sizeBytes: number;
-  readonly modifiedAt: string;
+  /** Null for a manifest row: a layer manifest records no modification time. */
+  readonly modifiedAt: string | null;
   /** Text the content route will serve; anything else is download-only. */
   readonly previewable: boolean;
   /** False for a binary too large for the server to scrub; it is never served raw. */
@@ -829,7 +830,7 @@ const trialFileSchema = z.object({
   path: z.string(),
   media_type: z.string(),
   size_bytes: z.number().int().nonnegative(),
-  modified_at: z.string(),
+  modified_at: z.string().nullable().default(null),
   previewable: z.boolean(),
   downloadable: z.boolean(),
 });
@@ -863,19 +864,34 @@ export interface TrialFileListing {
   readonly files: readonly TrialFile[];
   /** True when the folder holds more files than the server lists. */
   readonly truncated: boolean;
+  /** 452: direct child directories, when one directory was listed. */
+  readonly directories: readonly string[];
 }
 
 const trialFileListingSchema = z.object({
   files: z.array(trialFileSchema),
   truncated: z.boolean(),
+  directories: z.array(z.string()).default([]),
 });
 
-/** Every retained file of the run folder. Empty when the run left nothing. */
-export async function fetchTrialFiles(trialId: string): Promise<TrialFileListing> {
-  const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/files`);
-  if (payload === null) return { files: [], truncated: false };
+const EMPTY_LISTING: TrialFileListing = { files: [], truncated: false, directories: [] };
+
+/** One directory of the run folder: its own files and its child directories. */
+export async function fetchTrialFiles(
+  trialId: string,
+  directory: string,
+): Promise<TrialFileListing> {
+  const query = new URLSearchParams({ directory });
+  const payload = await traceJson(
+    `/trials/${encodeURIComponent(trialId)}/files?${query}`,
+  );
+  if (payload === null) return EMPTY_LISTING;
   const wire = trialFileListingSchema.parse(payload);
-  return { files: wire.files.map(toTrialFile), truncated: wire.truncated };
+  return {
+    files: wire.files.map(toTrialFile),
+    truncated: wire.truncated,
+    directories: wire.directories,
+  };
 }
 
 /** One text file, bounded to its tail and scrubbed. `null` when it is gone. */

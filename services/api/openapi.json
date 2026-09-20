@@ -13029,9 +13029,16 @@
             "type": "string"
           },
           "modified_at": {
-            "format": "date-time",
-            "title": "Modified At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
           },
           "path": {
             "title": "Path",
@@ -13058,7 +13065,6 @@
           "path",
           "media_type",
           "size_bytes",
-          "modified_at",
           "previewable",
           "downloadable",
           "truncated",
@@ -13069,6 +13075,14 @@
       },
       "TrialFileListing": {
         "properties": {
+          "directories": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Directories",
+            "type": "array"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/TrialFileRead"
@@ -13099,9 +13113,16 @@
             "type": "string"
           },
           "modified_at": {
-            "format": "date-time",
-            "title": "Modified At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
           },
           "path": {
             "title": "Path",
@@ -13120,7 +13141,6 @@
           "path",
           "media_type",
           "size_bytes",
-          "modified_at",
           "previewable",
           "downloadable"
         ],
@@ -21561,7 +21581,7 @@
     },
     "/trials/{trial_id}/files": {
       "get": {
-        "description": "Harbor's job folder for this trial, for its submitter or an admin.",
+        "description": "Harbor's job folder for this trial, for its submitter or an admin.\n\nWith *directory*, one directory's files and child names (452); a shipped\ntree is listed from its manifest and never fetched.",
         "operationId": "listTrialFiles",
         "parameters": [
           {
@@ -21572,6 +21592,22 @@
               "format": "uuid",
               "title": "Trial Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "directory",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Directory"
             }
           }
         ],
