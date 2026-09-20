@@ -2604,6 +2604,122 @@ async def test_an_unreadable_run_manifest_is_unavailable_not_an_empty_folder(
     assert "ValueError" in response.json()["detail"]
 
 
+async def test_the_deepest_listed_directory_offers_no_child_it_cannot_open(
+    client, session, users, tmp_path
+) -> None:
+    """PR 447 Codex: a child past the depth cap is cut, never an empty expander."""
+    from ge_api.services.trial_artifacts import _MAX_RUN_DEPTH
+
+    task = await _task(session, name="walk-deep", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    levels = ["d"] * _MAX_RUN_DEPTH
+    deepest = trial_dir.joinpath(*levels)
+    (deepest / "more").mkdir(parents=True)
+    (deepest / "kept.txt").write_text("at the cap\n")
+    (deepest / "more" / "lost.txt").write_text("past the cap\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": "/".join([trial.trial_name, *levels])},
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert [row["path"].rsplit("/", 1)[1] for row in response.json()["files"]] == [
+        "kept.txt"
+    ]
+    assert response.json()["directories"] == []
+    assert response.json()["truncated"] is True
+
+
+async def test_a_manifest_cut_belongs_to_the_directory_it_happened_under(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """PR 447 Codex: a sibling trial's over-deep path never marks this trial cut,
+    and this trial's own marks only the directories above it."""
+    from ge_api.services.trial_artifacts import _MAX_RUN_DEPTH
+
+    task = await _task(session, name="man-scope", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    too_deep = ["d"] * (_MAX_RUN_DEPTH + 2)
+    sibling = trial_dir.parent / "other__zzz9999"
+    sibling.joinpath(*too_deep).mkdir(parents=True)
+    (sibling.joinpath(*too_deep) / "theirs.txt").write_text("sibling\n")
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+
+    async def listing(directory: str | None) -> dict:
+        params = {} if directory is None else {"directory": directory}
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    try:
+        assert (await listing(None))["truncated"] is False
+        assert (await listing(f"{trial.trial_name}/agent"))["truncated"] is False
+    finally:
+        del api_app.state.lane_output_storage
+
+
+async def test_a_manifest_cut_marks_only_the_directories_above_it(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """PR 447 Codex: a directory with nothing cut under it is not called cut."""
+    from ge_api.services.trial_artifacts import _MAX_RUN_DEPTH
+
+    task = await _task(session, name="man-under", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    too_deep = trial_dir.joinpath("deep", *["d"] * (_MAX_RUN_DEPTH + 2))
+    too_deep.mkdir(parents=True)
+    (too_deep / "mine.txt").write_text("past the cap\n")
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+
+    async def cut(directory: str | None) -> bool:
+        params = {} if directory is None else {"directory": directory}
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["truncated"]
+
+    try:
+        assert await cut(None) is True
+        assert await cut(f"{trial.trial_name}/deep") is True
+        assert await cut(f"{trial.trial_name}/agent") is False
+    finally:
+        del api_app.state.lane_output_storage
+
+
+async def test_a_manifest_missing_from_the_bucket_is_a_miss_not_an_outage(
+    client, session, users, tmp_path, api_app, monkeypatch
+) -> None:
+    """PR 447 Codex: an absent object is "no such folder", as the resolver rules."""
+    task = await _task(session, name="man-gone", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+
+    async def absent(self, *args, **kwargs):
+        raise FileNotFoundError("no such object")
+
+    monkeypatch.setattr(_ManifestOnlyBucket, "get_prefix", absent)
+    monkeypatch.setattr(_ManifestOnlyBucket, "materialise_dir", absent)
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    # Not the bucket's outage: the walk answers, as it does for any folder that is gone.
+    assert response.status_code == 200, response.text
+    assert response.json() == {"files": [], "truncated": True, "directories": []}
+
+
 async def test_a_local_directory_listing_opens_only_that_directorys_files(
     client, session, users, tmp_path, monkeypatch
 ) -> None:
@@ -2751,9 +2867,9 @@ def test_a_manifest_name_that_is_not_utf8_is_cut_from_the_listing() -> None:
         LayerEntry(path="jobs/j1/widget/la\udcfft.txt", digest=_digest("bad"), size=3),
     )
 
-    rows, truncated = _manifest_run_rows(
+    rows, cuts = _manifest_run_rows(
         entries, job_id="j1", trial_name="widget", select=None
     )
 
     assert [row.path for row in rows] == ["widget/ok.txt"]
-    assert truncated is True
+    assert cuts == ["widget/la\udcfft.txt"]

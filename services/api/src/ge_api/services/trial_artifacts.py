@@ -2153,7 +2153,10 @@ def _run_directory(
                     parts or item.name == trial_name
                 ):
                     # At the job level every other directory is a sibling trial.
-                    children.append("/".join((*parts, item.name)))
+                    if len(parts) > _MAX_RUN_DEPTH:
+                        cut = True
+                    else:
+                        children.append("/".join((*parts, item.name)))
     except (FileNotFoundError, NotADirectoryError):
         return [], [], False
     except OSError:
@@ -2333,12 +2336,13 @@ def _manifest_run_rows(
     job_id: object,
     trial_name: str,
     select: Callable[[LayerEntry], bool] | None,
-) -> tuple[list[TrialFileRead], bool]:
-    """The run folder `_run_folder` would walk, read from the tree's manifest."""
+) -> tuple[list[TrialFileRead], list[str]]:
+    """The run folder `_run_folder` would walk, read from the tree's manifest,
+    and the paths of this trial's entries that were cut from it."""
     job_prefix = ("jobs", str(job_id))
     rows: dict[str, TrialFileRead] = {}
     root_log: LayerEntry | None = None
-    truncated = False
+    cuts: list[str] = []
     for entry in entries:
         if entry.directory:
             continue
@@ -2349,19 +2353,19 @@ def _manifest_run_rows(
         if parts[:2] != job_prefix or len(parts) < 3:
             continue
         listed = parts[2:]
-        if len(listed) > _MAX_RUN_DEPTH + 2 or not all(map(_encodable, listed)):
-            truncated = True
+        # Job-level files, then this trial's tree: a sibling trial's is not ours to cut.
+        if len(listed) > 1 and listed[0] != trial_name:
             continue
-        # Job-level files, then this trial's tree: never a sibling trial's.
-        if not all(map(_listable, listed)) or (
-            len(listed) > 1 and listed[0] != trial_name
-        ):
+        if len(listed) > _MAX_RUN_DEPTH + 2 or not all(map(_encodable, listed)):
+            cuts.append("/".join(listed))
+            continue
+        if not all(map(_listable, listed)):
             continue
         path = "/".join(listed)
         rows[path] = _manifest_row(entry, path, select)
     if "harbor.log" not in rows and root_log is not None:
         rows["harbor.log"] = _manifest_row(root_log, "harbor.log", select)
-    return [rows[path] for path in sorted(rows)], truncated
+    return [rows[path] for path in sorted(rows)], cuts
 
 
 async def list_run_files_from_manifest(
@@ -2400,19 +2404,25 @@ async def list_run_files_from_manifest(
         if len(raw) > _MAX_ARTIFACT_MANIFEST_BYTES:
             raise ValueError("run manifest exceeds 32 MiB")
         entries = await asyncio.to_thread(_decode_run_manifest, raw, digest)
+    except FileNotFoundError:
+        # An absent object is a miss, as the retained-output resolver rules.
+        return None
     except Exception as exc:  # noqa: BLE001 -- a lane bucket is the only copy
         raise LaneOutputUnavailable(
             f"the job's bucket could not be read: {type(exc).__name__}"
         ) from exc
     finally:
         await located.close()
-    rows, truncated = await asyncio.to_thread(
+    rows, cuts = await asyncio.to_thread(
         _manifest_run_rows,
         entries,
         job_id=job.job_id,
         trial_name=trial.trial_name,
         select=located.select,
     )
+    # A directory is cut only by what was cut somewhere under it.
+    under = f"{directory}/" if directory else ""
+    truncated = any(path.startswith(under) for path in cuts)
     if directory is None and len(rows) > MAX_RUN_FILES:
         # One answer stays bounded; a directory request is as big as its directory.
         rows, truncated = rows[:MAX_RUN_FILES], True
