@@ -222,6 +222,16 @@ export function rewardDetailsFromCriteria(
       judge: { agent: row.judge_agent, model: row.judge_model },
       criteria: [],
     };
+    // An errored criterion was never judged: it is a note, not a failed criterion.
+    if (row.error !== null || row.score === null) {
+      const name = row.criterion_name ?? row.criterion_id;
+      const errored = `${name} errored: ${row.error ?? "no score"}`;
+      details[row.dimension] = {
+        ...dimension,
+        note: dimension.note ? `${dimension.note}; ${errored}` : errored,
+      };
+      continue;
+    }
     details[row.dimension] = {
       ...dimension,
       criteria: [
@@ -229,11 +239,11 @@ export function rewardDetailsFromCriteria(
         {
           id: row.criterion_id,
           name: row.criterion_name ?? row.criterion_id,
-          value: row.score ?? 0,
+          value: row.score,
           weight: row.weight ?? 1,
           raw: row.raw,
           description: row.description,
-          reasoning: row.reasoning ?? row.error,
+          reasoning: row.reasoning,
         },
       ],
     };

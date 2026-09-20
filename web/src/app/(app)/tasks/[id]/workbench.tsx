@@ -544,7 +544,7 @@ export function WorkbenchOutputsTab({
         </p>
       )}
       {/* 451: the whole run folder, whatever the agent was asked to retain. */}
-      <RunFolder trialId={trialId} devUserId={devUserId} />
+      <RunFolder trialId={trialId} devUserId={devUserId} defaultShown />
     </>
   );
 }

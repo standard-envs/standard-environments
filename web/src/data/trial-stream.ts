@@ -859,13 +859,23 @@ function trialFilePath(
   return `/trials/${encodeURIComponent(trialId)}/files/${action}?${query}`;
 }
 
+export interface TrialFileListing {
+  readonly files: readonly TrialFile[];
+  /** True when the folder holds more files than the server lists. */
+  readonly truncated: boolean;
+}
+
+const trialFileListingSchema = z.object({
+  files: z.array(trialFileSchema),
+  truncated: z.boolean().default(false),
+});
+
 /** Every retained file of the run folder. Empty when the run left nothing. */
-export async function fetchTrialFiles(
-  trialId: string,
-): Promise<readonly TrialFile[]> {
+export async function fetchTrialFiles(trialId: string): Promise<TrialFileListing> {
   const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/files`);
-  if (payload === null) return [];
-  return z.array(trialFileSchema).parse(payload).map(toTrialFile);
+  if (payload === null) return { files: [], truncated: false };
+  const wire = trialFileListingSchema.parse(payload);
+  return { files: wire.files.map(toTrialFile), truncated: wire.truncated };
 }
 
 /** One text file, bounded to its tail and scrubbed. `null` when it is gone. */

@@ -37,15 +37,20 @@ function json(body: unknown): Response {
   });
 }
 
-function renderFolder(fetchMock: (url: string) => Promise<Response>) {
-  vi.stubGlobal("fetch", vi.fn(fetchMock));
+function renderFolder(
+  fetchMock: (url: string) => Promise<Response>,
+  defaultShown = true,
+) {
+  const fetchSpy = vi.fn(fetchMock);
+  vi.stubGlobal("fetch", fetchSpy);
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <RunFolder trialId={TRIAL} devUserId="dev-admin" />
+      <RunFolder trialId={TRIAL} devUserId="dev-admin" defaultShown={defaultShown} />
     </QueryClientProvider>,
   );
+  return fetchSpy;
 }
 
 it("groups files under their directory, the job's own files first", () => {
@@ -77,7 +82,7 @@ it("lists every file, previews text on click, and offers binaries as download on
   const user = userEvent.setup();
   renderFolder(async (url) => {
     const parsed = new URL(url, "http://test");
-    if (parsed.pathname.endsWith("/files")) return json(FILES);
+    if (parsed.pathname.endsWith("/files")) return json({ files: FILES, truncated: false });
     expect(parsed.pathname.endsWith("/files/content")).toBe(true);
     expect(parsed.searchParams.get("path")).toBe(
       `${TRIAL_DIR}/verifier/grade_details.json`,
@@ -99,7 +104,30 @@ it("lists every file, previews text on click, and offers binaries as download on
 });
 
 it("says so when the run left nothing", async () => {
-  renderFolder(async () => json([]));
+  renderFolder(async () => json({ files: [], truncated: false }));
 
   expect(await screen.findByText("This run left no retained files.")).toBeInTheDocument();
+});
+
+it("reads nothing until the folder is opened", async () => {
+  const user = userEvent.setup();
+  const fetchSpy = renderFolder(async () => json({ files: FILES, truncated: false }), false);
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "show run folder" }));
+
+  expect(await screen.findByText("3 files")).toBeInTheDocument();
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+});
+
+it("says when the server cut the listing short", async () => {
+  renderFolder(async () => json({ files: FILES, truncated: true }));
+
+  expect(await screen.findByText(/holds more files than are listed/)).toBeInTheDocument();
+});
+
+it("names a listing failure", async () => {
+  renderFolder(async () => new Response("boom", { status: 503 }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 503");
 });

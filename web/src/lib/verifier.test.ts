@@ -435,3 +435,38 @@ it("has no details when no stored criterion binds to a scored dimension", () => 
   expect(rewardDetailsFromCriteria([STORED_APEX], null)).toBeNull();
   expect(rewardDetailsFromCriteria([STORED_APEX], { mean_score: 1 })).toBeNull();
 });
+
+it("keeps every stored criterion of one dimension, in order, each with its own text", () => {
+  const second = {
+    ...STORED_APEX,
+    criterion_id: "ver_06d203e730c947048d5667ab2c6c3c06",
+    criterion_name: "verifier 2",
+    score: 1,
+    raw: "pass",
+    description: "Names Rockford, Illinois",
+    reasoning: "## Evidence\nThe city is named.",
+  };
+  const reward = { reward: 0.5 };
+
+  const verdict = deriveVerdict(reward, rewardDetailsFromCriteria([STORED_APEX, second], reward));
+
+  const criteria = verdict.dimensions.flatMap((dimension) => dimension.criteria);
+  expect(criteria.map((criterion) => criterion.label)).toEqual([
+    "States the impact is $7.1M",
+    "Names Rockford, Illinois",
+  ]);
+  expect(criteria.map((criterion) => criterion.passed)).toEqual([false, true]);
+  expect(criteria[1].reasoning).toBe("## Evidence\nThe city is named.");
+});
+
+it("reports an errored criterion as a note, never as a failed criterion", () => {
+  // PR 445 T3: the row a verifier with `status != ok` stores.
+  const errored = { ...STORED_APEX, score: null, raw: null, reasoning: null, error: "judge timed out" };
+  const reward = { reward: 0 };
+
+  const details = rewardDetailsFromCriteria([errored], reward);
+
+  expect(details?.reward.criteria).toEqual([]);
+  expect(details?.reward.note).toBe("verifier 1 errored: judge timed out");
+  expect(deriveVerdict(reward, details).criteriaCount).toBe(0);
+});

@@ -25,7 +25,9 @@ export function groupByDirectory(
   for (const file of files) {
     const cut = file.path.lastIndexOf("/");
     const directory = cut < 0 ? "" : file.path.slice(0, cut);
-    groups.set(directory, [...(groups.get(directory) ?? []), file]);
+    const bucket = groups.get(directory);
+    if (bucket) bucket.push(file);
+    else groups.set(directory, [file]);
   }
   return [...groups.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -123,41 +125,65 @@ function FilePreview({
 export function RunFolder({
   trialId,
   devUserId,
+  defaultShown = false,
 }: {
   trialId: string;
   devUserId: string;
+  /** True where the folder already sits behind a tab the reader chose. */
+  defaultShown?: boolean;
 }) {
-  const files = useQuery({
+  // Fetched only once opened: a listing opens every retained file (ce-code-review #6).
+  const [shown, setShown] = useState(defaultShown);
+  const listing = useQuery({
     queryKey: runFolderQueryKey(trialId, devUserId),
     queryFn: () => fetchTrialFiles(trialId),
+    enabled: shown,
   });
   const [open, setOpen] = useState<string | null>(null);
-  const groups = useMemo(() => groupByDirectory(files.data ?? []), [files.data]);
+  const files = listing.data?.files;
+  const groups = useMemo(() => groupByDirectory(files ?? []), [files]);
 
-  if (files.isPending) {
-    return <p className="p-3 font-mono text-[11.5px] text-faint">loading run folder…</p>;
-  }
-  if (files.isError) {
-    return (
-      <p role="alert" className="p-3 font-mono text-[11.5px] text-err">
-        Failed to load the run folder: {(files.error as Error).message}
-      </p>
-    );
-  }
-  if (files.data.length === 0) {
-    return <p className="p-3 text-[12px] text-faint">This run left no retained files.</p>;
-  }
-  return (
-    <section className="border-b border-border">
-      <div className="flex items-center gap-2 px-3 py-2.5">
-        <h3 className="section-label">run folder</h3>
-        <span className="font-mono text-[10.5px] text-faint">{files.data.length} files</span>
-        <div className="flex-1" />
+  const header = (
+    <div className="flex items-center gap-2 px-3 py-2.5">
+      <h3 className="section-label">run folder</h3>
+      {files ? (
+        <span className="font-mono text-[10.5px] text-faint">{files.length} files</span>
+      ) : null}
+      <div className="flex-1" />
+      {files && files.length > 0 ? (
         <Download
           label="download folder"
           fetchFile={() => fetchRunFolderDownload(trialId)}
         />
-      </div>
+      ) : null}
+      <button
+        type="button"
+        aria-expanded={shown}
+        onClick={() => setShown((value) => !value)}
+        className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
+      >
+        {shown ? "hide" : "show"} run folder
+      </button>
+    </div>
+  );
+  if (!shown) return <section className="border-b border-border">{header}</section>;
+  return (
+    <section className="border-b border-border">
+      {header}
+      {listing.isPending ? (
+        <p className="p-3 font-mono text-[11.5px] text-faint">loading run folder…</p>
+      ) : listing.isError ? (
+        <p role="alert" className="p-3 font-mono text-[11.5px] text-err">
+          Failed to load the run folder: {(listing.error as Error).message}
+        </p>
+      ) : groups.length === 0 ? (
+        <p className="p-3 text-[12px] text-faint">This run left no retained files.</p>
+      ) : null}
+      {listing.data?.truncated ? (
+        <p className="px-3 pb-2 font-mono text-[10.5px] text-warn">
+          This folder holds more files than are listed; the archive names the cut.
+        </p>
+      ) : null}
       {groups.map(({ directory, files: grouped }) => (
         <div key={directory} className="border-t border-border-soft">
           <p className="px-3 pt-2 font-mono text-[10.5px] text-faint">{directory || "."}/</p>
