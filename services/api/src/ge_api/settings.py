@@ -80,8 +80,9 @@ class ApiSettings(BaseSettings):
         if not self.database_url:
             raise DatabaseNotConfigured(
                 "GE_API_DATABASE_URL is not set and there is no default database. "
-                "Development runs on Cloud SQL through the proxy: start from a "
-                "checkout that has the root .env (or copy it), or export the URL. "
+                "Development runs on Cloud SQL through the proxy: put this machine's "
+                "runtime URL in the checkout's .env, or export it "
+                "(okf/runbooks/cloud-sql-database-cutover.md). "
                 "Tests set their own through GE_API_TEST_DATABASE_URL."
             )
         return self.database_url

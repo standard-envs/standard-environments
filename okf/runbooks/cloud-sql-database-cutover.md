@@ -10,7 +10,7 @@ tags:
   - database
   - migration
   - rollback
-timestamp: "2026-09-04T00:00:00Z"
+timestamp: "2026-09-20T14:43:16Z"
 status: draft
 sources:
   - resource: "infra/control-plane/README.md"
@@ -22,7 +22,7 @@ covers:
 verified:
   by: "terraform/1.16.0, PostgreSQL 18 clients, and shell guard tests"
   at: "2026-09-04T18:20:00Z"
-  method: "Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  method: "2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -307,8 +307,12 @@ state is visible from a fresh API read.
 ### Local restarts after cutover
 
 `mise run dev` reads the repository root `.env` through application settings.
-A git pull does not configure a database connection: without an override the
-application defaults to local PostgreSQL. Set `GE_API_DATABASE_URL` to the
+A git pull does not configure a database connection, and there is no default
+one: without `GE_API_DATABASE_URL` the first thing that needs the database raises
+`DatabaseNotConfigured` (the engine, the share listener, Alembic, the migration
+scripts), so a checkout with no `.env` fails at once. Until 2026-09-20 it defaulted
+to local PostgreSQL and quietly ran against the pre-cutover copy, which is renamed
+`ge_retired_20260904` on the dev host. Set `GE_API_DATABASE_URL` to the
 runtime URL generated above in each checkout's private `.env`, or export it
 in the launching terminal. An exported shell value takes precedence over `.env`.
 Never commit runtime environment files or copy another machine's socket URL.
