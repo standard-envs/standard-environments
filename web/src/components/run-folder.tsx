@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import {
   fetchRunFolderDownload,
@@ -9,29 +9,23 @@ import {
   fetchTrialFileDownload,
   fetchTrialFiles,
   type TrialFile,
+  type TrialFileListing,
 } from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
 
-export function runFolderQueryKey(trialId: string, devUserId: string) {
-  return ["trial", trialId, "files", devUserId] as const;
+export function runFolderQueryKey(
+  trialId: string,
+  devUserId: string,
+  directory: string,
+) {
+  return ["trial", trialId, "files", directory, devUserId] as const;
 }
 
-/** Files grouped by their directory, directories in path order, root first. */
-export function groupByDirectory(
-  files: readonly TrialFile[],
-): readonly { readonly directory: string; readonly files: readonly TrialFile[] }[] {
-  const groups = new Map<string, TrialFile[]>();
-  for (const file of files) {
-    const cut = file.path.lastIndexOf("/");
-    const directory = cut < 0 ? "" : file.path.slice(0, cut);
-    const bucket = groups.get(directory);
-    if (bucket) bucket.push(file);
-    else groups.set(directory, [file]);
-  }
-  return [...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([directory, grouped]) => ({ directory, files: grouped }));
+/** The last segment of a run-folder path. */
+export function leafName(path: string): string {
+  const cut = path.lastIndexOf("/");
+  return cut < 0 ? path : path.slice(cut + 1);
 }
 
 export function formatBytes(bytes: number): string {
@@ -121,7 +115,164 @@ function FilePreview({
   );
 }
 
-/** 451: the whole run folder, previewable and downloadable file by file or at once. */
+/** One file row: previewable names open, unservable ones say why not. */
+function FileRow({
+  trialId,
+  devUserId,
+  file,
+  indent,
+}: {
+  trialId: string;
+  devUserId: string;
+  file: TrialFile;
+  indent: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const name = leafName(file.path);
+  return (
+    <div>
+      <div
+        style={{ paddingLeft: `${12 + indent * 14}px` }}
+        className="flex items-baseline gap-2.5 py-1.5 pr-3 hover:bg-elev"
+      >
+        {file.previewable ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+            className="min-w-0 flex-1 truncate text-left font-mono text-[12px]"
+          >
+            {name}
+          </button>
+        ) : (
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">
+            {name}
+          </span>
+        )}
+        <span className="font-mono text-[10.5px] text-faint">
+          {formatBytes(file.sizeBytes)}
+        </span>
+        {file.downloadable ? (
+          <Download
+            label="download"
+            fetchFile={() => fetchTrialFileDownload(trialId, file.path)}
+          />
+        ) : (
+          <span
+            title="This file cannot be scrubbed for publication, so it is not served."
+            className="font-mono text-[10.5px] uppercase tracking-wide text-faint"
+          >
+            not served
+          </span>
+        )}
+      </div>
+      {open ? (
+        <FilePreview trialId={trialId} devUserId={devUserId} file={file} />
+      ) : null}
+    </div>
+  );
+}
+
+/** 452: one directory's own rows; a child directory is fetched when expanded. */
+function Entries({
+  trialId,
+  devUserId,
+  listing,
+  depth,
+}: {
+  trialId: string;
+  devUserId: string;
+  listing: TrialFileListing;
+  depth: number;
+}) {
+  const [expanded, setExpanded] = useState<readonly string[]>([]);
+  return (
+    <>
+      {listing.directories.map((directory) => {
+        const open = expanded.includes(directory);
+        return (
+          <div key={directory}>
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() =>
+                setExpanded((value) =>
+                  open ? value.filter((item) => item !== directory) : [...value, directory],
+                )
+              }
+              style={{ paddingLeft: `${12 + depth * 14}px` }}
+              className="flex w-full items-baseline gap-1.5 py-1.5 pr-3 text-left font-mono text-[12px] hover:bg-elev"
+            >
+              <span aria-hidden className="text-faint">
+                {open ? "\u25be" : "\u25b8"}
+              </span>
+              {leafName(directory)}/
+            </button>
+            {open ? (
+              <Directory
+                trialId={trialId}
+                devUserId={devUserId}
+                directory={directory}
+                depth={depth + 1}
+              />
+            ) : null}
+          </div>
+        );
+      })}
+      {listing.files.map((file) => (
+        <FileRow
+          key={file.path}
+          trialId={trialId}
+          devUserId={devUserId}
+          file={file}
+          indent={depth}
+        />
+      ))}
+    </>
+  );
+}
+
+function Directory({
+  trialId,
+  devUserId,
+  directory,
+  depth,
+}: {
+  trialId: string;
+  devUserId: string;
+  directory: string;
+  depth: number;
+}) {
+  const listing = useQuery({
+    queryKey: runFolderQueryKey(trialId, devUserId, directory),
+    queryFn: () => fetchTrialFiles(trialId, directory),
+  });
+  const indent = { paddingLeft: `${12 + depth * 14}px` };
+  if (listing.isPending) {
+    return (
+      <p style={indent} className="py-1.5 font-mono text-[11px] text-faint">
+        loading\u2026
+      </p>
+    );
+  }
+  if (listing.isError) {
+    return (
+      <p role="alert" style={indent} className="py-1.5 font-mono text-[11px] text-err">
+        Failed to load {directory}: {(listing.error as Error).message}
+      </p>
+    );
+  }
+  return (
+    <Entries
+      trialId={trialId}
+      devUserId={devUserId}
+      listing={listing.data}
+      depth={depth}
+    />
+  );
+}
+
+/** 451/452: the run folder, opened one directory at a time. */
 export function RunFolder({
   trialId,
   devUserId,
@@ -132,25 +283,21 @@ export function RunFolder({
   /** True where the folder already sits behind a tab the reader chose. */
   defaultShown?: boolean;
 }) {
-  // Fetched only once opened: a listing opens every retained file (ce-code-review #6).
+  // Fetched only once opened, and only the root directory (452).
   const [shown, setShown] = useState(defaultShown);
   const listing = useQuery({
-    queryKey: runFolderQueryKey(trialId, devUserId),
-    queryFn: () => fetchTrialFiles(trialId),
+    queryKey: runFolderQueryKey(trialId, devUserId, ""),
+    queryFn: () => fetchTrialFiles(trialId, ""),
     enabled: shown,
   });
-  const [open, setOpen] = useState<string | null>(null);
-  const files = listing.data?.files;
-  const groups = useMemo(() => groupByDirectory(files ?? []), [files]);
+  const root = listing.data;
+  const populated = Boolean(root && (root.files.length || root.directories.length));
 
   const header = (
     <div className="flex items-center gap-2 px-3 py-2.5">
       <h3 className="section-label">run folder</h3>
-      {files ? (
-        <span className="font-mono text-[10.5px] text-faint">{files.length} files</span>
-      ) : null}
       <div className="flex-1" />
-      {files && files.length > 0 ? (
+      {populated ? (
         <Download
           label="download folder"
           fetchFile={() => fetchRunFolderDownload(trialId)}
@@ -171,67 +318,22 @@ export function RunFolder({
     <section className="border-b border-border">
       {header}
       {listing.isPending ? (
-        <p className="p-3 font-mono text-[11.5px] text-faint">loading run folder…</p>
+        <p className="p-3 font-mono text-[11.5px] text-faint">loading run folder\u2026</p>
       ) : listing.isError ? (
         <p role="alert" className="p-3 font-mono text-[11.5px] text-err">
           Failed to load the run folder: {(listing.error as Error).message}
         </p>
-      ) : groups.length === 0 ? (
+      ) : !populated ? (
         <p className="p-3 text-[12px] text-faint">This run left no retained files.</p>
       ) : null}
-      {listing.data?.truncated ? (
+      {root?.truncated ? (
         <p className="px-3 pb-2 font-mono text-[10.5px] text-warn">
           This folder holds more files than are listed; the archive names the cut.
         </p>
       ) : null}
-      {groups.map(({ directory, files: grouped }) => (
-        <div key={directory} className="border-t border-border-soft">
-          <p className="px-3 pt-2 font-mono text-[10.5px] text-faint">{directory || "."}/</p>
-          {grouped.map((file) => {
-            const name = file.path.slice(directory ? directory.length + 1 : 0);
-            const selected = open === file.path;
-            return (
-              <div key={file.path}>
-                <div className="flex items-baseline gap-2.5 px-3 py-1.5 hover:bg-elev">
-                  {file.previewable ? (
-                    <button
-                      type="button"
-                      aria-expanded={selected}
-                      onClick={() => setOpen(selected ? null : file.path)}
-                      className="min-w-0 flex-1 truncate text-left font-mono text-[12px]"
-                    >
-                      {name}
-                    </button>
-                  ) : (
-                    <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">
-                      {name}
-                    </span>
-                  )}
-                  <span className="font-mono text-[10.5px] text-faint">
-                    {formatBytes(file.sizeBytes)}
-                  </span>
-                  {file.downloadable ? (
-                    <Download
-                      label="download"
-                      fetchFile={() => fetchTrialFileDownload(trialId, file.path)}
-                    />
-                  ) : (
-                    <span
-                      title="A binary this large cannot be scrubbed, so it is not served."
-                      className="font-mono text-[10.5px] uppercase tracking-wide text-faint"
-                    >
-                      too large
-                    </span>
-                  )}
-                </div>
-                {selected ? (
-                  <FilePreview trialId={trialId} devUserId={devUserId} file={file} />
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      ))}
+      {root ? (
+        <Entries trialId={trialId} devUserId={devUserId} listing={root} depth={0} />
+      ) : null}
     </section>
   );
 }
