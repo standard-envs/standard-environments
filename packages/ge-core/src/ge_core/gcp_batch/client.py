@@ -24,8 +24,15 @@ from ge_core.gcp_batch.credentials import service_account_credentials
 WORK_DIR = "/work"
 #: 454: the VM's identity token is the runner's alone. Bridged (agent) containers
 #: lose TCP to the metadata address; DNS lives there too, so port 53 stays open.
+_METADATA_RULE = "DOCKER-USER -d 169.254.169.254 -p tcp ! --dport 53 -j DROP"
+#: Waits for dockerd's chain, adds the rule once, and fails the task if it never can.
+#: No shell variable: Batch substitutes them before the shell runs.
 METADATA_GUARD = (
-    "iptables -I DOCKER-USER -d 169.254.169.254 -p tcp ! --dport 53 -j DROP"
+    "for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do "
+    f"iptables -C {_METADATA_RULE} 2>/dev/null && exit 0; "
+    f"iptables -I {_METADATA_RULE} 2>/dev/null && exit 0; "
+    "sleep 2; done; "
+    "echo 'ge: the metadata guard could not be installed' >&2; exit 1"
 )
 
 #: Batch job states as strings, so callers never import the SDK enum.
