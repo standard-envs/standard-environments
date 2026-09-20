@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, Trial, TrialCriterionResult, TrialReward
 from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
     read_retained_reward_details,
     resolve_trial_artifacts,
 )
@@ -177,6 +179,31 @@ def _stored_no_answer_clause(
     )
 
 
+def retained_evidence_validator(
+    trial: Trial, job: Job, resolved: ResolvedTrialArtifacts
+) -> Callable[[], bool]:
+    """Re-attest a retained tree under the authority its ingest recorded. Blocking."""
+    job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
+    authority = (trial.harbor_payload or {}).get("_ge_evidence_authority")
+
+    def revalidate() -> bool:
+        output = resolved.trial_dir.parent
+        if authority == "batch_attested":
+            evidence = inspect_batch_runs(
+                output, expected_platform_job_id=job_id, trial_ids=(trial_id,)
+            )[trial_id]
+        else:
+            evidence = inspect_completed_runs(
+                output,
+                expected_platform_job_id=job_id,
+                expected_harbor_job_id=harbor_job_id,
+                trial_ids=(trial_id,),
+            )[trial_id]
+        return evidence.sidecars_allowed and evidence.authority == authority
+
+    return revalidate
+
+
 async def _retained_no_answer(session: AsyncSession, trial: Trial) -> set[str] | None:
     """Classify unlabelled legacy rows only from retained attested verifier evidence."""
     payload = trial.harbor_payload or {}
@@ -194,26 +221,10 @@ async def _retained_no_answer(session: AsyncSession, trial: Trial) -> set[str] |
     job = await session.get(Job, trial.job_id)
     if job is None:
         return None
-    job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
-    authority = payload["_ge_evidence_authority"]
-
-    def revalidate() -> bool:
-        output = resolved.trial_dir.parent
-        if authority == "batch_attested":
-            evidence = inspect_batch_runs(
-                output, expected_platform_job_id=job_id, trial_ids=(trial_id,)
-            )[trial_id]
-        else:
-            evidence = inspect_completed_runs(
-                output,
-                expected_platform_job_id=job_id,
-                expected_harbor_job_id=harbor_job_id,
-                trial_ids=(trial_id,),
-            )[trial_id]
-        return evidence.sidecars_allowed and evidence.authority == authority
-
     details = await asyncio.to_thread(
-        read_retained_reward_details, resolved, validate=revalidate
+        read_retained_reward_details,
+        resolved,
+        validate=retained_evidence_validator(trial, job, resolved),
     )
     return (
         set(details)

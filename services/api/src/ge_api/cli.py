@@ -161,6 +161,7 @@ from ge_api.services.ingest import (
     ingest_dataset,
     ingest_job,
 )
+from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
@@ -171,6 +172,11 @@ from ge_api.services.temporal_control import (
     StartedImages,
     TemporalDatasetWorkflowClient,
 )
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    resolve_trial_artifacts,
+)
+from ge_api.services.verifier_details_backfill import backfill_verifier_details
 from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
@@ -179,6 +185,7 @@ from ge_core.adapters.factory import (
     build_model_gateway,
     build_object_storage,
     build_secret_store,
+    build_services,
 )
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import IdentityBackend, get_settings
@@ -499,6 +506,16 @@ def build_parser() -> argparse.ArgumentParser:
         type=UUID,
         default=None,
         help="Resume after this trial id (see 'next page' from a prior run).",
+    )
+
+    details_backfill = sub.add_parser(
+        "verifier-details-backfill",
+        help="Store criteria for trials ingested before their grader format was read.",
+    )
+    details_backfill.add_argument("--limit", type=int, default=None)
+    details_backfill.add_argument("--job-id", type=UUID, default=None)
+    details_backfill.add_argument(
+        "--dry-run", action="store_true", help="Report, change nothing."
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -2185,6 +2202,48 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
+async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
+    """451: read retained trees exactly as the trial page does, as an admin."""
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    services = build_services()
+    api_settings = get_api_settings()
+    storage = build_object_storage(services.settings)
+    original = build_private_evidence_storage(services.settings, api_settings, storage)
+    lane_outputs = lane_output_storage_for(services.settings, services.secrets)
+    async with session_scope() as session:
+
+        async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+            return await resolve_trial_artifacts(
+                session,
+                Principal(user_id="verifier-details-backfill", role=Role.ADMIN),
+                trial_id,
+                storage=storage,
+                original_storage=original,
+                artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+                lane_output_storage=lane_outputs,
+            )
+
+        report = await backfill_verifier_details(
+            session,
+            resolve,
+            task_bundle_root=services.settings.bundle_root,
+            job_id=args.job_id,
+            limit=args.limit,
+            dry_run=args.dry_run,
+        )
+    verb = "would backfill" if args.dry_run else "backfilled"
+    print(
+        f"verifier details: considered={report.considered} "
+        f"{verb}={len(report.backfilled_trial_ids)} "
+        f"skipped={len(report.skipped_trial_ids)}"
+    )
+    for trial_id in report.backfilled_trial_ids[:50]:
+        print(f"  {trial_id}")
+    return 0
+
+
 async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
@@ -3064,6 +3123,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_task_runtime_backfill(args)
         if args.command == "attempt-outcome-backfill":
             return await _run_attempt_outcome_backfill(args)
+        if args.command == "verifier-details-backfill":
+            return await _run_verifier_details_backfill(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":
