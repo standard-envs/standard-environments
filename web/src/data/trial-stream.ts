@@ -9,6 +9,7 @@ import { credentialFromWire, credentialWireSchema } from "@/data/client";
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { rewardDetailsFromCriteria } from "@/lib/verifier";
 
 const DEFAULT_MAX_FRAME_BYTES = 65 * 1024 * 1024;
 const LIVE_TRIAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
@@ -1067,6 +1068,29 @@ const rewardRowSchema = z.object({
   status: z.enum(["scored", "errored"]),
 });
 
+const storedCriteriaSchema = z
+  .object({
+    criterion_results: z
+      .array(
+        z.object({
+          dimension: z.string().min(1),
+          criterion_id: z.string().min(1),
+          criterion_name: z.string().nullable(),
+          score: z.number().nullable(),
+          weight: z.number().nonnegative().nullable(),
+          raw: z.string().nullable(),
+          reasoning: z.string().nullable(),
+          description: z.string().nullable(),
+          error: z.string().nullable(),
+          kind: z.string().nullable(),
+          judge_agent: z.string().nullable(),
+          judge_model: z.string().nullable(),
+        }),
+      )
+      .default([]),
+  })
+  .passthrough();
+
 const trialExceptionSchema = z
   .object({
     exception_type: z.string().nullable().optional(),
@@ -1216,17 +1240,23 @@ export async function fetchTrialVerifier(
     (row) => row.status === "scored" && row.value !== null,
   );
   const details = await fetchTrialTrace(trialId, "verifier/reward-details.json");
+  // `null`, not `{}`: an empty map is a graded trial whose every dimension
+  // errored, and the panel prints "—" for one and a zero bar for the other.
+  const reward =
+    scored.length > 0
+      ? Object.fromEntries(scored.map((row) => [row.dimension, row.value as number]))
+      : null;
   return {
     trialId,
-    // `null`, not `{}`: an empty map is a graded trial whose every dimension
-    // errored, and the panel prints "—" for one and a zero bar for the other.
-    reward:
-      scored.length > 0
-        ? Object.fromEntries(scored.map((row) => [row.dimension, row.value as number]))
-        : null,
+    reward,
+    // 451: a grader with its own details format has no such file; its criteria
+    // were stored at ingest, and the panel draws the same document from them.
     rewardDetails:
       details === null || details.truncated
-        ? null
+        ? rewardDetailsFromCriteria(
+            storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [],
+            reward,
+          )
         : (safeJson(details.text) as RewardDetails | null),
     exceptionType:
       trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,

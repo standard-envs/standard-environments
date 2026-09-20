@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { GateResult, RealTrialRecord, RewardDetails } from "@/contracts/atif";
 
-import { deriveVerdict, presentGate } from "./verifier";
+import { deriveVerdict, presentGate, rewardDetailsFromCriteria } from "./verifier";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
 import codexSample from "@/data/real/sample-codex.json";
 
@@ -397,4 +397,41 @@ describe("deriveVerdict — task-specific reward-details.json (419)", () => {
     expect(verdict.hasDetails).toBe(true);
     expect(verdict.foreignDetails).toBe(false);
   });
+});
+
+// 451: the row `_ingest_criterion_results` stores for a grade_details.json grader
+// (apex-agents-v1.1, job 55380b97), as `GET /trials/{id}` returns it.
+const STORED_APEX = {
+  dimension: "reward",
+  criterion_id: "ver_76649e1997c84be4859591a617c9627d",
+  criterion_name: "verifier 1",
+  score: 0,
+  weight: 1,
+  raw: "fail",
+  reasoning: "## Evidence\nA different figure.",
+  description: "States the impact is $7.1M",
+  error: null,
+  kind: "llm",
+  judge_agent: null,
+  judge_model: "vertex_ai/gemini-2.5-flash",
+};
+
+it("draws the verdict from stored criteria when the grader wrote no rewardkit file", () => {
+  const reward = { reward: 0, ver_76649e1997c84be4859591a617c9627d: 0 };
+  const details = rewardDetailsFromCriteria([STORED_APEX], reward);
+
+  const verdict = deriveVerdict(reward, details);
+
+  expect(verdict.hasDetails).toBe(true);
+  expect(verdict.criteriaCount).toBe(1);
+  const [criterion] = verdict.dimensions.flatMap((dimension) => dimension.criteria);
+  expect(criterion.label).toBe("States the impact is $7.1M");
+  expect(criterion.reasoning).toBe("## Evidence\nA different figure.");
+  expect(criterion.passed).toBe(false);
+});
+
+it("has no details when no stored criterion binds to a scored dimension", () => {
+  expect(rewardDetailsFromCriteria([], { reward: 1 })).toBeNull();
+  expect(rewardDetailsFromCriteria([STORED_APEX], null)).toBeNull();
+  expect(rewardDetailsFromCriteria([STORED_APEX], { mean_score: 1 })).toBeNull();
 });
