@@ -1971,6 +1971,8 @@ def open_artifact_download(
 MAX_RUN_FILES = 5_000
 MAX_RUN_ARCHIVE_BYTES = 1024 * 1024 * 1024
 _MAX_RUN_DEPTH = 16
+#: Entries looked at per listed file before the scan gives up.
+_MAX_RUN_VISITS = 4
 _SNIFF_BYTES = 8 * 1024
 _RUN_FILE = "run-file"
 
@@ -2042,14 +2044,20 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
     harbor_job = resolved.trial_dir.parent
     names: list[tuple[str, ...]] = []
     cut = False
+    visited = 0
 
     def scan(directory: Path, prefix: tuple[str, ...], depth: int | None) -> bool:
-        """Collect *directory*; False once one name past the file cap is held."""
-        nonlocal cut
+        """Collect *directory*; False once the file cap or the visit budget is spent."""
+        nonlocal cut, visited
         below: list[str] = []
         try:
             with os.scandir(directory) as listing:
                 for item in listing:
+                    # Every entry costs a visit, so empty directories are bounded too.
+                    visited += 1
+                    if visited > _MAX_RUN_VISITS * MAX_RUN_FILES:
+                        cut = True
+                        return False
                     if not _listable(item.name):
                         continue
                     if item.is_file(follow_symlinks=False):
@@ -2059,6 +2067,8 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
                     elif depth is not None and item.is_dir(follow_symlinks=False):
                         below.append(item.name)
         except OSError:
+            # An unreadable subtree is a gap in the listing, never an empty folder.
+            cut = True
             return True
         for name in sorted(below):
             if depth is not None and depth >= _MAX_RUN_DEPTH:

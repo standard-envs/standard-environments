@@ -53,6 +53,15 @@ const TRAJECTORY = "agent/trajectory.json";
 
 export { TrialAnalysisControl, TrialGradingRetryControl };
 
+/** The run folder is the submitter's and an admin's only: a redacted viewer's
+ *  request is a deliberate 404, which must not read as "no files" (PR 445 C5). */
+export function shouldOfferRunFolder(
+  apiTrial: boolean,
+  transcript: Transcript | undefined,
+): boolean {
+  return apiTrial && transcript !== undefined && transcript.canAnalyze !== false;
+}
+
 export function shouldOfferTrialAnalysis(
   apiTrial: boolean,
   transcript: Transcript | undefined,
@@ -234,7 +243,10 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 devUserId={identity.userId}
                 rows={traces.data}
               />
-              <RunFolder trialId={trialId} devUserId={identity.userId} />
+              {/* The folder is the submitter's and an admin's only (PR 445 C5). */}
+              {shouldOfferRunFolder(apiTrial, transcript) ? (
+                <RunFolder trialId={trialId} devUserId={identity.userId} />
+              ) : null}
             </>
           ) : null}
         </OutputLinkBoundary>

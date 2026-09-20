@@ -697,7 +697,9 @@ reachable member by member through the Outputs catalog, which scrubs each member
 
 The listing is `{files, truncated}`. Enumeration is a bounded scan that stops one name past
 `MAX_RUN_FILES` (5,000), so a huge directory is never read to its end, and it goes 16 directory
-levels deep. `truncated` says when either limit cut it. A name with a backslash or a control
+levels deep. Every entry looked at, directories included, counts against a visit budget, so
+empty directories cannot stall it. `truncated` says when any limit cut it, or when a subtree
+could not be read. The page offers the folder only to a viewer the trial is not redacted for. A name with a backslash or a control
 character is never listed or packed: to a Windows extractor a backslash is a path separator. The archive is never silently short: a file that
 was cut, not served, or refused by the reader's safety check is named in an `OMITTED.txt`
 member. An archive whose scrubbed content would pass `MAX_RUN_ARCHIVE_BYTES` (1 GiB) is refused

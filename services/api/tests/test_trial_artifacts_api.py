@@ -2227,3 +2227,44 @@ def test_compressed_bytes_under_an_innocent_suffix_are_not_served(tmp_path) -> N
     assert rows["widget__abc1234/notes.dat"].downloadable is False
     assert open_run_file_download(resolved, "widget__abc1234/notes.dat") is None
     assert rows["widget__abc1234/ok.txt"].downloadable is True
+
+
+def test_an_unreadable_subtree_marks_the_listing_cut(tmp_path) -> None:
+    """PR 445 round 4, C2: a directory the API cannot read is a gap, not absence."""
+    from ge_api.services.trial_artifacts import list_run_files
+
+    resolved = _resolved_folder(tmp_path, {"ok.txt": "fine", "locked/in.txt": "x"})
+    locked = resolved.trial_dir / "locked"
+    locked.chmod(0o000)
+    try:
+        listing = list_run_files(resolved)
+    finally:
+        locked.chmod(0o700)
+
+    assert [row.path for row in listing.files] == ["widget__abc1234/ok.txt"]
+    assert listing.truncated is True
+
+
+def test_directories_count_against_the_scan_so_empty_ones_cannot_stall_it(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 445 round 4, C7."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 2)
+    resolved = _resolved_folder(tmp_path, {"ok.txt": "fine"})
+    for index in range(40):
+        (resolved.trial_dir / f"empty{index:02}").mkdir()
+    scanned: list[str] = []
+    real_scandir = os.scandir
+
+    def recording_scandir(path):
+        scanned.append(str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(trial_artifacts.os, "scandir", recording_scandir)
+
+    listing = trial_artifacts.list_run_files(resolved)
+
+    assert listing.truncated is True
+    assert len(scanned) < 15
