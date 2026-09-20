@@ -74,6 +74,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_core.config import get_settings
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -104,6 +105,7 @@ from ge_core.harbor.evidence import (
     strip_reserved_fields,
 )
 from ge_core.harbor.reward_details import (
+    CriterionResult,
     InvalidRewardDetails,
     merge_reward_detail_document,
     parse_reward_details,
@@ -112,6 +114,10 @@ from ge_core.harbor.reward_errors import (
     collect_reward_errors,
     invalid_reward_errors,
     normalize_reward_error_kind,
+)
+from ge_core.harbor.verifier_details import (
+    InvalidVerifierDetails,
+    collect_verifier_details,
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
@@ -352,6 +358,7 @@ def _read_trial_results(
     expected_harbor_job_id: UUID | None = None,
     _publish_receipt: bool = False,
     included_directories: frozenset[str] | None = None,
+    task_bundle_root: Path | None = None,
 ) -> _TrialReadBatch:
     """Read trials and retain an explicit count of files that could not parse."""
     if output_dir is None:
@@ -448,7 +455,9 @@ def _read_trial_results(
             except RecursionError:
                 logger.warning("invalid reward errors at %s", result_path.parent)
                 reward_errors = invalid_reward_errors()
-            collected_details = _collect_reward_details(result_path.parent)
+            collected_details = _collect_reward_details(
+                result_path.parent, task_bundle_root=task_bundle_root
+            )
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
@@ -501,29 +510,50 @@ def _read_trial_results(
     return _TrialReadBatch(candidates, unreadable)
 
 
-def _collect_reward_details(trial_dir: Path) -> dict[str, Any] | None:
-    """Read root and step sidecars using TrialReward's dimension namespace."""
-    root = trial_dir / "verifier" / "reward-details.json"
-    paths = [root, *sorted(trial_dir.glob("steps/*/verifier/reward-details.json"))]
+def _task_dir(trial_dir: Path, task_bundle_root: Path | None) -> Path | None:
+    """The trial's task bundle under our own root; its recorded path is not trusted."""
+    root = task_bundle_root or get_settings().bundle_root
+    try:
+        config = json.loads((trial_dir / "config.json").read_text())
+        name = Path(config["task"]["path"]).name
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    if name in {"", ".", ".."}:
+        return None
+    # Resolved containment: a symlinked bundle must not lead out of our root.
+    try:
+        bundle = (root / name).resolve(strict=True)
+        contained = bundle.is_dir() and bundle.parent == root.resolve(strict=True)
+    except OSError:
+        return None
+    return bundle if contained else None
+
+
+def _collect_reward_details(
+    trial_dir: Path, *, task_bundle_root: Path | None = None
+) -> dict[str, Any] | None:
+    """Read root and step details, in any registered format, by TrialReward's names."""
+    verifiers = [
+        trial_dir / "verifier",
+        *sorted(path for path in trial_dir.glob("steps/*/verifier") if path.is_dir()),
+    ]
+    task_dir = _task_dir(trial_dir, task_bundle_root)
     found = False
     collected: dict[str, Any] = {}
-    for path in paths:
-        if not path.exists():
+    for verifier in verifiers:
+        try:
+            document = collect_verifier_details(verifier, task_dir=task_dir)
+        except InvalidVerifierDetails:
+            logger.warning("invalid verifier details at %s", verifier)
+            return {}
+        if document is None:
             continue
         found = True
-        try:
-            document = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError, RecursionError):
-            logger.warning("invalid reward details at %s", path)
-            return {}
-        if not isinstance(document, Mapping):
-            logger.warning("non-object reward details at %s", path)
-            return {}
-        prefix = None if path == root else path.parent.parent.name
+        prefix = None if verifier.parent == trial_dir else verifier.parent.name
         try:
             merge_reward_detail_document(collected, document, prefix)
         except InvalidRewardDetails:
-            logger.warning("invalid reward dimensions at %s", path)
+            logger.warning("invalid reward dimensions at %s", verifier)
             return {}
     return collected if found else None
 
@@ -759,6 +789,7 @@ async def ingest_job_result(
     scrub: Callable[[str], str] = shape_scrub,
     output_dir: Path | str | None = None,
     resolve_task_by_digest: bool = True,
+    task_bundle_root: Path | None = None,
     _trial_candidates: list[_TrialCandidate] | None = None,
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
@@ -800,6 +831,7 @@ async def ingest_job_result(
             expected_platform_job_id=job_id,
             expected_harbor_job_id=_uuid(result.get("id")),
             _publish_receipt=True,
+            task_bundle_root=task_bundle_root,
         )
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
@@ -1326,6 +1358,37 @@ async def ingest_trial_result(
     return n_rewards, costed
 
 
+async def storable_criterion_rows(
+    session: AsyncSession,
+    trial_id: UUID,
+    reward_details: Mapping[str, Any] | None,
+    *,
+    scrub: Callable[[str], str],
+) -> list[CriterionResult]:
+    """The criterion rows these details would store: parsed, and bound to the
+    trial's terminal dimensions. Empty when either check fails."""
+    try:
+        rows = parse_reward_details(reward_details, scrub=scrub)
+    except InvalidRewardDetails:
+        # A present but invalid terminal document is authoritative absence,
+        # never permission to retain an older grader's criterion rows.
+        logger.warning("invalid reward details for trial %s", trial_id)
+        return []
+    if not rows:
+        return []
+    terminal_dimensions = set(
+        await session.scalars(
+            sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
+        )
+    )
+    if any(row.dimension not in terminal_dimensions for row in rows):
+        logger.warning(
+            "reward details do not bind to terminal dimensions for trial %s", trial_id
+        )
+        return []
+    return rows
+
+
 async def _ingest_criterion_results(
     session: AsyncSession,
     trial_id: UUID,
@@ -1345,27 +1408,11 @@ async def _ingest_criterion_results(
     if not has_sidecar and not explicit_void and not attempt_failed:
         return
 
-    rows = []
-    if has_sidecar:
-        try:
-            rows = parse_reward_details(reward_details, scrub=scrub)
-        except InvalidRewardDetails:
-            # A present but invalid terminal document is authoritative absence,
-            # never permission to retain an older grader's criterion rows.
-            logger.warning("invalid reward details for trial %s", trial_id)
-
-    if rows:
-        terminal_dimensions = set(
-            await session.scalars(
-                sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
-            )
-        )
-        if any(row.dimension not in terminal_dimensions for row in rows):
-            logger.warning(
-                "reward details do not bind to terminal dimensions for trial %s",
-                trial_id,
-            )
-            rows = []
+    rows = (
+        await storable_criterion_rows(session, trial_id, reward_details, scrub=scrub)
+        if has_sidecar
+        else []
+    )
 
     await session.execute(
         sa.delete(TrialCriterionResult).where(TrialCriterionResult.trial_id == trial_id)
