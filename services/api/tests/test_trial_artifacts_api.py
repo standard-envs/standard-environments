@@ -1972,3 +1972,29 @@ async def test_a_binary_too_large_to_scrub_is_marked_and_named_in_the_archive(
         assert note is not None
         assert path in note.read().decode()
     assert f"{trial.job_id}/{path}" not in names
+
+
+async def test_the_run_folder_is_the_owners_even_where_the_traces_are_public(
+    client, session, users, tmp_path
+) -> None:
+    """PR 445 T12/T16: the folder holds the configuration the detail route redacts."""
+    task = await _task(session, name="folder-pub", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    async def status_of(route: str, user: str, **params: str) -> int:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(user)
+        )
+        return response.status_code
+
+    assert await status_of("artifacts", STRANGER) == 200
+    for route, params in (
+        ("files", {}),
+        ("files/content", {"path": "config.json"}),
+        ("files/download", {"path": "config.json"}),
+        ("files/archive", {}),
+    ):
+        assert await status_of(route, STRANGER, **params) == 404, route
+        assert await status_of(route, ADMIN, **params) == 200, route
+        assert await status_of(route, RUNNER, **params) == 200, route

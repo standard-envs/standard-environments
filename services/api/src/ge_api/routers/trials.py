@@ -112,7 +112,7 @@ from ge_api.services.trial_artifacts import (
     read_run_file,
     resolve_trial_artifacts,
 )
-from ge_api.services.trial_projection import trial_read
+from ge_api.services.trial_projection import trial_read, viewer_owns
 from ge_api.services.trial_stream import (
     RelayTrialStream,
     ResolvedTrialStream,
@@ -1299,6 +1299,14 @@ async def _run_folder_of(
     settings: ApiConfig,
     trial_id: UUID,
 ) -> ResolvedTrialArtifacts:
+    """The folder holds the run configuration the detail route redacts, so it is
+    the submitter's and an admin's only, decided before any tree is fetched."""
+    missing = HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+    )
+    trial = await session.get(Trial, trial_id)
+    if trial is None or not viewer_owns(trial, principal):
+        raise missing
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
@@ -1310,9 +1318,7 @@ async def _run_folder_of(
         lane_outputs=lane_outputs,
     )
     if resolved is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
-        )
+        raise missing
     return resolved
 
 
