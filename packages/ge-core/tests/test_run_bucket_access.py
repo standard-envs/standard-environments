@@ -13,12 +13,17 @@ _RUNNER = "google_service_account.runner.email"
 
 
 def _blocks(kind: str) -> list[str]:
-    pattern = rf'resource "{kind}" "[^"]+" \{{.*?\n\}}'
-    return [
-        block
-        for path in TERRAFORM
-        for block in re.findall(pattern, path.read_text(), re.S)
-    ]
+    """Every `resource "<kind>"` block, matched by brace depth, not by indentation."""
+    found = []
+    for path in TERRAFORM:
+        text = path.read_text()
+        for start in re.finditer(rf'resource "{kind}" "[^"]+" \{{', text):
+            depth, index = 1, start.end()
+            while depth and index < len(text):
+                depth += {"{": 1, "}": -1}.get(text[index], 0)
+                index += 1
+            found.append(text[start.start() : index])
+    return found
 
 
 def _write_table() -> dict[str, str]:
@@ -63,8 +68,12 @@ def test_every_conditional_runner_grant_is_bound_to_its_tables_prefix() -> None:
         # The expression is built from the row's own prefix, so the table is the truth.
         assert "for_each = local.runner_batch_writes" in grant
         assert "role     = each.value.role" in grant
-        assert "resource.name.startsWith(" in grant
-        assert "${local.batch_objects}/${each.value.prefix}" in grant
+        # The whole expression, so nothing can be OR-ed onto the prefix test.
+        expression = re.search(r'expression = "(.*)"\n', grant)
+        assert expression is not None
+        assert expression.group(1) == (
+            'resource.name.startsWith(\\"${local.batch_objects}/${each.value.prefix}\\")'
+        )
 
 
 def test_only_the_live_scratch_prefix_carries_a_role_that_can_delete() -> None:
