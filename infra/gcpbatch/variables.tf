@@ -70,11 +70,6 @@ variable "boot_disk_gb" {
   default = 100
 }
 
-variable "artifact_retention_days" {
-  type    = number
-  default = 14
-}
-
 variable "environment_name" {
   type    = string
   default = "poc"

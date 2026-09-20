@@ -190,10 +190,7 @@ resource "google_storage_bucket" "batch" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
   labels                      = local.labels
-  lifecycle_rule {
-    condition { age = var.artifact_retention_days }
-    action { type = "Delete" }
-  }
+  # 453: the record of every finished run; nothing here is deleted by age.
 }
 
 resource "google_storage_bucket_iam_member" "runner_batch_bucket" {
