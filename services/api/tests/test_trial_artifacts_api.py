@@ -1785,3 +1785,151 @@ def test_retained_details_refuse_mutation_during_attestation(tmp_path: Path):
         return True
 
     assert read_retained_reward_details(resolved, validate=validate) is None
+
+
+def _write_run_folder(trial: Trial) -> Path:
+    """451: the rest of a Harbor job folder, as job 55380b97's grader tree held it."""
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    harbor_job = trial_dir.parent
+    files = {
+        harbor_job / "result.json": '{"n_total_trials": 1}',
+        harbor_job / "config.json": f'{{"env": "OPENAI_API_KEY={LEAKED}"}}',
+        trial_dir / "result.json": '{"trial_name": "widget__abc1234"}',
+        trial_dir / "verifier" / "grade_details.json": '{"verifier_results": []}',
+        trial_dir / "verifier" / "test-stdout.txt": "[grade] running\n",
+        trial_dir / "agent" / "sessions" / "one.jsonl": '{"type":"user"}\n',
+        # Above Harbor's folder, beside a sibling trial, or hidden: never offered.
+        harbor_job.parent.parent / "handle.json": '{"uid": "ge-1"}',
+        harbor_job.parent.parent / "evidence" / ".harbor-state-1" / "hmac.key": "k",
+        harbor_job / "other__zzz9999" / "result.json": '{"trial_name": "other"}',
+        trial_dir / ".hidden": "nope",
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        _private(path)
+    return trial_dir
+
+
+async def test_the_run_folder_lists_every_retained_file_and_nothing_above_it(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="folder", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    rows = {row["path"]: row for row in response.json()}
+    assert sorted(rows) == [
+        "config.json",
+        "harbor.log",
+        "result.json",
+        "widget__abc1234/agent/antigravity-cli.txt",
+        "widget__abc1234/agent/sessions/one.jsonl",
+        "widget__abc1234/agent/trajectory.json",
+        "widget__abc1234/result.json",
+        "widget__abc1234/verifier/grade_details.json",
+        "widget__abc1234/verifier/test-stdout.txt",
+    ]
+    assert rows["widget__abc1234/agent/sessions/one.jsonl"]["previewable"] is True
+    assert all(row["size_bytes"] > 0 for row in rows.values())
+
+
+async def test_a_run_file_is_read_and_downloaded_only_after_scrubbing(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="folder-read", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    read = await client.get(
+        f"/trials/{trial.trial_id}/files/content",
+        params={"path": "config.json"},
+        headers=as_user(RUNNER),
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/files/download",
+        params={"path": "widget__abc1234/verifier/test-stdout.txt"},
+        headers=as_user(RUNNER),
+    )
+
+    assert read.status_code == 200, read.text
+    assert LEAKED not in read.text and "[redacted:" in read.json()["text"]
+    assert download.status_code == 200, download.text
+    assert download.text == "[grade] running\n"
+    assert download.headers["content-disposition"].startswith("attachment;")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../../handle.json",
+        "../../evidence/.harbor-state-1/hmac.key",
+        "other__zzz9999/result.json",
+        "widget__abc1234/.hidden",
+        "/etc/passwd",
+        "widget__abc1234/linked.txt",
+    ],
+)
+async def test_a_path_outside_the_run_folder_is_never_served(
+    client, session, users, tmp_path, path: str
+) -> None:
+    task = await _task(session, name="folder-out", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    (trial_dir / "linked.txt").symlink_to(
+        trial_dir.parent.parent.parent / "handle.json"
+    )
+
+    for route in ("content", "download"):
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files/{route}",
+            params={"path": path},
+            headers=as_user(RUNNER),
+        )
+        assert response.status_code == 404, (route, response.text)
+
+
+async def test_the_run_folder_downloads_as_one_scrubbed_archive(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="folder-tar", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/gzip"
+    assert response.headers["content-disposition"] == (
+        f'attachment; filename="{trial.job_id}-run-folder.tar.gz"'
+    )
+    with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as bundle:
+        members = {member.name: member for member in bundle.getmembers()}
+        config = bundle.extractfile(f"{trial.job_id}/config.json")
+        assert config is not None
+        packed = config.read().decode()
+    assert f"{trial.job_id}/widget__abc1234/verifier/grade_details.json" in members
+    assert f"{trial.job_id}/harbor.log" in members
+    assert not any("hmac" in name or "other__" in name for name in members)
+    assert LEAKED not in packed and "[redacted:" in packed
+
+
+async def test_the_run_folder_follows_run_visibility(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="folder-vis", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    for route in ("files", "files/archive"):
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", headers=as_user(STRANGER)
+        )
+        assert response.status_code == 404, (route, response.text)

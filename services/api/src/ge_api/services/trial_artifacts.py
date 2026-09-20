@@ -1966,6 +1966,269 @@ def open_artifact_download(
     )
 
 
+# -- the run folder (451) -----------------------------------------------------
+
+MAX_RUN_FILES = 5_000
+MAX_RUN_ARCHIVE_BYTES = 1024 * 1024 * 1024
+_MAX_RUN_DEPTH = 16
+_SNIFF_BYTES = 8 * 1024
+_RUN_FILE = "run-file"
+
+
+class RunFolderTooLarge(ValueError):
+    """The scrubbed run folder would exceed the archive cap."""
+
+
+class TrialFileRead(BaseModel):
+    path: str
+    media_type: str
+    size_bytes: int
+    modified_at: datetime
+    previewable: bool
+
+
+class TrialFileContent(TrialFileRead):
+    truncated: bool
+    text: str
+
+
+def _run_folder(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
+    """Harbor's job folder for this trial: job files, this trial's tree, harbor.log.
+
+    Never the storage root above it (handle, attestation keys) and no dotfiles.
+    """
+    harbor_job = resolved.trial_dir.parent
+    trial_name = resolved.trial_dir.name
+    entries: list[_Entry] = []
+
+    def add(parts: tuple[str, ...], root: Path = harbor_job) -> None:
+        entries.append(
+            _Entry(
+                name="/".join(parts),
+                kind=_RUN_FILE,
+                root=root,
+                segments=parts[:-1],
+                filename=parts[-1],
+            )
+        )
+
+    try:
+        top = sorted(
+            item.name
+            for item in os.scandir(harbor_job)
+            if item.is_file(follow_symlinks=False) and not item.name.startswith(".")
+        )
+    except OSError:
+        return []
+    for name in top:
+        add((name,))
+    if "harbor.log" not in top and resolved.job_dir != harbor_job:
+        add(("harbor.log",), resolved.job_dir)
+    for current, directories, files in os.walk(resolved.trial_dir, followlinks=False):
+        below = Path(current).relative_to(resolved.trial_dir).parts
+        directories[:] = sorted(
+            name
+            for name in directories
+            if not name.startswith(".") and len(below) < _MAX_RUN_DEPTH
+        )
+        for name in sorted(files):
+            if name.startswith("."):
+                continue
+            if len(entries) >= MAX_RUN_FILES:
+                return entries
+            add((trial_name, *below, name))
+    return entries
+
+
+def _previewable(descriptor: int, media_type: str) -> bool:
+    """Text by its declared type, or by a head that decodes and holds no NUL."""
+    if _readable_output(media_type):
+        return True
+    head = os.pread(descriptor, _SNIFF_BYTES, 0)
+    if b"\x00" in head:
+        return False
+    try:
+        codecs.getincrementaldecoder("utf-8")("strict").decode(head, final=False)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _run_file_read(entry: _Entry) -> tuple[int, os.stat_result, TrialFileRead] | None:
+    opened = _open_entry(entry)
+    if opened is None:
+        return None
+    descriptor, file_stat = opened
+    try:
+        media_type = _media_type(entry.name, entry.kind)
+        row = TrialFileRead(
+            path=entry.name,
+            media_type=media_type,
+            size_bytes=file_stat.st_size,
+            modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
+            previewable=_previewable(descriptor, media_type),
+        )
+    except OSError:
+        os.close(descriptor)
+        return None
+    return descriptor, file_stat, row
+
+
+def _run_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
+    return next((entry for entry in _run_folder(resolved) if entry.name == path), None)
+
+
+@_lease_snapshot
+def list_run_files(resolved: ResolvedTrialArtifacts) -> list[TrialFileRead]:
+    """Every retained file of this trial's run folder that is safe to open. Blocking."""
+    rows: list[TrialFileRead] = []
+    for entry in _run_folder(resolved):
+        read = _run_file_read(entry)
+        if read is None:
+            continue
+        os.close(read[0])
+        rows.append(read[2])
+    return rows
+
+
+@_lease_snapshot
+def read_run_file(
+    resolved: ResolvedTrialArtifacts, path: str
+) -> TrialFileContent | None:
+    """One text file of the run folder, bounded to its tail and scrubbed. Blocking."""
+    entry = _run_entry(resolved, path)
+    read = _run_file_read(entry) if entry is not None else None
+    if read is None:
+        return None
+    descriptor, file_stat, row = read
+    try:
+        if not row.previewable:
+            return None
+        payload, truncated = _read_tail(descriptor, file_stat)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if payload is None:
+        return None
+    return TrialFileContent(
+        **row.model_dump(),
+        truncated=truncated,
+        text=scrub(payload.decode("utf-8", errors="replace")),
+    )
+
+
+def _scrubbed_run_file(
+    descriptor: int, file_stat: os.stat_result, row: TrialFileRead
+) -> Iterator[str | bytes] | None:
+    """Scrubbed chunks that own *descriptor*; None for a binary over the member cap."""
+    if row.previewable:
+        return _scrubbed_chunks(descriptor, file_stat)
+    try:
+        if file_stat.st_size > MAX_OUTPUT_MEMBER_BYTES:
+            return None
+        payload = _read_exact(descriptor, file_stat)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if payload is None:
+        return None
+    return iter((scrub(payload.decode("latin-1")).encode("latin-1"),))
+
+
+@_lease_snapshot
+def open_run_file_download(
+    resolved: ResolvedTrialArtifacts, path: str
+) -> ArtifactDownload | None:
+    entry = _run_entry(resolved, path)
+    read = _run_file_read(entry) if entry is not None else None
+    if read is None:
+        return None
+    descriptor, file_stat, row = read
+    chunks = _scrubbed_run_file(descriptor, file_stat, row)
+    if chunks is None:
+        return None
+    return ArtifactDownload(
+        name=row.path,
+        kind=_RUN_FILE,
+        media_type=row.media_type,
+        filename=download_filename(resolved.trial_id, row.path),
+        chunks=chunks,
+    )
+
+
+def _archive_chunks(packed: Any) -> Iterator[bytes]:
+    try:
+        packed.seek(0)
+        while chunk := packed.read(_DOWNLOAD_READ_BYTES):
+            yield chunk
+    finally:
+        packed.close()
+
+
+def _pack_member(
+    bundle: tarfile.TarFile,
+    name: str,
+    mtime: float,
+    chunks: Iterator[str | bytes],
+    budget: int,
+) -> int:
+    """Add one scrubbed member and return its size; refuse past *budget*."""
+    size = 0
+    try:
+        with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as member:
+            for chunk in chunks:
+                data = chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+                size += len(data)
+                if size > budget:
+                    raise RunFolderTooLarge("run folder exceeds the archive cap")
+                member.write(data)
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime, info.mode = size, int(mtime), 0o644
+            member.seek(0)
+            bundle.addfile(info, member)
+    finally:
+        # A generator abandoned mid-file still owns an open descriptor.
+        getattr(chunks, "close", lambda: None)()
+    return size
+
+
+@_lease_snapshot
+def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownload:
+    """The whole run folder as one scrubbed tar.gz, built on disk. Blocking."""
+    folder = re.sub(r"[^A-Za-z0-9_.-]+", "-", resolved.trial_dir.parent.name) or "run"
+    packed = tempfile.TemporaryFile()  # noqa: SIM115 - _archive_chunks closes it
+    total = 0
+    try:
+        with tarfile.open(fileobj=packed, mode="w:gz") as bundle:
+            for entry in _run_folder(resolved):
+                read = _run_file_read(entry)
+                if read is None:
+                    continue
+                descriptor, file_stat, row = read
+                chunks = _scrubbed_run_file(descriptor, file_stat, row)
+                if chunks is None:
+                    continue
+                total += _pack_member(
+                    bundle,
+                    f"{folder}/{row.path}",
+                    file_stat.st_mtime,
+                    chunks,
+                    MAX_RUN_ARCHIVE_BYTES - total,
+                )
+    except BaseException:
+        packed.close()
+        raise
+    return ArtifactDownload(
+        name=folder,
+        kind="run-folder",
+        media_type="application/gzip",
+        filename=f"{folder}-run-folder.tar.gz",
+        chunks=_archive_chunks(packed),
+    )
+
+
 def _scrubbed_chunks(descriptor: int, file_stat: os.stat_result) -> Iterator[str]:
     """Read the file forwards, scrubbing each buffered window before it leaves.
 
