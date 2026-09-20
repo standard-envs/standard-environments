@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -146,6 +145,7 @@ async def backfill_verifier_details(
     backfilled: list[UUID] = []
     skipped: list[UUID] = []
     failed: list[UUID] = []
+    stopped_at: UUID | None = None
     for trial_id in trial_ids:
         try:
             # Loaded per trial: a commit or rollback expires what came before it.
@@ -160,10 +160,14 @@ async def backfill_verifier_details(
             await session.commit()
         except Exception:
             logger.exception("verifier details backfill failed for trial %s", trial_id)
-            # The session may be what broke; a failed rollback is one failed trial.
-            with suppress(Exception):
-                await session.rollback()
             failed.append(trial_id)
+            try:
+                await session.rollback()
+            except Exception:
+                # The session itself is gone: stop here and let `--after` resume.
+                logger.exception("rollback failed; stopping after trial %s", trial_id)
+                stopped_at = trial_id
+                break
             continue
         (backfilled if stored else skipped).append(trial_id)
     return VerifierDetailsBackfillReport(
@@ -171,6 +175,6 @@ async def backfill_verifier_details(
         backfilled_trial_ids=backfilled,
         skipped_trial_ids=skipped,
         failed_trial_ids=failed,
-        last_trial_id=trial_ids[-1] if trial_ids else None,
-        page_exhausted=exhausted,
+        last_trial_id=stopped_at or (trial_ids[-1] if trial_ids else None),
+        page_exhausted=exhausted and stopped_at is None,
     )

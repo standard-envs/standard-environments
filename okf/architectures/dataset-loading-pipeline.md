@@ -694,8 +694,10 @@ container (`.tar.gz`, `.zip` and the rest of `_NESTED_ARCHIVE_SUFFIXES`), becaus
 inside one is invisible to a scrubber reading its bytes. A declared output archive stays
 reachable member by member through the Outputs catalog, which scrubs each member.
 
-The listing is `{files, truncated}`. It stops at `MAX_RUN_FILES` (5,000) and 16 directory
-levels, and `truncated` says when it was cut. The archive is never silently short: a file that
+The listing is `{files, truncated}`. Enumeration is a bounded scan that stops one name past
+`MAX_RUN_FILES` (5,000), so a huge directory is never read to its end, and it goes 16 directory
+levels deep. `truncated` says when either limit cut it. A name with a backslash or a control
+character is never listed or packed: to a Windows extractor a backslash is a path separator. The archive is never silently short: a file that
 was cut, not served, or refused by the reader's safety check is named in an `OMITTED.txt`
 member. An archive whose scrubbed content would pass `MAX_RUN_ARCHIVE_BYTES` (1 GiB) is refused
 with 413. It is built in a temporary file while the cache lease is held, then streamed. That

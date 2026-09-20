@@ -2000,13 +2000,22 @@ class TrialFileListing(BaseModel):
     truncated: bool
 
 
+def _listable(part: str) -> bool:
+    """A path segment safe to list and to write into a tar on any platform."""
+    return (
+        part not in {"", ".", ".."}
+        and not part.startswith(".")
+        and "\\" not in part
+        and not any(ord(char) < 32 or ord(char) == 127 for char in part)
+    )
+
+
 def _run_entry_at(
     resolved: ResolvedTrialArtifacts, parts: tuple[str, ...]
 ) -> _Entry | None:
     """The entry a run-folder path names: a job file, or a file of this trial's tree."""
     harbor_job = resolved.trial_dir.parent
-    hidden = any(part in {"", ".", ".."} or part.startswith(".") for part in parts)
-    if not parts or hidden or len(parts) > _MAX_RUN_DEPTH + 2:
+    if not parts or len(parts) > _MAX_RUN_DEPTH + 2 or not all(map(_listable, parts)):
         return None
     root = harbor_job
     if len(parts) == 1:
@@ -2024,46 +2033,50 @@ def _run_entry_at(
 
 
 def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
-    """Harbor's job folder for this trial, and whether the file cap cut it short.
+    """Harbor's job folder for this trial, and whether a cap cut it short.
 
     Never the storage root above it (handle, attestation keys) and no dotfiles.
     """
     harbor_job = resolved.trial_dir.parent
     names: list[tuple[str, ...]] = []
-    try:
-        with os.scandir(harbor_job) as listing:
-            names.extend(
-                (item.name,)
-                for item in listing
-                if item.is_file(follow_symlinks=False) and not item.name.startswith(".")
-            )
-    except OSError:
-        return [], False
-    names.sort()
-    if ("harbor.log",) not in names and resolved.job_dir != harbor_job:
+    cut = False
+
+    def scan(directory: Path, prefix: tuple[str, ...], depth: int | None) -> bool:
+        """Collect *directory*; False once one name past the file cap is held."""
+        nonlocal cut
+        below: list[str] = []
+        try:
+            with os.scandir(directory) as listing:
+                for item in listing:
+                    if not _listable(item.name):
+                        continue
+                    if item.is_file(follow_symlinks=False):
+                        names.append((*prefix, item.name))
+                        if len(names) > MAX_RUN_FILES:
+                            return False
+                    elif depth is not None and item.is_dir(follow_symlinks=False):
+                        below.append(item.name)
+        except OSError:
+            return True
+        for name in sorted(below):
+            if depth is not None and depth >= _MAX_RUN_DEPTH:
+                cut = True
+            elif not scan(directory / name, (*prefix, name), (depth or 0) + 1):
+                return False
+        return True
+
+    # The job's own files only: every other child of the job folder is a trial.
+    more = scan(harbor_job, (), None)
+    if ("harbor.log",) not in names and (resolved.job_dir / "harbor.log").is_file():
         names.append(("harbor.log",))
-    for current, directories, files in os.walk(resolved.trial_dir, followlinks=False):
-        below = Path(current).relative_to(resolved.trial_dir).parts
-        directories[:] = sorted(
-            name
-            for name in directories
-            if not name.startswith(".") and len(below) < _MAX_RUN_DEPTH
-        )
-        names.extend(
-            (resolved.trial_dir.name, *below, name)
-            for name in sorted(files)
-            if not name.startswith(".")
-        )
-        if len(names) > MAX_RUN_FILES:
-            # One past the cap is enough to know the listing is cut.
-            directories[:] = []
-            break
+    if more:
+        scan(resolved.trial_dir, (resolved.trial_dir.name,), 0)
     entries = [
         entry
-        for parts in names
+        for parts in sorted(names)
         if (entry := _run_entry_at(resolved, parts)) is not None
     ]
-    return entries[:MAX_RUN_FILES], len(entries) > MAX_RUN_FILES
+    return entries[:MAX_RUN_FILES], cut or len(entries) > MAX_RUN_FILES
 
 
 def _previewable(descriptor: int, media_type: str) -> bool:
@@ -2272,7 +2285,7 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
                     f"{folder}/OMITTED.txt",
                     datetime.now(tz=UTC).timestamp(),
                     iter((_omission_note(omitted, truncated),)),
-                    MAX_RUN_ARCHIVE_BYTES,
+                    MAX_RUN_ARCHIVE_BYTES - total,
                 )
     except BaseException:
         packed.close()

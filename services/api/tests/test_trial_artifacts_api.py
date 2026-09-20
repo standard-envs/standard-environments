@@ -2117,3 +2117,83 @@ def test_one_file_is_found_without_walking_the_folder(tmp_path, monkeypatch) -> 
     assert content is not None and content.text == '{"reward": 1.0}'
     for outside in ("../x", "widget__abc1234/../../x", "other/reward.json", "/abs"):
         assert read_run_file(resolved, outside) is None
+
+
+def _resolved_folder(tmp_path: Path, files: dict[str, str]):
+    from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+
+    trial_dir = tmp_path / "jobs" / "j1" / "widget__abc1234"
+    for name, text in files.items():
+        path = trial_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        _private(path)
+    return ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=trial_dir, job_dir=tmp_path, agent_name=AGENT
+    )
+
+
+def test_files_below_the_depth_limit_mark_the_listing_cut(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 445 round 2, N1: a pruned directory is a cut, not a complete listing."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "_MAX_RUN_DEPTH", 1)
+    resolved = _resolved_folder(tmp_path, {"a/keep.txt": "k", "a/b/deep.txt": "d"})
+
+    listing = trial_artifacts.list_run_files(resolved)
+
+    assert [row.path for row in listing.files] == ["widget__abc1234/a/keep.txt"]
+    assert listing.truncated is True
+
+
+def test_enumeration_stops_at_the_cap_instead_of_reading_every_name(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 445 round 2, N2/N5: one huge directory must not be read to the end."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 3)
+    resolved = _resolved_folder(tmp_path, {f"out/f{i:03}.txt": "x" for i in range(50)})
+    seen = 0
+    real_scandir = os.scandir
+
+    def counting_scandir(path):
+        class Counted:
+            def __enter__(self):
+                self.inner = real_scandir(path)
+                return self
+
+            def __exit__(self, *exc):
+                self.inner.close()
+
+            def __iter__(self):
+                nonlocal seen
+                for item in self.inner:
+                    seen += 1
+                    yield item
+
+        return Counted()
+
+    monkeypatch.setattr(trial_artifacts.os, "scandir", counting_scandir)
+
+    listing = trial_artifacts.list_run_files(resolved)
+
+    assert len(listing.files) == 3 and listing.truncated is True
+    assert seen < 20
+
+
+@pytest.mark.parametrize("name", ["pay\\..\\..\\out.txt", "bell\x07.txt", "nl\n.txt"])
+def test_a_name_unsafe_on_another_platform_is_never_listed_or_packed(
+    tmp_path, name: str
+) -> None:
+    """PR 445 round 2, N6: a backslash is a separator to a Windows extractor."""
+    from ge_api.services.trial_artifacts import list_run_files, read_run_file
+
+    resolved = _resolved_folder(tmp_path, {name: "x", "ok.txt": "fine"})
+
+    assert [row.path for row in list_run_files(resolved).files] == [
+        "widget__abc1234/ok.txt"
+    ]
+    assert read_run_file(resolved, f"widget__abc1234/{name}") is None

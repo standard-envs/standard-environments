@@ -560,6 +560,7 @@ every blob against that digest.
 A trial counts as backfilled only when `storable_criterion_rows` accepts its details, the same
 parse and dimension-binding check the write applies, so a dry run reports what a run would
 store. Each trial commits on its own. A trial that raises is rolled back, reported as failed
-and passed over, and the command exits 1. With `--limit`, the report names the last trial it
+and passed over, and the command exits 1. If the rollback itself fails the session is gone, so
+the run stops there and names that trial as the place to resume from. With `--limit`, the report names the last trial it
 considered, and `--after` resumes from it, so skipped trials cannot pin every page to the same
 rows.
