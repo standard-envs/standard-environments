@@ -2,8 +2,9 @@
 
 Declares everything the `gcpbatch` runner consumes **by name**: a private VPC
 with NAT-only egress, the runner and worker service accounts, the `ge`
-Artifact Registry repo, the batch staging bucket, and the boot image families
-Batch jobs boot from. Retention and image families live in `*.auto.tfvars`;
+Artifact Registry repo, the batch bucket (the record of every finished run, so
+it has no delete rule, ticket 453), and the boot image families
+Batch jobs boot from. Image families live in `*.auto.tfvars`;
 machine type, spot, and disk size are runtime settings (below).
 
 ```

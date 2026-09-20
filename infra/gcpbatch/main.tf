@@ -190,9 +190,10 @@ resource "google_storage_bucket" "batch" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
   labels                      = local.labels
-  lifecycle_rule {
-    condition { age = var.artifact_retention_days }
-    action { type = "Delete" }
+  # 453: the record of every finished run; nothing here is deleted by age.
+  # 454: whatever deletes or overwrites an object, it stays restorable for 90 days.
+  soft_delete_policy {
+    retention_duration_seconds = 7776000
   }
 }
 

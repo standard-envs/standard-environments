@@ -10,14 +10,14 @@ tags:
   - docker
   - terraform
   - verification
-timestamp: "2026-09-18T16:09:55Z"
+timestamp: "2026-09-20T22:01:19Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
 verified:
   by: "controller"
-  at: "2026-09-18T16:09:55Z"
-  method: "420 revert: the worker settings no longer carry a provider key, so this runbook is unchanged in substance. Earlier: re-reviewed, nothing this note documents changed. Earlier: PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
+  at: "2026-09-20T22:01:19Z"
+  method: "ticket 453 (2026-09-20): the README no longer lists retention as a tfvars setting and says the batch bucket has no delete rule; step 5 now warns against a plan that adds one; re-read against infra/gcpbatch/README.md and main.tf. Earlier: 420 revert: the worker settings no longer carry a provider key, so this runbook is unchanged in substance. Earlier: re-reviewed, nothing this note documents changed. Earlier: PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -109,6 +109,9 @@ cd infra/gcpbatch
 terraform init
 terraform apply
 ```
+
+The batch bucket is the record of every finished run and carries no delete rule (453). A plan
+that adds a `lifecycle_rule` to `google_storage_bucket.batch` is wrong: stop and do not apply it.
 
 ## Step 6: Execute End-to-End Trial and Verify Attestation
 Submit a verification trial and confirm output attestation:
