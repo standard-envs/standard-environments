@@ -186,3 +186,22 @@ def test_every_format_names_a_distinct_file() -> None:
     names = [row.filename for row in VERIFIER_DETAIL_FORMATS]
     assert names[0] == "reward-details.json"
     assert len(names) == len(set(names))
+
+
+def test_a_companion_symlinked_out_of_the_task_is_not_read(tmp_path: Path) -> None:
+    """PR 445 T7."""
+    verifier = _trial(
+        tmp_path,
+        "grade_details.json",
+        _grade_details(_result(_FAILED, 0.0, "fail"), final_score=0.0),
+    )
+    outside = tmp_path / "elsewhere.json"
+    outside.write_text(json.dumps(_grading_config(_FAILED)))
+    tests = tmp_path / "task" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "grading_config.json").symlink_to(outside)
+
+    details = collect_verifier_details(verifier, task_dir=tmp_path / "task")
+
+    assert details is not None
+    assert details["reward"]["criteria"][0]["description"] is None

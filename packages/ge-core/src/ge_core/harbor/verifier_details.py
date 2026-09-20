@@ -113,7 +113,18 @@ VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
 )
 
 
-def _read_object(path: Path, limit: int) -> Mapping[str, Any] | None:
+def _inside(task_dir: Path, relative: str) -> Path | None:
+    """The companion's real path, or None when a symlink leads out of the task."""
+    try:
+        path = (task_dir / relative).resolve(strict=True)
+        return path if path.is_relative_to(task_dir.resolve(strict=True)) else None
+    except OSError:
+        return None
+
+
+def _read_object(path: Path | None, limit: int) -> Mapping[str, Any] | None:
+    if path is None:
+        return None
     try:
         if path.stat().st_size > limit:
             return None
@@ -146,7 +157,7 @@ def collect_verifier_details(
     if document is None:
         raise InvalidVerifierDetails(f"unreadable verifier details at {path}")
     companion = (
-        _read_object(task_dir / row.companion, MAX_COMPANION_BYTES)
+        _read_object(_inside(task_dir, row.companion), MAX_COMPANION_BYTES)
         if task_dir is not None and row.companion is not None
         else None
     )

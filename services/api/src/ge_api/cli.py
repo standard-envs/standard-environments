@@ -517,6 +517,12 @@ def build_parser() -> argparse.ArgumentParser:
     details_backfill.add_argument(
         "--dry-run", action="store_true", help="Report, change nothing."
     )
+    details_backfill.add_argument(
+        "--after",
+        type=UUID,
+        default=None,
+        help="Resume after this trial id (see 'next page' from a prior run).",
+    )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
     # and touches neither Postgres nor object storage, so `--dry-run`,
@@ -2231,17 +2237,23 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
             task_bundle_root=services.settings.bundle_root,
             job_id=args.job_id,
             limit=args.limit,
+            after=args.after,
             dry_run=args.dry_run,
         )
     verb = "would backfill" if args.dry_run else "backfilled"
     print(
         f"verifier details: considered={report.considered} "
         f"{verb}={len(report.backfilled_trial_ids)} "
-        f"skipped={len(report.skipped_trial_ids)}"
+        f"skipped={len(report.skipped_trial_ids)} "
+        f"failed={len(report.failed_trial_ids)}"
     )
     for trial_id in report.backfilled_trial_ids[:50]:
         print(f"  {trial_id}")
-    return 0
+    for trial_id in report.failed_trial_ids[:50]:
+        print(f"  failed: {trial_id}")
+    if report.last_trial_id is not None and not report.page_exhausted:
+        print(f"next page: --after {report.last_trial_id}")
+    return 1 if report.failed_trial_ids else 0
 
 
 async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:

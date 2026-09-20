@@ -916,3 +916,18 @@ def test_the_configured_bundle_root_is_the_default_so_no_caller_can_forget_it(
     assert (
         details["reward"]["criteria"][0]["description"] == "States the impact is $7.1M"
     )
+
+
+def test_a_bundle_symlinked_out_of_our_root_is_not_the_task(tmp_path) -> None:
+    """PR 445 T7."""
+    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
+    _write_apex_trial(jobs, bundles)
+    name = "sha256-" + "c" * 64
+    (bundles / name).rename(tmp_path / "elsewhere")
+    (bundles / name).symlink_to(tmp_path / "elsewhere")
+
+    [candidate] = _read_trial_results(jobs, task_bundle_root=bundles).candidates
+
+    details = candidate.evidence.reward_details
+    assert details is not None
+    assert details["reward"]["criteria"][0]["description"] is None

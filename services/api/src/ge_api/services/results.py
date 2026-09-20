@@ -105,6 +105,7 @@ from ge_core.harbor.evidence import (
     strip_reserved_fields,
 )
 from ge_core.harbor.reward_details import (
+    CriterionResult,
     InvalidRewardDetails,
     merge_reward_detail_document,
     parse_reward_details,
@@ -517,8 +518,15 @@ def _task_dir(trial_dir: Path, task_bundle_root: Path | None) -> Path | None:
         name = Path(config["task"]["path"]).name
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    bundle = root / name
-    return bundle if name not in {"", ".", ".."} and bundle.is_dir() else None
+    if name in {"", ".", ".."}:
+        return None
+    # Resolved containment: a symlinked bundle must not lead out of our root.
+    try:
+        bundle = (root / name).resolve(strict=True)
+        contained = bundle.is_dir() and bundle.parent == root.resolve(strict=True)
+    except OSError:
+        return None
+    return bundle if contained else None
 
 
 def _collect_reward_details(
@@ -1350,6 +1358,37 @@ async def ingest_trial_result(
     return n_rewards, costed
 
 
+async def storable_criterion_rows(
+    session: AsyncSession,
+    trial_id: UUID,
+    reward_details: Mapping[str, Any] | None,
+    *,
+    scrub: Callable[[str], str],
+) -> list[CriterionResult]:
+    """The criterion rows these details would store: parsed, and bound to the
+    trial's terminal dimensions. Empty when either check fails."""
+    try:
+        rows = parse_reward_details(reward_details, scrub=scrub)
+    except InvalidRewardDetails:
+        # A present but invalid terminal document is authoritative absence,
+        # never permission to retain an older grader's criterion rows.
+        logger.warning("invalid reward details for trial %s", trial_id)
+        return []
+    if not rows:
+        return []
+    terminal_dimensions = set(
+        await session.scalars(
+            sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
+        )
+    )
+    if any(row.dimension not in terminal_dimensions for row in rows):
+        logger.warning(
+            "reward details do not bind to terminal dimensions for trial %s", trial_id
+        )
+        return []
+    return rows
+
+
 async def _ingest_criterion_results(
     session: AsyncSession,
     trial_id: UUID,
@@ -1369,27 +1408,11 @@ async def _ingest_criterion_results(
     if not has_sidecar and not explicit_void and not attempt_failed:
         return
 
-    rows = []
-    if has_sidecar:
-        try:
-            rows = parse_reward_details(reward_details, scrub=scrub)
-        except InvalidRewardDetails:
-            # A present but invalid terminal document is authoritative absence,
-            # never permission to retain an older grader's criterion rows.
-            logger.warning("invalid reward details for trial %s", trial_id)
-
-    if rows:
-        terminal_dimensions = set(
-            await session.scalars(
-                sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
-            )
-        )
-        if any(row.dimension not in terminal_dimensions for row in rows):
-            logger.warning(
-                "reward details do not bind to terminal dimensions for trial %s",
-                trial_id,
-            )
-            rows = []
+    rows = (
+        await storable_criterion_rows(session, trial_id, reward_details, scrub=scrub)
+        if has_sidecar
+        else []
+    )
 
     await session.execute(
         sa.delete(TrialCriterionResult).where(TrialCriterionResult.trial_id == trial_id)

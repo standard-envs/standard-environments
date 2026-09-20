@@ -256,3 +256,97 @@ async def test_a_host_attested_snapshot_is_still_re_attested(
     )
 
     assert report.skipped_trial_ids == [trial.trial_id]
+
+
+def _resolve_each(
+    tmp_path: Path, trials: list[Trial], *, broken: set[UUID] = frozenset()
+):
+    """One grader tree per trial; a *broken* trial raises while being resolved."""
+    dirs = {
+        trial.trial_id: _write_tree(tmp_path / str(index), trial.job_id)
+        for index, trial in enumerate(trials)
+    }
+
+    async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        if trial_id in broken:
+            raise OSError("bucket read failed")
+        return ResolvedTrialArtifacts(
+            trial_id=trial_id,
+            trial_dir=dirs[trial_id],
+            job_dir=tmp_path,
+            agent_name="claude-code",
+        )
+
+    return resolve
+
+
+async def test_a_dry_run_counts_only_what_a_real_run_would_store(
+    session, users, tmp_path, attested
+) -> None:
+    """ce-code-review #2 / PR 445 T11: details that bind to no stored reward."""
+    trial = await _stored_trial(session)
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+
+    for dry_run in (True, False):
+        report = await backfill_verifier_details(
+            session,
+            _resolver(tmp_path / str(dry_run), trial),
+            task_bundle_root=None,
+            job_id=trial.job_id,
+            dry_run=dry_run,
+        )
+        assert report.backfilled_trial_ids == [], dry_run
+        assert report.skipped_trial_ids == [trial.trial_id], dry_run
+
+
+async def test_one_failing_trial_neither_stops_the_run_nor_undoes_the_others(
+    session, users, tmp_path, attested
+) -> None:
+    """ce-code-review #10 and #11."""
+    trials = sorted(
+        [await _stored_trial(session) for _ in range(3)], key=lambda t: t.trial_id
+    )
+    ids = [trial.trial_id for trial in trials]
+
+    report = await backfill_verifier_details(
+        session,
+        _resolve_each(tmp_path, trials, broken={ids[1]}),
+        task_bundle_root=None,
+    )
+
+    assert report.failed_trial_ids == [ids[1]]
+    assert set(report.backfilled_trial_ids) >= {ids[0], ids[2]}
+    for trial_id in (ids[0], ids[2]):
+        stored = await session.scalar(
+            sa.select(sa.func.count()).where(TrialCriterionResult.trial_id == trial_id)
+        )
+        assert stored == 1
+
+
+async def test_a_limited_page_names_where_the_next_one_starts(
+    session, users, tmp_path, attested
+) -> None:
+    """PR 445 T4/T9: skipped trials must not pin every later page to the same rows."""
+    trials = sorted(
+        [await _stored_trial(session) for _ in range(3)], key=lambda t: t.trial_id
+    )
+    attested["ok"] = False  # every trial is skipped, so none leaves the candidate set
+    resolve = _resolve_each(tmp_path, trials)
+    job_ids = {trial.job_id for trial in trials}
+
+    seen: list[UUID] = []
+    after = None
+    for _ in range(4):
+        report = await backfill_verifier_details(
+            session, resolve, task_bundle_root=None, limit=1, after=after
+        )
+        mine = [
+            t for t in report.skipped_trial_ids if t in {x.trial_id for x in trials}
+        ]
+        seen.extend(mine)
+        after = report.last_trial_id
+        if report.page_exhausted:
+            break
+    assert job_ids and sorted(seen) == [trial.trial_id for trial in trials]
