@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-20T22:00:48.516839+00:00",
+    "extracted_at": "2026-09-20T22:01:20.154350+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -1476,13 +1476,13 @@
       ],
       "description": "Step-by-step operational guide for onboarding new evaluation datasets onto the two-VM GCP Batch execution lane.",
       "resource": "infra/gcpbatch/README.md",
-      "timestamp": "2026-09-18T16:09:55Z",
+      "timestamp": "2026-09-20T22:01:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b53a8450c88216cea52318af653ac5c257d3e8617589ff01a8a42ff598aac978",
-        "word_count": 418,
+        "sha256": "169a3dd9a375979d19425169750db2f947d57d2b02a096d845ba166c61eaf9d8",
+        "word_count": 450,
         "verified_count": 1
       }
     },
