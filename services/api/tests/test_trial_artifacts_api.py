@@ -2197,3 +2197,33 @@ def test_a_name_unsafe_on_another_platform_is_never_listed_or_packed(
         "widget__abc1234/ok.txt"
     ]
     assert read_run_file(resolved, f"widget__abc1234/{name}") is None
+
+
+def test_a_credential_shaped_name_is_never_listed(tmp_path) -> None:
+    """PR 445 round 3: a path is served verbatim, so it must survive the scrubber."""
+    from ge_api.services.trial_artifacts import list_run_files, read_run_file
+
+    resolved = _resolved_folder(tmp_path, {f"{LEAKED}.txt": "x", "ok.txt": "fine"})
+
+    listing = list_run_files(resolved)
+
+    assert [row.path for row in listing.files] == ["widget__abc1234/ok.txt"]
+    assert read_run_file(resolved, f"widget__abc1234/{LEAKED}.txt") is None
+
+
+def test_compressed_bytes_under_an_innocent_suffix_are_not_served(tmp_path) -> None:
+    """PR 445 round 3: the container is known by its magic bytes, not its name."""
+    import gzip
+
+    from ge_api.services.trial_artifacts import list_run_files, open_run_file_download
+
+    resolved = _resolved_folder(tmp_path, {"ok.txt": "fine"})
+    hidden = resolved.trial_dir / "notes.dat"
+    hidden.write_bytes(gzip.compress(f"key={LEAKED}".encode()))
+    _private(hidden)
+
+    rows = {row.path: row for row in list_run_files(resolved).files}
+
+    assert rows["widget__abc1234/notes.dat"].downloadable is False
+    assert open_run_file_download(resolved, "widget__abc1234/notes.dat") is None
+    assert rows["widget__abc1234/ok.txt"].downloadable is True

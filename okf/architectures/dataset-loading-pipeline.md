@@ -690,8 +690,9 @@ A file is previewable when its media type is text or its first 8 KiB decode as U
 a NUL (`.jsonl` and extensionless logs have no useful media type). Previews serve the last
 4 MiB. Two kinds of file are listed but never served, marked `downloadable: false`: a binary
 above `MAX_OUTPUT_MEMBER_BYTES`, which cannot be scrubbed in memory, and any compressed
-container (`.tar.gz`, `.zip` and the rest of `_NESTED_ARCHIVE_SUFFIXES`), because a secret
-inside one is invisible to a scrubber reading its bytes. A declared output archive stays
+container, known by its suffix (`_NESTED_ARCHIVE_SUFFIXES`) or by its magic bytes whatever it
+is named, because a secret inside one is invisible to a scrubber reading its bytes. A path is
+served verbatim, so a name the scrubber would change is never listed at all. A declared output archive stays
 reachable member by member through the Outputs catalog, which scrubs each member.
 
 The listing is `{files, truncated}`. Enumeration is a bounded scan that stops one name past

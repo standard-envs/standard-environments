@@ -2007,6 +2007,8 @@ def _listable(part: str) -> bool:
         and not part.startswith(".")
         and "\\" not in part
         and not any(ord(char) < 32 or ord(char) == 127 for char in part)
+        # A path is served verbatim, so it must be unchanged by the scrubber.
+        and scrub(part) == part
     )
 
 
@@ -2079,11 +2081,32 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
     return entries[:MAX_RUN_FILES], cut or len(entries) > MAX_RUN_FILES
 
 
-def _previewable(descriptor: int, media_type: str) -> bool:
+#: gzip, zip, bzip2, xz, zstd, 7z, rar: content a byte scrubber cannot see into.
+_COMPRESSED_MAGIC = (
+    b"\x1f\x8b",
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"BZh",
+    b"\xfd7zXZ\x00",
+    b"\x28\xb5\x2f\xfd",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+)
+
+
+def _compressed(name: str, head: bytes) -> bool:
+    """A container by its suffix or its magic bytes, or a tar by its header."""
+    return (
+        _is_nested_archive(name)
+        or head.startswith(_COMPRESSED_MAGIC)
+        or head[257:262] == b"ustar"
+    )
+
+
+def _previewable(head: bytes, media_type: str) -> bool:
     """Text by its declared type, or by a head that decodes and holds no NUL."""
     if _readable_output(media_type):
         return True
-    head = os.pread(descriptor, _SNIFF_BYTES, 0)
     if b"\x00" in head:
         return False
     try:
@@ -2100,7 +2123,9 @@ def _run_file_read(entry: _Entry) -> tuple[int, os.stat_result, TrialFileRead] |
     descriptor, file_stat = opened
     try:
         media_type = _media_type(entry.name, entry.kind)
-        previewable = _previewable(descriptor, media_type)
+        head = os.pread(descriptor, _SNIFF_BYTES, 0)
+        compressed = _compressed(entry.name, head)
+        previewable = not compressed and _previewable(head, media_type)
         row = TrialFileRead(
             path=entry.name,
             media_type=media_type,
@@ -2108,7 +2133,7 @@ def _run_file_read(entry: _Entry) -> tuple[int, os.stat_result, TrialFileRead] |
             modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
             previewable=previewable,
             # A compressed container hides its contents from the scrubber (PR 445 T10).
-            downloadable=not _is_nested_archive(entry.name)
+            downloadable=not compressed
             and (previewable or file_stat.st_size <= MAX_OUTPUT_MEMBER_BYTES),
         )
     except OSError:
