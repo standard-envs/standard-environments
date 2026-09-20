@@ -74,6 +74,7 @@ from ge_core.harbor.reward_details import (
 )
 from ge_core.layer_manifest import (
     LayerEntry,
+    LayerManifestError,
     decode_layer_manifest,
     digest_bytes,
     selected_entries,
@@ -1985,7 +1986,8 @@ class TrialFileRead(BaseModel):
     path: str
     media_type: str
     size_bytes: int
-    modified_at: datetime
+    #: None for a manifest row: a layer manifest records no modification time.
+    modified_at: datetime | None = None
     previewable: bool
     #: False for a binary too large to scrub in memory; it is never served raw.
     downloadable: bool
@@ -1998,14 +2000,28 @@ class TrialFileContent(TrialFileRead):
 
 class TrialFileListing(BaseModel):
     files: list[TrialFileRead]
-    #: True when the folder holds more than `MAX_RUN_FILES` and the rest is not listed.
+    #: True when something the folder holds is not listed (a file cap, a depth
+    #: cap, an unreadable subtree, or a name that is not UTF-8).
     truncated: bool
+    #: 452: direct child directories, when one directory was listed.
+    directories: list[str] = []
+
+
+def _encodable(part: str) -> bool:
+    """452: `os.scandir` yields surrogates for undecodable bytes, and a manifest
+    may carry a lone escape; such a name is cut from the listing, never a 500."""
+    try:
+        part.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _listable(part: str) -> bool:
     """A path segment safe to list and to write into a tar on any platform."""
     return (
         part not in {"", ".", ".."}
+        and _encodable(part)
         and not part.startswith(".")
         and "\\" not in part
         and not any(ord(char) < 32 or ord(char) == 127 for char in part)
@@ -2036,13 +2052,15 @@ def _run_entry_at(
     )
 
 
-def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
+def _run_folder(
+    resolved: ResolvedTrialArtifacts,
+) -> tuple[list[tuple[_Entry, os.stat_result]], bool]:
     """Harbor's job folder for this trial, and whether a cap cut it short.
 
     Never the storage root above it (handle, attestation keys) and no dotfiles.
     """
     harbor_job = resolved.trial_dir.parent
-    names: list[tuple[str, ...]] = []
+    names: dict[tuple[str, ...], os.stat_result] = {}
     cut = False
     visited = 0
 
@@ -2058,10 +2076,13 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
                     if visited > _MAX_RUN_VISITS * MAX_RUN_FILES:
                         cut = True
                         return False
+                    if not _encodable(item.name):
+                        cut = True
+                        continue
                     if not _listable(item.name):
                         continue
                     if item.is_file(follow_symlinks=False):
-                        names.append((*prefix, item.name))
+                        names[(*prefix, item.name)] = item.stat(follow_symlinks=False)
                         if len(names) > MAX_RUN_FILES:
                             return False
                     elif depth is not None and item.is_dir(follow_symlinks=False):
@@ -2079,13 +2100,16 @@ def _run_folder(resolved: ResolvedTrialArtifacts) -> tuple[list[_Entry], bool]:
 
     # The job's own files only: every other child of the job folder is a trial.
     more = scan(harbor_job, (), None)
-    if ("harbor.log",) not in names and (resolved.job_dir / "harbor.log").is_file():
-        names.append(("harbor.log",))
+    if ("harbor.log",) not in names:
+        fallback = _run_entry_at(resolved, ("harbor.log",))
+        root_log = None if fallback is None else _stat_entry(fallback)
+        if root_log is not None:
+            names[("harbor.log",)] = root_log
     if more:
         scan(resolved.trial_dir, (resolved.trial_dir.name,), 0)
     entries = [
-        entry
-        for parts in sorted(names)
+        (entry, file_stat)
+        for parts, file_stat in sorted(names.items())
         if (entry := _run_entry_at(resolved, parts)) is not None
     ]
     return entries[:MAX_RUN_FILES], cut or len(entries) > MAX_RUN_FILES
@@ -2156,18 +2180,184 @@ def _run_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
     return _run_entry_at(resolved, tuple(path.split("/")))
 
 
+def _unservable_row(name: str, file_stat: os.stat_result) -> TrialFileRead:
+    """452: a file the reader refuses is still named, marked not downloadable."""
+    return TrialFileRead(
+        path=name,
+        media_type=_media_type(name, _RUN_FILE),
+        size_bytes=file_stat.st_size,
+        modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
+        previewable=False,
+        downloadable=False,
+    )
+
+
+def _scoped_listing(
+    rows: list[TrialFileRead], truncated: bool, directory: str | None
+) -> TrialFileListing:
+    """452: the whole folder, or one directory's files and child directories."""
+    if directory is None:
+        return TrialFileListing(files=rows, truncated=truncated)
+    prefix = f"{directory}/" if directory else ""
+    files: list[TrialFileRead] = []
+    children: set[str] = set()
+    for row in rows:
+        if not row.path.startswith(prefix):
+            continue
+        rest = row.path[len(prefix) :]
+        cut = rest.find("/")
+        if cut < 0:
+            files.append(row)
+        else:
+            children.add(prefix + rest[:cut])
+    return TrialFileListing(
+        files=files, truncated=truncated, directories=sorted(children)
+    )
+
+
 @_lease_snapshot
-def list_run_files(resolved: ResolvedTrialArtifacts) -> TrialFileListing:
+def list_run_files(
+    resolved: ResolvedTrialArtifacts, directory: str | None = None
+) -> TrialFileListing:
     """Every retained file of this trial's run folder that is safe to open. Blocking."""
     entries, truncated = _run_folder(resolved)
     rows: list[TrialFileRead] = []
-    for entry in entries:
+    for entry, file_stat in entries:
         read = _run_file_read(entry)
         if read is None:
+            rows.append(_unservable_row(entry.name, file_stat))
             continue
         os.close(read[0])
         rows.append(read[2])
-    return TrialFileListing(files=rows, truncated=truncated)
+    return _scoped_listing(rows, truncated, directory)
+
+
+#: 452: suffixes the manifest listing calls text without opening the file. The
+#: content route still sniffs, so a wrong guess refuses rather than serves.
+_TEXT_SUFFIXES = frozenset(
+    {"", ".jsonl", ".ndjson", ".log", ".out", ".err", ".yaml", ".yml", ".toml", ".ini"}
+)
+
+
+def _text_by_name(path: str) -> bool:
+    return _readable_output(_media_type(path, _RUN_FILE)) or (
+        PurePosixPath(path).suffix.lower() in _TEXT_SUFFIXES
+    )
+
+
+def _manifest_row(
+    entry: LayerEntry, path: str, select: Callable[[LayerEntry], bool] | None
+) -> TrialFileRead:
+    """One listing row decided from the manifest's path and size alone (452)."""
+    size = entry.size or 0
+    # A file the slice refuses is what the file routes would refuse to fetch.
+    servable = (select is None or select(entry)) and not _is_nested_archive(path)
+    previewable = servable and _text_by_name(path)
+    return TrialFileRead(
+        path=path,
+        media_type=_media_type(path, _RUN_FILE),
+        size_bytes=size,
+        previewable=previewable,
+        downloadable=servable and (previewable or size <= MAX_OUTPUT_MEMBER_BYTES),
+    )
+
+
+def _manifest_run_rows(
+    entries: tuple[LayerEntry, ...],
+    *,
+    job_id: object,
+    trial_name: str,
+    select: Callable[[LayerEntry], bool] | None,
+) -> tuple[list[TrialFileRead], bool]:
+    """The run folder `_run_folder` would walk, read from the tree's manifest."""
+    job_prefix = ("jobs", str(job_id))
+    rows: dict[str, TrialFileRead] = {}
+    root_log: LayerEntry | None = None
+    truncated = False
+    for entry in entries:
+        if entry.directory:
+            continue
+        parts = tuple(entry.path.split("/"))
+        if parts == ("harbor.log",):
+            root_log = entry
+            continue
+        if parts[:2] != job_prefix or len(parts) < 3:
+            continue
+        listed = parts[2:]
+        if len(listed) > _MAX_RUN_DEPTH + 2 or not all(map(_encodable, listed)):
+            truncated = True
+            continue
+        # Job-level files, then this trial's tree: never a sibling trial's.
+        if not all(map(_listable, listed)) or (
+            len(listed) > 1 and listed[0] != trial_name
+        ):
+            continue
+        path = "/".join(listed)
+        rows[path] = _manifest_row(entry, path, select)
+    if "harbor.log" not in rows and root_log is not None:
+        rows["harbor.log"] = _manifest_row(root_log, "harbor.log", select)
+    return [rows[path] for path in sorted(rows)], truncated
+
+
+async def list_run_files_from_manifest(
+    session: AsyncSession,
+    trial: Trial,
+    *,
+    storage: ObjectStorage | None = None,
+    artifact_cache_root: Path | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+    directory: str | None = None,
+) -> TrialFileListing | None:
+    """452: the run folder listed from the shipped tree's manifest -- one small
+    object read, no walk, no file cap. ``None`` when the tree has no manifest."""
+    job = await session.get(JobSubmission, trial.job_id) if trial.job_id else None
+    if job is None or job.output_dir is None:
+        return None
+    located = await job_output_reference(
+        session,
+        job,
+        default_storage=storage,
+        artifact_cache_root=artifact_cache_root,
+        lane_output_storage=lane_output_storage,
+        trial_name=trial.trial_name,
+        trace_file_cap=MAX_SOURCE_BYTES,
+        output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
+    )
+    if located is None or located.source_digest is None or located.storage is None:
+        if located is not None:
+            await located.close()
+        return None
+    digest = located.source_digest
+    try:
+        # Object I/O only from here: the pooled connection is not held across it.
+        await session.close()
+        raw = await located.storage.get_prefix(digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1)
+        if len(raw) > _MAX_ARTIFACT_MANIFEST_BYTES:
+            raise ValueError("run manifest exceeds 32 MiB")
+        entries = await asyncio.to_thread(_decode_run_manifest, raw, digest)
+    except Exception as exc:  # noqa: BLE001 -- a lane bucket is the only copy
+        raise LaneOutputUnavailable(
+            f"the job's bucket could not be read: {type(exc).__name__}"
+        ) from exc
+    finally:
+        await located.close()
+    rows, truncated = await asyncio.to_thread(
+        _manifest_run_rows,
+        entries,
+        job_id=job.job_id,
+        trial_name=trial.trial_name,
+        select=located.select,
+    )
+    return _scoped_listing(rows, truncated, directory)
+
+
+def _decode_run_manifest(raw: bytes, digest: str) -> tuple[LayerEntry, ...]:
+    if digest_bytes(raw) != digest:
+        raise ValueError("run manifest does not match its content address")
+    try:
+        return decode_layer_manifest(raw)
+    except LayerManifestError as exc:
+        raise ValueError(f"run tree is not stored as a layer manifest ({exc})") from exc
 
 
 @_lease_snapshot
@@ -2296,7 +2486,7 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     packed = tempfile.TemporaryFile()  # noqa: SIM115 - _archive_chunks closes it
     try:
         with tarfile.open(fileobj=packed, mode="w:gz") as bundle:
-            for entry in entries:
+            for entry, _file_stat in entries:
                 read = _run_file_read(entry)
                 if read is None:
                     omitted.append(entry.name)

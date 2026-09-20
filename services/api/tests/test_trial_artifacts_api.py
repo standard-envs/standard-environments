@@ -2268,3 +2268,283 @@ def test_directories_count_against_the_scan_so_empty_ones_cannot_stall_it(
 
     assert listing.truncated is True
     assert len(scanned) < 15
+
+
+class _ManifestOnlyBucket:
+    """452: a lane bucket that serves object reads and fails any tree fetch."""
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        return await self._inner.get_prefix(digest, max_bytes)
+
+    async def get_bytes(self, digest: str) -> bytes:
+        return await self._inner.get_bytes(digest)
+
+    async def exists(self, digest: str) -> bool:
+        return await self._inner.exists(digest)
+
+    async def materialise_dir(self, digest, target, select=None):
+        raise AssertionError(f"the listing materialised {digest} into {target}")
+
+    async def extract_dir(self, digest, target):
+        raise AssertionError(f"the listing extracted {digest} into {target}")
+
+
+async def _ship_run_folder(session, api_app, tmp_path, trial):
+    """The grader tree as `GcpBatchRunner` ships it, with this host's copy gone."""
+    import shutil
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    shipped = await lane_bucket.put_dir_layered(tree)
+    job.environment = "gcpbatch"
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    shutil.rmtree(tree)
+    bucket = _ManifestOnlyBucket(lane_bucket)
+
+    async def lane_output_storage(job, phase: str):
+        return bucket
+
+    api_app.state.lane_output_storage = lane_output_storage
+    return lane_bucket
+
+
+async def test_a_shipped_run_folder_is_listed_from_its_manifest_not_fetched(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """452: the tree's layer manifest (`put_dir_layered`, the shape
+    `GcpBatchRunner` ships) is the listing; materialising it is an error."""
+    task = await _task(session, name="man-list", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    local = await client.get(f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER))
+    assert local.status_code == 200, local.text
+
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    try:
+        bucket = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert bucket.status_code == 200, bucket.text
+    assert bucket.json()["truncated"] is False
+    assert sorted(row["path"] for row in bucket.json()["files"]) == sorted(
+        row["path"] for row in local.json()["files"]
+    )
+    rows = {row["path"]: row for row in bucket.json()["files"]}
+    assert rows["harbor.log"]["previewable"] is True
+    assert rows["config.json"]["downloadable"] is True
+    assert rows["harbor.log"]["modified_at"] is None
+    assert all(row["size_bytes"] > 0 for row in rows.values())
+
+
+async def test_a_shipped_run_folder_is_listed_one_directory_at_a_time(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """452: the page expands a directory and fetches only its children."""
+    task = await _task(session, name="man-dir", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    try:
+        root = await client.get(
+            f"/trials/{trial.trial_id}/files",
+            params={"directory": ""},
+            headers=as_user(RUNNER),
+        )
+        verifier = await client.get(
+            f"/trials/{trial.trial_id}/files",
+            params={"directory": f"{trial.trial_name}/verifier"},
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert root.status_code == 200, root.text
+    assert sorted(row["path"] for row in root.json()["files"]) == [
+        "config.json",
+        "harbor.log",
+        "result.json",
+    ]
+    assert root.json()["directories"] == [trial.trial_name]
+    assert sorted(row["path"] for row in verifier.json()["files"]) == [
+        f"{trial.trial_name}/verifier/grade_details.json",
+        f"{trial.trial_name}/verifier/test-stdout.txt",
+    ]
+    assert verifier.json()["directories"] == []
+
+
+async def test_a_local_run_folder_is_listed_one_directory_at_a_time(
+    client, session, users, tmp_path
+) -> None:
+    """452: the docker lane keeps the bounded walk and answers the same shape."""
+    task = await _task(session, name="walk-dir", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    root = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": ""},
+        headers=as_user(RUNNER),
+    )
+    agent = await client.get(
+        f"/trials/{trial.trial_id}/files",
+        params={"directory": f"{trial.trial_name}/agent"},
+        headers=as_user(RUNNER),
+    )
+
+    assert root.status_code == 200, root.text
+    assert sorted(row["path"] for row in root.json()["files"]) == [
+        "config.json",
+        "harbor.log",
+        "result.json",
+    ]
+    assert root.json()["directories"] == [trial.trial_name]
+    assert agent.json()["directories"] == [f"{trial.trial_name}/agent/sessions"]
+    assert sorted(row["path"] for row in agent.json()["files"]) == [
+        f"{trial.trial_name}/agent/{AGENT}.txt",
+        f"{trial.trial_name}/agent/trajectory.json",
+    ]
+
+
+async def test_a_file_the_reader_refuses_is_listed_and_marked_not_downloadable(
+    client, session, users, tmp_path
+) -> None:
+    """PR 445 late finding: an unservable file is named, never dropped."""
+    task = await _task(session, name="folder-keep", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    (trial_dir / "verifier" / "test-stdout.txt").chmod(0o666)
+    path = f"{trial.trial_name}/verifier/test-stdout.txt"
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/files/download",
+        params={"path": path},
+        headers=as_user(RUNNER),
+    )
+
+    rows = {row["path"]: row for row in listing.json()["files"]}
+    assert path in rows
+    assert rows[path]["downloadable"] is False and rows[path]["previewable"] is False
+    assert download.status_code == 404
+
+
+async def test_a_manifest_row_the_slice_refuses_is_listed_not_downloadable(
+    client, session, users, tmp_path, api_app, monkeypatch
+) -> None:
+    """452: an output over the cap `trial_slice` enforces is named, not fetched."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "MAX_OUTPUT_ARCHIVE_BYTES", 16)
+    task = await _task(session, name="man-cap", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    big = trial_dir / "artifacts" / "final.md"
+    big.parent.mkdir(parents=True, exist_ok=True)
+    big.write_text("a report far larger than the cap\n")
+    _private(big)
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    try:
+        listing = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    rows = {row["path"]: row for row in listing.json()["files"]}
+    over = rows[f"{trial.trial_name}/artifacts/final.md"]
+    assert over["downloadable"] is False and over["previewable"] is False
+    assert rows["config.json"]["downloadable"] is True
+
+
+class _Surrogate:
+    """`os.scandir`'s answer for a name the filesystem encoding cannot decode.
+
+    APFS refuses to create one, so the entry is injected; ext4 does not refuse.
+    """
+
+    name = "latin\udcff.txt"
+
+    def is_file(self, follow_symlinks: bool = True) -> bool:
+        return True
+
+    def is_dir(self, follow_symlinks: bool = True) -> bool:
+        return False
+
+    def stat(self, follow_symlinks: bool = True):
+        return os.stat(__file__)
+
+
+def test_a_name_that_is_not_utf8_is_cut_from_the_walk_never_serialized(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 445 late finding: a surrogate name would fail the response encoding."""
+    from ge_api.services import trial_artifacts
+
+    resolved = _resolved_folder(tmp_path, {"ok.txt": "fine"})
+    real_scandir = os.scandir
+
+    class _WithSurrogate:
+        def __init__(self, path) -> None:
+            self.path = path
+
+        def __enter__(self):
+            self.inner = real_scandir(self.path)
+            return self
+
+        def __exit__(self, *exc) -> None:
+            self.inner.close()
+
+        def __iter__(self):
+            yield from self.inner
+            yield _Surrogate()
+
+    monkeypatch.setattr(trial_artifacts.os, "scandir", _WithSurrogate)
+
+    listing = trial_artifacts.list_run_files(resolved)
+
+    assert [row.path for row in listing.files] == ["widget__abc1234/ok.txt"]
+    assert listing.truncated is True
+    assert json.dumps(listing.model_dump(mode="json"))
+
+
+def test_a_manifest_name_that_is_not_utf8_is_cut_from_the_listing() -> None:
+    """PR 445 late finding, the manifest half: a lone escape decodes to a
+    surrogate that `json.dumps` cannot encode."""
+    from ge_core.layer_manifest import LayerEntry
+
+    from ge_api.services.trial_artifacts import _manifest_run_rows
+
+    entries = (
+        LayerEntry(path="jobs/j1/widget/ok.txt", digest=_digest("ok"), size=3),
+        LayerEntry(path="jobs/j1/widget/la\udcfft.txt", digest=_digest("bad"), size=3),
+    )
+
+    rows, truncated = _manifest_run_rows(
+        entries, job_id="j1", trial_name="widget", select=None
+    )
+
+    assert [row.path for row in rows] == ["widget/ok.txt"]
+    assert truncated is True
