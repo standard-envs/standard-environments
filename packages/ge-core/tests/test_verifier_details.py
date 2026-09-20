@@ -9,9 +9,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ge_core.harbor.reward_details import parse_reward_details
 from ge_core.harbor.verifier_details import (
     VERIFIER_DETAIL_FORMATS,
+    InvalidVerifierDetails,
     collect_verifier_details,
 )
 from ge_core.models.trial import RewardStatus
@@ -27,7 +30,7 @@ def _result(verifier_id: str, score: float, grade: str, **over: object) -> dict:
         "score": score,
         "verifier_result_values": {
             "judge_grade": grade,
-            "grade_rationale": f"## Evidence\nThe final answer was read.\n## Verdict\n{grade}",
+            "grade_rationale": f"## Evidence\nAnswer read.\n## Verdict\n{grade}",
             "evaluated_artifacts": "",
             "grading_target_unresolved": False,
         },
@@ -167,12 +170,16 @@ def test_rewardkit_details_pass_through_and_win_over_another_format(
     assert collect_verifier_details(verifier, task_dir=None) == rewardkit
 
 
-def test_no_details_file_is_none_and_a_broken_one_is_empty(tmp_path: Path) -> None:
+def test_no_details_file_is_none_and_a_broken_one_is_refused(tmp_path: Path) -> None:
     verifier = _trial(tmp_path, "reward.json", {"reward": 1.0})
     assert collect_verifier_details(verifier, task_dir=None) is None
 
     (verifier / "grade_details.json").write_text('{"verifier_results": "nope"}')
-    assert collect_verifier_details(verifier, task_dir=None) == {}
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(verifier, task_dir=None)
+    (verifier / "grade_details.json").write_text("not json")
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(verifier, task_dir=None)
 
 
 def test_every_format_names_a_distinct_file() -> None:

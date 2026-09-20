@@ -7,13 +7,10 @@ task, and a converter into RewardKit's document shape (451).
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-logger = logging.getLogger(__name__)
 
 MAX_DETAILS_BYTES = 8 * 1024 * 1024
 MAX_COMPANION_BYTES = 2 * 1024 * 1024
@@ -140,25 +137,20 @@ def detail_format(verifier_dir: Path) -> VerifierDetailFormat | None:
 def collect_verifier_details(
     verifier_dir: Path, *, task_dir: Path | None
 ) -> dict[str, Any] | None:
-    """RewardKit-shaped details; None when no file exists, {} when it is unreadable."""
+    """RewardKit-shaped details, or None when the grader wrote no details file."""
     row = detail_format(verifier_dir)
     if row is None:
         return None
     path = verifier_dir / row.filename
     document = _read_object(path, MAX_DETAILS_BYTES)
     if document is None:
-        logger.warning("invalid verifier details at %s", path)
-        return {}
+        raise InvalidVerifierDetails(f"unreadable verifier details at {path}")
     companion = (
         _read_object(task_dir / row.companion, MAX_COMPANION_BYTES)
         if task_dir is not None and row.companion is not None
         else None
     )
-    try:
-        return row.convert(document, companion)
-    except InvalidVerifierDetails:
-        logger.warning("invalid verifier details at %s", path)
-        return {}
+    return row.convert(document, companion)
 
 
 __all__ = [

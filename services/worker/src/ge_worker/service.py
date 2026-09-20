@@ -2705,6 +2705,7 @@ class JobService:
                 scrub=scrub,
                 output_dir=job.output_dir,
                 resolve_task_by_digest=resolve_task_by_digest,
+                task_bundle_root=self._services.settings.bundle_root,
                 gateway_usage=await self._gateway_usage(job),
                 canonical_model_name=(
                     f"cheaperinference/{job.gateway_route.upstream_model.removeprefix('openai/')}"

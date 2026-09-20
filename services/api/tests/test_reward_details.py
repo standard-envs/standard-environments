@@ -802,3 +802,99 @@ def test_batch_grader_incomplete_reader_keeps_verifier_stdout_for_diagnosis(
     assert candidate.evidence.reward_details_present is False
     assert candidate.evidence.reward_errors is None
     assert "model is not supported" in (candidate.evidence.verifier_stdout or "")
+
+
+_APEX_VERIFIER = "ver_76649e1997c84be4859591a617c9627d"
+
+
+def _write_apex_trial(root: Path, bundles: Path) -> dict[str, object]:
+    """The files `apex-agents-v1.1-grader:0.1.0` left for job 55380b97 (451)."""
+    payload = _trial_payload(reward=None)
+    payload["verifier_result"] = {"rewards": {"reward": 0.0, _APEX_VERIFIER: 0.0}}
+    _write_terminal_trial(root, payload, details=None)
+    trial_dir = root / str(payload["trial_name"])
+    bundle = "sha256-" + "c" * 64
+    (trial_dir / "config.json").write_text(
+        json.dumps({"task": {"path": f"/work/bundles/{bundle}"}}), encoding="utf-8"
+    )
+    (trial_dir / "verifier" / "grade_details.json").write_text(
+        json.dumps(
+            {
+                "grading_run_id": "gr_task_3f38c565dc4b441588e6a6fea6bf9a10",
+                "grading_run_status": "completed",
+                "verifier_results": [
+                    {
+                        "verifier_id": _APEX_VERIFIER,
+                        "verifier_version": 1,
+                        "score": 0.0,
+                        "verifier_result_values": {
+                            "judge_grade": "fail",
+                            "grade_rationale": "## Evidence\nA different figure.",
+                            "evaluated_artifacts": "",
+                            "grading_target_unresolved": False,
+                        },
+                        "status": "ok",
+                        "message": "",
+                    }
+                ],
+                "scoring_results": {"final_score": 0.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    tests = bundles / bundle / "tests"
+    tests.mkdir(parents=True)
+    (tests / "grading_config.json").write_text(
+        json.dumps(
+            {
+                "grading_settings": {"llm_judge_model": "vertex_ai/gemini-2.5-flash"},
+                "verifiers": [
+                    {
+                        "verifier_id": _APEX_VERIFIER,
+                        "verifier_values": {"criteria": "States the impact is $7.1M"},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return payload
+
+
+async def test_a_grade_details_grader_ingests_criteria_and_reasoning(
+    session, users, tmp_path
+) -> None:
+    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
+    _write_apex_trial(jobs, bundles)
+
+    [candidate] = _read_trial_results(jobs, task_bundle_root=bundles).candidates
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+
+    [row] = list(await session.scalars(sa.select(_criterion_table())))
+    assert (row.dimension, row.criterion_id) == ("reward", _APEX_VERIFIER)
+    assert row.description == "States the impact is $7.1M"
+    assert row.reasoning == "## Evidence\nA different figure."
+    assert row.passed is False and row.raw == "fail"
+    assert row.judge_model == "vertex_ai/gemini-2.5-flash"
+
+
+def test_a_recorded_task_path_outside_our_bundle_root_is_not_read(tmp_path) -> None:
+    jobs, bundles = tmp_path / "jobs", tmp_path / "bundles"
+    payload = _write_apex_trial(jobs, bundles)
+    elsewhere = tmp_path / "elsewhere"
+    (bundles / ("sha256-" + "c" * 64)).rename(elsewhere)
+    (jobs / str(payload["trial_name"]) / "config.json").write_text(
+        json.dumps({"task": {"path": str(elsewhere)}}), encoding="utf-8"
+    )
+
+    [candidate] = _read_trial_results(jobs, task_bundle_root=bundles).candidates
+
+    details = candidate.evidence.reward_details
+    assert details is not None
+    assert details["reward"]["criteria"][0]["description"] is None

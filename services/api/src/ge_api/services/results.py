@@ -113,6 +113,10 @@ from ge_core.harbor.reward_errors import (
     invalid_reward_errors,
     normalize_reward_error_kind,
 )
+from ge_core.harbor.verifier_details import (
+    InvalidVerifierDetails,
+    collect_verifier_details,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.gateway_route import GatewayUsage
@@ -352,6 +356,7 @@ def _read_trial_results(
     expected_harbor_job_id: UUID | None = None,
     _publish_receipt: bool = False,
     included_directories: frozenset[str] | None = None,
+    task_bundle_root: Path | None = None,
 ) -> _TrialReadBatch:
     """Read trials and retain an explicit count of files that could not parse."""
     if output_dir is None:
@@ -448,7 +453,9 @@ def _read_trial_results(
             except RecursionError:
                 logger.warning("invalid reward errors at %s", result_path.parent)
                 reward_errors = invalid_reward_errors()
-            collected_details = _collect_reward_details(result_path.parent)
+            collected_details = _collect_reward_details(
+                result_path.parent, task_bundle_root=task_bundle_root
+            )
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
@@ -501,29 +508,44 @@ def _read_trial_results(
     return _TrialReadBatch(candidates, unreadable)
 
 
-def _collect_reward_details(trial_dir: Path) -> dict[str, Any] | None:
-    """Read root and step sidecars using TrialReward's dimension namespace."""
-    root = trial_dir / "verifier" / "reward-details.json"
-    paths = [root, *sorted(trial_dir.glob("steps/*/verifier/reward-details.json"))]
+def _task_dir(trial_dir: Path, task_bundle_root: Path | None) -> Path | None:
+    """The trial's task bundle under our own root; its recorded path is not trusted."""
+    if task_bundle_root is None:
+        return None
+    try:
+        config = json.loads((trial_dir / "config.json").read_text())
+        name = Path(config["task"]["path"]).name
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    bundle = task_bundle_root / name
+    return bundle if name not in {"", ".", ".."} and bundle.is_dir() else None
+
+
+def _collect_reward_details(
+    trial_dir: Path, *, task_bundle_root: Path | None = None
+) -> dict[str, Any] | None:
+    """Read root and step details, in any registered format, by TrialReward's names."""
+    verifiers = [
+        trial_dir / "verifier",
+        *sorted(path for path in trial_dir.glob("steps/*/verifier") if path.is_dir()),
+    ]
+    task_dir = _task_dir(trial_dir, task_bundle_root)
     found = False
     collected: dict[str, Any] = {}
-    for path in paths:
-        if not path.exists():
+    for verifier in verifiers:
+        try:
+            document = collect_verifier_details(verifier, task_dir=task_dir)
+        except InvalidVerifierDetails:
+            logger.warning("invalid verifier details at %s", verifier)
+            return {}
+        if document is None:
             continue
         found = True
-        try:
-            document = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError, RecursionError):
-            logger.warning("invalid reward details at %s", path)
-            return {}
-        if not isinstance(document, Mapping):
-            logger.warning("non-object reward details at %s", path)
-            return {}
-        prefix = None if path == root else path.parent.parent.name
+        prefix = None if verifier.parent == trial_dir else verifier.parent.name
         try:
             merge_reward_detail_document(collected, document, prefix)
         except InvalidRewardDetails:
-            logger.warning("invalid reward dimensions at %s", path)
+            logger.warning("invalid reward dimensions at %s", verifier)
             return {}
     return collected if found else None
 
@@ -759,6 +781,7 @@ async def ingest_job_result(
     scrub: Callable[[str], str] = shape_scrub,
     output_dir: Path | str | None = None,
     resolve_task_by_digest: bool = True,
+    task_bundle_root: Path | None = None,
     _trial_candidates: list[_TrialCandidate] | None = None,
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
@@ -800,6 +823,7 @@ async def ingest_job_result(
             expected_platform_job_id=job_id,
             expected_harbor_job_id=_uuid(result.get("id")),
             _publish_receipt=True,
+            task_bundle_root=task_bundle_root,
         )
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
