@@ -101,6 +101,17 @@ def migrator_url_from_processes(
     return None
 
 
+def starting_database_url(env: Mapping[str, str]) -> str:
+    """The app's URL, where discovery starts; required unless the migrator's own
+    is set, because there is no default database to fall back to."""
+    from ge_api.settings import get_api_settings
+
+    settings = get_api_settings()
+    if env.get(MIGRATOR_URL_ENV):
+        return settings.database_url
+    return settings.required_database_url()
+
+
 def choose_database_url(
     env: Mapping[str, str],
     process_lines: Iterable[str],
@@ -179,11 +190,14 @@ def _process_lines() -> list[str]:
 
 
 def main() -> int:
-    from ge_api.settings import get_api_settings
+    from ge_api.settings import DatabaseNotConfigured
 
-    url, source = choose_database_url(
-        os.environ, _process_lines(), get_api_settings().database_url
-    )
+    try:
+        default = starting_database_url(os.environ)
+    except DatabaseNotConfigured as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    url, source = choose_database_url(os.environ, _process_lines(), default)
     target = make_url(url)
     host = target.host or target.query.get("host")
     print(f"migrating {host}/{target.database} ({source})")

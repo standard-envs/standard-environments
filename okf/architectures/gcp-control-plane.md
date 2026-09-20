@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - control-plane
   - database
-timestamp: "2026-09-17T16:06:06Z"
+timestamp: "2026-09-20T14:44:14Z"
 status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
@@ -22,8 +22,8 @@ covers:
   - "infra/control-plane/**"
 verified:
   by: "terraform/1.16.0"
-  at: "2026-09-17T16:06:06Z"
-  method: "PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
+  at: "2026-09-20T14:44:14Z"
+  method: "2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -127,6 +127,15 @@ The 2026-09-05 offline transfer verified 105 public tables and revision
 proxy; readiness and real dataset reads passed. The retained local source has
 `CONNECTION LIMIT 0` to block ordinary old writers. This is a cutover fence,
 not evidence of exhausted Cloud SQL capacity, and does not block superusers.
+
+That fence did not hold. By 2026-09-20 the local source's limit was back at `-1`,
+and because `ApiSettings.database_url` still defaulted to it, a process with no
+`.env` ran against it unnoticed; its Alembic revision had reached `425a1b2c3d4e`
+(2026-09-18). On 2026-09-20 every row in it was verified present in Cloud SQL by
+primary key (45 non-empty tables, 0 missing), it was renamed
+`ge_retired_20260904` with `CONNECTION LIMIT 0` restored, and the default was
+removed so the application refuses without `GE_API_DATABASE_URL` (PR 444). The
+local PostgreSQL instance remains the test engine only (`ge_test*`).
 
 The database is hosted, but the application rollout remains partial: other
 worktree services and remote ingestion need coordinated connection switches,

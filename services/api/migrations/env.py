@@ -47,7 +47,7 @@ def _sync_url() -> str:
     `ApiSettings` decides, so there is one answer to "which database".
     """
     override = context.get_x_argument(as_dictionary=True).get("url")
-    url = override or get_api_settings().database_url
+    url = override or get_api_settings().required_database_url()
     return url.replace("postgresql+asyncpg://", "postgresql+psycopg://")
 
 

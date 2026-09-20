@@ -122,6 +122,22 @@
     obstruction prevents the fast-forward, report the exact obstruction immediately; never
     silently continue from or hand off a stale local `main`.
 
+13. **The application database is Cloud SQL. The local Postgres on `5432` is the test engine
+    only (principal, 2026-09-20).** Development moved to Cloud SQL `ge-dev-pg` on 2026-09-05;
+    services reach it through the Cloud SQL Auth Proxy's unix socket named in the root `.env`
+    (`GE_API_DATABASE_URL`). There is no default database: a checkout with no `.env` refuses at
+    the first database use (`DatabaseNotConfigured`), so a new worktree needs this machine's
+    runtime URL in its own `.env` before it can run services or migrations
+    (`okf/runbooks/cloud-sql-database-cutover.md`). Never copy another machine's socket URL.
+
+    Why it is a rule: the default used to be a local `ge` database, and it kept working after
+    the move. A process with no `.env` ran against that stale copy with no error and migrated
+    it as late as 2026-09-18, and a session described the local Postgres as part of the running
+    stack. That copy is renamed `ge_retired_20260904` and fenced with `CONNECTION LIMIT 0`;
+    every row in it was verified present in Cloud SQL. The only databases this repo uses on the
+    local instance are `ge_test*` (rule 10). Before saying which database something used, ask
+    the connection (`select version()`, the URL's `host=` parameter), not the port list.
+
 ## The principal's standing intuitions
 
 Not rulings (those are SPEC §11 R1-R32) — the reasoning behind them, recorded because agents

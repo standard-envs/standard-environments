@@ -190,7 +190,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # boot, and the TTL cache already covers every read that follows.
         warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
         cache = TrialStreamAuthorizationCache()
-        listener = TaskShareAuthorizationListener(api_settings.database_url, cache)
+        listener = TaskShareAuthorizationListener(
+            api_settings.required_database_url(), cache
+        )
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
