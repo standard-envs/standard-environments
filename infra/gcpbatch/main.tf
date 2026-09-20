@@ -197,8 +197,7 @@ resource "google_storage_bucket" "batch" {
   }
 }
 
-# 454: a Batch VM reads the bucket and creates stored run trees, and can never delete or
-# overwrite one. `jobs/` is live scratch (log tail, live meta, done.json), which it rewrites.
+# 454: a Batch VM never deletes or overwrites a stored tree; `jobs/` is its live scratch.
 # Reading is unconditional because GCS evaluates `objects.list` on the bucket, not a prefix.
 resource "google_storage_bucket_iam_member" "runner_batch_read" {
   bucket = google_storage_bucket.batch.name
