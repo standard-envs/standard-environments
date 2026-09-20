@@ -325,9 +325,12 @@ across a laptop reboot; persistent supervision remains a rollout item.
 On the migration Mac, the protected `runtime.env` listed above can be sourced
 while that proxy remains alive, then `mise run dev` starts main on `8001`.
 Verify `/health/ready` and `/datasets?limit=1` before resuming writers.
-`TooManyConnectionsError` against local `ge` can mean the intentional
-`CONNECTION LIMIT 0` fence, not a pool leak. Confirm the connected database;
-do not raise the old database's connection limit to make an old service start.
+The retained local source is `ge_retired_20260904` since 2026-09-20. A URL that
+still names local `ge` is a configuration error and fails with `database "ge" does
+not exist`; `TooManyConnectionsError` against `ge_retired_20260904` is the
+intentional `CONNECTION LIMIT 0` fence, not a pool leak. Confirm the connected
+database; do not raise the old database's connection limit, or rename it back, to
+make an old service start.
 
 ## 6. Rollback
 

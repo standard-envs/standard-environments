@@ -260,9 +260,12 @@ tick (default one second) runs the docker lane's `TrialWatcher` over the job
 directory, writing every trial's `.ge-live/` exactly as the worker does, then
 `LiveRelayPush` mirrors what changed to `jobs/<job>/agent/live/` in the named
 object store: one object per durable step batch, `meta.json` on change and a
-bounded `harbor.log.tail`. The first pushed batch opens on the task instruction
-(ticket 446, `test_the_agent_vm_pushes_a_stream_that_opens_on_the_task_instruction`;
-the rule lives in the publisher, see the worker-loop runbook). A failed tick is logged and never ends the phase or
+bounded `harbor.log.tail`. On a runner image built from a checkout that contains
+ticket 446, the first pushed batch opens on the task instruction
+(`test_the_agent_vm_pushes_a_stream_that_opens_on_the_task_instruction`; the rule
+lives in the publisher, see the worker-loop runbook). An older image still runs
+and streams, and its preview opens on the agent's first step: that is the image's
+age, not a relay failure (see the contract-digest paragraph below). A failed tick is logged and never ends the phase or
 the loop (`test_a_failing_tick_does_not_end_the_publication_loop`). The
 scrubber comes from the VM's own secret payload, the VM never seals (the API
 builds the final document when the stream closes, below), and the grader
