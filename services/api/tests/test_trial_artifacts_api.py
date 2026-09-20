@@ -2533,9 +2533,8 @@ def test_a_name_that_is_not_utf8_is_cut_from_the_walk_never_serialized(
 def test_a_manifest_name_that_is_not_utf8_is_cut_from_the_listing() -> None:
     """PR 445 late finding, the manifest half: a lone escape decodes to a
     surrogate that `json.dumps` cannot encode."""
-    from ge_core.layer_manifest import LayerEntry
-
     from ge_api.services.trial_artifacts import _manifest_run_rows
+    from ge_core.layer_manifest import LayerEntry
 
     entries = (
         LayerEntry(path="jobs/j1/widget/ok.txt", digest=_digest("ok"), size=3),
