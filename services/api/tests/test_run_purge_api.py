@@ -951,3 +951,24 @@ async def test_the_purge_totals_are_durable_as_each_job_commits(
         )
     )
     assert stored == purge.json()["local_bytes_freed"]
+
+
+async def test_the_preview_counts_every_eligible_run_by_lane_and_status(
+    session, users, api_app, client, tmp_path, monkeypatch
+) -> None:
+    """455 web half: Settings shows the counts by lane and status. They cover the whole
+    eligible set, not only the ids one purge acts on."""
+    monkeypatch.setattr(run_purge_module, "_PREVIEW_JOB_IDS_SHOWN", 1)
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    await _job(session, runs_root)
+    await _job(session, runs_root)
+    await _job(session, runs_root, environment="gcpbatch", status=RunStatus.CANCELLED)
+    await _job(session, runs_root, status=RunStatus.SUCCEEDED)
+
+    preview = await _preview(client)
+
+    assert len(preview["job_ids"]) == 1
+    assert preview["counts"] == [
+        {"lane": "docker", "status": "failed", "count": 2},
+        {"lane": "gcpbatch", "status": "cancelled", "count": 1},
+    ]

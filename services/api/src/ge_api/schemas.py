@@ -2556,12 +2556,19 @@ class RunPurgePreviewRequest(BaseModel):
     older_than_days: int = Field(default=0, ge=0, le=36500)
 
 
+class RunPurgeCountRead(BaseModel):
+    lane: str
+    status: str
+    count: int
+
+
 class RunPurgePreviewRead(BaseModel):
     preview_token: str
     total: int
+    #: Every eligible run by lane and status; `job_ids` is what one purge acts on.
+    counts: list[RunPurgeCountRead] = Field(default_factory=list)
     job_ids: list[UUID]
-    #: True when `total` exceeds `job_ids`'s length -- the full set purges,
-    #: only the display is capped.
+    #: True when `total` exceeds `job_ids`'s length: the rest need another preview.
     job_ids_truncated: bool
     local_bytes_estimate: int
     expires_at: datetime

@@ -9992,6 +9992,29 @@
         "title": "RunGroupTargetRead",
         "type": "object"
       },
+      "RunPurgeCountRead": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "status",
+          "count"
+        ],
+        "title": "RunPurgeCountRead",
+        "type": "object"
+      },
       "RunPurgeJobOutcomeRead": {
         "properties": {
           "bucket_objects_deleted": {
@@ -10057,6 +10080,13 @@
       },
       "RunPurgePreviewRead": {
         "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/RunPurgeCountRead"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",

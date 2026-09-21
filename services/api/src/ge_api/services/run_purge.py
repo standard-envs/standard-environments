@@ -83,9 +83,18 @@ class RunPurgeFilterValues:
 
 
 @dataclass(frozen=True, slots=True)
+class RunPurgeCount:
+    lane: str
+    status: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
 class RunPurgePreview:
     preview_token: str
     total: int
+    #: Every eligible run by lane and status, not only the ids this purge acts on.
+    counts: list[RunPurgeCount]
     job_ids: list[UUID]
     job_ids_truncated: bool
     local_bytes_estimate: int
@@ -173,6 +182,23 @@ async def eligible_job_ids(
 ) -> list[UUID]:
     stmt = eligible_jobs_query(filters).with_only_columns(JobSubmission.job_id)
     return list(await session.scalars(stmt))
+
+
+async def eligible_counts(
+    session: AsyncSession, filters: RunPurgeFilterValues
+) -> list[RunPurgeCount]:
+    lane, status = JobSubmission.environment, JobSubmission.status
+    stmt = (
+        eligible_jobs_query(filters)
+        .with_only_columns(lane, status, sa.func.count())
+        .order_by(None)
+        .group_by(lane, status)
+        .order_by(lane, status)
+    )
+    return [
+        RunPurgeCount(row[0], str(row[1]), int(row[2]))
+        for row in await session.execute(stmt)
+    ]
 
 
 async def _still_eligible(
@@ -281,6 +307,7 @@ async def preview_purge(
     return RunPurgePreview(
         preview_token=token,
         total=len(job_ids),
+        counts=await eligible_counts(session, filters),
         job_ids=shown,
         job_ids_truncated=len(job_ids) > len(shown),
         local_bytes_estimate=bytes_estimate,
