@@ -86,14 +86,14 @@ _SERVICE_KEYS = frozenset(
 _BUILD_KEYS = frozenset({"context", "dockerfile", "args", "target"})
 _RESOURCE_KEYS = frozenset({"cpus", "memory", "pids"})
 
-_OUTSIDE_BRACES = re.compile(r":(?![^{}]*\})")
+_VARIABLE_OR_COLON = re.compile(r"\$\{[^{}]*\}|:")
 #: Log and artifact folders the platform mounts by variable; a whole source only.
 _PLATFORM_PATHS = re.compile(
     r"^\$\{HOST_(?:AGENT_LOGS|VERIFIER_LOGS|ARTIFACTS)_PATH\}$"
 )
 # Harbor substitutes this to the task's own environment directory before
 # `docker compose` runs, so a source under it can never reach outside the task.
-_CONTEXT_DIR = re.compile(r"^\$\{CONTEXT_DIR(?::?-[^}]*)?\}")
+_CONTEXT_DIR = re.compile(r"^\$\{CONTEXT_DIR(?::?-[^}]*)?\}(?=/|$)")
 
 
 def _bind_source(entry: Any) -> str | None:
@@ -101,14 +101,15 @@ def _bind_source(entry: Any) -> str | None:
     source: str | None
     if isinstance(entry, str):
         # The first colon outside `${...}`: real sources read `${CONTEXT_DIR:-.}/data`.
-        split = _OUTSIDE_BRACES.search(entry)
+        spans = _VARIABLE_OR_COLON.finditer(entry)
+        split = next((span for span in spans if span.group() == ":"), None)
         if split is None:
             return None  # single-path short syntax names an anonymous volume
         source = entry[: split.start()]
     elif isinstance(entry, dict):
-        kind = entry.get("type") or ("bind" if "bind" in entry else "volume")
+        # `type` is the task's word, so the source decides, as in the short syntax.
         source = entry.get("source")
-        if kind != "bind" or not isinstance(source, str):
+        if not isinstance(source, str):
             return None
     else:
         return None

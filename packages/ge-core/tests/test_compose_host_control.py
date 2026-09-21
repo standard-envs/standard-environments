@@ -42,6 +42,12 @@ UNSAFE_BIND_MOUNTS = {
     "unresolved_substitution": "services:\n  main:\n"
     "    volumes: ['${UNDEFINED}/data:/data']\n",
     "home_directory": "services:\n  main:\n    volumes: ['~/secrets:/secrets']\n",
+    "closing_brace_in_the_target": "services:\n  main:\n"
+    "    volumes: ['/var/run/docker.sock:/sock}']\n",
+    "long_syntax_without_a_type": "services:\n  main:\n"
+    "    volumes:\n      - source: /etc\n        target: /etc\n",
+    "context_dir_sibling": "services:\n  main:\n"
+    "    volumes: ['${CONTEXT_DIR}-sibling/data:/data']\n",
 }
 
 SAFE_COMPOSE = {
@@ -58,9 +64,8 @@ SAFE_COMPOSE = {
     "context_dir": "services:\n  main:\n    volumes: ['${CONTEXT_DIR}/data:/data']\n",
 }
 
-# The localstack sidecar's real socket mount, from the sha256-12e7cdc1e... bundle
-# cited above; `driver: bridge` and per-service `aliases` dropped since ticket
-# 454's network check already refuses both (pre-existing, out of scope here).
+# The localstack sidecar's real socket mount, from the sha256-12e7cdc1e... bundle.
+# `driver: bridge` and `aliases` are dropped: the network check already refuses both.
 APEX_COMPOSE = """services:
   main:
     image: apex-swe-main:0.1.0
