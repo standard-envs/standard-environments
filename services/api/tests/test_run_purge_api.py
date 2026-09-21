@@ -1,5 +1,5 @@
 """455: an admin purges failed and cancelled runs, preview first. The bucket here is
-`LocalNamedObjectStore`, wired through `app.state.live_relay_store` as `deps` reads it."""
+`LocalNamedObjectStore`, wired through `app.state.live_relay_store` as `deps` does."""
 
 from __future__ import annotations
 
