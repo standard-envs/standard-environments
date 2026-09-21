@@ -690,8 +690,8 @@ async def test_lane_output_storage_opens_the_default_bucket_for_a_docker_job(
 
 @pytest.mark.anyio
 async def test_a_shipped_docker_job_serves_its_log_from_the_bucket(tmp_path) -> None:
-    """457: once the worker ships and removes the folder, `harbor.log` is read from
-    the tree (`<job_dir>/harbor.log` beside `jobs/<job_id>`, as `_ship_local_output` ships)."""
+    """457: on a host without the folder, `harbor.log` is read from the shipped tree
+    (`<job_dir>/harbor.log` beside `jobs/<job_id>`, the shape `ship_run_folder` uploads)."""
     import shutil
 
     from ge_api.services import job_logs
