@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
 from ge_core.adapters.local_runner import holds_credential_material
 from ge_core.bundle import bundle_path
+from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.batch_evidence import batch_job_dir, manifest_receipt
 from ge_core.layer_manifest import LayerEntry
@@ -44,9 +45,13 @@ class LaneOutputUnavailable(RuntimeError):
 
 #: Lanes whose phases ship their output tree to a bucket (`job_logs.phase_storage`).
 REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
-#: 457: lanes that ship their finished tree to this deployment's own bucket,
-#: recorded by a `job_provider_phases` row rather than a per-job batch handle.
-LOCAL_SHIP_LANES = frozenset({"docker"})
+#: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
+#: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
+WORKER_LOCAL_ENVIRONMENTS = frozenset(
+    {RunnerEnvironment.DOCKER.value, RunnerEnvironment.GKE.value}
+)
+#: 457: those lanes ship that folder to this deployment's own bucket.
+LOCAL_SHIP_LANES = WORKER_LOCAL_ENVIRONMENTS
 #: `_PHASE_ORDER` reads this phase first, and the local tree is the grader's.
 LOCAL_SHIP_PHASE = "grader"
 #: The agent phase is the only one that publishes a live stream (414).
@@ -101,10 +106,14 @@ def local_run_folder(job: JobSubmission) -> Path | None:
     `LocalHarborRunner` writes; None for any other path, such as a CLI import's."""
     if not job.output_dir:
         return None
-    output = Path(job.output_dir)
-    if output.parent.name != _JOBS_SUBDIR or output.name != str(job.job_id):
-        return None
-    return output.parent.parent
+    output, name = Path(job.output_dir), str(job.job_id)
+    job_dir = output.parent.parent
+    shaped = (output.name, output.parent.name, job_dir.name) == (
+        name,
+        _JOBS_SUBDIR,
+        name,
+    )
+    return job_dir if output.is_absolute() and shaped else None
 
 
 async def ship_run_folder(

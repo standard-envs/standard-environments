@@ -2228,7 +2228,7 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     api_settings = get_api_settings()
     storage = build_object_storage(services.settings)
     original = build_private_evidence_storage(services.settings, api_settings, storage)
-    lane_outputs = lane_output_storage_for(services.settings, services.secrets)
+    lane_outputs = lane_output_storage_for(services.settings, services.secrets, storage)
     async with session_scope() as session:
 
         async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:

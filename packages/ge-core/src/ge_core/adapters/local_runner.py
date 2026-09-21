@@ -99,9 +99,11 @@ _SECRETS_SUBDIR = "secrets"
 
 
 def holds_credential_material(job_dir: Path) -> bool:
-    """457: the job's credential folder, or one renamed part-way through removal."""
+    """457: what `discard_secrets` removes and an interrupted cleanup leaves: the
+    credential folder, its mid-removal rename, or `evidence/` with its HMAC key."""
     orphans = job_dir.glob(f".{_SECRETS_SUBDIR}.orphan-*")
-    return (job_dir / _SECRETS_SUBDIR).exists() or any(orphans)
+    private = (job_dir / _SECRETS_SUBDIR, job_dir / LOCAL_EVIDENCE_SUBDIR)
+    return any(path.exists() or path.is_symlink() for path in private) or any(orphans)
 
 
 _EVIDENCE_SUBDIR = LOCAL_EVIDENCE_SUBDIR

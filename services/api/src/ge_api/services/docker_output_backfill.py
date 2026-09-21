@@ -19,6 +19,7 @@ from ge_api.services.run_outputs import (
     record_shipped,
     ship_run_folder,
 )
+from ge_core.adapters.local_runner import holds_credential_material
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -50,8 +51,7 @@ async def backfill_docker_run_outputs(
         JobProviderPhase.output_digest.is_not(None),
     )
     query = (
-        sa.select(JobSubmission)
-        .options(selectinload(JobSubmission.provider_phases))
+        sa.select(JobSubmission.job_id)
         .where(
             JobSubmission.environment.in_(LOCAL_SHIP_LANES),
             JobSubmission.status.in_(
@@ -64,36 +64,45 @@ async def backfill_docker_run_outputs(
     )
     if job_id is not None:
         query = query.where(JobSubmission.job_id == job_id)
-    if limit is not None:
-        query = query.limit(limit)
     considered = 0
     uploaded: list[UUID] = []
     skipped: list[UUID] = []
     failed: list[UUID] = []
-    for job in list(await session.scalars(query)):
+    for candidate in list(await session.scalars(query)):
+        # The limit counts work done: a row this host cannot ship never uses it up.
+        if limit is not None and len(uploaded) + len(failed) >= limit:
+            break
         considered += 1
+        # Loaded per job: a rollback below expires every row loaded before it.
+        job = await session.get(
+            JobSubmission,
+            candidate,
+            options=[selectinload(JobSubmission.provider_phases)],
+            populate_existing=True,
+        )
+        if job is None:
+            continue
         job_dir = local_run_folder(job)
         if job_dir is None or not job_dir.is_dir():
-            skipped.append(job.job_id)
+            skipped.append(candidate)
             continue
         if dry_run:
-            uploaded.append(job.job_id)
+            refused = holds_credential_material(job_dir)
+            (failed if refused else uploaded).append(candidate)
             continue
         try:
             shipped = await ship_run_folder(job, storage)
-        except Exception as exc:  # noqa: BLE001 -- one bad tree must not sink the pass
-            logger.warning("docker output backfill failed for %s (%s)", job.job_id, exc)
-            failed.append(job.job_id)
+            if shipped is not None:
+                record_shipped(job, shipped)
+                # One commit a job: a late failure must not unrecord earlier uploads.
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- one bad job must not sink the pass
+            logger.warning("docker output backfill failed for %s (%s)", candidate, exc)
+            await session.rollback()
+            failed.append(candidate)
             continue
-        if shipped is None:
-            skipped.append(
-                job.job_id
-            )  # the folder went between the check and the upload
-            continue
-        record_shipped(job, shipped)
-        # One commit a job: a late failure must not unrecord trees already uploaded.
-        await session.commit()
-        uploaded.append(job.job_id)
+        # None: the folder went between the check above and the upload.
+        (uploaded if shipped is not None else skipped).append(candidate)
     return DockerOutputBackfillReport(
         considered=considered,
         uploaded_job_ids=uploaded,

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T04:04:36.214720+00:00",
+    "extracted_at": "2026-09-21T04:24:56.155112+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-21T04:03:05Z",
+      "timestamp": "2026-09-21T04:24:55Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "197c7c2aeafc14abfa0ace17a2d38c0f41445c610203bb5a3b6b715b2eb38057",
-        "word_count": 3290,
+        "sha256": "bc3b2bf713d0d33a030e29a22085e472668d566e7ee343ff8b023e406e7211d7",
+        "word_count": 3398,
         "verified_count": 1
       }
     },
@@ -17941,7 +17941,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 171,
+        "line_number": 180,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -17955,7 +17955,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 270,
+        "line_number": 279,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17969,7 +17969,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 333,
+        "line_number": 342,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
