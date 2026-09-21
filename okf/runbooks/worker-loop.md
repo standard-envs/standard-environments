@@ -139,8 +139,14 @@ the bucket is the record, and only `handle.json` stays
 `harbor.log`, the same tree shape `GcpBatchRunner` ships) to `default_storage`
 with `put_dir_layered`, records one `job_provider_phases` row
 (`phase="grader", provider="docker"`) once `exists(digest)` confirms the
-upload, and only then removes the local folder
-(`test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest`).
+upload, commits that row, and only then removes the local folder
+(`test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest`,
+`test_a_docker_folder_stays_when_its_phase_row_cannot_be_committed`). The row is
+the only pointer to the tree, which is why the commit comes first. `local_run_folder`
+names the folder only when `output_dir` is `<job_dir>/jobs/<job_id>`: a CLI import's
+`output_dir` is a snapshot under `bundles/trial-artifacts`, whose grandparent is the
+whole bundle store, so it is neither shipped nor removed
+(`test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed`).
 An unconfirmed or failing upload keeps the folder and does not fail the job
 (`test_a_docker_upload_keeps_its_folder_until_exists_confirms_it`,
 `test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succeeds`).

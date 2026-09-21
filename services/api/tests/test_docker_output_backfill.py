@@ -109,3 +109,24 @@ async def test_backfill_dry_run_uploads_nothing(session, users, tmp_path) -> Non
     row = await _phase_row(session, job_id)
     assert row is None
     assert list((tmp_path / "cas").rglob("*")) == []
+
+
+async def test_backfill_leaves_a_cli_imported_job_and_the_bundle_store_alone(
+    session, users, tmp_path
+) -> None:
+    """A CLI import's `output_dir` is a snapshot (`bundle_path` under
+    `trial-artifacts`), two levels below the bundle store, not a run folder."""
+    job_id = uuid4()
+    snapshot = tmp_path / "bundles" / "trial-artifacts" / f"sha256-{'c0' * 32}"
+    snapshot.mkdir(parents=True)
+    (snapshot / "result.json").write_text("{}")
+    (tmp_path / "bundles" / "tasks").mkdir()
+    (tmp_path / "bundles" / "tasks" / "another-task.tar").write_text("not this job's")
+    await _docker_job(session, job_id, snapshot)
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    report = await backfill_docker_run_outputs(session, storage)
+
+    assert report.uploaded_job_ids == []
+    assert report.skipped_job_ids == [job_id]
+    assert await _phase_row(session, job_id) is None

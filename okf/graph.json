@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T02:38:08.820713+00:00",
+    "extracted_at": "2026-09-21T02:48:05.287452+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "befaa9b541eddb54a7d399a87a633ceb744ba7ce85647d0fd76085f6405a0e28",
-        "word_count": 4938,
+        "sha256": "33f1b917995afdd65c54d97d98b3288ed96ba284402182b5731714b005e240a4",
+        "word_count": 4933,
         "verified_count": 1
       }
     },
@@ -1678,8 +1678,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c727d98308194736778c845bf21481b754bb5d1d9c5fede776557ff8b0e57bf9",
-        "word_count": 3179,
+        "sha256": "6779610e28bef9552480109be58c27beb057bd8dae3671dbc66135ec53f7e807",
+        "word_count": 3232,
         "verified_count": 1
       }
     },
@@ -17941,7 +17941,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 160,
+        "line_number": 166,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -17955,7 +17955,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 259,
+        "line_number": 265,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17969,7 +17969,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 322,
+        "line_number": 328,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

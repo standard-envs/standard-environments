@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.services.run_outputs import local_run_folder, ship_run_folder
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -35,11 +35,8 @@ async def backfill_docker_run_outputs(
     limit: int | None = None,
     dry_run: bool = False,
 ) -> DockerOutputBackfillReport:
-    """Finished docker jobs with a folder on this host and no `grader` phase row.
-
-    Never deletes a local folder -- that is a separate, asked-for step once the
-    principal has reviewed what this uploaded.
-    """
+    """Finished docker jobs with a run folder on this host and no `grader` phase
+    row. It never deletes a local folder."""
     query = (
         sa.select(JobSubmission)
         .where(
@@ -70,18 +67,15 @@ async def backfill_docker_run_outputs(
         if row is not None and row.output_digest:
             skipped.append(job.job_id)
             continue
-        assert job.output_dir is not None
-        job_dir = Path(job.output_dir).parent.parent
-        if not job_dir.is_dir():
+        job_dir = local_run_folder(job)
+        if job_dir is None or not job_dir.is_dir():
             skipped.append(job.job_id)
             continue
         if dry_run:
             uploaded.append(job.job_id)
             continue
         try:
-            stored = await storage.put_dir_layered(job_dir)
-            if not await storage.exists(stored.digest):
-                raise RuntimeError("uploaded docker output tree not confirmed")
+            digest = await ship_run_folder(job, storage)
         except Exception as exc:  # noqa: BLE001 -- one bad tree must not sink the pass
             logger.warning("docker output backfill failed for %s (%s)", job.job_id, exc)
             failed.append(job.job_id)
@@ -91,7 +85,7 @@ async def backfill_docker_run_outputs(
             session.add(row)
         row.provider = "docker"
         row.external_job_name = str(job.job_id)
-        row.output_digest = stored.digest
+        row.output_digest = digest
         uploaded.append(job.job_id)
     return DockerOutputBackfillReport(
         considered=considered,

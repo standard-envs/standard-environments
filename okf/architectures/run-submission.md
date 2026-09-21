@@ -489,10 +489,10 @@ not require a Trial row. GCP and AWS reads use the phase output manifest and
 configured cloud estate (`phase_storage`, and `phase_output_digests`: the ingested
 `job_provider_phases` row, else the runner handle in `external_ref`; the trial
 artifact locator of ticket 445 uses the same two); the local lane reads the fixed runner log path and
-immediate trial directories -- `read_job_logs` itself is unchanged by 457, so once a finished
-docker job's folder ships and is removed this route has nothing local left to read; not fixed
-here (the run-folder routes are, through `job_output_reference`; see the dataset-loading-pipeline
-and worker-loop notes). The allowlist includes `harbor.log`, `job.log`,
+immediate trial directories. Once a finished docker job's folder has shipped and gone (457),
+`read_job_logs` finds the local log missing and reads the same files from the shipped tree's
+manifest through `retained_log`, the reader the batch lanes use
+(`test_a_shipped_docker_job_serves_its_log_from_the_bucket`). The allowlist includes `harbor.log`, `job.log`,
 `trial.log`, and `exception.txt`, so environment-setup tracebacks remain visible
 even when stdout contains only Harbor's summary. File headers identify each source;
 configuration files are excluded. Sources share the 32 MiB budget and a 128-file cap.

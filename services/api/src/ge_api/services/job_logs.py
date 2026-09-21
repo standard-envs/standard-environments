@@ -317,12 +317,10 @@ def lane_output_storage_for(
     settings: Settings, secrets: SecretStore
 ) -> LaneOutputStorage:
     """445: `phase_storage` as the locator's opener; None only for a lane with
-    no remote tree. A batch handle this estate cannot open is unavailable, loudly.
-
-    457: a `LOCAL_SHIP_LANES` job opens this deployment's own bucket directly --
-    it ships by digest, not by a per-job batch handle `phase_storage` parses."""
+    no remote tree. A batch handle this estate cannot open is unavailable, loudly."""
 
     async def open_phase(job: JobSubmission, phase: str) -> ObjectStorage | None:
+        # 457: a local lane ships to this deployment's own bucket, with no batch handle.
         if job.environment in LOCAL_SHIP_LANES:
             return build_object_storage(settings)
         if job.environment not in REMOTE_PHASE_LANES:
@@ -468,6 +466,21 @@ def read_local_log_file(path: Path, limit: int) -> bytes:
         return stream.read(limit)
 
 
+async def _shipped_log(
+    settings: Settings, digest: str, scrub_log: Callable[[str], str]
+) -> JobLogRead:
+    storage = build_object_storage(settings)
+    try:
+        return await retained_log(storage, digest, "execution", scrub_log)
+    except Exception:
+        logger.exception("Cannot read shipped job log digest=%s", digest)
+        return JobLogRead(phase="execution", status="unavailable")
+    finally:
+        close = getattr(storage, "close", None)
+        if close is not None:
+            await close()
+
+
 async def read_job_logs(
     job: JobSubmission,
     phases: list[JobProviderPhase],
@@ -495,6 +508,10 @@ async def read_job_logs(
             if log.status == "missing":
                 return [JobLogRead(phase="execution", status="pending")]
             return [log.model_copy(update={"streaming": True})]
+        shipped = phase_output_digests(job, phases).get("grader")
+        if log.status == "missing" and shipped and job.environment in LOCAL_SHIP_LANES:
+            # 457: the worker shipped the folder and removed it; the tree holds the log.
+            return [await _shipped_log(settings, shipped, scrub_log)]
         return [log]
     digests = phase_output_digests(job, phases)
     reference = {}

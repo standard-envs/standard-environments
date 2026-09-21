@@ -101,6 +101,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
+from ge_api.services.run_outputs import local_run_folder, ship_run_folder
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.sandbox import (
     demote_stale_images,
@@ -3034,7 +3035,7 @@ class JobService:
 
         job.last_error = current.error
         await self._ack_terminal(session, job, status=current.status)
-        await self._discard_run_output(job)
+        await self._discard_run_output(session, job)
         await self._fail_fast_group_if_lane_failure(session, job, current.error)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
@@ -3236,14 +3237,16 @@ class JobService:
             job.failure_reason = "terminal_result_processing_failed"
             job.failure_retryable = False
         await self._ack_terminal(session, job, status=RunStatus.FAILED)
-        await self._discard_run_output(job)
+        await self._discard_run_output(session, job)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
 
-    async def _discard_run_output(self, job: JobSubmission) -> None:
+    async def _discard_run_output(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
         """445: a batch job's local trees were scratch for ingest; the bucket is the
         record and every reader goes there, so a finished job keeps only its handle."""
         if job.environment in LOCAL_SHIP_LANES:
-            await self._ship_local_output(job)
+            await self._ship_local_output(session, job)
             return
         if job.environment not in REMOTE_PHASE_LANES:
             return
@@ -3262,32 +3265,31 @@ class JobService:
         if removed:
             logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
-    async def _ship_local_output(self, job: JobSubmission) -> None:
+    async def _ship_local_output(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
         """457: a docker job's finished tree ships to the CAS bucket, recorded by a
         `job_provider_phases` row, and only then does its local folder go."""
-        if not job.output_dir:
-            return
         existing = {row.phase: row for row in job.provider_phases}
         row = existing.get("grader")
         if row is not None and row.output_digest:
             return  # a retried cleanup pass already shipped this tree
-        job_dir = Path(job.output_dir).parent.parent
-        if not job_dir.is_dir():
-            return
-        storage = self._services.storage
         try:
-            stored = await storage.put_dir_layered(job_dir)
-            if not await storage.exists(stored.digest):
-                raise RuntimeError("uploaded docker output tree not confirmed")
+            digest = await ship_run_folder(job, self._services.storage)
         except Exception as exc:  # noqa: BLE001 -- an unshipped tree keeps its folder
             logger.warning("docker output upload failed for %s (%s)", job.job_id, exc)
+            return
+        job_dir = local_run_folder(job)
+        if digest is None or job_dir is None:
             return
         if row is None:
             row = JobProviderPhase(phase="grader", provider="docker")
             job.provider_phases.append(row)
         row.provider = "docker"
         row.external_job_name = str(job.job_id)
-        row.output_digest = stored.digest
+        row.output_digest = digest
+        # The row alone points at the tree, so it is durable before the folder goes.
+        await session.commit()
         await asyncio.to_thread(shutil.rmtree, job_dir, ignore_errors=True)
 
     # -- poll ------------------------------------------------------------

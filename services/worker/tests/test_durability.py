@@ -5076,7 +5076,7 @@ async def test_an_unserved_batch_lane_skips_the_scratch_discard(
 
     monkeypatch.setattr(service, "_runner_for", unserved)
 
-    await service._discard_run_output(job)
+    await service._discard_run_output(session, job)
 
 
 async def test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest(
@@ -5101,7 +5101,7 @@ async def test_a_finished_docker_job_records_a_provider_phase_row_with_its_diges
     await session.flush()
     await session.refresh(job, attribute_names=["provider_phases"])
 
-    await service._discard_run_output(job)
+    await service._discard_run_output(session, job)
 
     rows = {row.phase: row for row in job.provider_phases}
     assert rows["grader"].provider == "docker"
@@ -5109,6 +5109,61 @@ async def test_a_finished_docker_job_records_a_provider_phase_row_with_its_diges
     digest = rows["grader"].output_digest
     assert digest is not None and await storage.exists(digest)
     assert not job_dir.exists()
+
+
+async def test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """457: a CLI import's `output_dir` is a snapshot (`bundle_path` under
+    `trial-artifacts`), so its grandparent is the bundle store, not a run folder."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    service = make_service(session, FakeRunner(), worker_settings, storage=storage)
+    job = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor", environment="docker"
+    )
+    snapshot = tmp_path / "bundles" / "trial-artifacts" / f"sha256-{'c0' * 32}"
+    snapshot.mkdir(parents=True)
+    (snapshot / "result.json").write_text("{}")
+    job.output_dir = str(snapshot)
+    await session.flush()
+    await session.refresh(job, attribute_names=["provider_phases"])
+
+    await service._discard_run_output(session, job)
+
+    assert snapshot.is_dir()
+    assert job.provider_phases == []
+
+
+async def test_a_docker_folder_stays_when_its_phase_row_cannot_be_committed(
+    session, users, worker_settings, tmp_path, monkeypatch
+) -> None:
+    """457: the row is the only pointer to the uploaded tree, so the folder goes
+    after the commit that records it, never before."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    service = make_service(session, FakeRunner(), worker_settings, storage=storage)
+    job = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor", environment="docker"
+    )
+    job_dir = tmp_path / "runs" / str(job.job_id)
+    output_dir = job_dir / "jobs" / str(job.job_id)
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text("{}")
+    job.output_dir = str(output_dir)
+    await session.flush()
+    await session.refresh(job, attribute_names=["provider_phases"])
+
+    async def refuse() -> None:
+        raise RuntimeError("database unreachable")
+
+    monkeypatch.setattr(session, "commit", refuse)
+    with pytest.raises(RuntimeError, match="database unreachable"):
+        await service._discard_run_output(session, job)
+
+    assert job_dir.is_dir()
 
 
 async def test_a_docker_upload_keeps_its_folder_until_exists_confirms_it(
@@ -5140,7 +5195,7 @@ async def test_a_docker_upload_keeps_its_folder_until_exists_confirms_it(
     await session.flush()
     await session.refresh(job, attribute_names=["provider_phases"])
 
-    await service._discard_run_output(job)
+    await service._discard_run_output(session, job)
 
     # The upload really ran and was really checked -- a no-op path would
     # otherwise pass this test without exercising the confirmation gate at all.

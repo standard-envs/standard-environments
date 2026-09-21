@@ -93,6 +93,29 @@ _SLICE_VERSION = "trial-slice-v1"
 _OUTPUTS_DIR = "artifacts"
 
 
+def local_run_folder(job: JobSubmission) -> Path | None:
+    """`<job_dir>` when `output_dir` is `<job_dir>/jobs/<job_id>`, the run folder
+    `LocalHarborRunner` writes; None for any other path, such as a CLI import's."""
+    if not job.output_dir:
+        return None
+    output = Path(job.output_dir)
+    if output.parent.name != _JOBS_SUBDIR or output.name != str(job.job_id):
+        return None
+    return output.parent.parent
+
+
+async def ship_run_folder(job: JobSubmission, storage: ObjectStorage) -> str | None:
+    """457: upload a local lane's run folder and return its confirmed digest, or
+    None when this host holds no run folder for the job."""
+    job_dir = local_run_folder(job)
+    if job_dir is None or not job_dir.is_dir():
+        return None
+    stored = await storage.put_dir_layered(job_dir)
+    if not await storage.exists(stored.digest):
+        raise RuntimeError("uploaded run folder not confirmed")
+    return stored.digest
+
+
 def trial_slice(
     job_id: object, trial_name: str, *, trace_file_cap: int, output_file_cap: int
 ) -> Callable[[LayerEntry], bool]:

@@ -689,6 +689,42 @@ async def test_lane_output_storage_opens_the_default_bucket_for_a_docker_job(
 
 
 @pytest.mark.anyio
+async def test_a_shipped_docker_job_serves_its_log_from_the_bucket(tmp_path) -> None:
+    """457: once the worker ships and removes the folder, `harbor.log` is read from
+    the tree (`<job_dir>/harbor.log` beside `jobs/<job_id>`, as `_ship_local_output` ships)."""
+    import shutil
+
+    from ge_api.services import job_logs
+    from ge_core.adapters.factory import build_object_storage
+    from ge_core.config import Settings, StorageSettings
+    from ge_core.ports.runner import RunStatus
+
+    settings = Settings(storage=StorageSettings(root=tmp_path / "blobs"))
+    job_id = uuid4()
+    job_dir = tmp_path / "runs" / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text("{}")
+    (job_dir / "harbor.log").write_text("harbor: trial finished\n")
+    stored = await build_object_storage(settings).put_dir_layered(job_dir)
+    shutil.rmtree(job_dir)
+    job = SimpleNamespace(
+        job_id=job_id,
+        environment="docker",
+        status=RunStatus.SUCCEEDED,
+        terminal_status=RunStatus.SUCCEEDED,
+        output_dir=str(output_dir),
+        external_ref=None,
+    )
+    phases = [SimpleNamespace(phase="grader", output_digest=stored.digest)]
+
+    logs = await job_logs.read_job_logs(job, phases, settings, None, lambda text: text)
+
+    assert [log.status for log in logs] == ["available"]
+    assert "harbor: trial finished" in (logs[0].content or "")
+
+
+@pytest.mark.anyio
 async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypatch):
     import json
 
