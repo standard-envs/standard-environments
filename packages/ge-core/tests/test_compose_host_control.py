@@ -14,6 +14,7 @@ from harbor.models.trial.paths import TrialPaths
 from test_aws_resources import BASE
 
 from ge_core.aws_batch.resources import task_resources
+from ge_core.harbor.compose_networks import validate_compose_networks
 from ge_core.harbor.source_environment import SourceDockerEnvironment
 
 UNSAFE_HOST_CONTROL = {
@@ -44,6 +45,12 @@ UNSAFE_BIND_MOUNTS = {
 }
 
 SAFE_COMPOSE = {
+    # 162 of the bundle store's services mount this: a default inside the braces.
+    "context_dir_with_default": "services:\n  main:\n"
+    "    volumes: ['${CONTEXT_DIR:-.}/data:/data:ro']\n",
+    # gitlab-tasks: the platform's own log folder, named by variable.
+    "platform_log_path": "services:\n  main:\n"
+    "    volumes: ['${HOST_AGENT_LOGS_PATH}:${ENV_AGENT_LOGS_PATH}']\n",
     "named_volume": "services:\n  main:\n    volumes: ['agent-app:/app']\n"
     "volumes:\n  agent-app: {}\n",
     "tmpfs": "services:\n  main:\n    tmpfs: ['/tmp/scratch:rw,size=2g']\n",
@@ -113,7 +120,7 @@ def environment(tmp_path, directory):
 )
 def test_host_control_key_refused_at_admission(tmp_path, compose):
     bundle(tmp_path, compose)
-    with pytest.raises(ValueError, match="bypasses container isolation"):
+    with pytest.raises(ValueError, match="is not permitted"):
         task_resources(tmp_path)
 
 
@@ -124,6 +131,70 @@ def test_bind_mount_escape_refused_at_admission(tmp_path, compose):
     bundle(tmp_path, compose)
     with pytest.raises(ValueError, match="escapes its task directory"):
         task_resources(tmp_path)
+
+
+# Ways around a denylist of keys. Each is refused because the validator permits
+# only the keys real admitted tasks use (census of the bundle store, 2026-09-21).
+DENYLIST_BYPASSES = {
+    "env_var_source_without_a_slash": "services:\n  main:\n"
+    "    volumes: ['$HOME:/host']\n",
+    "named_volume_bound_to_a_host_path": "services:\n  main:\n"
+    "    volumes: ['data:/data']\n"
+    "volumes:\n  data:\n    driver: local\n"
+    "    driver_opts: {type: none, o: bind, device: /var/run}\n",
+    "external_named_volume": "services:\n  main:\n    volumes: ['data:/data']\n"
+    "volumes:\n  data:\n    external: true\n",
+    "volumes_from_another_container": "services:\n  main:\n"
+    "    volumes_from: ['container:trusted-runner']\n",
+    "env_file_outside_the_task": "services:\n  main:\n"
+    "    env_file: ['/proc/1/environ']\n",
+    "build_context_outside_the_task": "services:\n  main:\n"
+    "    build: {context: /, dockerfile: Dockerfile}\n",
+    "build_secret": "services:\n  main:\n"
+    "    build: {context: ., secrets: [host_key]}\n",
+    "uts_host": "services:\n  main:\n    uts: host\n",
+    "cgroup_host": "services:\n  main:\n    cgroup: host\n",
+    "sysctls": "services:\n  main:\n    sysctls: {net.ipv4.ip_forward: 1}\n",
+    "runtime": "services:\n  main:\n    runtime: sysbox-runc\n",
+    "privileged_as_a_string": "services:\n  main:\n    privileged: 'true'\n",
+    "platform_path_as_a_prefix": "services:\n  main:\n"
+    "    volumes: ['${HOST_AGENT_LOGS_PATH}/../..:/host']\n",
+    "top_level_include": "include: ['/etc/other-compose.yaml']\n"
+    "services:\n  main:\n    image: x\n",
+    "top_level_secret_file": "services:\n  main:\n    image: x\n"
+    "secrets:\n  shadow:\n    file: /etc/shadow\n",
+    "gpu_device_reservation": "services:\n  main:\n    deploy:\n      resources:\n"
+    "        reservations:\n          devices: [{capabilities: [gpu]}]\n",
+}
+
+
+@pytest.mark.parametrize(
+    "compose", DENYLIST_BYPASSES.values(), ids=list(DENYLIST_BYPASSES)
+)
+def test_a_way_around_a_key_denylist_is_refused(tmp_path, compose):
+    bundle(tmp_path, compose)
+    with pytest.raises(ValueError, match="task Compose"):
+        task_resources(tmp_path)
+
+
+def test_every_key_real_admitted_tasks_use_stays_permitted(tmp_path):
+    """The 18 service keys and 3 top-level keys the bundle store's 66 files use."""
+    bundle(
+        tmp_path,
+        "services:\n  main:\n    image: x\n    pull_policy: never\n"
+        "    environment: [A=1]\n    healthcheck: {test: [CMD, true]}\n"
+        "    expose: ['8000']\n    depends_on: [db]\n    ports: ['8000']\n"
+        "    command: [sleep, infinity]\n    tmpfs: ['/tmp/x:rw,size=2g']\n"
+        "    build: {context: ., dockerfile: Dockerfile}\n"
+        "    restart: unless-stopped\n    container_name: main\n"
+        "    labels: {a: b}\n    env_file: ['${CONTEXT_DIR}/shared/.env']\n"
+        "    shm_size: 512mb\n    volumes: ['agent-app:/app']\n"
+        "    deploy: {resources: {limits: {cpus: '${CPUS}', memory: '${MEMORY}'}}}\n"
+        "  db:\n    image: y\n"
+        "volumes:\n  agent-app: {}\n",
+    )
+    path = tmp_path / "environment" / "docker-compose.yaml"
+    assert validate_compose_networks(path) is not None
 
 
 @pytest.mark.parametrize("compose", SAFE_COMPOSE.values(), ids=list(SAFE_COMPOSE))
@@ -139,7 +210,7 @@ async def test_host_control_key_refused_at_start(tmp_path, monkeypatch, compose)
     directory = bundle(tmp_path, compose)
     start = AsyncMock()
     monkeypatch.setattr(DockerEnvironment, "start", start)
-    with pytest.raises(ValueError, match="bypasses container isolation"):
+    with pytest.raises(ValueError, match="is not permitted"):
         await environment(tmp_path, directory).start(False)
     start.assert_not_awaited()
 
@@ -159,3 +230,11 @@ async def test_apex_swe_compose_without_socket_starts(tmp_path, monkeypatch):
     monkeypatch.setattr(DockerEnvironment, "start", start)
     await environment(tmp_path, directory).start(False)
     start.assert_awaited_once_with(False)
+
+
+def test_a_task_may_not_ship_a_dotenv_beside_its_compose_file(tmp_path):
+    """Compose loads it, and it could define a platform path variable."""
+    directory = bundle(tmp_path, SAFE_COMPOSE["platform_log_path"])
+    (directory / ".env").write_text("HOST_AGENT_LOGS_PATH=/var/run\n")
+    with pytest.raises(ValueError, match="may not ship a .env file"):
+        task_resources(tmp_path)
