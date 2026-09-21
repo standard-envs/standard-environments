@@ -1,0 +1,65 @@
+"""455: an admin permanently deletes failed or cancelled runs, preview first."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, status
+
+from ge_api.deps import Admin, CoreServices, DbSession, LiveRelays
+from ge_api.schemas import (
+    RunPurgePreviewRead,
+    RunPurgePreviewRequest,
+    RunPurgeRead,
+    RunPurgeRequest,
+)
+from ge_api.services.run_purge import PreviewExpired, execute_purge, preview_purge
+
+router = APIRouter(prefix="/admin/runs", tags=["admin"])
+
+
+@router.post("/purge/preview", response_model=RunPurgePreviewRead)
+async def preview_run_purge(
+    principal: Admin,
+    session: DbSession,
+    services: CoreServices,
+    body: RunPurgePreviewRequest,
+) -> RunPurgePreviewRead:
+    del principal
+    preview = await preview_purge(
+        session,
+        statuses=body.statuses,
+        lanes=body.lanes,
+        older_than_days=body.older_than_days,
+        data_root=services.settings.runner_work_dir,
+    )
+    return RunPurgePreviewRead(
+        preview_token=preview.preview_token,
+        total=preview.total,
+        job_ids=preview.job_ids,
+        job_ids_truncated=preview.job_ids_truncated,
+        local_bytes_estimate=preview.local_bytes_estimate,
+        expires_at=preview.expires_at,
+    )
+
+
+@router.post("/purge", response_model=RunPurgeRead)
+async def run_purge_route(
+    principal: Admin,
+    session: DbSession,
+    services: CoreServices,
+    live_relay_store: LiveRelays,
+    body: RunPurgeRequest,
+) -> RunPurgeRead:
+    try:
+        purge = await execute_purge(
+            session,
+            requested_by=principal.user_id,
+            live_relay_store=live_relay_store,
+            data_root=services.settings.runner_work_dir,
+            preview_token=body.preview_token,
+        )
+    except PreviewExpired as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "purge_preview_expired"},
+        ) from exc
+    return RunPurgeRead.model_validate(purge)

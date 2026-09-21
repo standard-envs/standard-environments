@@ -9981,6 +9981,246 @@
         "title": "RunGroupTargetRead",
         "type": "object"
       },
+      "RunPurgeJobOutcomeRead": {
+        "properties": {
+          "bucket_objects_deleted": {
+            "title": "Bucket Objects Deleted",
+            "type": "integer"
+          },
+          "failed_step": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bucket",
+                  "local",
+                  "database"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Step"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "local_bytes_freed": {
+            "title": "Local Bytes Freed",
+            "type": "integer"
+          },
+          "purged": {
+            "title": "Purged",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "job_id",
+          "lane",
+          "purged",
+          "bucket_objects_deleted",
+          "local_bytes_freed",
+          "failed_step",
+          "reason"
+        ],
+        "title": "RunPurgeJobOutcomeRead",
+        "type": "object"
+      },
+      "RunPurgePreviewRead": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "job_ids_truncated": {
+            "title": "Job Ids Truncated",
+            "type": "boolean"
+          },
+          "local_bytes_estimate": {
+            "title": "Local Bytes Estimate",
+            "type": "integer"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "preview_token",
+          "total",
+          "job_ids",
+          "job_ids_truncated",
+          "local_bytes_estimate",
+          "expires_at"
+        ],
+        "title": "RunPurgePreviewRead",
+        "type": "object"
+      },
+      "RunPurgePreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "lanes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lanes"
+          },
+          "older_than_days": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "statuses": {
+            "items": {
+              "enum": [
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Statuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "statuses"
+        ],
+        "title": "RunPurgePreviewRequest",
+        "type": "object"
+      },
+      "RunPurgeRead": {
+        "properties": {
+          "bucket_objects_deleted": {
+            "title": "Bucket Objects Deleted",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "lanes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lanes"
+          },
+          "local_bytes_freed": {
+            "title": "Local Bytes Freed",
+            "type": "integer"
+          },
+          "older_than_days": {
+            "title": "Older Than Days",
+            "type": "integer"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/RunPurgeJobOutcomeRead"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "purge_id": {
+            "format": "uuid",
+            "title": "Purge Id",
+            "type": "string"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "statuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Statuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "purge_id",
+          "requested_by",
+          "statuses",
+          "lanes",
+          "older_than_days",
+          "outcomes",
+          "bucket_objects_deleted",
+          "local_bytes_freed",
+          "created_at"
+        ],
+        "title": "RunPurgeRead",
+        "type": "object"
+      },
+      "RunPurgeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_token"
+        ],
+        "title": "RunPurgeRequest",
+        "type": "object"
+      },
       "RunRead": {
         "description": "One Harbor run: a `job_submissions` row read with its outcome.\n\nDistinct from `JobSubmissionRead`, which is the *submitter's* poll view of\none job and pays a filesystem scan per row to report live stream refs. This\nis the list view, and everything on it comes out of the database.\n\n**`agents` and `models` are promoted from `harbor_job_config` at read\ntime.** They exist nowhere else -- no column carries either -- and the\nround-2 survey found that to be why a runs table could not be built at all.\nThe JSONB holds the agent x model matrix Harbor was handed, so both lists\nare projections of one array, deduplicated with the config's order kept.\n\n**A row is fully public when it is visible at all** (principal ruling):\n`last_error`, `estimated_usd`, and `cost_usd` are on a stranger's row,\nbecause \"show some type of an error log\" is the round-2 item this endpoint\nexists to answer and an error only its author can read does not answer it.\n`external_ref` and `env` are withheld from non-owners -- a pid and the\nreviewed per-job selectors describe the operator's machine, not the run --\nand the `harbor_job_config` bundle paths are projected onto no row at all.\n\nWhich rows you get is `services.runs.job_visible_to`; what a row says is\n`services.runs.run_read`. Two decisions, deliberately separate, the same\nsplit `services.trial_projection` makes for trials.",
         "properties": {
@@ -14125,6 +14365,88 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/runs/purge": {
+      "post": {
+        "operationId": "runPurgeRoute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunPurgeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPurgeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Purge Route",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/runs/purge/preview": {
+      "post": {
+        "operationId": "previewRunPurge",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunPurgePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPurgePreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Run Purge",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/agents": {
       "get": {
         "operationId": "listAgents",
