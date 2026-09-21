@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission
@@ -89,12 +90,16 @@ async def test_backfill_skips_a_job_that_already_has_a_row(
         )
     )
     await session.flush()
+    waiting = uuid4()
+    _, waiting_output = _write_run_folder(tmp_path, waiting)
+    await _docker_job(session, waiting, waiting_output)
 
-    report = await backfill_docker_run_outputs(session, storage)
+    # A shipped job is not a candidate, so `--limit 1` reaches the one still waiting.
+    report = await backfill_docker_run_outputs(session, storage, limit=1)
 
     assert report.considered == 1
-    assert report.uploaded_job_ids == []
-    assert report.skipped_job_ids == [job_id]
+    assert report.uploaded_job_ids == [waiting]
+    assert report.skipped_job_ids == []
 
 
 async def test_backfill_dry_run_uploads_nothing(session, users, tmp_path) -> None:
@@ -130,3 +135,23 @@ async def test_backfill_leaves_a_cli_imported_job_and_the_bundle_store_alone(
     assert report.uploaded_job_ids == []
     assert report.skipped_job_ids == [job_id]
     assert await _phase_row(session, job_id) is None
+
+
+@pytest.mark.parametrize("leftover", ["secrets", ".secrets.orphan-3f9a"])
+async def test_a_run_folder_still_holding_credentials_is_never_uploaded(
+    session, users, tmp_path, leftover
+) -> None:
+    """`LocalHarborRunner` keeps agent credentials in `<job_dir>/secrets`, renamed
+    `.secrets.orphan-<hex>` mid-removal; a failed cleanup leaves either behind."""
+    job_id = uuid4()
+    job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+    (job_dir / leftover).mkdir()
+    (job_dir / leftover / "CODEX_AUTH_JSON").write_text("not a real credential")
+    await _docker_job(session, job_id, output_dir)
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    report = await backfill_docker_run_outputs(session, storage)
+
+    assert report.failed_job_ids == [job_id]
+    assert await _phase_row(session, job_id) is None
+    assert not (tmp_path / "cas").exists() or not any((tmp_path / "cas").rglob("*"))

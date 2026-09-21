@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
+from ge_core.adapters.local_runner import holds_credential_material
 from ge_core.bundle import bundle_path
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.batch_evidence import batch_job_dir, manifest_receipt
@@ -46,6 +47,8 @@ REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
 #: 457: lanes that ship their finished tree to this deployment's own bucket,
 #: recorded by a `job_provider_phases` row rather than a per-job batch handle.
 LOCAL_SHIP_LANES = frozenset({"docker"})
+#: `_PHASE_ORDER` reads this phase first, and the local tree is the grader's.
+LOCAL_SHIP_PHASE = "grader"
 #: The agent phase is the only one that publishes a live stream (414).
 LIVE_RELAY_PHASE = "agent"
 
@@ -104,16 +107,37 @@ def local_run_folder(job: JobSubmission) -> Path | None:
     return output.parent.parent
 
 
-async def ship_run_folder(job: JobSubmission, storage: ObjectStorage) -> str | None:
-    """457: upload a local lane's run folder and return its confirmed digest, or
-    None when this host holds no run folder for the job."""
+async def ship_run_folder(
+    job: JobSubmission, storage: ObjectStorage
+) -> JobProviderPhase | None:
+    """457: upload a local lane's run folder and return the phase row that records
+    its confirmed digest; None when this host holds no run folder for the job."""
     job_dir = local_run_folder(job)
     if job_dir is None or not job_dir.is_dir():
         return None
+    if holds_credential_material(job_dir):
+        raise RuntimeError("run folder still holds credential material")
     stored = await storage.put_dir_layered(job_dir)
     if not await storage.exists(stored.digest):
         raise RuntimeError("uploaded run folder not confirmed")
-    return stored.digest
+    return JobProviderPhase(
+        job_id=job.job_id,
+        phase=LOCAL_SHIP_PHASE,
+        provider=job.environment,
+        external_job_name=str(job.job_id),
+        output_digest=stored.digest,
+    )
+
+
+def record_shipped(job: JobSubmission, shipped: JobProviderPhase) -> None:
+    """The job's row for the shipped phase takes the digest, else the row is added."""
+    for row in job.provider_phases:
+        if row.phase == shipped.phase:
+            row.provider = shipped.provider
+            row.external_job_name = shipped.external_job_name
+            row.output_digest = shipped.output_digest
+            return
+    job.provider_phases.append(shipped)
 
 
 def trial_slice(

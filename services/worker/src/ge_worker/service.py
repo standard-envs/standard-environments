@@ -101,7 +101,11 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
-from ge_api.services.run_outputs import local_run_folder, ship_run_folder
+from ge_api.services.run_outputs import (
+    LOCAL_SHIP_PHASE,
+    record_shipped,
+    ship_run_folder,
+)
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.sandbox import (
     demote_stale_images,
@@ -2430,6 +2434,7 @@ class JobService:
                 )
             return await self._retry_cancellation_cleanup(session, job, cleanup)
         await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
+        await self._discard_run_output(session, job)
         return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
 
     async def _retry_cancellation_cleanup(
@@ -2454,6 +2459,7 @@ class JobService:
                 job.job_id,
             )
             await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
+            await self._discard_run_output(session, job)
             return PollOutcome(
                 job_id=job.job_id,
                 status=RunStatus.CANCELLED,
@@ -3243,10 +3249,10 @@ class JobService:
     async def _discard_run_output(
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
-        """445: a batch job's local trees were scratch for ingest; the bucket is the
-        record and every reader goes there, so a finished job keeps only its handle."""
+        """445: a batch job's local trees were ingest scratch and go; 457: a local
+        lane's run folder is uploaded and kept. Either way the bucket holds the record."""
         if job.environment in LOCAL_SHIP_LANES:
-            await self._ship_local_output(session, job)
+            await self._ship_local_output(job)
             return
         if job.environment not in REMOTE_PHASE_LANES:
             return
@@ -3265,32 +3271,20 @@ class JobService:
         if removed:
             logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
-    async def _ship_local_output(
-        self, session: AsyncSession, job: JobSubmission
-    ) -> None:
-        """457: a docker job's finished tree ships to the CAS bucket, recorded by a
-        `job_provider_phases` row, and only then does its local folder go."""
-        existing = {row.phase: row for row in job.provider_phases}
-        row = existing.get("grader")
+    async def _ship_local_output(self, job: JobSubmission) -> None:
+        """457: a local lane's finished tree ships to the CAS bucket, recorded by a
+        `job_provider_phases` row. The folder stays: a local regrade still reads it."""
+        rows = {row.phase: row for row in job.provider_phases}
+        row = rows.get(LOCAL_SHIP_PHASE)
         if row is not None and row.output_digest:
             return  # a retried cleanup pass already shipped this tree
         try:
-            digest = await ship_run_folder(job, self._services.storage)
-        except Exception as exc:  # noqa: BLE001 -- an unshipped tree keeps its folder
-            logger.warning("docker output upload failed for %s (%s)", job.job_id, exc)
+            shipped = await ship_run_folder(job, self._services.storage)
+        except Exception as exc:  # noqa: BLE001 -- an unshipped tree is not a failed job
+            logger.warning("run folder upload failed for %s (%s)", job.job_id, exc)
             return
-        job_dir = local_run_folder(job)
-        if digest is None or job_dir is None:
-            return
-        if row is None:
-            row = JobProviderPhase(phase="grader", provider="docker")
-            job.provider_phases.append(row)
-        row.provider = "docker"
-        row.external_job_name = str(job.job_id)
-        row.output_digest = digest
-        # The row alone points at the tree, so it is durable before the folder goes.
-        await session.commit()
-        await asyncio.to_thread(shutil.rmtree, job_dir, ignore_errors=True)
+        if shipped is not None:
+            record_shipped(job, shipped)
 
     # -- poll ------------------------------------------------------------
 

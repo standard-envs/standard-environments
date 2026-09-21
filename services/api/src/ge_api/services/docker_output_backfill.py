@@ -9,9 +9,16 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission
-from ge_api.services.run_outputs import local_run_folder, ship_run_folder
+from ge_api.services.run_outputs import (
+    LOCAL_SHIP_LANES,
+    LOCAL_SHIP_PHASE,
+    local_run_folder,
+    record_shipped,
+    ship_run_folder,
+)
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -37,14 +44,21 @@ async def backfill_docker_run_outputs(
 ) -> DockerOutputBackfillReport:
     """Finished docker jobs with a run folder on this host and no `grader` phase
     row. It never deletes a local folder."""
+    shipped_already = sa.exists().where(
+        JobProviderPhase.job_id == JobSubmission.job_id,
+        JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+        JobProviderPhase.output_digest.is_not(None),
+    )
     query = (
         sa.select(JobSubmission)
+        .options(selectinload(JobSubmission.provider_phases))
         .where(
-            JobSubmission.environment == "docker",
+            JobSubmission.environment.in_(LOCAL_SHIP_LANES),
             JobSubmission.status.in_(
                 (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
             ),
             JobSubmission.output_dir.is_not(None),
+            ~shipped_already,
         )
         .order_by(JobSubmission.job_id)
     )
@@ -56,17 +70,8 @@ async def backfill_docker_run_outputs(
     uploaded: list[UUID] = []
     skipped: list[UUID] = []
     failed: list[UUID] = []
-    for job in await session.scalars(query):
+    for job in list(await session.scalars(query)):
         considered += 1
-        row = await session.scalar(
-            sa.select(JobProviderPhase).where(
-                JobProviderPhase.job_id == job.job_id,
-                JobProviderPhase.phase == "grader",
-            )
-        )
-        if row is not None and row.output_digest:
-            skipped.append(job.job_id)
-            continue
         job_dir = local_run_folder(job)
         if job_dir is None or not job_dir.is_dir():
             skipped.append(job.job_id)
@@ -75,17 +80,19 @@ async def backfill_docker_run_outputs(
             uploaded.append(job.job_id)
             continue
         try:
-            digest = await ship_run_folder(job, storage)
+            shipped = await ship_run_folder(job, storage)
         except Exception as exc:  # noqa: BLE001 -- one bad tree must not sink the pass
             logger.warning("docker output backfill failed for %s (%s)", job.job_id, exc)
             failed.append(job.job_id)
             continue
-        if row is None:
-            row = JobProviderPhase(job_id=job.job_id, phase="grader", provider="docker")
-            session.add(row)
-        row.provider = "docker"
-        row.external_job_name = str(job.job_id)
-        row.output_digest = digest
+        if shipped is None:
+            skipped.append(
+                job.job_id
+            )  # the folder went between the check and the upload
+            continue
+        record_shipped(job, shipped)
+        # One commit a job: a late failure must not unrecord trees already uploaded.
+        await session.commit()
         uploaded.append(job.job_id)
     return DockerOutputBackfillReport(
         considered=considered,

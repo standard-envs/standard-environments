@@ -5082,9 +5082,8 @@ async def test_an_unserved_batch_lane_skips_the_scratch_discard(
 async def test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest(
     session, users, worker_settings, tmp_path
 ) -> None:
-    """457: a finished docker job's tree ships to the bucket, recorded by a
-    `job_provider_phases` row -- fixture shape from `LocalHarborRunner.job_dir`
-    (`<job_dir>/jobs/<job_id>`, `harbor.log` beside it, as `GcpBatchRunner` ships)."""
+    """457: a finished docker job's tree ships, recorded by a phase row. The fixture
+    is `LocalHarborRunner.job_dir`: `<job_dir>/jobs/<job_id>` beside `harbor.log`."""
     from ge_core.adapters.local_storage import LocalFileStorage
 
     storage = LocalFileStorage(tmp_path / "cas")
@@ -5108,7 +5107,8 @@ async def test_a_finished_docker_job_records_a_provider_phase_row_with_its_diges
     assert rows["grader"].external_job_name == str(job.job_id)
     digest = rows["grader"].output_digest
     assert digest is not None and await storage.exists(digest)
-    assert not job_dir.exists()
+    # A local-lane regrade reads `<output_dir>/<trial>` (`jobs.py`, `type: local`).
+    assert (output_dir / "result.json").is_file()
 
 
 async def test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed(
@@ -5136,34 +5136,33 @@ async def test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed(
     assert job.provider_phases == []
 
 
-async def test_a_docker_folder_stays_when_its_phase_row_cannot_be_committed(
-    session, users, worker_settings, tmp_path, monkeypatch
+async def test_a_cancelled_docker_job_ships_its_run_folder(
+    session, users, worker_settings, tmp_path
 ) -> None:
-    """457: the row is the only pointer to the uploaded tree, so the folder goes
-    after the commit that records it, never before."""
+    """457: `_finish_cancellation` acks CANCELLED too; a cancelled run's partial
+    folder (`<job_dir>/jobs/<job_id>`, as `LocalHarborRunner` writes it) ships."""
     from ge_core.adapters.local_storage import LocalFileStorage
 
-    storage = LocalFileStorage(tmp_path / "cas")
-    service = make_service(session, FakeRunner(), worker_settings, storage=storage)
-    job = await service.submit(
-        session, {"jobs": []}, submitted_by="dev-contributor", environment="docker"
+    complete = EvidenceCleanupResult(complete=True, progressed=True)
+    runner, service, job = await _cleanup_cancellation_case(
+        session, worker_settings, [complete]
+    )
+    service._services = replace(
+        service._services, storage=LocalFileStorage(tmp_path / "cas")
     )
     job_dir = tmp_path / "runs" / str(job.job_id)
     output_dir = job_dir / "jobs" / str(job.job_id)
     output_dir.mkdir(parents=True)
-    (output_dir / "result.json").write_text("{}")
+    (job_dir / "harbor.log").write_text("harbor: cancelled\n")
     job.output_dir = str(output_dir)
     await session.flush()
+
+    outcome = await service.poll(session, job)
     await session.refresh(job, attribute_names=["provider_phases"])
 
-    async def refuse() -> None:
-        raise RuntimeError("database unreachable")
-
-    monkeypatch.setattr(session, "commit", refuse)
-    with pytest.raises(RuntimeError, match="database unreachable"):
-        await service._discard_run_output(session, job)
-
-    assert job_dir.is_dir()
+    assert outcome.status is RunStatus.CANCELLED
+    rows = {row.phase: row for row in job.provider_phases}
+    assert rows["grader"].output_digest is not None
 
 
 async def test_a_docker_upload_keeps_its_folder_until_exists_confirms_it(

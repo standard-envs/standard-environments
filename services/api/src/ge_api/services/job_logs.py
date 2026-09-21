@@ -24,6 +24,7 @@ from ge_api.services.job_log_redaction import load_job_log_redaction_materials
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
     LOCAL_SHIP_LANES,
+    LOCAL_SHIP_PHASE,
     REMOTE_PHASE_LANES,
     LaneOutputStorage,
     LaneOutputUnavailable,
@@ -508,7 +509,7 @@ async def read_job_logs(
             if log.status == "missing":
                 return [JobLogRead(phase="execution", status="pending")]
             return [log.model_copy(update={"streaming": True})]
-        shipped = phase_output_digests(job, phases).get("grader")
+        shipped = phase_output_digests(job, phases).get(LOCAL_SHIP_PHASE)
         if log.status == "missing" and shipped and job.environment in LOCAL_SHIP_LANES:
             # 457: the worker shipped the folder and removed it; the tree holds the log.
             return [await _shipped_log(settings, shipped, scrub_log)]

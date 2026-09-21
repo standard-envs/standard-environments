@@ -96,6 +96,14 @@ _LOG_FILE = "harbor.log"
 _FAILURE_LOG_START_FILE = ".failure-log-start"
 _JOBS_SUBDIR = LOCAL_JOBS_SUBDIR
 _SECRETS_SUBDIR = "secrets"
+
+
+def holds_credential_material(job_dir: Path) -> bool:
+    """457: the job's credential folder, or one renamed part-way through removal."""
+    orphans = job_dir.glob(f".{_SECRETS_SUBDIR}.orphan-*")
+    return (job_dir / _SECRETS_SUBDIR).exists() or any(orphans)
+
+
 _EVIDENCE_SUBDIR = LOCAL_EVIDENCE_SUBDIR
 _EVIDENCE_HANDOFF_FILE = LOCAL_HANDOFF_FILE
 _AGENT_CHANNEL_FILE = "agent-channel.json"
