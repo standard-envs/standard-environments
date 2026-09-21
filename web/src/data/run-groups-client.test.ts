@@ -171,6 +171,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
         retryable_count: 3,
         unavailable_count: 4,
         recoverable_count: 2,
+        retryable_estimated_usd: "4.5",
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     ),
@@ -185,6 +186,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
     retryableCount: 3,
     unavailableCount: 4,
     recoverableCount: 2,
+    retryableEstimatedUsd: "4.5",
   });
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl(`/run-groups/${GROUP_ID}/retry-state`),
@@ -686,6 +688,7 @@ it("retries failed group slots through the operator boundary and retains respons
         skipped_count: 1,
         replayed: false,
         replacement_job_ids: [replacementJobId],
+        skipped_reasons: { spend_ceiling_exceeded: 1 },
       }),
       { status: 202, headers: { "content-type": "application/json" } },
     ),
@@ -722,5 +725,6 @@ it("retries failed group slots through the operator boundary and retains respons
     skippedCount: 1,
     replayed: false,
     replacementJobIds: [replacementJobId],
+    skippedReasons: { spend_ceiling_exceeded: 1 },
   });
 });

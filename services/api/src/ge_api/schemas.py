@@ -1054,6 +1054,8 @@ class RunGroupOperatorRetryRead(BaseModel):
     skipped_count: int = Field(ge=0)
     replayed: bool
     replacement_job_ids: list[UUID]
+    #: 458: refusal reason to slot count, so a retry that created nothing says why.
+    skipped_reasons: dict[str, int] = Field(default_factory=dict)
 
 
 class RunGroupOperatorRetryStateRead(BaseModel):
@@ -1063,6 +1065,8 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     unavailable_count: int = Field(ge=0)
     #: 445: failed runs whose finished result can be read again at no cost.
     recoverable_count: int = Field(default=0, ge=0)
+    #: 458: the estimated cost of replacing every retryable slot, the ceiling it needs.
+    retryable_estimated_usd: Decimal = Field(default=Decimal(0), ge=0)
 
 
 class RunGroupResultRecoveryRead(BaseModel):

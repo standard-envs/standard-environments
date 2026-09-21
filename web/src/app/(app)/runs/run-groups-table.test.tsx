@@ -1046,7 +1046,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       String(input).includes("cursor=retry-page-two"),
     ),
   ).toBe(false);
-  const spendInput = screen.getByRole("spinbutton", { name: "Additional retry spend" });
+  const spendInput = screen.getByRole("spinbutton", { name: /Retry spend limit/ });
   fireEvent.change(spendInput, { target: { value: "1000000000000" } });
   expect(screen.getByRole("button", { name: "Retry failed" })).toBeDisabled();
   fireEvent.change(spendInput, { target: { value: "0.123456789" } });
@@ -1185,6 +1185,70 @@ it("removes retry controls after the eligible failed set is exhausted", async ()
   expect(
     fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/retry")),
   ).toHaveLength(1);
+});
+
+it("prices the retry from the retry-state and says why a retry created nothing", async () => {
+  // 458, run group 8f46380b: 50 slots at $1.50 were retried with the box's old "0".
+  const retryBodies: string[] = [];
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 0,
+            retryable_count: 50,
+            unavailable_count: 0,
+            recoverable_count: 0,
+            retryable_estimated_usd: "75.0",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (init?.method === "POST" && url.endsWith("/retry")) {
+      retryBodies.push(String(init.body));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            group_id: GROUP_ID,
+            affected_count: 50,
+            created_count: 0,
+            skipped_count: 50,
+            replacement_job_ids: [],
+            replayed: false,
+            skipped_reasons: { spend_ceiling_exceeded: 50 },
+          }),
+          { status: 202, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, GROUP_ID);
+
+  const spendInput = await screen.findByRole("spinbutton", {
+    name: /Retry spend limit/,
+  });
+  await waitFor(() => expect(spendInput).toHaveValue(75));
+  expect(screen.getByText(/estimated \$75\.00 for 50 runs/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "50 affected · 0 created · 50 skipped: 50 over the spend limit",
+  );
+  expect(JSON.parse(retryBodies[0] ?? "{}").spend_ceiling_usd).toBe("75.00");
 });
 
 it("exposes retained Harbor metrics only for a terminal group", async () => {

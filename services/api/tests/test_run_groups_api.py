@@ -1900,6 +1900,13 @@ async def _ingest_failed_source(session, created) -> JobSubmission:
     return source
 
 
+def _retry_state(response) -> dict[str, object]:
+    """The retry-state body with its estimate as a number, so `0` equals `0.0`."""
+    body = response.json()
+    body["retryable_estimated_usd"] = Decimal(body["retryable_estimated_usd"])
+    return body
+
+
 async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
     client, session, users
 ) -> None:
@@ -1916,12 +1923,13 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
     state = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert state.json() == {
+    assert _retry_state(state) == {
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
         "recoverable_count": 4,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     response = await client.post(
@@ -1955,6 +1963,64 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
         )
     )
     assert reasons == {SystemErrorKind.PLATFORM_FAILURE}
+
+
+async def test_a_retry_that_creates_nothing_says_why_and_the_state_prices_it(
+    client, session, users
+) -> None:
+    """458: run group 8f46380b. `fail_unstarted_launch` wrote `image_publish_failed`,
+    not retryable, $1.50 a slot, and the runs table sent a $0 ceiling."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-zero-ceiling"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "image_publish_failed"
+    source.failure_retryable = False
+    source.estimated_usd = 6.0
+    await session.flush()
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.json()["retryable_count"] == 4
+    assert Decimal(state.json()["retryable_estimated_usd"]) == Decimal("6")
+
+    silent = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-zero-ceiling-1",
+            "max_replacements": 256,
+            "spend_ceiling_usd": "0",
+        },
+        headers=as_user(USER),
+    )
+    assert silent.status_code == 202, silent.text
+    assert silent.json()["created_count"] == 0
+    assert silent.json()["skipped_reasons"] == {"spend_ceiling_exceeded": 4}
+
+    priced = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-zero-ceiling-2",
+            "max_replacements": 256,
+            "spend_ceiling_usd": state.json()["retryable_estimated_usd"],
+        },
+        headers=as_user(USER),
+    )
+    assert priced.status_code == 202, priced.text
+    assert priced.json()["created_count"] == 4
+    assert priced.json()["skipped_reasons"] == {}
 
 
 async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
@@ -2184,6 +2250,7 @@ async def test_operator_retry_rolls_back_a_partially_affordable_source(
     assert bounded.json()["affected_count"] == 4
     assert bounded.json()["created_count"] == 0
     assert bounded.json()["skipped_count"] == 4
+    assert bounded.json()["skipped_reasons"] == {"replacement_limit": 4}
 
     refused = await client.post(
         f"/run-groups/{group_id}/retry",
@@ -2203,6 +2270,7 @@ async def test_operator_retry_rolls_back_a_partially_affordable_source(
         "skipped_count": 4,
         "replayed": False,
         "replacement_job_ids": [],
+        "skipped_reasons": {"spend_ceiling_exceeded": 4},
     }
 
     accepted = await client.post(
@@ -3718,12 +3786,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert active.status_code == 200, active.text
-    assert active.json() == {
+    assert _retry_state(active) == {
         "active_count": 4,
         "pending_count": 0,
         "retryable_count": 0,
         "unavailable_count": 0,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     source.status = RunStatus.FAILED
@@ -3735,12 +3804,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     pending = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert pending.json() == {
+    assert _retry_state(pending) == {
         "active_count": 0,
         "pending_count": 4,
         "retryable_count": 0,
         "unavailable_count": 0,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     await session.execute(
@@ -3755,12 +3825,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     retryable = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert retryable.json() == {
+    assert _retry_state(retryable) == {
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     # 445 reverses 182 here: a failure the registry will not retry is still the
@@ -3770,12 +3841,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     narrowed = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert narrowed.json() == {
+    assert _retry_state(narrowed) == {
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     source.failure_reason = "agent_execution"
@@ -3790,12 +3862,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     unavailable = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert unavailable.json() == {
+    assert _retry_state(unavailable) == {
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 0,
         "unavailable_count": 4,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
     hidden = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user("dev-reviewer")
