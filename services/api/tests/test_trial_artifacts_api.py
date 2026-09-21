@@ -983,6 +983,59 @@ async def test_a_batch_trial_is_served_from_the_lane_bucket_when_the_disk_is_emp
     assert set(opened) == {"gcpbatch:grader"}
 
 
+async def test_a_docker_trial_is_served_from_the_bucket_when_the_disk_is_empty(
+    client, session, users, tmp_path, api_app, bundle_storage
+) -> None:
+    """457: `job_output_reference` reads a shipped docker tree through
+    `lane_output_storage_for`'s new branch, the same as a batch job's bucket."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.job_logs import lane_output_storage_for
+    from ge_core.config import StorageSettings
+
+    task = await _task(
+        session, name="docker-bucket-first", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent  # <root>/<job>, harbor.log beside jobs/
+    _write_output_file(
+        Path(job.output_dir) / trial.trial_name, payload=b"from the bucket\n"
+    )
+    shipped = await bundle_storage.put_dir_layered(tree)
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="docker",
+            external_job_name=str(job.job_id),
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    import shutil
+
+    shutil.rmtree(tree)
+    # `bundle_storage` and `default_storage` must be the same bucket for the
+    # docker branch to find what was just shipped above.
+    settings = api_app.state.services.settings.model_copy(
+        update={"storage": StorageSettings(root=tmp_path / "blobs")}
+    )
+    api_app.state.lane_output_storage = lane_output_storage_for(
+        settings, api_app.state.services.secrets
+    )
+    try:
+        output = await client.get(
+            f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert output.status_code == 200, output.text
+    assert output.json()["text"] == "from the bucket\n"
+
+
 async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_agent(
     session, users, tmp_path
 ) -> None:
@@ -2355,6 +2408,60 @@ async def test_a_shipped_run_folder_is_listed_from_its_manifest_not_fetched(
     assert rows["config.json"]["downloadable"] is True
     assert rows["harbor.log"]["modified_at"] is None
     assert all(row["size_bytes"] > 0 for row in rows.values())
+
+
+async def test_a_docker_run_folder_is_listed_from_its_manifest_once_shipped(
+    client, session, users, tmp_path, api_app, bundle_storage
+) -> None:
+    """457: a docker job's shipped tree is listed from its manifest exactly as a
+    batch job's is -- `list_run_files_from_manifest` needs no new branch."""
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.job_logs import lane_output_storage_for
+    from ge_core.config import StorageSettings
+
+    task = await _task(
+        session, name="docker-man-list", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+
+    local = await client.get(f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER))
+    assert local.status_code == 200, local.text
+
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    tree = Path(job.output_dir).parent.parent
+    shipped = await bundle_storage.put_dir_layered(tree)
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="docker",
+            external_job_name=str(job.job_id),
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    import shutil
+
+    shutil.rmtree(tree)
+    settings = api_app.state.services.settings.model_copy(
+        update={"storage": StorageSettings(root=tmp_path / "blobs")}
+    )
+    api_app.state.lane_output_storage = lane_output_storage_for(
+        settings, api_app.state.services.secrets
+    )
+    try:
+        bucket = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert bucket.status_code == 200, bucket.text
+    assert sorted(row["path"] for row in bucket.json()["files"]) == sorted(
+        row["path"] for row in local.json()["files"]
+    )
 
 
 async def test_a_shipped_run_folder_is_listed_one_directory_at_a_time(

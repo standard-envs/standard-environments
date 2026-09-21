@@ -88,7 +88,11 @@ from ge_api.services.job_log_redaction import (
     purge_revoked_job_log_contexts,
     record_job_log_redaction_context,
 )
-from ge_api.services.job_logs import REMOTE_PHASE_LANES, lane_output_storage_for
+from ge_api.services.job_logs import (
+    LOCAL_SHIP_LANES,
+    REMOTE_PHASE_LANES,
+    lane_output_storage_for,
+)
 from ge_api.services.jobs import (
     WORKER_LOCAL_ENVIRONMENTS,
     bounded_tree_digest,
@@ -97,6 +101,11 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
+from ge_api.services.run_outputs import (
+    LOCAL_SHIP_PHASE,
+    record_shipped,
+    ship_run_folder,
+)
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.sandbox import (
     demote_stale_images,
@@ -223,6 +232,10 @@ class GatewayUnreachableFromLane(RuntimeError):
 
 
 logger = logging.getLogger(__name__)
+
+#: 457: the upload runs inside a poll, so it may not hold the loop for long; the
+#: backfill command uploads whatever a poll gave up on.
+_SHIP_DEADLINE_SECONDS = 600.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
@@ -2186,7 +2199,7 @@ class JobService:
     ) -> ObjectStorage | None:
         """445: read side of a batch phase's output bucket (the API's own opener)."""
         return await lane_output_storage_for(
-            self._services.settings, self._services.secrets
+            self._services.settings, self._services.secrets, self._services.storage
         )(job, phase)
 
     async def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
@@ -2459,6 +2472,7 @@ class JobService:
                 )
             return await self._retry_cancellation_cleanup(session, job, cleanup)
         await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
+        await self._discard_run_output(session, job)
         return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
 
     async def _retry_cancellation_cleanup(
@@ -2483,6 +2497,7 @@ class JobService:
                 job.job_id,
             )
             await self._ack_terminal(session, job, status=RunStatus.CANCELLED)
+            await self._discard_run_output(session, job)
             return PollOutcome(
                 job_id=job.job_id,
                 status=RunStatus.CANCELLED,
@@ -3064,7 +3079,7 @@ class JobService:
 
         job.last_error = current.error
         await self._ack_terminal(session, job, status=current.status)
-        await self._discard_run_output(job)
+        await self._discard_run_output(session, job)
         await self._fail_fast_group_if_lane_failure(session, job, current.error)
         logger.info(
             "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
@@ -3266,12 +3281,17 @@ class JobService:
             job.failure_reason = "terminal_result_processing_failed"
             job.failure_retryable = False
         await self._ack_terminal(session, job, status=RunStatus.FAILED)
-        await self._discard_run_output(job)
+        await self._discard_run_output(session, job)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
 
-    async def _discard_run_output(self, job: JobSubmission) -> None:
-        """445: a batch job's local trees were scratch for ingest; the bucket is the
-        record and every reader goes there, so a finished job keeps only its handle."""
+    async def _discard_run_output(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
+        """445: a batch job's local trees were ingest scratch and go; 457: a local
+        lane's run folder is uploaded and kept. The bucket holds the record."""
+        if job.environment in LOCAL_SHIP_LANES:
+            await self._ship_local_output(job)
+            return
         if job.environment not in REMOTE_PHASE_LANES:
             return
         discard = self._runner_attr(job, "discard_output")
@@ -3288,6 +3308,28 @@ class JobService:
             return
         if removed:
             logger.info("job %s discarded local scratch: %s", job.job_id, removed)
+
+    async def _ship_local_output(self, job: JobSubmission) -> None:
+        """457: a local lane's finished tree ships to the CAS bucket, recorded by a
+        `job_provider_phases` row. The folder stays: a local regrade still reads it."""
+        rows = {row.phase: row for row in job.provider_phases}
+        row = rows.get(LOCAL_SHIP_PHASE)
+        if row is not None and row.output_digest:
+            return  # a retried cleanup pass already shipped this tree
+        try:
+            shipped = await asyncio.wait_for(
+                ship_run_folder(job, self._services.storage), _SHIP_DEADLINE_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 -- an unshipped tree is not a failed job
+            logger.warning(
+                "run folder upload failed for %s (%s: %s)",
+                job.job_id,
+                type(exc).__name__,
+                exc,
+            )
+            return
+        if shipped is not None:
+            record_shipped(job, shipped)
 
     # -- poll ------------------------------------------------------------
 

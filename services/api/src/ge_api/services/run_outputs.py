@@ -16,7 +16,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
+from ge_core.adapters.local_runner import holds_credential_material
 from ge_core.bundle import bundle_path
+from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.batch_evidence import batch_job_dir, manifest_receipt
 from ge_core.layer_manifest import LayerEntry
@@ -43,6 +45,15 @@ class LaneOutputUnavailable(RuntimeError):
 
 #: Lanes whose phases ship their output tree to a bucket (`job_logs.phase_storage`).
 REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
+#: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
+#: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
+WORKER_LOCAL_ENVIRONMENTS = frozenset(
+    {RunnerEnvironment.DOCKER.value, RunnerEnvironment.GKE.value}
+)
+#: 457: those lanes ship that folder to this deployment's own bucket.
+LOCAL_SHIP_LANES = WORKER_LOCAL_ENVIRONMENTS
+#: `_PHASE_ORDER` reads this phase first, and the local tree is the grader's.
+LOCAL_SHIP_PHASE = "grader"
 #: The agent phase is the only one that publishes a live stream (414).
 LIVE_RELAY_PHASE = "agent"
 
@@ -88,6 +99,54 @@ _PHASE_ORDER = ("grader", "agent")
 #: Part of every slice's cache key: change it when `trial_slice` selects differently.
 _SLICE_VERSION = "trial-slice-v1"
 _OUTPUTS_DIR = "artifacts"
+
+
+def local_run_folder(job: JobSubmission) -> Path | None:
+    """`<job_dir>` when `output_dir` is `<job_dir>/jobs/<job_id>`, the run folder
+    `LocalHarborRunner` writes; None for any other path, such as a CLI import's."""
+    if not job.output_dir:
+        return None
+    output, name = Path(job.output_dir), str(job.job_id)
+    job_dir = output.parent.parent
+    shaped = (output.name, output.parent.name, job_dir.name) == (
+        name,
+        _JOBS_SUBDIR,
+        name,
+    )
+    return job_dir if output.is_absolute() and shaped else None
+
+
+async def ship_run_folder(
+    job: JobSubmission, storage: ObjectStorage
+) -> JobProviderPhase | None:
+    """457: upload a local lane's run folder and return the phase row that records
+    its confirmed digest; None when this host holds no run folder for the job."""
+    job_dir = local_run_folder(job)
+    if job_dir is None or not job_dir.is_dir():
+        return None
+    if holds_credential_material(job_dir):
+        raise RuntimeError("run folder still holds credential material")
+    stored = await storage.put_dir_layered(job_dir)
+    if not await storage.exists(stored.digest):
+        raise RuntimeError("uploaded run folder not confirmed")
+    return JobProviderPhase(
+        job_id=job.job_id,
+        phase=LOCAL_SHIP_PHASE,
+        provider=job.environment,
+        external_job_name=str(job.job_id),
+        output_digest=stored.digest,
+    )
+
+
+def record_shipped(job: JobSubmission, shipped: JobProviderPhase) -> None:
+    """The job's row for the shipped phase takes the digest, else the row is added."""
+    for row in job.provider_phases:
+        if row.phase == shipped.phase:
+            row.provider = shipped.provider
+            row.external_job_name = shipped.external_job_name
+            row.output_digest = shipped.output_digest
+            return
+    job.provider_phases.append(shipped)
 
 
 def trial_slice(

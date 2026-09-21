@@ -13,7 +13,7 @@ from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,8 @@ from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import load_job_log_redaction_materials
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
+    LOCAL_SHIP_LANES,
+    LOCAL_SHIP_PHASE,
     REMOTE_PHASE_LANES,
     LaneOutputStorage,
     LaneOutputUnavailable,
@@ -30,7 +32,7 @@ from ge_api.services.run_outputs import (
     phase_output_digests,
 )
 from ge_api.services.task_workspace import _await_without_cancelling
-from ge_core.adapters.factory import load_gcp_worker_credentials
+from ge_core.adapters.factory import build_object_storage, load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.s3_storage import S3Storage
 from ge_core.aws_batch.client import AwsClients
@@ -312,13 +314,41 @@ async def phase_named_store(
     return S3NamedObjectStore(located.bucket, client=located.client, prefix=phase)
 
 
+class _Lent:
+    """The application's own storage, lent to a reader that closes what it opens:
+    every method but `close`, so a request never tears down the shared client."""
+
+    def __init__(self, storage: ObjectStorage) -> None:
+        self._storage = storage
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "close":
+            raise AttributeError(name)
+        return getattr(self._storage, name)
+
+
+def _local_lane_storage(
+    settings: Settings, default_storage: ObjectStorage | None
+) -> ObjectStorage:
+    """457: the deployment's own bucket; built only where no application storage
+    exists to lend, since `GcsStorage` validates its bucket when constructed."""
+    if default_storage is None:
+        return build_object_storage(settings)
+    return cast(ObjectStorage, _Lent(default_storage))
+
+
 def lane_output_storage_for(
-    settings: Settings, secrets: SecretStore
+    settings: Settings,
+    secrets: SecretStore,
+    default_storage: ObjectStorage | None = None,
 ) -> LaneOutputStorage:
     """445: `phase_storage` as the locator's opener; None only for a lane with
     no remote tree. A batch handle this estate cannot open is unavailable, loudly."""
 
     async def open_phase(job: JobSubmission, phase: str) -> ObjectStorage | None:
+        # 457: a local lane ships to this deployment's own bucket, with no batch handle.
+        if job.environment in LOCAL_SHIP_LANES:
+            return _local_lane_storage(settings, default_storage)
         if job.environment not in REMOTE_PHASE_LANES:
             return None
         try:
@@ -462,6 +492,23 @@ def read_local_log_file(path: Path, limit: int) -> bytes:
         return stream.read(limit)
 
 
+async def _shipped_log(
+    storage: ObjectStorage, digest: str, scrub_log: Callable[[str], str]
+) -> JobLogRead:
+    try:
+        return await retained_log(storage, digest, "execution", scrub_log)
+    except Exception:
+        logger.exception("Cannot read shipped job log digest=%s", digest)
+        return JobLogRead(phase="execution", status="unavailable")
+    finally:
+        close = getattr(storage, "close", None)
+        try:
+            if close is not None:
+                await close()
+        except Exception:
+            logger.warning("Shipped log storage cleanup failed digest=%s", digest)
+
+
 async def read_job_logs(
     job: JobSubmission,
     phases: list[JobProviderPhase],
@@ -469,6 +516,7 @@ async def read_job_logs(
     secrets: SecretStore,
     scrub_log: Callable[[str], str],
     cache_scope: tuple[str, str] | None = None,
+    default_storage: ObjectStorage | None = None,
 ) -> list[JobLogRead]:
     status = getattr(job, "status", None)
     # Only an active execution streams: not a pending job, not one whose
@@ -489,6 +537,11 @@ async def read_job_logs(
             if log.status == "missing":
                 return [JobLogRead(phase="execution", status="pending")]
             return [log.model_copy(update={"streaming": True})]
+        shipped = phase_output_digests(job, phases).get(LOCAL_SHIP_PHASE)
+        if log.status == "missing" and shipped and job.environment in LOCAL_SHIP_LANES:
+            # 457: the worker shipped the folder and removed it; the tree holds the log.
+            shipped_in = _local_lane_storage(settings, default_storage)
+            return [await _shipped_log(shipped_in, shipped, scrub_log)]
         return [log]
     digests = phase_output_digests(job, phases)
     reference = {}
