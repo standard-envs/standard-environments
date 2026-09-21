@@ -232,6 +232,10 @@ class GatewayUnreachableFromLane(RuntimeError):
 
 
 logger = logging.getLogger(__name__)
+
+#: 457: the upload runs inside a poll, so it may not hold the loop for long; the
+#: backfill command uploads whatever a poll gave up on.
+_SHIP_DEADLINE_SECONDS = 600.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
@@ -3279,9 +3283,16 @@ class JobService:
         if row is not None and row.output_digest:
             return  # a retried cleanup pass already shipped this tree
         try:
-            shipped = await ship_run_folder(job, self._services.storage)
+            shipped = await asyncio.wait_for(
+                ship_run_folder(job, self._services.storage), _SHIP_DEADLINE_SECONDS
+            )
         except Exception as exc:  # noqa: BLE001 -- an unshipped tree is not a failed job
-            logger.warning("run folder upload failed for %s (%s)", job.job_id, exc)
+            logger.warning(
+                "run folder upload failed for %s (%s: %s)",
+                job.job_id,
+                type(exc).__name__,
+                exc,
+            )
             return
         if shipped is not None:
             record_shipped(job, shipped)

@@ -5136,6 +5136,37 @@ async def test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed(
     assert job.provider_phases == []
 
 
+async def test_an_upload_past_its_deadline_is_dropped_and_the_job_still_finishes(
+    session, users, worker_settings, tmp_path, monkeypatch
+) -> None:
+    """PR 451 Codex security: the upload is awaited inside the poll loop, so a huge
+    run folder (`LocalHarborRunner.job_dir`) held up every other local job."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_worker import service as worker_service
+
+    class Stalled(LocalFileStorage):
+        async def put_dir_layered(self, source: Path):
+            await asyncio.sleep(3600)
+
+    monkeypatch.setattr(worker_service, "_SHIP_DEADLINE_SECONDS", 0.05)
+    storage = Stalled(tmp_path / "cas")
+    service = make_service(session, FakeRunner(), worker_settings, storage=storage)
+    job = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor", environment="docker"
+    )
+    job_dir = tmp_path / "runs" / str(job.job_id)
+    output_dir = job_dir / "jobs" / str(job.job_id)
+    output_dir.mkdir(parents=True)
+    job.output_dir = str(output_dir)
+    await session.flush()
+    await session.refresh(job, attribute_names=["provider_phases"])
+
+    await asyncio.wait_for(service._discard_run_output(session, job), timeout=5)
+
+    assert job.provider_phases == []
+    assert output_dir.is_dir()
+
+
 async def test_a_cancelled_docker_job_ships_its_run_folder(
     session, users, worker_settings, tmp_path
 ) -> None:
