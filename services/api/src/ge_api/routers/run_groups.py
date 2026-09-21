@@ -575,6 +575,7 @@ async def retry_run_group_route(
             skipped_count=result.skipped_count,
             replayed=result.replayed,
             replacement_job_ids=list(result.replacement_job_ids),
+            skipped_reasons=dict(result.skipped_reasons),
         )
     except RunGroupNotFound as exc:
         raise HTTPException(

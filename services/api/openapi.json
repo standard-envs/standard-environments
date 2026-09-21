@@ -9349,6 +9349,13 @@
             "minimum": 0.0,
             "title": "Skipped Count",
             "type": "integer"
+          },
+          "skipped_reasons": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped Reasons",
+            "type": "object"
           }
         },
         "required": [
@@ -9437,6 +9444,10 @@
             "minimum": 0.0,
             "title": "Retryable Count",
             "type": "integer"
+          },
+          "retryable_estimated_usd": {
+            "title": "Retryable Estimated Usd",
+            "type": "string"
           },
           "unavailable_count": {
             "minimum": 0.0,

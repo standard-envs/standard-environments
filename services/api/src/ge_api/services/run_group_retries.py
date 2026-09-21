@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+import logging
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from ge_api.db.tables import (
     Job,
@@ -71,10 +73,21 @@ from ge_core.retry_policy import (
     decide_retry_schedule,
 )
 
+logger = logging.getLogger(__name__)
+
+#: The scale `spend_ceiling_usd` accepts, so the estimate can be sent straight back.
+_USD_SCALE = Decimal("0.00000001")
+
 _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
+
+
+def _refusal_code(exc: RunGroupRefused) -> str:
+    """A schedule refusal carries its registry reason. Any other is one fixed code:
+    its text can name an image or an endpoint, and free text has no bound."""
+    return exc.reason.value if isinstance(exc, RunGroupRetryExhausted) else "refused"
 
 
 class RunGroupCredentialRefused(RunGroupRefused):
@@ -168,6 +181,8 @@ class GroupOperatorRetryStateRead:
     retryable_count: int
     unavailable_count: int
     recoverable_count: int = 0
+    #: 458: what replacing every retryable slot is estimated to cost.
+    retryable_estimated_usd: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +244,8 @@ class OperatorRetryResult:
     skipped_count: int
     replayed: bool
     replacement_job_ids: tuple[UUID, ...]
+    #: 458: why each skipped slot got no replacement; empty on a replay.
+    skipped_reasons: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,7 +518,39 @@ async def read_run_group_operator_retry_state(
     active_count, pending_count, retryable_count, failed_count, recoverable_count = (
         int(value) for value in row
     )
+    # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
+    slots = {
+        job_id: count
+        for job_id, count in await session.execute(
+            sa.select(JobSubmission.job_id, sa.func.count())
+            .select_from(RunGroupAttemptCurrentExecution)
+            .join(RunGroupAttemptExecution, current_join)
+            .join(
+                JobSubmission,
+                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+            )
+            .where(
+                RunGroupAttemptExecution.group_id == group_id,
+                retryable,
+                # The retry skips a source that holds a trial (`retained_trials`).
+                ~sa.exists().where(Trial.job_id == JobSubmission.job_id),
+            )
+            .group_by(JobSubmission.job_id)
+        )
+    }
+    sources = await session.scalars(
+        sa.select(JobSubmission)
+        .options(
+            load_only(JobSubmission.estimated_usd, JobSubmission.harbor_job_config),
+            selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
+        )
+        .where(JobSubmission.job_id.in_(slots))
+    )
     return GroupOperatorRetryStateRead(
+        retryable_estimated_usd=sum(
+            (_slot_spend_or_zero(source) * slots[source.job_id] for source in sources),
+            Decimal(0),
+        ).quantize(_USD_SCALE, rounding=ROUND_CEILING),
         active_count=active_count,
         pending_count=pending_count,
         retryable_count=retryable_count,
@@ -715,6 +764,15 @@ def _estimated_slot_spend(source: JobSubmission) -> Decimal:
     ):
         raise RunGroupRefused("retry source has no frozen spend denominator")
     return total_estimate / Decimal(len(targets) * attempts)
+
+
+def _slot_spend_or_zero(source: JobSubmission) -> Decimal:
+    """A slot's estimate as a replacement will store it (`estimated_usd` is a float),
+    so the sum is what `_retained_group_spend` later adds up, never a hair below it."""
+    try:
+        return Decimal(str(float(_estimated_slot_spend(source))))
+    except RunGroupRefused:
+        return Decimal(0)  # no frozen denominator: the retry itself refuses this slot
 
 
 async def _retained_group_spend(
@@ -1524,9 +1582,14 @@ async def retry_run_group_failures(
     ) + spend_ceiling_usd
     replacement_job_ids: list[UUID] = []
     credential_refusal: RunGroupCredentialRefused | None = None
+    skipped_reasons: Counter[str] = Counter()
     remaining = max_replacements
     for source_job_id, source_rows in rows_by_source.items():
-        if source_job_id in retained_trial_jobs or len(source_rows) > remaining:
+        if source_job_id in retained_trial_jobs:
+            skipped_reasons["retained_trials"] += len(source_rows)
+            continue
+        if len(source_rows) > remaining:
+            skipped_reasons["replacement_limit"] += len(source_rows)
             continue
         source_replacements: list[UUID] = []
         try:
@@ -1553,6 +1616,7 @@ async def retry_run_group_failures(
                     source_replacements.append(result.execution.job_id)
         except RunGroupCredentialRefused as exc:
             credential_refusal = exc
+            skipped_reasons[_CREDENTIAL_REFUSAL_PREFIX.rstrip(": ")] += len(source_rows)
             await session.execute(
                 sa.update(RunGroupAttemptExecution)
                 .where(
@@ -1566,7 +1630,9 @@ async def retry_run_group_failures(
                 )
             )
             continue
-        except RunGroupRefused:
+        except RunGroupRefused as exc:
+            logger.info("operator retry skipped source %s: %s", source_job_id, exc)
+            skipped_reasons[_refusal_code(exc)] += len(source_rows)
             continue
         replacement_job_ids.extend(source_replacements)
         remaining -= len(source_replacements)
@@ -1580,6 +1646,7 @@ async def retry_run_group_failures(
         affected_count=affected_count,
         created_count=request.created_count,
         skipped_count=request.skipped_count,
+        skipped_reasons=dict(skipped_reasons),
         replayed=False,
         replacement_job_ids=tuple(replacement_job_ids),
     )

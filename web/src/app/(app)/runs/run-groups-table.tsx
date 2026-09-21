@@ -178,7 +178,8 @@ function GroupRow({
 }) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
-  const [retrySpend, setRetrySpend] = useState("0");
+  // 458: null until typed in, so the limit follows the retry-state's estimate.
+  const [typedRetrySpend, setRetrySpend] = useState<string | null>(null);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
@@ -218,10 +219,16 @@ function GroupRow({
     },
   });
   const retryableCount = retryState.data?.retryableCount ?? 0;
+  const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
+  const retrySpend = typedRetrySpend ?? retryEstimate;
   const retry = useMutation({
     mutationFn: () => {
       if (retryableCount === 0) {
         throw new Error("No retryable failed runs remain.");
+      }
+      // A kept intent is for a resend of the same request, so a new limit is a new one.
+      if (retryIntent.current?.spendCeilingUsd !== retrySpend) {
+        retryIntent.current = null;
       }
       const intent = (retryIntent.current ??= {
         idempotencyKey: crypto.randomUUID(),
@@ -519,7 +526,7 @@ function GroupRow({
             {retryableCount > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
                 <label className="grid gap-1">
-                  Additional retry spend
+                  Retry spend limit (USD)
                   <input
                     type="number"
                     min="0"
@@ -541,11 +548,18 @@ function GroupRow({
                 >
                   {retry.isPending ? "Retrying…" : "Retry failed"}
                 </button>
+                <span className="text-muted">
+                  estimated ${retryEstimate} for {retryableCount} runs
+                </span>
               </div>
             ) : null}
             {retry.data ? (
-              <span role="status" className="text-ok">
+              <span
+                role={retry.data.createdCount === 0 ? "alert" : "status"}
+                className={retry.data.createdCount === 0 ? "text-err" : "text-ok"}
+              >
                 {retry.data.affectedCount} affected · {retry.data.createdCount} created · {retry.data.skippedCount} skipped
+                {skippedReasonText(retry.data.skippedReasons)}
                 {retry.data.replayed ? " · idempotent replay" : ""}
               </span>
             ) : null}
@@ -794,6 +808,36 @@ function GroupRow({
       </td>
     </tr>
   );
+}
+
+/** 458: API refusal codes in words; an unlisted reason shows as the API wrote it. */
+const SKIPPED_REASON_LABELS: Readonly<Record<string, string>> = {
+  spend_ceiling_exceeded: "over the spend limit",
+  retry_count_exhausted: "out of retries",
+  schedule_window_exceeded: "past the retry window",
+  replacement_limit: "over the replacement limit",
+  retained_trials: "already hold a result",
+  credential_unavailable: "credential unavailable",
+  refused: "refused by the platform (see the API log)",
+};
+
+function skippedReasonText(reasons: Readonly<Record<string, number>>): string {
+  const parts = Object.entries(reasons).map(
+    ([reason, count]) => `${count} ${SKIPPED_REASON_LABELS[reason] ?? reason}`,
+  );
+  return parts.length > 0 ? `: ${parts.join(", ")}` : "";
+}
+
+/** Exact on the API's decimal string: a float would round 1.000000000001 down. */
+function roundUpToCents(usd: string): string {
+  const match = /^(\d+)(?:\.(\d*))?$/.exec(usd.trim());
+  if (!match) return "0";
+  const fraction = (match[2] ?? "").padEnd(2, "0");
+  const remainder = /[1-9]/.test(fraction.slice(2)) ? BigInt(1) : BigInt(0);
+  const cents = BigInt(match[1] ?? "0") * BigInt(100) + BigInt(fraction.slice(0, 2)) + remainder;
+  if (cents === BigInt(0)) return "0";
+  const text = cents.toString().padStart(3, "0");
+  return `${text.slice(0, -2)}.${text.slice(-2)}`;
 }
 
 function isValidRetrySpend(value: string): boolean {
