@@ -1900,6 +1900,13 @@ async def _ingest_failed_source(session, created) -> JobSubmission:
     return source
 
 
+def _retry_state(response) -> dict[str, object]:
+    """The retry-state body with its estimate as a number, so `0` equals `0.0`."""
+    body = response.json()
+    body["retryable_estimated_usd"] = Decimal(body["retryable_estimated_usd"])
+    return body
+
+
 async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
     client, session, users
 ) -> None:
@@ -1916,12 +1923,13 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
     state = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert state.json() == {
+    assert _retry_state(state) == {
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
         "recoverable_count": 4,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     response = await client.post(
@@ -1955,6 +1963,209 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
         )
     )
     assert reasons == {SystemErrorKind.PLATFORM_FAILURE}
+
+
+async def test_a_retry_that_creates_nothing_says_why_and_the_state_prices_it(
+    client, session, users
+) -> None:
+    """458: run group 8f46380b. `fail_unstarted_launch` wrote `image_publish_failed`,
+    not retryable, $1.50 a slot, and the runs table sent a $0 ceiling."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-zero-ceiling"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "image_publish_failed"
+    source.failure_retryable = False
+    source.estimated_usd = 6.0
+    await session.flush()
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.json()["retryable_count"] == 4
+    assert Decimal(state.json()["retryable_estimated_usd"]) == Decimal("6")
+
+    silent = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-zero-ceiling-1",
+            "max_replacements": 256,
+            "spend_ceiling_usd": "0",
+        },
+        headers=as_user(USER),
+    )
+    assert silent.status_code == 202, silent.text
+    assert silent.json()["created_count"] == 0
+    assert silent.json()["skipped_reasons"] == {"spend_ceiling_exceeded": 4}
+
+    priced = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-zero-ceiling-2",
+            "max_replacements": 256,
+            "spend_ceiling_usd": state.json()["retryable_estimated_usd"],
+        },
+        headers=as_user(USER),
+    )
+    assert priced.status_code == 202, priced.text
+    assert priced.json()["created_count"] == 4
+    assert priced.json()["skipped_reasons"] == {}
+
+
+async def test_a_tiny_retry_estimate_is_fixed_point_never_an_exponent(
+    client, session, users
+) -> None:
+    """PR 452 Codex: `str(Decimal("4E-8") / 4)` is `1E-8`; the runs table reads a
+    plain decimal, so an exponent put its limit back to 0 and every slot was skipped."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-tiny-estimate"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "image_publish_failed"
+    source.failure_retryable = False
+    source.estimated_usd = 0.00000004
+    await session.flush()
+
+    state = await client.get(
+        f"/run-groups/{created.json()['group_id']}/retry-state", headers=as_user(USER)
+    )
+
+    text = state.json()["retryable_estimated_usd"]
+    assert "e" not in text.lower(), text
+    assert Decimal(text) == Decimal("0.00000004")
+
+
+async def test_the_estimate_funds_every_slot_when_the_split_is_not_exact(
+    client, session, users
+) -> None:
+    """PR 452 Codex: a replacement stores its per-slot estimate as a float, so three
+    thirds of a cent add up to more than the cent the exact sum advertised."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="operator-retry-uneven-split")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 3
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "image_publish_failed"
+    source.failure_retryable = False
+    source.estimated_usd = 0.01
+    await session.flush()
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-uneven-split-1",
+            "max_replacements": 256,
+            "spend_ceiling_usd": state.json()["retryable_estimated_usd"],
+        },
+        headers=as_user(USER),
+    )
+
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["skipped_reasons"] == {}
+    assert retried.json()["created_count"] == 3
+
+
+async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
+    client, session, users
+) -> None:
+    """A retained `Trial` row (what ingest writes) keeps its source from being rerun;
+    an unlisted refusal is one fixed code, never the refusal's own text."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-retained-trial"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "image_publish_failed"
+    source.failure_retryable = False
+    source.estimated_usd = 6.0
+    session.add(Job(job_id=source_id, harbor_payload={}))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=source_id,
+            trial_name="retained-success",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+
+    # PR 452 Codex: the retry skips this source, so the estimate must not price it.
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert Decimal(state.json()["retryable_estimated_usd"]) == 0
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-retained-trial-1",
+            "max_replacements": 256,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0
+    assert response.json()["skipped_reasons"] == {"retained_trials": 4}
+
+
+def test_a_refusal_outside_the_registry_is_one_fixed_code() -> None:
+    """Review 6: a dead-image refusal's text names image references, and a map keyed
+    by free text grows with every distinct failure."""
+    from ge_api.services.run_group_retries import _refusal_code
+
+    refused = RunGroupRefused("sandbox image us-east1-docker.pkg.dev/p/ge/x@sha256:ab")
+    assert _refusal_code(refused) == "refused"
 
 
 async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
@@ -2184,6 +2395,7 @@ async def test_operator_retry_rolls_back_a_partially_affordable_source(
     assert bounded.json()["affected_count"] == 4
     assert bounded.json()["created_count"] == 0
     assert bounded.json()["skipped_count"] == 4
+    assert bounded.json()["skipped_reasons"] == {"replacement_limit": 4}
 
     refused = await client.post(
         f"/run-groups/{group_id}/retry",
@@ -2203,6 +2415,7 @@ async def test_operator_retry_rolls_back_a_partially_affordable_source(
         "skipped_count": 4,
         "replayed": False,
         "replacement_job_ids": [],
+        "skipped_reasons": {"spend_ceiling_exceeded": 4},
     }
 
     accepted = await client.post(
@@ -3718,12 +3931,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert active.status_code == 200, active.text
-    assert active.json() == {
+    assert _retry_state(active) == {
         "active_count": 4,
         "pending_count": 0,
         "retryable_count": 0,
         "unavailable_count": 0,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     source.status = RunStatus.FAILED
@@ -3735,12 +3949,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     pending = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert pending.json() == {
+    assert _retry_state(pending) == {
         "active_count": 0,
         "pending_count": 4,
         "retryable_count": 0,
         "unavailable_count": 0,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     await session.execute(
@@ -3755,12 +3970,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     retryable = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert retryable.json() == {
+    assert _retry_state(retryable) == {
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     # 445 reverses 182 here: a failure the registry will not retry is still the
@@ -3770,12 +3986,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     narrowed = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert narrowed.json() == {
+    assert _retry_state(narrowed) == {
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
         "unavailable_count": 0,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
 
     source.failure_reason = "agent_execution"
@@ -3790,12 +4007,13 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     unavailable = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert unavailable.json() == {
+    assert _retry_state(unavailable) == {
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 0,
         "unavailable_count": 4,
         "recoverable_count": 0,
+        "retryable_estimated_usd": Decimal(0),
     }
     hidden = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user("dev-reviewer")
@@ -7674,6 +7892,8 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1
     assert response.json()["skipped_count"] == 1
+    assert response.json()["skipped_reasons"] == {"credential_unavailable": 1}
+    assert private_label not in response.text
     execution = await session.scalar(
         sa.select(RunGroupAttemptExecution).where(
             RunGroupAttemptExecution.job_id == source_ids[0]
