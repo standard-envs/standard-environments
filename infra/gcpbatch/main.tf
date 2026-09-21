@@ -191,12 +191,37 @@ resource "google_storage_bucket" "batch" {
   public_access_prevention    = "enforced"
   labels                      = local.labels
   # 453: the record of every finished run; nothing here is deleted by age.
+  # 454: whatever deletes or overwrites an object, it stays restorable for 90 days.
+  soft_delete_policy {
+    retention_duration_seconds = 7776000
+  }
 }
 
-resource "google_storage_bucket_iam_member" "runner_batch_bucket" {
+# 454: a Batch VM never deletes or overwrites a stored tree; `jobs/` is its live scratch.
+# Reading is unconditional because GCS evaluates `objects.list` on the bucket, not a prefix.
+resource "google_storage_bucket_iam_member" "runner_batch_read" {
   bucket = google_storage_bucket.batch.name
-  role   = "roles/storage.objectAdmin"
+  role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.runner.email}"
+}
+
+locals {
+  batch_objects = "projects/_/buckets/${google_storage_bucket.batch.name}/objects"
+  runner_batch_writes = {
+    trees_create = { role = "roles/storage.objectCreator", prefix = "sha256/" }
+    jobs_scratch = { role = "roles/storage.objectAdmin", prefix = "jobs/" }
+  }
+}
+
+resource "google_storage_bucket_iam_member" "runner_batch_write" {
+  for_each = local.runner_batch_writes
+  bucket   = google_storage_bucket.batch.name
+  role     = each.value.role
+  member   = "serviceAccount:${google_service_account.runner.email}"
+  condition {
+    title      = "runner-${each.key}"
+    expression = "resource.name.startsWith(\"${local.batch_objects}/${each.value.prefix}\")"
+  }
 }
 
 resource "google_storage_bucket_iam_member" "worker_batch_bucket" {
