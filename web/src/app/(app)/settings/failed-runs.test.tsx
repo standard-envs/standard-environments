@@ -248,6 +248,17 @@ describe("FailedRuns", () => {
     expect(screen.getByRole("checkbox", { name: "failed" })).toBeEnabled();
   });
 
+  it("will not preview with the age box cleared, which would read as 0 days", async () => {
+    const user = userEvent.setup();
+    mount();
+
+    await user.clear(screen.getByRole("spinbutton"));
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+
+    await user.type(screen.getByRole("spinbutton"), "7");
+    expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled();
+  });
+
   it("will not preview with no status ticked", async () => {
     const user = userEvent.setup();
     mount();

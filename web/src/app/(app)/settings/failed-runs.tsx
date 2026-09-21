@@ -111,7 +111,9 @@ export function FailedRuns() {
   const purge = useExecuteRunPurge();
 
   const days = Number(olderThanDays);
-  const validDays = Number.isInteger(days) && days >= 0 && days <= 36500;
+  // `Number("")` is 0, the widest cutoff, so a cleared box is not a number here.
+  const validDays =
+    olderThanDays.trim() !== "" && Number.isInteger(days) && days >= 0 && days <= 36500;
   const acts = preview.data?.jobIds.length ?? 0;
   // A running purge cannot be undone, so the filter holds still until it answers.
   const locked = purge.isPending;
