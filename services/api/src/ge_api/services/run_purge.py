@@ -232,7 +232,8 @@ def _local_target(job: JobSubmission, data_root: Path) -> Path | None:
     if not job.output_dir:
         return None
     target = batch_job_dir(Path(job.output_dir)) or local_run_folder(job)
-    if target is None:
+    # `batch_job_dir` checks the shape, not the owner: the folder must be this job's.
+    if target is None or target.name != str(job.job_id):
         return None
     try:
         target.resolve().relative_to(data_root.resolve())
@@ -395,9 +396,20 @@ async def _purge_one_job(
 async def _record_outcome(
     session: AsyncSession, purge_id: UUID, outcome: PurgeJobOutcome
 ) -> None:
+    """The outcome row and the header's running totals, in one commit: no later
+    step can leave the header at zero for jobs whose files went."""
     row = outcome.as_row()
     row.purge_id = purge_id
     session.add(row)
+    await session.execute(
+        sa.update(RunPurge)
+        .where(RunPurge.purge_id == purge_id)
+        .values(
+            bucket_objects_deleted=RunPurge.bucket_objects_deleted
+            + outcome.bucket_objects_deleted,
+            local_bytes_freed=RunPurge.local_bytes_freed + outcome.local_bytes_freed,
+        )
+    )
     await session.commit()
 
 
@@ -424,7 +436,6 @@ async def execute_purge(
     session.add(purge)
     await session.commit()
     purge_id = purge.purge_id
-    outcomes: list[PurgeJobOutcome] = []
     for job_id in entry.job_ids:
         outcome = None
         try:
@@ -445,16 +456,6 @@ async def execute_purge(
                 )
             )
             await _record_outcome(session, purge_id, outcome)
-        outcomes.append(outcome)
-    await session.execute(
-        sa.update(RunPurge)
-        .where(RunPurge.purge_id == purge_id)
-        .values(
-            bucket_objects_deleted=sum(o.bucket_objects_deleted for o in outcomes),
-            local_bytes_freed=sum(o.local_bytes_freed for o in outcomes),
-        )
-    )
-    await session.commit()
     done = await session.get(
         RunPurge,
         purge_id,

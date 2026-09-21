@@ -889,3 +889,65 @@ async def test_an_age_too_large_for_a_date_is_a_validation_error(
         headers=as_user(ADMIN),
     )
     assert response.status_code == 422, response.text
+
+
+async def test_a_batch_job_whose_path_names_another_run_deletes_nothing(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """PR review: `batch_job_dir` checks the folder's shape and `handle.json`, not whose
+    folder it is, so a stale `output_dir` would have removed another run's tree."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    kept = await _job(
+        session, runs_root, environment="gcpbatch", status=RunStatus.SUCCEEDED
+    )
+    stale = await _job(session, runs_root, environment="gcpbatch")
+    stale.output_dir = kept.output_dir
+    await session.flush()
+
+    preview = await _preview(client, lanes=["gcpbatch"])
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    outcome = purge.json()["outcomes"][0]
+    assert outcome["job_id"] == str(stale.job_id)
+    assert outcome["local_bytes_freed"] == 0
+    assert Path(kept.output_dir).is_dir()
+    assert preview["local_bytes_estimate"] == 0
+
+
+async def test_the_purge_totals_are_durable_as_each_job_commits(
+    session, users, api_app, client, tmp_path, monkeypatch
+) -> None:
+    """PR review: the totals were one update after the loop; when it failed, the header
+    kept zeros for good, since the token was spent and every job already committed."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(session, runs_root)
+    (Path(job.output_dir) / "result.json").write_text("x" * 64)
+    preview = await _preview(client, lanes=["docker"])
+    real_commit = session.commit
+    calls = {"n": 0}
+
+    async def a_commit_after_the_jobs_fails() -> None:
+        calls["n"] += 1
+        if calls["n"] == 3:  # 1 is the header, 2 is the one job, 3 was the totals
+            raise ConnectionError("server closed the connection")
+        await real_commit()
+
+    monkeypatch.setattr(session, "commit", a_commit_after_the_jobs_fails)
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    assert purge.status_code == 200, purge.text
+    assert purge.json()["local_bytes_freed"] >= 64
+    stored = await session.scalar(
+        sa.select(RunPurge.local_bytes_freed).where(
+            RunPurge.purge_id == UUID(purge.json()["purge_id"])
+        )
+    )
+    assert stored == purge.json()["local_bytes_freed"]
