@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T03:47:25.083187+00:00",
+    "extracted_at": "2026-09-21T03:47:56.607466+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -299,13 +299,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-18T18:46:54Z",
+      "timestamp": "2026-09-21T03:47:56Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2ef38c9af5791b2482afdfc5ae77dda688004e19e92eb3653ff17b8dd15613d1",
-        "word_count": 1004,
+        "sha256": "de372e857ea557e496b78d9370c5efa698705acfa6067291005908f7b43d0597",
+        "word_count": 1034,
         "verified_count": 1
       }
     },
@@ -10054,7 +10054,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 141,
+        "line_number": 144,
         "raw_target": "../architectures/run-submission.md"
       }
     },
