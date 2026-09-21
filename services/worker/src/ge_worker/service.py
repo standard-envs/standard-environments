@@ -3250,7 +3250,7 @@ class JobService:
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
         """445: a batch job's local trees were ingest scratch and go; 457: a local
-        lane's run folder is uploaded and kept. Either way the bucket holds the record."""
+        lane's run folder is uploaded and kept. The bucket holds the record."""
         if job.environment in LOCAL_SHIP_LANES:
             await self._ship_local_output(job)
             return

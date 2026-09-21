@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T04:03:20.081159+00:00",
+    "extracted_at": "2026-09-21T04:04:36.214720+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
