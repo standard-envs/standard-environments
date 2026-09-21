@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-20T23:29:17.250906+00:00",
+    "extracted_at": "2026-09-21T01:50:49.395804+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -468,13 +468,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-19T00:58:27Z",
+      "timestamp": "2026-09-21T01:50:13Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1025c60877e80bbcc2e4d2b9bf9a79c91178533f810cd78939f5da55b42c7e30",
-        "word_count": 2609,
+        "sha256": "74ba9e7392aa7c43e5dc1ce8b2cd3c6be2d3b30601639706cb8572902414c5be",
+        "word_count": 2746,
         "verified_count": 1
       }
     },
@@ -868,13 +868,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-20T23:29:16Z",
+      "timestamp": "2026-09-21T01:50:13Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "669e0cf1f3337c54f36b8c1646754f123c5b58045be352d69c09845d2557bf6b",
-        "word_count": 3402,
+        "sha256": "16474d15e14456a3376e4b13588eea5b4031dbb13bf0c3d7d69e28fca5e83a66",
+        "word_count": 3408,
         "verified_count": 1
       }
     },
@@ -11080,7 +11080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 229,
+        "line_number": 244,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -11094,7 +11094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 243,
+        "line_number": 258,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -11108,7 +11108,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 286,
+        "line_number": 301,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -11122,7 +11122,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 304,
+        "line_number": 319,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
@@ -14265,7 +14265,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 236,
+        "line_number": 237,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -14279,7 +14279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 243,
+        "line_number": 244,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14293,7 +14293,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 275,
+        "line_number": 276,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
