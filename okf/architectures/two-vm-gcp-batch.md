@@ -190,7 +190,8 @@ skips.
    before any agent starts if it never can. It holds no shell variable, because Batch
    substitutes them before the shell runs. It assumes a bridged, unprivileged container: task
    Compose may set only permitted keys and in-directory paths, with no per-dataset exception,
-   so `privileged`, `cap_add`, `pid: host`, host mounts and the Docker socket are refused
+   so `privileged`, `cap_add`, `pid: host` and any host path outside the task directory (the
+   Docker socket included) are refused; the platform's own log and artifact folders are allowed
    (`compose_networks.py`, ticket 456; see `okf/architectures/aws-batch.md`).
    Live probes on 2026-09-20 (ticket 454): before, an agent-like container got a working token
    holding create, delete, get and list on the whole bucket; after, it is refused while DNS and
