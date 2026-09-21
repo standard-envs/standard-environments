@@ -18,7 +18,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from ge_api.db.tables import (
     JobProviderPhase,
@@ -34,6 +34,7 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
     local_run_folder,
 )
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_core.harbor.batch_evidence import batch_job_dir
 from ge_core.ports.runner import RunStatus
 
@@ -45,6 +46,7 @@ MIN_PURGE_AGE = timedelta(hours=24)
 #: Never eligible regardless of caller input -- the query never admits any
 #: other status, whatever a caller upstream of this module passes in.
 PURGEABLE_STATUSES = frozenset({RunStatus.FAILED, RunStatus.CANCELLED})
+_ACTIVE_STATUSES = (RunStatus.PENDING, RunStatus.RUNNING)
 
 _PREVIEW_TTL_SECONDS = 600.0
 _PREVIEW_CACHE_LIMIT = 256
@@ -125,16 +127,33 @@ def _has_graded_trial_clause() -> sa.ColumnElement[bool]:
     )
 
 
+def _feeds_an_active_regrade_clause() -> sa.ColumnElement[bool]:
+    """A pending or running regrade reads this job's trial folder in place
+    (`prepare_grading_retry` symlinks it), so the source stays until it ends."""
+    regrade = aliased(JobSubmission)
+    return (
+        sa.select(regrade.job_id)
+        .join(Trial, regrade.retry_of_trial_id == Trial.trial_id)
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            regrade.status.in_(_ACTIVE_STATUSES),
+        )
+        .exists()
+    )
+
+
 def eligible_jobs_query(filters: RunPurgeFilterValues) -> sa.Select[Any]:
     """Never eligible is enforced here, not by the caller's input: `statuses`
     is intersected with `PURGEABLE_STATUSES` before it ever reaches the SQL."""
     statuses = tuple(PURGEABLE_STATUSES & filters.statuses)
     stmt = sa.select(JobSubmission).where(
+        JobSubmission.kind == HARBOR_RUN_KIND,
         JobSubmission.status.in_(statuses),
         JobSubmission.finished_at.is_not(None),
         JobSubmission.finished_at <= _cutoff(filters.older_than_days),
         JobSubmission.purged_at.is_(None),
         ~_has_graded_trial_clause(),
+        ~_feeds_an_active_regrade_clause(),
     )
     if filters.lanes:
         stmt = stmt.where(JobSubmission.environment.in_(filters.lanes))
@@ -280,10 +299,19 @@ async def _purge_bucket(
         except Exception as exc:  # noqa: BLE001 -- the audit row still owes the count
             raise _BucketStepFailed(deleted, exc) from exc
         finally:
-            close = getattr(store, "close", None)
-            if close is not None:
-                await close()
+            await _close_store(store)
     return deleted
+
+
+async def _close_store(store: Any) -> None:
+    """A close that fails must not hide the objects `delete_prefix` already removed."""
+    close = getattr(store, "close", None)
+    if close is None:
+        return
+    try:
+        await close()
+    except Exception as exc:  # noqa: BLE001 -- the deletion already happened
+        logger.warning("run purge bucket close failed (%s)", type(exc).__name__)
 
 
 def _purge_local_sync(target: Path) -> int:
@@ -306,7 +334,14 @@ async def _purge_one_job(
     live_relay_store: LiveRelayStore,
     data_root: Path,
 ) -> PurgeJobOutcome:
-    job = await session.get(JobSubmission, job_id)
+    # The lock `ingest_job_result` takes, held to this job's commit: a grade cannot
+    # land between the eligibility read below and the deletes.
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if job is None:
         return PurgeJobOutcome(
             job_id, "", False, 0, 0, "database", "job no longer exists"

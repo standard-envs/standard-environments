@@ -10456,6 +10456,18 @@
             ],
             "title": "N Total Trials"
           },
+          "purged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purged At"
+          },
           "redacted": {
             "default": false,
             "title": "Redacted",

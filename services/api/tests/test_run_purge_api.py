@@ -57,6 +57,7 @@ async def _job(
     with_reward: bool = False,
     with_criterion: bool = False,
     with_phase: bool = False,
+    kind: str = "harbor_run",
 ) -> JobSubmission:
     job_id = uuid4()
     if environment == "docker":
@@ -75,6 +76,7 @@ async def _job(
         env=[],
         credentials=[],
         submitted_by=RUNNER,
+        kind=kind,
         status=status,
         environment=environment,
         harbor_job_config={},
@@ -512,7 +514,8 @@ async def test_a_purged_run_group_job_keeps_its_rows_its_spend_and_its_lineage(
     shown = await client.get(
         "/runs", params={"include_purged": "true"}, headers=as_user(USER)
     )
-    assert str(job_id) in {row["job_id"] for row in shown.json()["items"]}
+    rows = {row["job_id"]: row for row in shown.json()["items"]}
+    assert rows[str(job_id)]["purged_at"] is not None
 
 
 async def test_a_failure_midway_keeps_the_stamps_of_the_jobs_already_purged(
@@ -671,3 +674,139 @@ async def test_objects_deleted_before_a_bucket_failure_are_still_counted(
     assert (outcome["purged"], outcome["failed_step"]) == (False, "bucket")
     assert outcome["bucket_objects_deleted"] == 1
     assert Path(job.output_dir).is_dir()
+
+
+async def test_a_gate_or_analysis_job_is_never_a_run_to_purge(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """PR review: `job_submissions` also holds gate and trial-analysis jobs
+    (`GATE_KIND`, `TRIAL_ANALYZE_KIND`); `list_runs` filters on kind, this did not."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    gate = await _job(session, runs_root, kind="validity_gate")
+    analysis = await _job(session, runs_root, kind="trial_analyze")
+    run = await _job(session, runs_root)
+
+    preview = await _preview(client, lanes=["docker"])
+
+    assert preview["job_ids"] == [str(run.job_id)]
+    assert {str(gate.job_id), str(analysis.job_id)}.isdisjoint(preview["job_ids"])
+
+
+async def test_a_source_feeding_an_active_regrade_is_left_alone(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """PR review: `prepare_grading_retry` symlinks the source's trial folder, so the
+    source stays while a regrade (the row `jobs.py` writes for one) is active."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    source = await _job(session, runs_root)
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=source.job_id,
+        trial_name="t1",
+        task_name="acme/unindexed",
+        agent_name="nop",
+        submitted_by=RUNNER,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        env=[],
+        credentials=[],
+        submitted_by=RUNNER,
+        kind="harbor_run",
+        retry_of_trial_id=trial.trial_id,
+        source_evidence_digest="sha256:" + "a" * 64,
+        status=RunStatus.PENDING,
+        environment="docker",
+        harbor_job_config={},
+    )
+    session.add(regrade)
+    await session.flush()
+
+    held = await _preview(client, lanes=["docker"])
+    assert str(source.job_id) not in held["job_ids"]
+
+    regrade.status = RunStatus.FAILED
+    await session.flush()
+    freed = await _preview(client, lanes=["docker"])
+    assert str(source.job_id) in freed["job_ids"]
+
+
+async def test_a_close_failure_keeps_the_count_of_objects_already_deleted(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """PR review: a `close()` that raised in `finally` skipped `_BucketStepFailed`, so
+    the audit row said no objects went and named no failed step."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(session, runs_root, environment="gcpbatch", with_phase=True)
+    bucket = LocalNamedObjectStore(tmp_path / "agent-bucket")
+    await bucket.write(f"jobs/{job.job_id}/agent/live/meta.json", b"{}")
+
+    class _ClosesBadly:
+        async def delete_prefix(self, prefix: str) -> int:
+            return await bucket.delete_prefix(prefix)
+
+        async def close(self) -> None:
+            raise RuntimeError("session already closed")
+
+    async def _relay(job, phase):
+        return _ClosesBadly()
+
+    api_app.state.live_relay_store = _relay
+    try:
+        preview = await _preview(client, lanes=["gcpbatch"])
+        purge = await client.post(
+            "/admin/runs/purge",
+            json={"preview_token": preview["preview_token"]},
+            headers=as_user(ADMIN),
+        )
+    finally:
+        del api_app.state.live_relay_store
+
+    outcome = purge.json()["outcomes"][0]
+    assert outcome["bucket_objects_deleted"] == 1
+    assert (outcome["purged"], outcome["lane"]) == (True, "gcpbatch")
+
+
+async def test_the_job_row_is_locked_before_its_files_go(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """PR review: `ingest_job_result` takes `FOR UPDATE` on the job row before it writes
+    rewards; the purge read eligibility unlocked, so a grade could land mid-purge."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(session, runs_root, environment="gcpbatch", with_phase=True)
+    events: list[str] = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany) -> None:
+        if "FOR UPDATE" in statement and "job_submissions" in statement:
+            events.append("lock")
+        elif "trial_rewards" in statement:
+            events.append("eligibility")
+
+    class _Records:
+        async def delete_prefix(self, prefix: str) -> int:
+            events.append("delete")
+            return 0
+
+    async def _relay(job, phase):
+        return _Records()
+
+    connection = (await session.connection()).sync_connection
+    api_app.state.live_relay_store = _relay
+    try:
+        preview = await _preview(client, lanes=["gcpbatch"])
+        sa.event.listen(connection, "before_cursor_execute", _record)
+        purge = await client.post(
+            "/admin/runs/purge",
+            json={"preview_token": preview["preview_token"]},
+            headers=as_user(ADMIN),
+        )
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", _record)
+        del api_app.state.live_relay_store
+
+    assert purge.json()["outcomes"][0]["job_id"] == str(job.job_id)
+    assert events == ["lock", "eligibility", "delete"]

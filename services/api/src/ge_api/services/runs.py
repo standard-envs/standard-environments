@@ -311,6 +311,7 @@ def run_read(row: RunRow, principal: Principal) -> RunRead:
         submitted_at=job.submitted_at,
         started_at=job.started_at,
         finished_at=job.finished_at,
+        purged_at=job.purged_at,
         attempts=job.attempts,
         last_error=job.last_error,
         failure_stage=job.failure_stage,

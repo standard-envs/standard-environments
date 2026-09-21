@@ -2485,6 +2485,8 @@ class RunRead(BaseModel):
     submitted_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    #: 455: set when an admin purged this run's files; seen only with `include_purged`.
+    purged_at: datetime | None = None
     attempts: int = 0
     #: The worker or server error that ended the run. Public on every visible
     #: row, by ruling.
