@@ -7747,6 +7747,8 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1
     assert response.json()["skipped_count"] == 1
+    assert response.json()["skipped_reasons"] == {"credential_unavailable": 1}
+    assert private_label not in response.text
     execution = await session.scalar(
         sa.select(RunGroupAttemptExecution).where(
             RunGroupAttemptExecution.job_id == source_ids[0]

@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from ge_api.db.tables import (
     Job,
@@ -514,7 +514,8 @@ async def read_run_group_operator_retry_state(
     sources = await session.scalars(
         sa.select(JobSubmission)
         .options(
-            selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets)
+            load_only(JobSubmission.estimated_usd, JobSubmission.harbor_job_config),
+            selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
         )
         .select_from(RunGroupAttemptCurrentExecution)
         .join(RunGroupAttemptExecution, current_join)
