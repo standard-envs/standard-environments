@@ -424,6 +424,7 @@ async def list_runs(
     submitted_by: str | None = None,
     q: str | None = None,
     since: datetime | None = None,
+    include_purged: bool = False,
     sort: RunSort = RunSort.SUBMITTED_AT,
     order: SortOrder = SortOrder.DESC,
     limit: int,
@@ -450,6 +451,9 @@ async def list_runs(
     ]
     if graded_only:
         conditions.append(completed_graded_run())
+    if not include_purged:
+        # 455: a purged run's files are gone; it is listed only when asked for.
+        conditions.append(JobSubmission.purged_at.is_(None))
     if statuses:
         conditions.append(JobSubmission.status.in_(list(statuses)))
     if task_id is not None:

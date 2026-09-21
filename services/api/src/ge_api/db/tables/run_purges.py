@@ -1,10 +1,5 @@
-"""Category B -- the audit trail for admin run purges (455).
-
-`run_purges` carries no foreign key to `job_submissions`: the whole point of
-the row is to survive the jobs it describes. `RunPurgeJobOutcome.job_id` is
-likewise a plain column rather than a foreign key -- the job it names is
-usually gone by the time the row is read.
-"""
+"""Category B: the audit trail for admin run purges (455). Job ids are plain
+columns, not foreign keys, so the record never depends on the rows it names."""
 
 from __future__ import annotations
 

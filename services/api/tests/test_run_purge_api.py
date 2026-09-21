@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,9 +68,17 @@ async def _job(
     with_phase: bool = False,
 ) -> JobSubmission:
     job_id = uuid4()
-    output_dir = runs_root / environment / str(job_id)
+    if environment == "docker":
+        # `LocalHarborRunner.job_dir`: `<work_dir>/<job_id>/jobs/<job_id>`.
+        job_dir = runs_root / str(job_id)
+        output_dir = job_dir / "jobs" / str(job_id)
+    else:
+        # `batch_job_dir`: `<work_dir>/<lane>/<job_id>/grader/jobs/<job_id>`, a handle.
+        job_dir = runs_root / environment / str(job_id)
+        output_dir = job_dir / "grader" / "jobs" / str(job_id)
     output_dir.mkdir(parents=True)
-    (output_dir / "harbor.log").write_text("harbor: done\n")
+    (job_dir / "handle.json").write_text("{}")
+    (job_dir / "harbor.log").write_text("harbor: done\n")
     job = JobSubmission(
         job_id=job_id,
         env=[],
@@ -291,6 +299,7 @@ async def test_stop_on_first_failure_leaves_database_rows_intact_when_bucket_fai
     # database: untouched.
     still_there = await session.get(JobSubmission, job.job_id)
     assert still_there is not None
+    assert still_there.purged_at is None
 
 
 async def test_local_failure_stops_before_the_database_step(
@@ -324,9 +333,10 @@ async def test_local_failure_stops_before_the_database_step(
 
     still_there = await session.get(JobSubmission, job.job_id)
     assert still_there is not None
+    assert still_there.purged_at is None
 
 
-async def test_the_full_order_bucket_then_local_then_database(
+async def test_the_full_order_bucket_then_local_then_the_stamp(
     session, users, api_app, client, tmp_path
 ) -> None:
     runs_root = _point_data_root(api_app, tmp_path / "ge-data")
@@ -356,7 +366,9 @@ async def test_the_full_order_bucket_then_local_then_database(
 
     assert not await store.exists(f"jobs/{job.job_id}/agent/live/meta.json")
     assert not Path(job.output_dir).exists()
-    assert await session.get(JobSubmission, job.job_id) is None
+    # O1 (principal, 2026-09-21): the files go and the row stays, stamped.
+    await session.refresh(job)
+    assert job.purged_at is not None
 
 
 async def test_a_blob_shared_with_another_job_survives(
@@ -428,9 +440,88 @@ async def test_dry_run_preview_changes_nothing(
 
     still_there = await session.get(JobSubmission, job.job_id)
     assert still_there is not None
+    assert still_there.purged_at is None
     assert Path(job.output_dir).is_dir()
     no_audit = (await session.scalars(sa.select(RunPurge))).all()
     assert no_audit == []
 
     after = await _preview(client)
     assert after["total"] == before["total"]
+
+
+async def test_a_purged_run_group_job_keeps_its_rows_its_spend_and_its_lineage(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """455, measured 2026-09-21: 180 of 195 eligible jobs carry a RESTRICT
+    `run_group_attempt_executions` row and 10 carry spend, so the rows stay."""
+    from test_run_groups_api import USER, _benchmark, _request
+
+    from ge_api.db.tables import CostAttribution, RunGroupAttemptExecution
+
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="purge-run-group-job"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    job_id = UUID(created.json()["children"][0]["job_id"])
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    # `LocalHarborRunner.job_dir` writes `<work_dir>/<job_id>/jobs/<job_id>`.
+    job_dir = runs_root / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    output_dir.mkdir(parents=True)
+    (job_dir / "harbor.log").write_text("harbor: image publish failed\n")
+    job.output_dir = str(output_dir)
+    job.status = RunStatus.FAILED
+    job.failure_reason = "image_publish_failed"
+    job.finished_at = _now() - _OLD
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name="t1",
+        task_name="acme/unindexed",
+        agent_name="nop",
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    session.add(CostAttribution(trial_id=trial.trial_id, job_id=job_id, user_id=USER))
+    await session.flush()
+
+    preview = await _preview(client, lanes=["docker"])
+    assert str(job_id) in preview["job_ids"]
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    assert purge.status_code == 200, purge.text
+    outcome = next(o for o in purge.json()["outcomes"] if o["job_id"] == str(job_id))
+    assert outcome["purged"] is True, outcome
+    assert not job_dir.exists()
+    await session.refresh(job)
+    assert job.purged_at is not None
+    assert await session.get(CostAttribution, trial.trial_id) is not None
+    executions = await session.scalars(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.job_id == job_id
+        )
+    )
+    assert len(list(executions)) == 4
+    again = await _preview(client, lanes=["docker"])
+    assert str(job_id) not in again["job_ids"]
+
+    listed = await client.get("/runs", headers=as_user(USER))
+    assert str(job_id) not in {row["job_id"] for row in listed.json()["items"]}
+    shown = await client.get(
+        "/runs", params={"include_purged": "true"}, headers=as_user(USER)
+    )
+    assert str(job_id) in {row["job_id"] for row in shown.json()["items"]}

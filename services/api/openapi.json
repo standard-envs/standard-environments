@@ -18880,6 +18880,18 @@
             }
           },
           {
+            "description": "Also list runs whose files an admin purged",
+            "in": "query",
+            "name": "include_purged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also list runs whose files an admin purged",
+              "title": "Include Purged",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "sort",
             "required": false,

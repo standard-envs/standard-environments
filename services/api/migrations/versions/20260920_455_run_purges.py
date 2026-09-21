@@ -74,9 +74,14 @@ def upgrade() -> None:
         sa.Column("failed_step", sa.Text(), nullable=True),
         sa.Column("reason", sa.Text(), nullable=True),
     )
+    op.add_column(
+        "job_submissions",
+        sa.Column("purged_at", sa.DateTime(timezone=True), nullable=True),
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("job_submissions", "purged_at")
     op.drop_table("run_purge_job_outcomes")
     op.drop_index("ix_run_purges_requested_by", table_name="run_purges")
     op.drop_table("run_purges")

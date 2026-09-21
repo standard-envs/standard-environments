@@ -1,17 +1,5 @@
-"""455: an admin permanently deletes failed and cancelled runs.
-
-Never eligible, enforced here rather than by the caller: `succeeded`,
-`pending`, and `running` jobs, anything younger than `MIN_PURGE_AGE`, and any
-job holding a trial that scored a reward or a criterion -- a failed job can
-still hold graded trials, and those never go.
-
-A purge removes, per job, in order, stopping on the first failure so a later
-step never runs over a job an earlier step could not finish: the bucket's
-named `jobs/<job_id>/` objects, the local run folder, then the database rows.
-`ObjectStorage` (the content-addressed store) has no delete method, so a
-content blob a phase tree's manifest points at is never removed here, even
-when nothing else references it -- see `_purge_bucket`.
-"""
+"""455: an admin purges failed and cancelled runs: their files go, their rows stay
+stamped `purged_at`, so spend, retry chains and run-group lineage stay true."""
 
 from __future__ import annotations
 
@@ -32,8 +20,6 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
-    CalibrationPoint,
-    Job,
     JobProviderPhase,
     JobSubmission,
     RunPurge,
@@ -47,7 +33,7 @@ from ge_api.services.run_outputs import (
     LaneOutputUnavailable,
     LiveRelayStore,
 )
-from ge_core.harbor.batch_evidence import batch_job_dir
+from ge_core.harbor.batch_evidence import LOCAL_JOBS_SUBDIR, batch_job_dir
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -138,6 +124,7 @@ def eligible_jobs_query(filters: RunPurgeFilterValues) -> sa.Select[Any]:
         JobSubmission.status.in_(statuses),
         JobSubmission.finished_at.is_not(None),
         JobSubmission.finished_at <= _cutoff(filters.older_than_days),
+        JobSubmission.purged_at.is_(None),
         ~_has_graded_trial_clause(),
     )
     if filters.lanes:
@@ -155,32 +142,14 @@ async def eligible_job_ids(
 async def _still_eligible(
     session: AsyncSession, job: JobSubmission, filters: RunPurgeFilterValues
 ) -> bool:
-    """Re-checked immediately before a job is purged: the preview and the
-    purge are two requests apart, and a race must never delete a job the
-    admin's preview would no longer have shown."""
-    if job.status not in (PURGEABLE_STATUSES & filters.statuses):
-        return False
-    if job.finished_at is None or job.finished_at > _cutoff(filters.older_than_days):
-        return False
-    if filters.lanes and job.environment not in filters.lanes:
-        return False
-    graded = await session.scalar(
-        sa.select(
-            sa.exists().where(
-                Trial.job_id == job.job_id,
-                sa.or_(
-                    sa.exists().where(TrialReward.trial_id == Trial.trial_id),
-                    sa.exists().where(TrialCriterionResult.trial_id == Trial.trial_id),
-                ),
-            )
-        )
-    )
-    return not bool(graded)
+    """The preview and the purge are two requests apart, so the same query decides
+    again, for this one job, immediately before its files go."""
+    stmt = eligible_jobs_query(filters).where(JobSubmission.job_id == job.job_id)
+    found = await session.scalar(stmt.with_only_columns(JobSubmission.job_id))
+    return found is not None
 
 
-# --------------------------------------------------------------------------
-# preview -- read-only, and the only way to mint a token `execute_purge` honours
-# --------------------------------------------------------------------------
+# Preview: read-only, and the only way to mint a token `execute_purge` honours.
 
 
 @dataclass(slots=True)
@@ -222,12 +191,19 @@ def _consume_preview(token: str) -> _PreviewEntry:
 
 
 def _local_target(job: JobSubmission, data_root: Path) -> Path | None:
-    """The local run folder `job.output_dir` names, or the batch job dir it
-    sits under -- only when the resolved path is inside `data_root` (455)."""
+    """The job's own folder under `data_root`: a batch job dir, else the
+    `<job_id>/jobs/<job_id>` folder `LocalHarborRunner` writes. Anything else: None."""
     if not job.output_dir:
         return None
-    output = Path(job.output_dir)
-    target = batch_job_dir(output) or output
+    output, name = Path(job.output_dir), str(job.job_id)
+    local = (output.name, output.parent.name, output.parent.parent.name) == (
+        name,
+        LOCAL_JOBS_SUBDIR,
+        name,
+    )
+    target = batch_job_dir(output) or (output.parent.parent if local else None)
+    if target is None:
+        return None
     try:
         target.resolve().relative_to(data_root.resolve())
     except ValueError:
@@ -281,19 +257,14 @@ async def preview_purge(
     )
 
 
-# --------------------------------------------------------------------------
-# purge -- bucket, then local, then database; stop on the first failure
-# --------------------------------------------------------------------------
+# Purge: bucket, then local folder, then the stamp. It stops at the first failure.
 
 
 async def _purge_bucket(
     job: JobSubmission, phases: list[str], live_relay_store: LiveRelayStore
 ) -> int:
-    """The job's named `jobs/<job_id>/...` objects (live relay batches, log
-    tails) -- never the phase tree's content-addressed blobs. Those are
-    shared by content hash and `ObjectStorage` has no delete, so a blob
-    another job's manifest still points at, or one nothing points at any
-    more, is left exactly the same way: untouched."""
+    """The job's named `jobs/<job_id>/...` objects only. Nothing under `sha256/` is
+    touched: a content-addressed blob can belong to a kept run as well (453)."""
     if job.environment not in REMOTE_PHASE_LANES or not phases:
         return 0
     deleted = 0
@@ -321,28 +292,6 @@ async def _purge_local(job: JobSubmission, data_root: Path) -> int:
     if target is None or not target.is_dir():
         return 0
     return await asyncio.to_thread(_purge_local_sync, target)
-
-
-async def _purge_database(session: AsyncSession, job_id: UUID) -> None:
-    """Children first, discovered from the real foreign keys: `calibration_points`
-    is `ON DELETE RESTRICT` against `trials`, so it is deleted explicitly before
-    the trials it blocks; `trial_rewards`, `trial_criterion_results`, `gt_grades`
-    and `trial_analyses` all cascade off `trials` and need no row of their own."""
-    trial_ids = list(
-        await session.scalars(sa.select(Trial.trial_id).where(Trial.job_id == job_id))
-    )
-    if trial_ids:
-        await session.execute(
-            sa.delete(CalibrationPoint).where(CalibrationPoint.trial_id.in_(trial_ids))
-        )
-        await session.execute(sa.delete(Trial).where(Trial.trial_id.in_(trial_ids)))
-    await session.execute(
-        sa.delete(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
-    )
-    await session.execute(sa.delete(Job).where(Job.job_id == job_id))
-    await session.execute(
-        sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
-    )
 
 
 async def _purge_one_job(
@@ -384,20 +333,8 @@ async def _purge_one_job(
             job_id, job.environment, False, bucket_deleted, 0, "local", str(exc)
         )
 
-    try:
-        async with session.begin_nested():
-            await _purge_database(session, job_id)
-    except Exception as exc:  # noqa: BLE001 -- an FK conflict must not sink the whole purge
-        logger.warning("run purge database step failed job=%s: %s", job_id, exc)
-        return PurgeJobOutcome(
-            job_id,
-            job.environment,
-            False,
-            bucket_deleted,
-            local_freed,
-            "database",
-            str(exc),
-        )
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
     return PurgeJobOutcome(
         job_id, job.environment, True, bucket_deleted, local_freed, None, None
     )
