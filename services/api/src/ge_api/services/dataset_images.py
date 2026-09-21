@@ -57,6 +57,11 @@ _CONNECTIVITY_ERRORS = frozenset(
 _PORTFOLIO_ABSENT_MARKS = ("no such file or directory", "no such file")
 
 
+#: 458: the causes a held job waits out, because infrastructure is down and nothing
+#: about the dataset is wrong. Every other code fails the job with its real cause.
+OUTAGE_CODES = frozenset({"build_host_unreachable", "registry_unreachable"})
+
+
 class ImagePublishError(RuntimeError):
     """A named refusal; `code` is stable, `detail` is for the operator."""
 

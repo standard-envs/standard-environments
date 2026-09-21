@@ -560,6 +560,139 @@ async def test_claim_restarts_a_publish_that_failed_for_a_retryable_cause(
     assert runner.submissions == []
 
 
+async def test_a_replacement_that_inherits_a_failed_publish_restarts_it(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """458, F7: `pending_publish_hold` gives a replacement its source's hold, run id
+    included; that run had failed, so before 458 no operator retry could succeed."""
+    from ge_api.services.jobs import pending_publish_hold
+    from ge_api.services.temporal_control import ImagesPublishStatus, StartedImages
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    source, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    source.pending_image_publish_run_id = "run-that-failed"
+    inherited = pending_publish_hold(source)
+    assert inherited["pending_image_publish_run_id"] == "run-that-failed"
+    source.status = RunStatus.FAILED
+    replacement, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    for name, value in inherited.items():
+        setattr(replacement, name, value)
+    await session.flush()
+
+    class FailedThenRestarted:
+        def __init__(self) -> None:
+            self.polled: list[str | None] = []
+
+        async def poll_images(self, workflow_id, *, run_id=None):
+            self.polled.append(run_id)
+            return ImagesPublishStatus(
+                done=True, failed=True, error="build_host_unreachable", retryable=True
+            )
+
+        async def start_images(self, dataset, *, force=False):
+            return StartedImages("dataset-images/plain/example", "fresh-run")
+
+    fake = FailedThenRestarted()
+    service._image_publish_client = fake
+    await service.tick()
+
+    await session.refresh(replacement)
+    assert fake.polled == ["run-that-failed"]
+    assert replacement.status is RunStatus.PENDING
+    assert replacement.pending_image_publish_run_id == "fresh-run"
+    assert runner.submissions == []
+
+
+async def test_the_publish_ceiling_wins_over_a_retryable_failure(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """458: the restart is bounded only by the hold's deadline, so the deadline is
+    checked first and a restart never extends it."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.services.temporal_control import ImagesPublishStatus, StartedImages
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class HostDown:
+        started = 0
+
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True, failed=True, error="build_host_unreachable", retryable=True
+            )
+
+        async def start_images(self, dataset, *, force=False):
+            HostDown.started += 1
+            return StartedImages("dataset-images/plain/example", "run-2")
+
+    service._image_publish_client = HostDown()
+    await service.tick()
+    await session.refresh(job)
+    held_until = job.pending_image_publish_deadline_at
+    assert job.status is RunStatus.PENDING and HostDown.started == 1
+
+    job.pending_image_publish_deadline_at = datetime.now(UTC) - timedelta(seconds=1)
+    job.available_at = datetime.now(UTC)
+    await session.flush()
+    await service.tick()
+
+    await session.refresh(job)
+    assert held_until is not None
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "image_publish_timeout"
+    assert HostDown.started == 1
+
+
+async def test_a_restart_that_cannot_reach_temporal_defers_the_claim(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """458: `start_images` failing is an outage; the claim returns with its attempt."""
+    from ge_api.services.temporal_control import ImagesPublishStatus
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    attempts_before = job.attempts
+
+    class TemporalDown:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True, failed=True, error="build_host_unreachable", retryable=True
+            )
+
+        async def start_images(self, dataset, *, force=False):
+            raise RuntimeError("temporal frontend unreachable")
+
+    service._image_publish_client = TemporalDown()
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == attempts_before
+    assert job.pending_image_publish_run_id == "run-1"
+    assert "restart failed: RuntimeError: temporal frontend unreachable" in (
+        job.last_error or ""
+    )
+
+
 async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

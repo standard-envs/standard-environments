@@ -10,6 +10,7 @@ from uuid import UUID
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 
+from ge_api.services.dataset_images import OUTAGE_CODES
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 
@@ -28,17 +29,22 @@ class ImagesPublishStatus(NamedTuple):
     done: bool
     failed: bool
     error: str | None
-    #: 458: the activity's own verdict (`image_activities._NON_RETRYABLE`), not ours.
+    #: 458: an outage (`OUTAGE_CODES`) the activity did not mark non-retryable.
     retryable: bool = False
 
 
-def _root_cause(exc: BaseException) -> BaseException:
-    """Temporal nests the activity's failure under "Activity task failed" wrappers."""
-    seen = {id(exc)}
-    while exc.__cause__ is not None and id(exc.__cause__) not in seen:
-        exc = exc.__cause__
-        seen.add(id(exc))
-    return exc
+def _classified_cause(exc: BaseException) -> BaseException:
+    """The first `ApplicationError` under Temporal's "Activity task failed" wrappers:
+    the activity's own. Below it sits a synthetic copy of the Python cause."""
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    last = exc
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, ApplicationError):
+            return cause
+        seen.add(id(cause))
+        last, cause = cause, cause.__cause__
+    return last
 
 
 class TemporalDatasetWorkflowClient:
@@ -147,14 +153,14 @@ class TemporalDatasetWorkflowClient:
         try:
             await handle.result()
         except WorkflowFailureError as exc:
-            root = _root_cause(exc)
+            root = _classified_cause(exc)
             if not isinstance(root, ApplicationError):
                 return ImagesPublishStatus(done=True, failed=True, error=str(root))
             return ImagesPublishStatus(
                 done=True,
                 failed=True,
                 error=f"{root.type}: {root.message}" if root.type else root.message,
-                retryable=not root.non_retryable,
+                retryable=root.type in OUTAGE_CODES and not root.non_retryable,
             )
         except Exception as exc:  # noqa: BLE001 -- any other terminal state fails closed
             return ImagesPublishStatus(
