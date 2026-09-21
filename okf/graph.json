@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T01:58:48.726930+00:00",
+    "extracted_at": "2026-09-21T02:07:51.462074+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -473,8 +473,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "245ac70d91cd22c13327529224e8782d4b0c1b56286ddab7073160001fdf2b34",
-        "word_count": 2907,
+        "sha256": "93905a4aca5993a58dc1e5dd69a7ca0ad956357b328a2c2a0832012913689153",
+        "word_count": 2910,
         "verified_count": 1
       }
     },
@@ -11080,7 +11080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 253,
+        "line_number": 254,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -11094,7 +11094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 267,
+        "line_number": 268,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -11108,7 +11108,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 310,
+        "line_number": 311,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -11122,7 +11122,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 328,
+        "line_number": 329,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }

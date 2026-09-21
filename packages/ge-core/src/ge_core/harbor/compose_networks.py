@@ -86,13 +86,13 @@ _SERVICE_KEYS = frozenset(
 _BUILD_KEYS = frozenset({"context", "dockerfile", "args", "target"})
 _RESOURCE_KEYS = frozenset({"cpus", "memory", "pids"})
 
-# Harbor substitutes this to the task's own environment directory before
-# `docker compose` runs, so a source under it can never reach outside the task.
 _OUTSIDE_BRACES = re.compile(r":(?![^{}]*\})")
 #: Log and artifact folders the platform mounts by variable; a whole source only.
 _PLATFORM_PATHS = re.compile(
     r"^\$\{HOST_(?:AGENT_LOGS|VERIFIER_LOGS|ARTIFACTS)_PATH\}$"
 )
+# Harbor substitutes this to the task's own environment directory before
+# `docker compose` runs, so a source under it can never reach outside the task.
 _CONTEXT_DIR = re.compile(r"^\$\{CONTEXT_DIR(?::?-[^}]*)?\}")
 
 
@@ -134,18 +134,29 @@ def _refuse(what: str) -> ValueError:
     return ValueError(f"task Compose {what}")
 
 
+def _listed(value: Any) -> list[Any]:
+    """A Compose field that takes one item or a list of them, as a list."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 def _paths_in(service: dict[str, Any]) -> list[tuple[str, str]]:
     """Every host-side path a service names outside `volumes`: env files and builds."""
     found: list[tuple[str, str]] = []
-    env_file = service.get("env_file")
-    for item in [env_file] if isinstance(env_file, str | dict) else env_file or []:
+    for item in _listed(service.get("env_file")):
         value = item.get("path") if isinstance(item, dict) else item
         found.append(("env_file", str(value)))
     build = service.get("build")
     if isinstance(build, str):
         found.append(("build", build))
     elif isinstance(build, dict):
-        found += [("build", str(build[key])) for key in ("context",) if key in build]
+        context = str(build.get("context", "."))
+        found.append(("build", context))
+        # Compose reads a Dockerfile relative to its context, or at an absolute path.
+        dockerfile = str(build.get("dockerfile", ""))
+        rooted = dockerfile.startswith(("/", "~", "$"))
+        found.append(("build", dockerfile if rooted else f"{context}/{dockerfile}"))
     return found
 
 
@@ -164,7 +175,7 @@ def _check_service_shape(name: str, service: dict[str, Any]) -> None:
         isinstance(block, dict) and set(block) <= _RESOURCE_KEYS
         for block in resources.values()
     )
-    if set(deploy) != {"resources"} or not sized:
+    if not isinstance(deploy, dict) or set(deploy) != {"resources"} or not sized:
         raise _refuse(f"deploy on service {name!r} may only size cpus, memory and pids")
 
 
@@ -204,7 +215,8 @@ def validate_compose_networks(path: Path) -> dict[str, Any] | None:
         if "network_mode" in service:
             raise ValueError("task Compose network_mode bypasses managed bridges")
         _check_service_shape(name, service)
-        mounts = [("bind mount", _bind_source(e)) for e in service.get("volumes") or []]
+        entries = _listed(service.get("volumes"))
+        mounts = [("bind mount", _bind_source(entry)) for entry in entries]
         for kind, source in [*mounts, *_paths_in(service)]:
             if source is not None and _escapes_task_directory(source, directory):
                 raise _refuse(

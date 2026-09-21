@@ -235,7 +235,8 @@ holds the 18 keys the bundle store's 66 Compose files use plus plain sizing and 
 next are refused without being named. `build` may set only `context`, `dockerfile`, `args` and
 `target`; `deploy` may only size `cpus`, `memory` and `pids`; a named volume must be declared
 with no options, because `driver_opts` can bind a host path. Every path a service names (a bind
-source, an `env_file`, a build context) must resolve inside the Compose file's own directory.
+source, an `env_file`, a build context, a build `dockerfile`) must resolve inside the Compose
+file's own directory.
 `${CONTEXT_DIR...}` counts as that directory because Harbor sets it in the process environment;
 a whole-source `${HOST_AGENT_LOGS_PATH}`, `${HOST_VERIFIER_LOGS_PATH}` or `${HOST_ARTIFACTS_PATH}`
 is the platform's own folder; any other variable is refused. The short volume syntax is split

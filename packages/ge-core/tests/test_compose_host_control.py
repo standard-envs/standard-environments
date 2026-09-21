@@ -150,6 +150,10 @@ DENYLIST_BYPASSES = {
     "    env_file: ['/proc/1/environ']\n",
     "build_context_outside_the_task": "services:\n  main:\n"
     "    build: {context: /, dockerfile: Dockerfile}\n",
+    "dockerfile_outside_the_task": "services:\n  main:\n"
+    "    build: {context: ., dockerfile: /etc/shadow}\n",
+    "dockerfile_above_its_context": "services:\n  main:\n"
+    "    build: {context: ., dockerfile: ../../Dockerfile}\n",
     "build_secret": "services:\n  main:\n"
     "    build: {context: ., secrets: [host_key]}\n",
     "uts_host": "services:\n  main:\n    uts: host\n",
@@ -238,3 +242,17 @@ def test_a_task_may_not_ship_a_dotenv_beside_its_compose_file(tmp_path):
     (directory / ".env").write_text("HOST_AGENT_LOGS_PATH=/var/run\n")
     with pytest.raises(ValueError, match="may not ship a .env file"):
         task_resources(tmp_path)
+
+
+@pytest.mark.parametrize("key", ["env_file", "build", "volumes"])
+def test_a_scalar_where_a_list_belongs_names_no_host_path(tmp_path, key):
+    compose = tmp_path / "docker-compose.yaml"
+    compose.write_text(f"services:\n  main:\n    image: x\n    {key}: 5\n")
+    assert validate_compose_networks(compose) is not None
+
+
+def test_a_scalar_deploy_is_refused_not_a_crash(tmp_path):
+    compose = tmp_path / "docker-compose.yaml"
+    compose.write_text("services:\n  main:\n    image: x\n    deploy: 5\n")
+    with pytest.raises(ValueError, match="deploy on service 'main'"):
+        validate_compose_networks(compose)
