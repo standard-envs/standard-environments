@@ -43,6 +43,9 @@ class LaneOutputUnavailable(RuntimeError):
 
 #: Lanes whose phases ship their output tree to a bucket (`job_logs.phase_storage`).
 REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
+#: 457: lanes that ship their finished tree to this deployment's own bucket,
+#: recorded by a `job_provider_phases` row rather than a per-job batch handle.
+LOCAL_SHIP_LANES = frozenset({"docker"})
 #: The agent phase is the only one that publishes a live stream (414).
 LIVE_RELAY_PHASE = "agent"
 

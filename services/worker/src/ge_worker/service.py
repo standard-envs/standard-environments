@@ -88,7 +88,11 @@ from ge_api.services.job_log_redaction import (
     purge_revoked_job_log_contexts,
     record_job_log_redaction_context,
 )
-from ge_api.services.job_logs import REMOTE_PHASE_LANES, lane_output_storage_for
+from ge_api.services.job_logs import (
+    LOCAL_SHIP_LANES,
+    REMOTE_PHASE_LANES,
+    lane_output_storage_for,
+)
 from ge_api.services.jobs import (
     WORKER_LOCAL_ENVIRONMENTS,
     bounded_tree_digest,
@@ -3238,6 +3242,9 @@ class JobService:
     async def _discard_run_output(self, job: JobSubmission) -> None:
         """445: a batch job's local trees were scratch for ingest; the bucket is the
         record and every reader goes there, so a finished job keeps only its handle."""
+        if job.environment in LOCAL_SHIP_LANES:
+            await self._ship_local_output(job)
+            return
         if job.environment not in REMOTE_PHASE_LANES:
             return
         discard = self._runner_attr(job, "discard_output")
@@ -3254,6 +3261,34 @@ class JobService:
             return
         if removed:
             logger.info("job %s discarded local scratch: %s", job.job_id, removed)
+
+    async def _ship_local_output(self, job: JobSubmission) -> None:
+        """457: a docker job's finished tree ships to the CAS bucket, recorded by a
+        `job_provider_phases` row, and only then does its local folder go."""
+        if not job.output_dir:
+            return
+        existing = {row.phase: row for row in job.provider_phases}
+        row = existing.get("grader")
+        if row is not None and row.output_digest:
+            return  # a retried cleanup pass already shipped this tree
+        job_dir = Path(job.output_dir).parent.parent
+        if not job_dir.is_dir():
+            return
+        storage = self._services.storage
+        try:
+            stored = await storage.put_dir_layered(job_dir)
+            if not await storage.exists(stored.digest):
+                raise RuntimeError("uploaded docker output tree not confirmed")
+        except Exception as exc:  # noqa: BLE001 -- an unshipped tree keeps its folder
+            logger.warning("docker output upload failed for %s (%s)", job.job_id, exc)
+            return
+        if row is None:
+            row = JobProviderPhase(phase="grader", provider="docker")
+            job.provider_phases.append(row)
+        row.provider = "docker"
+        row.external_job_name = str(job.job_id)
+        row.output_digest = stored.digest
+        await asyncio.to_thread(shutil.rmtree, job_dir, ignore_errors=True)
 
     # -- poll ------------------------------------------------------------
 

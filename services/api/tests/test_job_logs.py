@@ -667,6 +667,28 @@ async def test_a_relayed_tail_in_a_bucket_this_estate_cannot_open_is_unavailable
 
 
 @pytest.mark.anyio
+async def test_lane_output_storage_opens_the_default_bucket_for_a_docker_job(
+    tmp_path,
+) -> None:
+    """457: the docker lane needs no batch handle -- `lane_output_storage_for`
+    opens this deployment's own bucket directly, unlike gcpbatch's `external_ref`."""
+    from ge_api.services.job_logs import lane_output_storage_for
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.config import Settings, StorageSettings
+
+    settings = Settings(storage=StorageSettings(root=tmp_path / "blobs"))
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    job = SimpleNamespace(environment="docker", external_ref=None)
+    open_phase = lane_output_storage_for(settings, secrets)
+
+    storage = await open_phase(job, "grader")
+
+    assert storage is not None
+    stored = await storage.put_bytes(b"docker lane payload")
+    assert await storage.exists(stored.digest)
+
+
+@pytest.mark.anyio
 async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypatch):
     import json
 

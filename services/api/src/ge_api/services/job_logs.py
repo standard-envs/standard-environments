@@ -23,6 +23,7 @@ from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import load_job_log_redaction_materials
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
+    LOCAL_SHIP_LANES,
     REMOTE_PHASE_LANES,
     LaneOutputStorage,
     LaneOutputUnavailable,
@@ -30,7 +31,7 @@ from ge_api.services.run_outputs import (
     phase_output_digests,
 )
 from ge_api.services.task_workspace import _await_without_cancelling
-from ge_core.adapters.factory import load_gcp_worker_credentials
+from ge_core.adapters.factory import build_object_storage, load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.s3_storage import S3Storage
 from ge_core.aws_batch.client import AwsClients
@@ -316,9 +317,14 @@ def lane_output_storage_for(
     settings: Settings, secrets: SecretStore
 ) -> LaneOutputStorage:
     """445: `phase_storage` as the locator's opener; None only for a lane with
-    no remote tree. A batch handle this estate cannot open is unavailable, loudly."""
+    no remote tree. A batch handle this estate cannot open is unavailable, loudly.
+
+    457: a `LOCAL_SHIP_LANES` job opens this deployment's own bucket directly --
+    it ships by digest, not by a per-job batch handle `phase_storage` parses."""
 
     async def open_phase(job: JobSubmission, phase: str) -> ObjectStorage | None:
+        if job.environment in LOCAL_SHIP_LANES:
+            return build_object_storage(settings)
         if job.environment not in REMOTE_PHASE_LANES:
             return None
         try:

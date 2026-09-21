@@ -1,0 +1,111 @@
+"""457: catch up a docker job whose worker never shipped its folder."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.services.docker_output_backfill import backfill_docker_run_outputs
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.ports.runner import RunStatus
+
+
+async def _phase_row(session, job_id: UUID) -> JobProviderPhase | None:
+    return await session.scalar(
+        sa.select(JobProviderPhase).where(
+            JobProviderPhase.job_id == job_id, JobProviderPhase.phase == "grader"
+        )
+    )
+
+
+def _write_run_folder(tmp_path: Path, job_id: UUID) -> tuple[Path, Path]:
+    """The shape `LocalHarborRunner.job_dir` writes: `jobs/<job_id>` beside
+    `harbor.log`, as `GcpBatchRunner` ships it. Returns (job_dir, output_dir)."""
+    job_dir = tmp_path / "runs" / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text("{}")
+    (job_dir / "harbor.log").write_text("harbor: done\n")
+    return job_dir, output_dir
+
+
+async def _docker_job(
+    session, job_id: UUID, output_dir: Path, *, status=RunStatus.SUCCEEDED
+) -> None:
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-contributor",
+            status=status,
+            environment="docker",
+            harbor_job_config={},
+            output_dir=str(output_dir),
+        )
+    )
+    await session.flush()
+
+
+async def test_backfill_uploads_a_folder_with_no_phase_row(
+    session, users, tmp_path
+) -> None:
+    job_id = uuid4()
+    job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+    await _docker_job(session, job_id, output_dir)
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    report = await backfill_docker_run_outputs(session, storage)
+
+    assert report.considered == 1
+    assert report.uploaded_job_ids == [job_id]
+    assert report.skipped_job_ids == []
+    row = await _phase_row(session, job_id)
+    assert row is not None
+    assert row.provider == "docker"
+    assert row.external_job_name == str(job_id)
+    assert row.output_digest is not None
+    assert await storage.exists(row.output_digest)
+
+
+async def test_backfill_skips_a_job_that_already_has_a_row(
+    session, users, tmp_path
+) -> None:
+    job_id = uuid4()
+    job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+    await _docker_job(session, job_id, output_dir)
+    storage = LocalFileStorage(tmp_path / "cas")
+    shipped = await storage.put_dir_layered(job_dir)
+    session.add(
+        JobProviderPhase(
+            job_id=job_id,
+            phase="grader",
+            provider="docker",
+            external_job_name=str(job_id),
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+
+    report = await backfill_docker_run_outputs(session, storage)
+
+    assert report.considered == 1
+    assert report.uploaded_job_ids == []
+    assert report.skipped_job_ids == [job_id]
+
+
+async def test_backfill_dry_run_uploads_nothing(session, users, tmp_path) -> None:
+    job_id = uuid4()
+    _job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+    await _docker_job(session, job_id, output_dir)
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    report = await backfill_docker_run_outputs(session, storage, dry_run=True)
+
+    assert report.uploaded_job_ids == [job_id]
+    row = await _phase_row(session, job_id)
+    assert row is None
+    assert list((tmp_path / "cas").rglob("*")) == []
