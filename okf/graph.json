@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T06:20:24.006238+00:00",
+    "extracted_at": "2026-09-21T06:32:52.767812+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -1560,13 +1560,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-21T05:03:26Z",
+      "timestamp": "2026-09-21T06:32:33Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "424e7831ee13248e95c0e33a6a748682111fbcfe4c04d0fb3e6550e70a39c086",
-        "word_count": 2080,
+        "sha256": "e68149e0fed0606aff2dbf7c131f10cfd492e6d79cffa1b3086ccb2c96806896",
+        "word_count": 2142,
         "verified_count": 1
       }
     },
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-21T05:03:26Z",
+      "timestamp": "2026-09-21T06:32:46Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8c977a35790247366c7222dee8843fe2909960d3795db5ec80c7b4a1b5dceb24",
-        "word_count": 3468,
+        "sha256": "7faf388b70b083f55e76c43393adf94f9cfcb72447c101b853113d3121eea37c",
+        "word_count": 3499,
         "verified_count": 1
       }
     },
@@ -17449,7 +17449,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 186,
+        "line_number": 190,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17463,7 +17463,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 210,
+        "line_number": 214,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -17955,7 +17955,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 285,
+        "line_number": 288,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17969,7 +17969,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 348,
+        "line_number": 351,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

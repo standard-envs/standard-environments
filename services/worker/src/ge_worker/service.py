@@ -1928,17 +1928,19 @@ class JobService:
                 retry_in_seconds=self._settings.retry_backoff_seconds,
             )
             return True
+        cause = shape_scrub(publish_status.error or "")[:1000]
         if publish_status.failed and publish_status.retryable:
             # 458: a build host that is down is a wait, bounded by the deadline above.
-            return await self._restart_image_publish(
-                session, job, workflow_id, publish_status.error
-            )
-        if publish_status.failed:
+            if not await self._newer_publish_succeeded(workflow_id):
+                return await self._restart_image_publish(
+                    session, job, workflow_id, cause
+                )
+        elif publish_status.failed:
             # Not retryable as a job: a bare clone would launch unresolved tags.
             await store.fail_unstarted_launch(
                 session,
                 job,
-                error=f"image publish {workflow_id} failed: {publish_status.error}",
+                error=f"image publish {workflow_id} failed: {cause}",
                 failure_reason="image_publish_failed",
                 failure_retryable=False,
             )
@@ -1992,6 +1994,16 @@ class JobService:
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
         return False
+
+    async def _newer_publish_succeeded(self, workflow_id: str) -> bool:
+        """Many held jobs share one failed run id; once one of them restarted the
+        publish and it finished, the rest launch from it and start nothing."""
+        assert self._image_publish_client is not None
+        try:
+            latest = await self._image_publish_client.poll_images(workflow_id)
+        except Exception:  # noqa: BLE001 -- unknown is not success; the restart decides
+            return False
+        return latest.done and not latest.failed
 
     async def _restart_image_publish(
         self,
