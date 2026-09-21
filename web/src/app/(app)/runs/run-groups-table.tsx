@@ -226,6 +226,10 @@ function GroupRow({
       if (retryableCount === 0) {
         throw new Error("No retryable failed runs remain.");
       }
+      // A kept intent is for a resend of the same request, so a new limit is a new one.
+      if (retryIntent.current?.spendCeilingUsd !== retrySpend) {
+        retryIntent.current = null;
+      }
       const intent = (retryIntent.current ??= {
         idempotencyKey: crypto.randomUUID(),
         reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
@@ -814,6 +818,7 @@ const SKIPPED_REASON_LABELS: Readonly<Record<string, string>> = {
   replacement_limit: "over the replacement limit",
   retained_trials: "already hold a result",
   credential_unavailable: "credential unavailable",
+  refused: "refused by the platform (see the API log)",
 };
 
 function skippedReasonText(reasons: Readonly<Record<string, number>>): string {
@@ -823,9 +828,16 @@ function skippedReasonText(reasons: Readonly<Record<string, number>>): string {
   return parts.length > 0 ? `: ${parts.join(", ")}` : "";
 }
 
+/** Exact on the API's decimal string: a float would round 1.000000000001 down. */
 function roundUpToCents(usd: string): string {
-  const cents = Math.ceil(Number(usd) * 100 - 1e-9);
-  return Number.isFinite(cents) && cents > 0 ? (cents / 100).toFixed(2) : "0";
+  const match = /^(\d+)(?:\.(\d*))?$/.exec(usd.trim());
+  if (!match) return "0";
+  const fraction = (match[2] ?? "").padEnd(2, "0");
+  const remainder = /[1-9]/.test(fraction.slice(2)) ? BigInt(1) : BigInt(0);
+  const cents = BigInt(match[1] ?? "0") * BigInt(100) + BigInt(fraction.slice(0, 2)) + remainder;
+  if (cents === BigInt(0)) return "0";
+  const text = cents.toString().padStart(3, "0");
+  return `${text.slice(0, -2)}.${text.slice(-2)}`;
 }
 
 function isValidRetrySpend(value: string): boolean {

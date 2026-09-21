@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
@@ -72,6 +73,8 @@ from ge_core.retry_policy import (
     decide_retry_schedule,
 )
 
+logger = logging.getLogger(__name__)
+
 _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
@@ -79,8 +82,9 @@ _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
 
 
 def _refusal_code(exc: RunGroupRefused) -> str:
-    """A schedule refusal carries its registry reason; any other carries its text."""
-    return exc.reason.value if isinstance(exc, RunGroupRetryExhausted) else str(exc)
+    """A schedule refusal carries its registry reason. Any other is one fixed code:
+    its text can name an image or an endpoint, and free text has no bound."""
+    return exc.reason.value if isinstance(exc, RunGroupRetryExhausted) else "refused"
 
 
 class RunGroupCredentialRefused(RunGroupRefused):
@@ -1607,6 +1611,7 @@ async def retry_run_group_failures(
             )
             continue
         except RunGroupRefused as exc:
+            logger.info("operator retry skipped source %s: %s", source_job_id, exc)
             skipped_reasons[_refusal_code(exc)] += len(source_rows)
             continue
         replacement_job_ids.extend(source_replacements)

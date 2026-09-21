@@ -1251,6 +1251,120 @@ it("prices the retry from the retry-state and says why a retry created nothing",
   expect(JSON.parse(retryBodies[0] ?? "{}").spend_ceiling_usd).toBe("75.00");
 });
 
+it("rounds a retry estimate up to the next cent, never down", async () => {
+  // Review 3: "1.000000000001" became "1.00", below what the API then required.
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 0,
+            retryable_count: 1,
+            unavailable_count: 0,
+            recoverable_count: 0,
+            retryable_estimated_usd: "1.000000000001",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, GROUP_ID);
+
+  const spendInput = await screen.findByRole("spinbutton", {
+    name: /Retry spend limit/,
+  });
+  await waitFor(() => expect(spendInput).toHaveValue(1.01));
+});
+
+it("sends the limit the box shows, not the one a failed attempt froze", async () => {
+  // Review 5: a retry that errored kept its intent, and its old spend, for the next click.
+  let estimate = "75.0";
+  let attempts = 0;
+  const retryBodies: string[] = [];
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 0,
+            retryable_count: 50,
+            unavailable_count: 0,
+            recoverable_count: 0,
+            retryable_estimated_usd: estimate,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (init?.method === "POST" && url.endsWith("/retry")) {
+      attempts += 1;
+      retryBodies.push(String(init.body));
+      if (attempts === 1) {
+        estimate = "90.0";
+        return Promise.resolve(new Response("{}", { status: 503 }));
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            group_id: GROUP_ID,
+            affected_count: 50,
+            created_count: 50,
+            skipped_count: 0,
+            replacement_job_ids: [],
+            replayed: false,
+          }),
+          { status: 202, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  renderTable(queryClient, GROUP_ID);
+
+  const spendInput = await screen.findByRole("spinbutton", {
+    name: /Retry spend limit/,
+  });
+  await waitFor(() => expect(spendInput).toHaveValue(75));
+  fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
+  await screen.findByRole("alert");
+  await queryClient.invalidateQueries({ queryKey: ["run-group-retry-state"] });
+  await waitFor(() => expect(spendInput).toHaveValue(90));
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
+  await screen.findByRole("status");
+
+  const sent = retryBodies.map((body) => JSON.parse(body));
+  expect(sent.map((body) => body.spend_ceiling_usd)).toEqual(["75.00", "90.00"]);
+  expect(sent[0].idempotency_key).not.toBe(sent[1].idempotency_key);
+});
+
 it("exposes retained Harbor metrics only for a terminal group", async () => {
   vi.stubGlobal(
     "fetch",

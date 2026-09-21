@@ -2023,6 +2023,68 @@ async def test_a_retry_that_creates_nothing_says_why_and_the_state_prices_it(
     assert priced.json()["skipped_reasons"] == {}
 
 
+async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
+    client, session, users
+) -> None:
+    """A retained `Trial` row (what ingest writes) keeps its source from being rerun;
+    an unlisted refusal is one fixed code, never the refusal's own text."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-retained-trial"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "image_publish_failed"
+    source.failure_retryable = False
+    session.add(Job(job_id=source_id, harbor_payload={}))
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=source_id,
+            trial_name="retained-success",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-retained-trial-1",
+            "max_replacements": 256,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0
+    assert response.json()["skipped_reasons"] == {"retained_trials": 4}
+
+
+def test_a_refusal_outside_the_registry_is_one_fixed_code() -> None:
+    """Review 6: a dead-image refusal's text names image references, and a map keyed
+    by free text grows with every distinct failure."""
+    from ge_api.services.run_group_retries import _refusal_code
+
+    refused = RunGroupRefused("sandbox image us-east1-docker.pkg.dev/p/ge/x@sha256:ab")
+    assert _refusal_code(refused) == "refused"
+
+
 async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
     client, session, users
 ) -> None:
