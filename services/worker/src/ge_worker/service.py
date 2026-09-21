@@ -1865,11 +1865,8 @@ class JobService:
     async def _recheck_image_publish(
         self, session: AsyncSession, job: JobSubmission
     ) -> bool:
-        """One tick of 422's held-job wait. True when this claim is spent
-        (deferred or failed); False once images are mapped and the caller
-        should fall through to a normal launch in the same claim. A publish
-        failure is never retryable: a retry clone carries no publish state and
-        would launch unresolved tags (Codex security r1)."""
+        """One tick of 422's held-job wait: True when this claim is spent (deferred or
+        failed), False once images are mapped and the same claim goes on to launch."""
         workflow_id = job.pending_image_publish_workflow_id
         assert workflow_id is not None
         dataset = job.pending_image_publish_dataset or "the dataset"
@@ -1918,7 +1915,13 @@ class JobService:
                 retry_in_seconds=self._settings.retry_backoff_seconds,
             )
             return True
+        if publish_status.failed and publish_status.retryable:
+            # 458: a build host that is down is a wait, bounded by the deadline above.
+            return await self._restart_image_publish(
+                session, job, workflow_id, publish_status.error
+            )
         if publish_status.failed:
+            # Not retryable as a job: a bare clone would launch unresolved tags.
             await store.fail_unstarted_launch(
                 session,
                 job,
@@ -1976,6 +1979,37 @@ class JobService:
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
         return False
+
+    async def _restart_image_publish(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        workflow_id: str,
+        cause: str | None,
+    ) -> bool:
+        """Start the publish again and hold the job on the new run. A replacement
+        inherits its source's failed run (`pending_publish_hold`) and recovers here."""
+        assert self._image_publish_client is not None
+        dataset = job.pending_image_publish_dataset
+        error = f"image publish {workflow_id} failed ({cause}); "
+        try:
+            if dataset is None:
+                raise ValueError("the held job names no dataset")
+            started = await self._image_publish_client.start_images(
+                dataset, force=workflow_id.split("/")[1:2] == ["force"]
+            )
+        except Exception as exc:  # noqa: BLE001 -- a Temporal outage must not strand the claim
+            error += f"restart failed: {type(exc).__name__}: {exc}"
+        else:
+            job.pending_image_publish_run_id = started.run_id
+            error += "started again"
+        await store.defer_unstarted_launch(
+            session,
+            job,
+            error=error,
+            retry_in_seconds=self._settings.retry_backoff_seconds,
+        )
+        return True
 
     @staticmethod
     async def _owner_suspended(session: AsyncSession, job: JobSubmission) -> bool:

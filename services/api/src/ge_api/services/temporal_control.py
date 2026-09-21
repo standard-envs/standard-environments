@@ -8,7 +8,7 @@ from typing import NamedTuple
 from uuid import UUID
 
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
-from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
@@ -28,6 +28,17 @@ class ImagesPublishStatus(NamedTuple):
     done: bool
     failed: bool
     error: str | None
+    #: 458: the activity's own verdict (`image_activities._NON_RETRYABLE`), not ours.
+    retryable: bool = False
+
+
+def _root_cause(exc: BaseException) -> BaseException:
+    """Temporal nests the activity's failure under "Activity task failed" wrappers."""
+    seen = {id(exc)}
+    while exc.__cause__ is not None and id(exc.__cause__) not in seen:
+        exc = exc.__cause__
+        seen.add(id(exc))
+    return exc
 
 
 class TemporalDatasetWorkflowClient:
@@ -136,7 +147,15 @@ class TemporalDatasetWorkflowClient:
         try:
             await handle.result()
         except WorkflowFailureError as exc:
-            return ImagesPublishStatus(done=True, failed=True, error=str(exc.cause))
+            root = _root_cause(exc)
+            if not isinstance(root, ApplicationError):
+                return ImagesPublishStatus(done=True, failed=True, error=str(root))
+            return ImagesPublishStatus(
+                done=True,
+                failed=True,
+                error=f"{root.type}: {root.message}" if root.type else root.message,
+                retryable=not root.non_retryable,
+            )
         except Exception as exc:  # noqa: BLE001 -- any other terminal state fails closed
             return ImagesPublishStatus(
                 done=True, failed=True, error=f"{type(exc).__name__}: {exc}"

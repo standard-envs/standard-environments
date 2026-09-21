@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from pathlib import PurePosixPath
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -212,3 +213,59 @@ async def test_start_opts_into_auto_image_publish_when_the_setting_is_on() -> No
     await control.start(run_id=uuid4(), definition_id=uuid4(), definition=_definition())
 
     assert client.calls[0]["auto_publish_images"] is True
+
+
+async def test_a_failed_publish_reports_its_innermost_cause_and_whether_it_may_retry(
+    monkeypatch,
+) -> None:
+    """458: Temporal wraps an activity's `ApplicationError` in an `ActivityError`
+    whose text is "Activity task failed"; the cause the operator needs is inside."""
+    from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
+    from temporalio.exceptions import ActivityError, ApplicationError, RetryState
+
+    from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+
+    def failure(non_retryable: bool) -> WorkflowFailureError:
+        root = ApplicationError(
+            "ssh beast: connect to host port 22: Operation timed out",
+            type="build_host_unreachable",
+            non_retryable=non_retryable,
+        )
+        wrapped = ActivityError(
+            "Activity task failed",
+            scheduled_event_id=5,
+            started_event_id=6,
+            identity="worker",
+            activity_type="dataset_images_inventory",
+            activity_id="1",
+            retry_state=RetryState.MAXIMUM_ATTEMPTS_REACHED,
+        )
+        wrapped.__cause__ = root
+        return WorkflowFailureError(cause=wrapped)
+
+    class Handle:
+        def __init__(self, exc: WorkflowFailureError) -> None:
+            self._exc = exc
+
+        async def describe(self):
+            return SimpleNamespace(status=WorkflowExecutionStatus.FAILED)
+
+        async def result(self):
+            raise self._exc
+
+    for non_retryable in (False, True):
+        handle = Handle(failure(non_retryable))
+        control = TemporalDatasetWorkflowClient.__new__(TemporalDatasetWorkflowClient)
+
+        async def client(handle=handle):
+            return SimpleNamespace(get_workflow_handle=lambda *_a, **_k: handle)
+
+        monkeypatch.setattr(control, "_client", client)
+        status = await control.poll_images("dataset-images/plain/example")
+
+        assert (status.done, status.failed) == (True, True)
+        assert status.error == (
+            "build_host_unreachable: ssh beast: connect to host port 22: "
+            "Operation timed out"
+        )
+        assert status.retryable is (not non_retryable)

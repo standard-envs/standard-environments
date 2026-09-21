@@ -516,6 +516,50 @@ async def test_claim_fails_a_job_whose_image_publish_failed(
     assert runner.submissions == []
 
 
+async def test_claim_restarts_a_publish_that_failed_for_a_retryable_cause(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """458, run group 8f46380b: the orchestrator marked `build_host_unreachable`
+    retryable (`image_activities._NON_RETRYABLE`); the worker failed 50 jobs anyway."""
+    from ge_api.services.temporal_control import ImagesPublishStatus, StartedImages
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    attempts_before = job.attempts
+    cause = "build_host_unreachable: ssh beast: connect to host port 22: timed out"
+
+    class HostDown:
+        def __init__(self) -> None:
+            self.started: list[tuple[str, bool]] = []
+
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True, failed=True, error=cause, retryable=True
+            )
+
+        async def start_images(self, dataset, *, force=False):
+            self.started.append((dataset, force))
+            return StartedImages("dataset-images/plain/example", "run-2")
+
+    fake = HostDown()
+    service._image_publish_client = fake
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == attempts_before
+    assert fake.started == [("example", False)]
+    assert job.pending_image_publish_run_id == "run-2"
+    assert cause in (job.last_error or "")
+    assert runner.submissions == []
+
+
 async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
