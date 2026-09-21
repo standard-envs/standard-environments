@@ -215,6 +215,37 @@ describe("FailedRuns", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "That preview is no longer valid. Preview again, then confirm.",
     );
+    // A refused purge spends the token too: nothing is left to confirm.
+    expect(screen.queryByRole("button", { name: /purge/i })).toBeNull();
+    expect(screen.queryByText(/eligible/)).toBeNull();
+  });
+
+  it("locks the filter while a purge is running, so its progress stays on screen", async () => {
+    let finish: (value: Response) => void = () => undefined;
+    const running = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(response(previewWire())).mockReturnValueOnce(running),
+    );
+    const user = userEvent.setup();
+    mount();
+
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await user.click(await screen.findByRole("button", { name: "Purge 2 runs…" }));
+    await user.click(screen.getByRole("button", { name: "Yes, purge 2 runs" }));
+
+    expect(await screen.findByRole("button", { name: "Purging…" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "failed" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "cancelled" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Lane" })).toBeDisabled();
+    expect(screen.getByRole("spinbutton")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+
+    finish(response(purgeWire()));
+    expect(await screen.findByText(/Purged 1 run ·/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "failed" })).toBeEnabled();
   });
 
   it("will not preview with no status ticked", async () => {

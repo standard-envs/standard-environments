@@ -95,4 +95,30 @@ describe("run purge client", () => {
     expect(failure).toBeInstanceOf(RunPurgeRequestError);
     expect(failure).toMatchObject({ status: 409, code: "purge_preview_expired" });
   });
+
+  it("shows a plain-string detail as the message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ detail: "admin role required" }, 403)),
+    );
+
+    const failure = await executeRunPurge("token-1").catch((error) => error);
+
+    expect(failure).toMatchObject({ status: 403, message: "admin role required" });
+    expect(failure.code).toBeUndefined();
+  });
+
+  it("falls back to the HTTP status for a detail it cannot read, such as a 422 list", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ detail: [{ loc: ["body"], msg: "bad" }] }, 422)),
+    );
+
+    const failure = await executeRunPurge("token-1").catch((error) => error);
+
+    expect(failure).toMatchObject({
+      status: 422,
+      message: "Run purge request failed with HTTP 422",
+    });
+  });
 });

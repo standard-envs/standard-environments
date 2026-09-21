@@ -113,6 +113,8 @@ export function FailedRuns() {
   const days = Number(olderThanDays);
   const validDays = Number.isInteger(days) && days >= 0 && days <= 36500;
   const acts = preview.data?.jobIds.length ?? 0;
+  // A running purge cannot be undone, so the filter holds still until it answers.
+  const locked = purge.isPending;
 
   // A changed filter no longer describes the preview on screen, so both go.
   function changed() {
@@ -167,6 +169,7 @@ export function FailedRuns() {
               <label key={status} className="flex items-center gap-1.5">
                 <input
                   type="checkbox"
+                  disabled={locked}
                   checked={statuses.includes(status)}
                   onChange={(event) => {
                     setStatuses(
@@ -185,6 +188,7 @@ export function FailedRuns() {
             <span className="text-[10.5px] text-faint">Lane</span>
             <select
               value={lane}
+              disabled={locked}
               onChange={(event) => {
                 setLane(event.target.value);
                 changed();
@@ -208,6 +212,7 @@ export function FailedRuns() {
               min="0"
               max="36500"
               step="1"
+              disabled={locked}
               value={olderThanDays}
               onChange={(event) => {
                 setOlderThanDays(event.target.value);
@@ -218,7 +223,9 @@ export function FailedRuns() {
           </label>
           <Button
             variant="primary"
-            disabled={preview.isPending || statuses.length === 0 || !validDays}
+            disabled={
+              locked || preview.isPending || statuses.length === 0 || !validDays
+            }
             onClick={runPreview}
           >
             {preview.isPending ? "Counting…" : "Preview"}
