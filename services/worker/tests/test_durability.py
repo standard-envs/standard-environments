@@ -286,6 +286,7 @@ def make_service(
     *,
     meter=None,
     secrets=None,
+    storage=None,
     trial_watcher=None,
 ) -> JobService:
     """A `JobService` bound to the test session.
@@ -304,6 +305,7 @@ def make_service(
         runner=runner,
         meter=meter or real.meter,
         secrets=secrets or real.secrets,
+        storage=storage or real.storage,
     )
 
     class _Sessionmaker:
@@ -5074,7 +5076,270 @@ async def test_an_unserved_batch_lane_skips_the_scratch_discard(
 
     monkeypatch.setattr(service, "_runner_for", unserved)
 
-    await service._discard_run_output(job)
+    await service._discard_run_output(session, job)
+
+
+async def test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """457: a finished docker job's tree ships, recorded by a phase row. The fixture
+    is `LocalHarborRunner.job_dir`: `<job_dir>/jobs/<job_id>` beside `harbor.log`."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    service = make_service(session, FakeRunner(), worker_settings, storage=storage)
+    job = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor", environment="docker"
+    )
+    job_dir = tmp_path / "runs" / str(job.job_id)
+    output_dir = job_dir / "jobs" / str(job.job_id)
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text("{}")
+    (job_dir / "harbor.log").write_text("harbor: done\n")
+    job.output_dir = str(output_dir)
+    await session.flush()
+    await session.refresh(job, attribute_names=["provider_phases"])
+
+    await service._discard_run_output(session, job)
+
+    rows = {row.phase: row for row in job.provider_phases}
+    assert rows["grader"].provider == "docker"
+    assert rows["grader"].external_job_name == str(job.job_id)
+    digest = rows["grader"].output_digest
+    assert digest is not None and await storage.exists(digest)
+    # A local-lane regrade reads `<output_dir>/<trial>` (`jobs.py`, `type: local`).
+    assert (output_dir / "result.json").is_file()
+
+
+async def test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """457: a CLI import's `output_dir` is a snapshot (`bundle_path` under
+    `trial-artifacts`), so its grandparent is the bundle store, not a run folder."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    service = make_service(session, FakeRunner(), worker_settings, storage=storage)
+    job = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor", environment="docker"
+    )
+    snapshot = tmp_path / "bundles" / "trial-artifacts" / f"sha256-{'c0' * 32}"
+    snapshot.mkdir(parents=True)
+    (snapshot / "result.json").write_text("{}")
+    job.output_dir = str(snapshot)
+    await session.flush()
+    await session.refresh(job, attribute_names=["provider_phases"])
+
+    await service._discard_run_output(session, job)
+
+    assert snapshot.is_dir()
+    assert job.provider_phases == []
+
+
+async def test_an_upload_past_its_deadline_is_dropped_and_the_job_still_finishes(
+    session, users, worker_settings, tmp_path, monkeypatch
+) -> None:
+    """PR 451 Codex security: the upload is awaited inside the poll loop, so a huge
+    run folder (`LocalHarborRunner.job_dir`) held up every other local job."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_worker import service as worker_service
+
+    class Stalled(LocalFileStorage):
+        async def put_dir_layered(self, source: Path):
+            await asyncio.sleep(3600)
+
+    monkeypatch.setattr(worker_service, "_SHIP_DEADLINE_SECONDS", 0.05)
+    storage = Stalled(tmp_path / "cas")
+    service = make_service(session, FakeRunner(), worker_settings, storage=storage)
+    job = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor", environment="docker"
+    )
+    job_dir = tmp_path / "runs" / str(job.job_id)
+    output_dir = job_dir / "jobs" / str(job.job_id)
+    output_dir.mkdir(parents=True)
+    job.output_dir = str(output_dir)
+    await session.flush()
+    await session.refresh(job, attribute_names=["provider_phases"])
+
+    await asyncio.wait_for(service._discard_run_output(session, job), timeout=5)
+
+    assert job.provider_phases == []
+    assert output_dir.is_dir()
+
+
+async def test_a_cancelled_docker_job_ships_its_run_folder(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """457: `_finish_cancellation` acks CANCELLED too; a cancelled run's partial
+    folder (`<job_dir>/jobs/<job_id>`, as `LocalHarborRunner` writes it) ships."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    complete = EvidenceCleanupResult(complete=True, progressed=True)
+    runner, service, job = await _cleanup_cancellation_case(
+        session, worker_settings, [complete]
+    )
+    service._services = replace(
+        service._services, storage=LocalFileStorage(tmp_path / "cas")
+    )
+    job_dir = tmp_path / "runs" / str(job.job_id)
+    output_dir = job_dir / "jobs" / str(job.job_id)
+    output_dir.mkdir(parents=True)
+    (job_dir / "harbor.log").write_text("harbor: cancelled\n")
+    job.output_dir = str(output_dir)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+    await session.refresh(job, attribute_names=["provider_phases"])
+
+    assert outcome.status is RunStatus.CANCELLED
+    rows = {row.phase: row for row in job.provider_phases}
+    assert rows["grader"].output_digest is not None
+
+
+async def test_a_docker_upload_keeps_its_folder_until_exists_confirms_it(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """457: an unconfirmed upload -- `exists(digest)` still false -- leaves the
+    folder and records no phase row, the point batch confirms before deleting (449)."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    class UnconfirmedStorage(LocalFileStorage):
+        def __init__(self, root: Path) -> None:
+            super().__init__(root)
+            self.exists_calls = 0
+
+        async def exists(self, digest: str) -> bool:
+            self.exists_calls += 1
+            return False
+
+    storage = UnconfirmedStorage(tmp_path / "cas")
+    service = make_service(session, FakeRunner(), worker_settings, storage=storage)
+    job = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor", environment="docker"
+    )
+    job_dir = tmp_path / "runs" / str(job.job_id)
+    output_dir = job_dir / "jobs" / str(job.job_id)
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text("{}")
+    job.output_dir = str(output_dir)
+    await session.flush()
+    await session.refresh(job, attribute_names=["provider_phases"])
+
+    await service._discard_run_output(session, job)
+
+    # The upload really ran and was really checked -- a no-op path would
+    # otherwise pass this test without exercising the confirmation gate at all.
+    assert storage.exists_calls >= 1
+
+    assert job_dir.is_dir()
+    assert job.provider_phases == []
+
+
+async def test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succeeds(
+    session, users, worker_settings, tmp_path, monkeypatch
+) -> None:
+    """457: an upload failure logs and returns; the job still finishes, the same
+    as a batch scratch-discard failure never fails one (445)."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    class FailingStorage(LocalFileStorage):
+        def __init__(self, root: Path) -> None:
+            super().__init__(root)
+            self.put_dir_layered_calls = 0
+
+        async def put_dir_layered(self, source: Path):
+            self.put_dir_layered_calls += 1
+            raise OSError("bucket unreachable")
+
+    class RealFolderRunner(FakeRunner):
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.submissions.append(spec)
+            job_dir = tmp_path / "runs" / str(spec.job_id)
+            output_dir = job_dir / "jobs" / str(spec.job_id)
+            output_dir.mkdir(parents=True)
+            (output_dir / "result.json").write_text("{}")
+            return RunHandle(
+                job_id=spec.job_id,
+                status=RunStatus.RUNNING,
+                external_ref="4242",
+                output_dir=output_dir,
+                started_at=datetime.now(UTC),
+            )
+
+    storage = FailingStorage(tmp_path / "cas")
+    runner = RealFolderRunner(result=job_result([trial_result()]))
+    service = make_service(
+        session,
+        runner,
+        worker_settings,
+        storage=storage,
+        trial_watcher=RecordingTrialWatcher(),
+    )
+    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.environment = "docker"
+    await session.flush()
+    await service.poll(session, job)
+    runner.status_value = RunStatus.SUCCEEDED
+
+    finished = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    job_dir = tmp_path / "runs" / str(job.job_id)
+    assert finished.status is RunStatus.SUCCEEDED
+    assert job_dir.is_dir()
+    assert job.provider_phases == []
+    # The upload really was attempted and really failed -- a no-op path would
+    # otherwise pass this test without ever calling storage.
+    assert storage.put_dir_layered_calls == 1
+
+
+async def test_a_gcpbatch_job_is_never_uploaded_through_the_docker_ship_path(
+    session, users, worker_settings, monkeypatch, tmp_path
+) -> None:
+    """457: `LOCAL_SHIP_LANES` names only the docker lane; a gcpbatch job's tree
+    is still discarded through its own runner, never uploaded here."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    class SpyStorage(LocalFileStorage):
+        def __init__(self, root: Path) -> None:
+            super().__init__(root)
+            self.put_dir_layered_calls = 0
+
+        async def put_dir_layered(self, source: Path):
+            self.put_dir_layered_calls += 1
+            return await super().put_dir_layered(source)
+
+    class DiscardingRunner(FakeRunner):
+        def discard_output(self, job_id: UUID) -> list[str]:
+            return ["agent", "grader"]
+
+    storage = SpyStorage(tmp_path / "cas")
+    runner = DiscardingRunner(result=job_result([trial_result()]))
+    service = make_service(
+        session,
+        runner,
+        worker_settings,
+        storage=storage,
+        trial_watcher=RecordingTrialWatcher(),
+    )
+    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.environment = "gcpbatch"
+    await session.flush()
+    await service.poll(session, job)
+    runner.status_value = RunStatus.SUCCEEDED
+
+    finished = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert finished.status is RunStatus.SUCCEEDED
+    assert storage.put_dir_layered_calls == 0
+    assert job.provider_phases == []
 
 
 async def test_a_batch_lane_job_gets_no_preview_work_from_the_worker(

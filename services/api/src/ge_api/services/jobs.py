@@ -94,6 +94,7 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
+from ge_api.services.run_outputs import WORKER_LOCAL_ENVIRONMENTS
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.visibility import visible_to
@@ -102,7 +103,6 @@ from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.config import RunnerEnvironment
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.lane_reservation import strip_lane_reservation
@@ -179,11 +179,6 @@ REGRADE_EVIDENCE_MAX_ENTRIES = 100_000
 #: Path metadata is unbounded by file size (Codex PR 397 r3): the manifest a
 #: regrade digests may not exceed what any layer-manifest reader accepts.
 REGRADE_EVIDENCE_MAX_MANIFEST_BYTES = MAX_LAYER_MANIFEST_BYTES
-#: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
-#: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
-WORKER_LOCAL_ENVIRONMENTS = frozenset(
-    {RunnerEnvironment.DOCKER.value, RunnerEnvironment.GKE.value}
-)
 
 
 class JobSubmissionRefused(RuntimeError):

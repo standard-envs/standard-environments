@@ -535,6 +535,7 @@ async def get_job_logs(
             services.secrets,
             scrub_log,
             cache_scope=(principal.user_id, fingerprint),
+            default_storage=services.storage,
         )
 
     try:

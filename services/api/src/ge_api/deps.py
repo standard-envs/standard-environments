@@ -125,7 +125,9 @@ def get_lane_output_storage(request: Request) -> LaneOutputStorage:
     if cached is not None:
         return cast(LaneOutputStorage, cached)
     services = get_services(request)
-    lane_output_storage = lane_output_storage_for(services.settings, services.secrets)
+    lane_output_storage = lane_output_storage_for(
+        services.settings, services.secrets, services.storage
+    )
     request.app.state.lane_output_storage = lane_output_storage
     return lane_output_storage
 
