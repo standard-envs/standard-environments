@@ -115,6 +115,7 @@ from ge_api.services.dataset_pipelines import (
     replace_catalog_snapshot,
     start_run,
 )
+from ge_api.services.docker_output_backfill import backfill_docker_run_outputs
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import (
     NOP_AGENT,
@@ -522,6 +523,16 @@ def build_parser() -> argparse.ArgumentParser:
         type=UUID,
         default=None,
         help="Resume after this trial id (see 'next page' from a prior run).",
+    )
+
+    docker_output_backfill = sub.add_parser(
+        "docker-output-backfill",
+        help="Ship a finished docker job's on-disk folder to the CAS bucket.",
+    )
+    docker_output_backfill.add_argument("--limit", type=int, default=None)
+    docker_output_backfill.add_argument("--job-id", type=UUID, default=None)
+    docker_output_backfill.add_argument(
+        "--dry-run", action="store_true", help="Report, upload nothing."
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -2217,7 +2228,7 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     api_settings = get_api_settings()
     storage = build_object_storage(services.settings)
     original = build_private_evidence_storage(services.settings, api_settings, storage)
-    lane_outputs = lane_output_storage_for(services.settings, services.secrets)
+    lane_outputs = lane_output_storage_for(services.settings, services.secrets, storage)
     async with session_scope() as session:
 
         async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
@@ -2254,6 +2265,35 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     if report.last_trial_id is not None and not report.page_exhausted:
         print(f"next page: --after {report.last_trial_id}")
     return 1 if report.failed_trial_ids else 0
+
+
+async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
+    """457: a docker job whose worker never shipped its folder to the bucket."""
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    settings = get_settings()
+    storage = build_object_storage(settings)
+    async with session_scope() as session:
+        report = await backfill_docker_run_outputs(
+            session,
+            storage,
+            job_id=args.job_id,
+            limit=args.limit,
+            dry_run=args.dry_run,
+        )
+    verb = "would upload" if args.dry_run else "uploaded"
+    print(
+        f"docker output: considered={report.considered} "
+        f"{verb}={len(report.uploaded_job_ids)} "
+        f"skipped={len(report.skipped_job_ids)} "
+        f"failed={len(report.failed_job_ids)}"
+    )
+    for job_id in report.uploaded_job_ids:
+        print(f"  {job_id}")
+    for job_id in report.failed_job_ids:
+        print(f"  failed: {job_id}")
+    return 1 if report.failed_job_ids else 0
 
 
 async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
@@ -3137,6 +3177,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_attempt_outcome_backfill(args)
         if args.command == "verifier-details-backfill":
             return await _run_verifier_details_backfill(args)
+        if args.command == "docker-output-backfill":
+            return await _run_docker_output_backfill(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":
