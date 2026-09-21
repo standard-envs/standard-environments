@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -74,6 +74,9 @@ from ge_core.retry_policy import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: The scale `spend_ceiling_usd` accepts, so the estimate can be sent straight back.
+_USD_SCALE = Decimal("0.00000001")
 
 _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
@@ -526,7 +529,12 @@ async def read_run_group_operator_retry_state(
                 JobSubmission,
                 JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
             )
-            .where(RunGroupAttemptExecution.group_id == group_id, retryable)
+            .where(
+                RunGroupAttemptExecution.group_id == group_id,
+                retryable,
+                # The retry skips a source that holds a trial (`retained_trials`).
+                ~sa.exists().where(Trial.job_id == JobSubmission.job_id),
+            )
             .group_by(JobSubmission.job_id)
         )
     }
@@ -542,7 +550,7 @@ async def read_run_group_operator_retry_state(
         retryable_estimated_usd=sum(
             (_slot_spend_or_zero(source) * slots[source.job_id] for source in sources),
             Decimal(0),
-        ),
+        ).quantize(_USD_SCALE, rounding=ROUND_CEILING),
         active_count=active_count,
         pending_count=pending_count,
         retryable_count=retryable_count,
@@ -759,8 +767,10 @@ def _estimated_slot_spend(source: JobSubmission) -> Decimal:
 
 
 def _slot_spend_or_zero(source: JobSubmission) -> Decimal:
+    """A slot's estimate as a replacement will store it (`estimated_usd` is a float),
+    so the sum is what `_retained_group_spend` later adds up, never a hair below it."""
     try:
-        return _estimated_slot_spend(source)
+        return Decimal(str(float(_estimated_slot_spend(source))))
     except RunGroupRefused:
         return Decimal(0)  # no frozen denominator: the retry itself refuses this slot
 

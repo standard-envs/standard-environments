@@ -2056,6 +2056,49 @@ async def test_a_tiny_retry_estimate_is_fixed_point_never_an_exponent(
     assert Decimal(text) == Decimal("0.00000004")
 
 
+async def test_the_estimate_funds_every_slot_when_the_split_is_not_exact(
+    client, session, users
+) -> None:
+    """PR 452 Codex: a replacement stores its per-slot estimate as a float, so three
+    thirds of a cent add up to more than the cent the exact sum advertised."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="operator-retry-uneven-split")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 3
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "image_publish_failed"
+    source.failure_retryable = False
+    source.estimated_usd = 0.01
+    await session.flush()
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-uneven-split-1",
+            "max_replacements": 256,
+            "spend_ceiling_usd": state.json()["retryable_estimated_usd"],
+        },
+        headers=as_user(USER),
+    )
+
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["skipped_reasons"] == {}
+    assert retried.json()["created_count"] == 3
+
+
 async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
     client, session, users
 ) -> None:
@@ -2077,6 +2120,7 @@ async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
     source.failure_stage = "agent"
     source.failure_reason = "image_publish_failed"
     source.failure_retryable = False
+    source.estimated_usd = 6.0
     session.add(Job(job_id=source_id, harbor_payload={}))
     session.add(
         Trial(
@@ -2093,6 +2137,12 @@ async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
         )
     )
     await session.flush()
+
+    # PR 452 Codex: the retry skips this source, so the estimate must not price it.
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert Decimal(state.json()["retryable_estimated_usd"]) == 0
 
     response = await client.post(
         f"/run-groups/{group_id}/retry",
