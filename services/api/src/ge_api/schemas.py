@@ -2542,7 +2542,8 @@ class RunPurgePreviewRequest(BaseModel):
 
     statuses: list[Literal["failed", "cancelled"]] = Field(min_length=1)
     lanes: list[str] | None = None
-    older_than_days: int = Field(default=0, ge=0)
+    #: Bounded so `_cutoff` cannot leave the range of a date.
+    older_than_days: int = Field(default=0, ge=0, le=36500)
 
 
 class RunPurgePreviewRead(BaseModel):

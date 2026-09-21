@@ -10,7 +10,7 @@ import shutil
 import time
 from collections import OrderedDict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -61,6 +61,14 @@ class _BucketStepFailed(Exception):
     def __init__(self, deleted: int, cause: Exception) -> None:
         super().__init__(str(cause))
         self.deleted = deleted
+
+
+class _LocalStepFailed(Exception):
+    """The local step stopped part-way; `freed` bytes had already gone."""
+
+    def __init__(self, freed: int, cause: Exception) -> None:
+        super().__init__(str(cause))
+        self.freed = freed
 
 
 class PreviewExpired(Exception):
@@ -315,9 +323,12 @@ async def _close_store(store: Any) -> None:
 
 
 def _purge_local_sync(target: Path) -> int:
-    freed = _tree_bytes(target)
-    shutil.rmtree(target)
-    return freed
+    before = _tree_bytes(target)
+    try:
+        shutil.rmtree(target)
+    except OSError as exc:
+        raise _LocalStepFailed(before - _tree_bytes(target), exc) from exc
+    return before
 
 
 async def _purge_local(job: JobSubmission, data_root: Path) -> int:
@@ -368,9 +379,10 @@ async def _purge_one_job(
 
     try:
         local_freed = await _purge_local(job, data_root)
-    except OSError as exc:
+    except (_LocalStepFailed, OSError) as failed:
+        freed = failed.freed if isinstance(failed, _LocalStepFailed) else 0
         return PurgeJobOutcome(
-            job_id, job.environment, False, bucket_deleted, 0, "local", str(exc)
+            job_id, job.environment, False, bucket_deleted, freed, "local", str(failed)
         )
 
     job.purged_at = datetime.now(UTC)
@@ -378,6 +390,15 @@ async def _purge_one_job(
     return PurgeJobOutcome(
         job_id, job.environment, True, bucket_deleted, local_freed, None, None
     )
+
+
+async def _record_outcome(
+    session: AsyncSession, purge_id: UUID, outcome: PurgeJobOutcome
+) -> None:
+    row = outcome.as_row()
+    row.purge_id = purge_id
+    session.add(row)
+    await session.commit()
 
 
 async def execute_purge(
@@ -405,20 +426,26 @@ async def execute_purge(
     purge_id = purge.purge_id
     outcomes: list[PurgeJobOutcome] = []
     for job_id in entry.job_ids:
+        outcome = None
         try:
             outcome = await _purge_one_job(
                 session, job_id, entry.filters, live_relay_store, data_root
             )
+            await _record_outcome(session, purge_id, outcome)
         except Exception as exc:  # noqa: BLE001 -- one job must not undo the others
             logger.exception("run purge failed job=%s", job_id)
             await session.rollback()
             reason = f"{type(exc).__name__}: {exc}"
-            outcome = PurgeJobOutcome(job_id, "", False, 0, 0, None, reason)
+            # A failed commit: the files went, so their counts stay on the audit row.
+            outcome = (
+                PurgeJobOutcome(job_id, "", False, 0, 0, None, reason)
+                if outcome is None
+                else replace(
+                    outcome, purged=False, failed_step="database", reason=reason
+                )
+            )
+            await _record_outcome(session, purge_id, outcome)
         outcomes.append(outcome)
-        row = outcome.as_row()
-        row.purge_id = purge_id
-        session.add(row)
-        await session.commit()
     await session.execute(
         sa.update(RunPurge)
         .where(RunPurge.purge_id == purge_id)

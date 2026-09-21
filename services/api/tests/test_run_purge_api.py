@@ -810,3 +810,82 @@ async def test_the_job_row_is_locked_before_its_files_go(
 
     assert purge.json()["outcomes"][0]["job_id"] == str(job.job_id)
     assert events == ["lock", "eligibility", "delete"]
+
+
+async def test_a_commit_that_fails_after_the_files_went_is_recorded_and_the_rest_go_on(
+    session, users, api_app, client, tmp_path, monkeypatch
+) -> None:
+    """PR review: the per-job commit sat outside the failure boundary, so one failed
+    commit aborted the request with files gone and no outcome row for them."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    first = await _job(session, runs_root, finished_age=timedelta(hours=72))
+    second = await _job(session, runs_root, finished_age=timedelta(hours=60))
+    (Path(first.output_dir) / "result.json").write_text("x" * 64)
+    first_id, second_id = (
+        str(first.job_id),
+        str(second.job_id),
+    )  # a rollback expires them
+    preview = await _preview(client, lanes=["docker"])
+    real_commit = session.commit
+    calls = {"n": 0}
+
+    async def second_commit_fails() -> None:
+        calls["n"] += 1
+        if calls["n"] == 2:  # 1 is the purge header, 2 is the first job's stamp
+            raise ConnectionError("server closed the connection")
+        await real_commit()
+
+    monkeypatch.setattr(session, "commit", second_commit_fails)
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    assert purge.status_code == 200, purge.text
+    by_job = {o["job_id"]: o for o in purge.json()["outcomes"]}
+    lost = by_job[first_id]
+    assert (lost["purged"], lost["failed_step"]) == (False, "database")
+    assert lost["local_bytes_freed"] >= 64
+    assert "server closed the connection" in lost["reason"]
+    assert by_job[second_id]["purged"] is True
+
+
+async def test_bytes_removed_before_a_local_failure_are_still_counted(
+    session, users, api_app, client, tmp_path, monkeypatch
+) -> None:
+    """PR review: `rmtree` that stopped part-way reported 0 bytes freed, though files
+    had gone. The bucket step keeps its partial count; the local step did not."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(session, runs_root)
+    job_dir = Path(job.output_dir).parent.parent
+    (job_dir / "harbor.log").write_text("x" * 100)
+    (Path(job.output_dir) / "kept.bin").write_text("y" * 40)
+
+    def _stops_part_way(target: Path) -> None:
+        (target / "harbor.log").unlink()
+        raise PermissionError(13, "Permission denied", str(target / "jobs"))
+
+    monkeypatch.setattr(run_purge_module.shutil, "rmtree", _stops_part_way)
+    preview = await _preview(client, lanes=["docker"])
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    outcome = purge.json()["outcomes"][0]
+    assert (outcome["purged"], outcome["failed_step"]) == (False, "local")
+    assert outcome["local_bytes_freed"] == 100
+
+
+async def test_an_age_too_large_for_a_date_is_a_validation_error(
+    session, users, api_app, client
+) -> None:
+    """PR review: `older_than_days=1000000` overflowed `_cutoff` into a 500."""
+    response = await client.post(
+        "/admin/runs/purge/preview",
+        json={"statuses": ["failed"], "older_than_days": 1_000_000},
+        headers=as_user(ADMIN),
+    )
+    assert response.status_code == 422, response.text

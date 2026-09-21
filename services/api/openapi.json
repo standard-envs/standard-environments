@@ -10106,6 +10106,7 @@
           },
           "older_than_days": {
             "default": 0,
+            "maximum": 36500.0,
             "minimum": 0.0,
             "title": "Older Than Days",
             "type": "integer"
