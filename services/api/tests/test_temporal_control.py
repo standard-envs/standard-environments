@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from pathlib import PurePosixPath
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -212,3 +213,61 @@ async def test_start_opts_into_auto_image_publish_when_the_setting_is_on() -> No
     await control.start(run_id=uuid4(), definition_id=uuid4(), definition=_definition())
 
     assert client.calls[0]["auto_publish_images"] is True
+
+
+@pytest.mark.parametrize(
+    ("code", "non_retryable", "waits"),
+    [
+        ("build_host_unreachable", False, True),
+        # PR 453 Codex: `_run_argv` raises these; `CONNECTIVITY_ERRORS` names them.
+        ("command_timeout", False, True),
+        ("command_start_failed", False, True),
+        ("image_wrong_arch", True, False),
+        # Not in the orchestrator's `_NON_RETRYABLE`, and still permanent.
+        ("portfolio_invalid", False, False),
+    ],
+)
+async def test_a_failed_publish_reports_the_classified_cause_and_whether_to_wait(
+    monkeypatch, code, non_retryable, waits
+) -> None:
+    """458. The shape is the real history of `dataset-images/plain/or-clarify`, run
+    01a0c1f5: ActivityError > the classified error > a synthetic `ImagePublishError`."""
+    from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
+    from temporalio.exceptions import ActivityError, ApplicationError, RetryState
+
+    from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+
+    detail = "ssh beast: connect to host port 22: Operation timed out"
+    # `raise _application_error(exc) from exc`: the converter nests the Python cause.
+    synthetic = ApplicationError(f"{code}: {detail}", type="ImagePublishError")
+    classified = ApplicationError(detail, type=code, non_retryable=non_retryable)
+    classified.__cause__ = synthetic
+    wrapped = ActivityError(
+        "Activity task failed",
+        scheduled_event_id=5,
+        started_event_id=6,
+        identity="worker",
+        activity_type="dataset_images_inventory",
+        activity_id="1",
+        retry_state=RetryState.MAXIMUM_ATTEMPTS_REACHED,
+    )
+    wrapped.__cause__ = classified
+
+    class Handle:
+        async def describe(self):
+            return SimpleNamespace(status=WorkflowExecutionStatus.FAILED)
+
+        async def result(self):
+            raise WorkflowFailureError(cause=wrapped)
+
+    control = TemporalDatasetWorkflowClient.__new__(TemporalDatasetWorkflowClient)
+
+    async def client():
+        return SimpleNamespace(get_workflow_handle=lambda *_a, **_k: Handle())
+
+    monkeypatch.setattr(control, "_client", client)
+    status = await control.poll_images("dataset-images/plain/example")
+
+    assert (status.done, status.failed) == (True, True)
+    assert status.error == f"{code}: {detail}"
+    assert status.retryable is waits
