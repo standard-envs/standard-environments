@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T05:04:13.315595+00:00",
+    "extracted_at": "2026-09-21T05:11:30.363204+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -1565,8 +1565,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "144359959137df2ae0a6fe6a8d77cb096590ac0b5aa971da368dee3bfb059ff0",
-        "word_count": 2060,
+        "sha256": "424e7831ee13248e95c0e33a6a748682111fbcfe4c04d0fb3e6550e70a39c086",
+        "word_count": 2080,
         "verified_count": 1
       }
     },
@@ -1678,7 +1678,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "663cfb14c48dee971cf099a6ebded59fe46477de129fe423d253b6278c8669ff",
+        "sha256": "8568684275164edd8087003f5c7f961529a3a31951d3b1700ac715746d7e0b3d",
         "word_count": 3146,
         "verified_count": 1
       }
@@ -17449,7 +17449,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 185,
+        "line_number": 186,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17463,7 +17463,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 209,
+        "line_number": 210,
         "raw_target": "../../docs/source-build-network.md"
       }
     },

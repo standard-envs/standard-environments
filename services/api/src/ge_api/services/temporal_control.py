@@ -10,7 +10,7 @@ from uuid import UUID
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 
-from ge_api.services.dataset_images import OUTAGE_CODES
+from ge_api.services.dataset_images import CONNECTIVITY_ERRORS
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 
@@ -29,7 +29,7 @@ class ImagesPublishStatus(NamedTuple):
     done: bool
     failed: bool
     error: str | None
-    #: 458: an outage (`OUTAGE_CODES`) the activity did not mark non-retryable.
+    #: 458: an outage (`CONNECTIVITY_ERRORS`) the activity did not mark non-retryable.
     retryable: bool = False
 
 
@@ -160,7 +160,7 @@ class TemporalDatasetWorkflowClient:
                 done=True,
                 failed=True,
                 error=f"{root.type}: {root.message}" if root.type else root.message,
-                retryable=root.type in OUTAGE_CODES and not root.non_retryable,
+                retryable=root.type in CONNECTIVITY_ERRORS and not root.non_retryable,
             )
         except Exception as exc:  # noqa: BLE001 -- any other terminal state fails closed
             return ImagesPublishStatus(

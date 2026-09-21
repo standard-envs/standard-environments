@@ -156,7 +156,7 @@ Before claiming work it checks schema currency and verifier image parity.
 A claimed job held on an image publish (`pending_image_publish_*`) spends its claim
 in `_recheck_image_publish`: still running defers it, done remaps and launches in
 the same claim. A failed publish fails the job with the activity's own cause, unless
-that cause is an outage (`OUTAGE_CODES`); then `_restart_image_publish` starts
+that cause is an outage (`CONNECTIVITY_ERRORS`); then `_restart_image_publish` starts
 the workflow again, holds the job on the new run id and defers it, bounded by the
 45-minute publish ceiling (ticket 458; `okf/runbooks/dataset-image-readiness.md`).
 The local ingestion CLI exposes `ge-ingest job-submit`; consult its `--help`

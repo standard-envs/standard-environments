@@ -219,6 +219,9 @@ async def test_start_opts_into_auto_image_publish_when_the_setting_is_on() -> No
     ("code", "non_retryable", "waits"),
     [
         ("build_host_unreachable", False, True),
+        # PR 453 Codex: `_run_argv` raises these; `CONNECTIVITY_ERRORS` names them.
+        ("command_timeout", False, True),
+        ("command_start_failed", False, True),
         ("image_wrong_arch", True, False),
         # Not in the orchestrator's `_NON_RETRYABLE`, and still permanent.
         ("portfolio_invalid", False, False),

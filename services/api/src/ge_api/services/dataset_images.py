@@ -41,9 +41,9 @@ from ge_core.ports.storage import ObjectStorage
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
 _NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such manifest")
-# Registry/build-host outages, not image-specific planning results: they must
-# abort a readiness sweep, not repeat a timeout per reference (179; PR 230 review).
-_CONNECTIVITY_ERRORS = frozenset(
+# Registry/build-host outages, not image-specific planning results: they abort a
+# readiness sweep (179; PR 230 review), and a held job waits them out (458).
+CONNECTIVITY_ERRORS = frozenset(
     {
         "command_timeout",
         "command_start_failed",
@@ -55,11 +55,6 @@ _CONNECTIVITY_ERRORS = frozenset(
 # Any other failure (permission denied, not-a-directory, symlink loop) must not
 # read as absent and become vacuously ready (179; PR 230 review).
 _PORTFOLIO_ABSENT_MARKS = ("no such file or directory", "no such file")
-
-
-#: 458: the causes a held job waits out, because infrastructure is down and nothing
-#: about the dataset is wrong. Every other code fails the job with its real cause.
-OUTAGE_CODES = frozenset({"build_host_unreachable", "registry_unreachable"})
 
 
 class ImagePublishError(RuntimeError):
@@ -685,7 +680,7 @@ async def dataset_images_ready(
                 )
             )
         except ImagePublishError as exc:
-            if planning or exc.code in _CONNECTIVITY_ERRORS:
+            if planning or exc.code in CONNECTIVITY_ERRORS:
                 raise  # planning errors and outages abort, unlike missing images
             images.append(ImageReadiness(reference, False, None, exc.code))
     probed: dict[str, str | None] = {}

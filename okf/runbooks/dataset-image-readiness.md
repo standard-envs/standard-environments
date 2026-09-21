@@ -124,8 +124,9 @@ showed. Below the activity's `ApplicationError` sits a second, synthetic one (ty
 `from exc`; `_classified_cause` therefore takes the first `ApplicationError`, not
 the innermost. `poll_images` reports its type and message
 (`build_host_unreachable: ssh beast: ...`). A held job waits only for a cause in
-`OUTAGE_CODES` (`dataset_images.py`: `build_host_unreachable`,
-`registry_unreachable`) that the activity did not mark non-retryable:
+`CONNECTIVITY_ERRORS` (`dataset_images.py`, the registry the readiness sweep
+already aborts on: build host or registry unreachable, a command that timed out or
+could not start) that the activity did not mark non-retryable:
 `_restart_image_publish` starts the workflow again, holds the job on the new run id
 and defers it. The 45-minute ceiling is checked first and a restart never extends
 it. Every other cause, a bad `portfolio.toml` included, still fails the job at once,
