@@ -8,8 +8,9 @@ from typing import NamedTuple
 from uuid import UUID
 
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
-from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 
+from ge_api.services.dataset_images import CONNECTIVITY_ERRORS
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 
@@ -28,6 +29,22 @@ class ImagesPublishStatus(NamedTuple):
     done: bool
     failed: bool
     error: str | None
+    #: 458: an outage (`CONNECTIVITY_ERRORS`) the activity did not mark non-retryable.
+    retryable: bool = False
+
+
+def _classified_cause(exc: BaseException) -> BaseException:
+    """The first `ApplicationError` under Temporal's "Activity task failed" wrappers:
+    the activity's own. Below it sits a synthetic copy of the Python cause."""
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    last = exc
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, ApplicationError):
+            return cause
+        seen.add(id(cause))
+        last, cause = cause, cause.__cause__
+    return last
 
 
 class TemporalDatasetWorkflowClient:
@@ -136,7 +153,15 @@ class TemporalDatasetWorkflowClient:
         try:
             await handle.result()
         except WorkflowFailureError as exc:
-            return ImagesPublishStatus(done=True, failed=True, error=str(exc.cause))
+            root = _classified_cause(exc)
+            if not isinstance(root, ApplicationError):
+                return ImagesPublishStatus(done=True, failed=True, error=str(root))
+            return ImagesPublishStatus(
+                done=True,
+                failed=True,
+                error=f"{root.type}: {root.message}" if root.type else root.message,
+                retryable=root.type in CONNECTIVITY_ERRORS and not root.non_retryable,
+            )
         except Exception as exc:  # noqa: BLE001 -- any other terminal state fails closed
             return ImagesPublishStatus(
                 done=True, failed=True, error=f"{type(exc).__name__}: {exc}"
