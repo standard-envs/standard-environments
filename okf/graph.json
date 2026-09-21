@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T04:35:00.361478+00:00",
+    "extracted_at": "2026-09-21T04:35:31.304764+00:00",
     "root_path": ".",
     "node_count": 370,
     "edge_count": 903,
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-19T18:15:12Z",
+      "timestamp": "2026-09-21T04:35:30Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c4279153a1045f621b241e40c50389ceabcbe35ddd478c2b5a249d204be04b53",
-        "word_count": 3076,
+        "sha256": "57e2d6077863f828ee0028f18b66c05213ffe291cc4cd67e462f50ef1d1c1faa",
+        "word_count": 3146,
         "verified_count": 1
       }
     },
@@ -17955,7 +17955,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 245,
+        "line_number": 251,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17969,7 +17969,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 308,
+        "line_number": 314,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
