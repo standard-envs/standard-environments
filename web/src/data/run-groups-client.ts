@@ -227,6 +227,8 @@ const operatorRetryWireSchema = z.object({
   skipped_count: z.number().int().nonnegative(),
   replayed: z.boolean(),
   replacement_job_ids: z.array(z.string().uuid()),
+  // 458: optional so an API one release behind still parses.
+  skipped_reasons: z.record(z.string(), z.number().int().nonnegative()).optional().default({}),
 });
 
 const operatorRetryStateWireSchema = z.object({
@@ -236,6 +238,7 @@ const operatorRetryStateWireSchema = z.object({
   unavailable_count: z.number().int().nonnegative(),
   // 445: optional so an API one release behind still parses.
   recoverable_count: z.number().int().nonnegative().optional().default(0),
+  retryable_estimated_usd: z.string().optional().default("0"),
 });
 
 const resultRecoveryWireSchema = z.object({
@@ -436,6 +439,8 @@ export interface RunGroupOperatorRetryResult {
   readonly skippedCount: number;
   readonly replayed: boolean;
   readonly replacementJobIds: readonly string[];
+  /** 458: refusal reason to slot count; empty on an idempotent replay. */
+  readonly skippedReasons: Readonly<Record<string, number>>;
 }
 
 export interface RunGroupOperatorRetryState {
@@ -444,6 +449,8 @@ export interface RunGroupOperatorRetryState {
   readonly retryableCount: number;
   readonly unavailableCount: number;
   readonly recoverableCount: number;
+  /** 458: the estimated cost of replacing every retryable slot. */
+  readonly retryableEstimatedUsd: string;
 }
 
 export interface RetryRunGroupFailuresInput {
@@ -738,6 +745,7 @@ export async function fetchRunGroupRetryState(
     retryableCount: wire.retryable_count,
     unavailableCount: wire.unavailable_count,
     recoverableCount: wire.recoverable_count,
+    retryableEstimatedUsd: wire.retryable_estimated_usd,
   };
 }
 
@@ -846,5 +854,6 @@ export async function retryRunGroupFailures(
     skippedCount: wire.skipped_count,
     replayed: wire.replayed,
     replacementJobIds: wire.replacement_job_ids,
+    skippedReasons: wire.skipped_reasons,
   };
 }

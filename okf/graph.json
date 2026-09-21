@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T06:16:57.319725+00:00",
+    "extracted_at": "2026-09-21T06:21:23.875965+00:00",
     "root_path": ".",
     "node_count": 371,
     "edge_count": 904,
@@ -299,13 +299,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-18T18:46:54Z",
+      "timestamp": "2026-09-21T03:47:56Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2ef38c9af5791b2482afdfc5ae77dda688004e19e92eb3653ff17b8dd15613d1",
-        "word_count": 1004,
+        "sha256": "de372e857ea557e496b78d9370c5efa698705acfa6067291005908f7b43d0597",
+        "word_count": 1034,
         "verified_count": 1
       }
     },
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1940371c868e07060ae8872678a3e077cae85dadccc14e297d3f9675217e34a1",
-        "word_count": 5548,
+        "sha256": "2a451bd591b5b5014743015dd4b41b872689bde45a247546659589f92f89acba",
+        "word_count": 5805,
         "verified_count": 1
       }
     },
@@ -10073,7 +10073,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 141,
+        "line_number": 144,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -13023,7 +13023,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 388,
+        "line_number": 408,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13037,7 +13037,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 389,
+        "line_number": 409,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13052,7 +13052,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 390,
+        "line_number": 410,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13066,7 +13066,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 390,
+        "line_number": 410,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13080,7 +13080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 400,
+        "line_number": 420,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13094,7 +13094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 499,
+        "line_number": 519,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
