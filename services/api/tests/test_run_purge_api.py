@@ -1,14 +1,5 @@
-"""455: an admin permanently deletes failed/cancelled runs, preview first.
-
-Fixtures write the shapes production actually uses: `LocalNamedObjectStore`
-(`ge_core.gcp_batch.objects`) is the local-lane implementation of the same
-`NamedObjectStore` protocol GCS and S3 implement (its module docstring: "GCS
-in production, a directory in tests"), wired in exactly the way
-`job_logs.live_relay_store_for` hands one to a route -- through
-`app.state.live_relay_store`, the same seam `deps.get_live_relay_store` reads.
-Job, job-result and trial rows use the same tables and columns
-`services.jobs` and `services.run_outputs` write.
-"""
+"""455: an admin purges failed and cancelled runs, preview first. The bucket here is
+`LocalNamedObjectStore`, wired through `app.state.live_relay_store` as `deps` reads it."""
 
 from __future__ import annotations
 
@@ -165,9 +156,8 @@ async def test_succeeded_never_eligible(
 
 
 async def test_pending_and_running_never_eligible(session, users, tmp_path) -> None:
-    """Enforced in the query itself (`eligible_jobs_query` intersects the
-    caller's statuses with `PURGEABLE_STATUSES`), not by the request schema
-    that only accepts 'failed'/'cancelled' in the first place."""
+    """The query enforces it: `eligible_jobs_query` intersects the caller's statuses
+    with `PURGEABLE_STATUSES`, whatever a request schema lets through."""
     runs_root = tmp_path / "ge-data" / "runs"
     pending = await _job(
         session, runs_root, status=RunStatus.PENDING, finished_age=None
@@ -374,10 +364,8 @@ async def test_the_full_order_bucket_then_local_then_the_stamp(
 async def test_a_blob_shared_with_another_job_survives(
     session, users, api_app, client, tmp_path
 ) -> None:
-    """No delete method exists on `ObjectStorage` (the content-addressed
-    store), so a phase tree's manifest and file blobs are never removed by a
-    purge -- shared with another job or not. Only the named `jobs/<id>/...`
-    objects (this job's live-relay batches) are ever deleted."""
+    """A purge deletes only the named `jobs/<id>/...` objects. A phase tree's manifest
+    and blobs stay, shared with another job or not."""
     from ge_core.adapters.local_storage import LocalFileStorage
 
     runs_root = _point_data_root(api_app, tmp_path / "ge-data")
@@ -525,3 +513,161 @@ async def test_a_purged_run_group_job_keeps_its_rows_its_spend_and_its_lineage(
         "/runs", params={"include_purged": "true"}, headers=as_user(USER)
     )
     assert str(job_id) in {row["job_id"] for row in shown.json()["items"]}
+
+
+async def test_a_failure_midway_keeps_the_stamps_of_the_jobs_already_purged(
+    session, users, api_app, client, tmp_path, monkeypatch
+) -> None:
+    """Review P0: one commit after the whole set rolled every stamp back when a later
+    job raised, for jobs whose files were already gone."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    first = await _job(session, runs_root, finished_age=timedelta(hours=72))
+    second = await _job(session, runs_root, finished_age=timedelta(hours=60))
+    await session.commit()
+    preview = await _preview(client, lanes=["docker"])
+    assert preview["job_ids"] == [str(first.job_id), str(second.job_id)]
+    real = run_purge_module._purge_one_job
+
+    async def second_explodes(session, job_id, *args):
+        if job_id == second.job_id:
+            raise RuntimeError("connection reset")
+        return await real(session, job_id, *args)
+
+    monkeypatch.setattr(run_purge_module, "_purge_one_job", second_explodes)
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    assert purge.status_code == 200, purge.text
+    by_job = {o["job_id"]: o for o in purge.json()["outcomes"]}
+    assert by_job[str(first.job_id)]["purged"] is True
+    assert by_job[str(second.job_id)]["purged"] is False
+    assert "connection reset" in by_job[str(second.job_id)]["reason"]
+    await session.refresh(first)
+    await session.refresh(second)
+    assert first.purged_at is not None
+    assert second.purged_at is None
+
+
+async def test_a_preview_token_is_good_for_one_purge(
+    session, users, api_app, client, tmp_path
+) -> None:
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    await _job(session, runs_root)
+    preview = await _preview(client, lanes=["docker"])
+    body = {"preview_token": preview["preview_token"]}
+
+    once = await client.post("/admin/runs/purge", json=body, headers=as_user(ADMIN))
+    twice = await client.post("/admin/runs/purge", json=body, headers=as_user(ADMIN))
+
+    assert once.status_code == 200, once.text
+    assert twice.status_code == 409
+    assert twice.json()["detail"] == {"code": "purge_preview_expired"}
+
+
+async def test_a_job_graded_after_the_preview_is_left_alone(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """The preview and the purge are two requests apart; a regrade can land between."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(session, runs_root)
+    preview = await _preview(client, lanes=["docker"])
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name="t1",
+        task_name="acme/unindexed",
+        agent_name="nop",
+        submitted_by=RUNNER,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=1.0, status="scored"
+        )
+    )
+    await session.flush()
+
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    outcome = purge.json()["outcomes"][0]
+    assert (outcome["purged"], outcome["reason"]) == (False, "no longer eligible")
+    assert Path(job.output_dir).is_dir()
+    await session.refresh(job)
+    assert job.purged_at is None
+
+
+async def test_a_purge_acts_only_on_the_jobs_its_preview_showed(
+    session, users, api_app, client, tmp_path, monkeypatch
+) -> None:
+    """Review: the preview showed 200 ids and the purge acted on every eligible job."""
+    monkeypatch.setattr(run_purge_module, "_PREVIEW_JOB_IDS_SHOWN", 2)
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    jobs = [
+        await _job(session, runs_root, finished_age=timedelta(hours=100 - n))
+        for n in range(3)
+    ]
+    preview = await _preview(client, lanes=["docker"])
+    assert (preview["total"], preview["job_ids_truncated"]) == (3, True)
+
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    assert {o["job_id"] for o in purge.json()["outcomes"]} == set(preview["job_ids"])
+    assert len(purge.json()["outcomes"]) == 2
+    await session.refresh(jobs[2])
+    assert jobs[2].purged_at is None
+    assert Path(jobs[2].output_dir).is_dir()
+
+
+async def test_objects_deleted_before_a_bucket_failure_are_still_counted(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """Review: each phase opens its own store; when the second one failed, the audit
+    row said 0 objects went, though the first phase's already had."""
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(session, runs_root, environment="gcpbatch", with_phase=True)
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="gcpbatch",
+            external_job_name="ge-grader",
+        )
+    )
+    await session.flush()
+    agent_bucket = LocalNamedObjectStore(tmp_path / "agent-bucket")
+    await agent_bucket.write(f"jobs/{job.job_id}/agent/live/meta.json", b"{}")
+
+    async def _relay(job, phase):
+        if phase == "grader":
+            raise LaneOutputUnavailable("grader bucket unreachable")
+        return LocalNamedObjectStore(tmp_path / "agent-bucket")
+
+    api_app.state.live_relay_store = _relay
+    try:
+        preview = await _preview(client, lanes=["gcpbatch"])
+        purge = await client.post(
+            "/admin/runs/purge",
+            json={"preview_token": preview["preview_token"]},
+            headers=as_user(ADMIN),
+        )
+    finally:
+        del api_app.state.live_relay_store
+
+    outcome = purge.json()["outcomes"][0]
+    assert (outcome["purged"], outcome["failed_step"]) == (False, "bucket")
+    assert outcome["bucket_objects_deleted"] == 1
+    assert Path(job.output_dir).is_dir()

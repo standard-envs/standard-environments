@@ -18,6 +18,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import (
     JobProviderPhase,
@@ -30,10 +31,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.run_outputs import (
     REMOTE_PHASE_LANES,
-    LaneOutputUnavailable,
     LiveRelayStore,
+    local_run_folder,
 )
-from ge_core.harbor.batch_evidence import LOCAL_JOBS_SUBDIR, batch_job_dir
+from ge_core.harbor.batch_evidence import batch_job_dir
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -47,9 +48,17 @@ PURGEABLE_STATUSES = frozenset({RunStatus.FAILED, RunStatus.CANCELLED})
 
 _PREVIEW_TTL_SECONDS = 600.0
 _PREVIEW_CACHE_LIMIT = 256
-#: The preview response shows at most this many ids; the token carries the
-#: rest, so the confirm step still acts on the exact set the admin was shown.
+#: One purge acts on at most this many jobs: exactly the ids its preview showed.
+#: `total` reports how many more are eligible, for the next preview.
 _PREVIEW_JOB_IDS_SHOWN = 200
+
+
+class _BucketStepFailed(Exception):
+    """The bucket step stopped part-way; `deleted` objects had already gone."""
+
+    def __init__(self, deleted: int, cause: Exception) -> None:
+        super().__init__(str(cause))
+        self.deleted = deleted
 
 
 class PreviewExpired(Exception):
@@ -191,17 +200,11 @@ def _consume_preview(token: str) -> _PreviewEntry:
 
 
 def _local_target(job: JobSubmission, data_root: Path) -> Path | None:
-    """The job's own folder under `data_root`: a batch job dir, else the
-    `<job_id>/jobs/<job_id>` folder `LocalHarborRunner` writes. Anything else: None."""
+    """The job's own folder under `data_root`: a batch job dir (`batch_job_dir`) or a
+    local lane's run folder (`local_run_folder`). Any other path: None."""
     if not job.output_dir:
         return None
-    output, name = Path(job.output_dir), str(job.job_id)
-    local = (output.name, output.parent.name, output.parent.parent.name) == (
-        name,
-        LOCAL_JOBS_SUBDIR,
-        name,
-    )
-    target = batch_job_dir(output) or (output.parent.parent if local else None)
+    target = batch_job_dir(Path(job.output_dir)) or local_run_folder(job)
     if target is None:
         return None
     try:
@@ -246,7 +249,7 @@ async def preview_purge(
             target = _local_target(job, data_root)
             if target is not None and target.is_dir():
                 bytes_estimate += await asyncio.to_thread(_tree_bytes, target)
-    token = _store_preview(job_ids, filters)
+    token = _store_preview(shown, filters)
     return RunPurgePreview(
         preview_token=token,
         total=len(job_ids),
@@ -269,11 +272,13 @@ async def _purge_bucket(
         return 0
     deleted = 0
     for phase in phases:
-        store = await live_relay_store(job, phase)
-        if store is None:
-            continue
+        store = None
         try:
-            deleted += await store.delete_prefix(f"jobs/{job.job_id}/")
+            store = await live_relay_store(job, phase)
+            if store is not None:
+                deleted += await store.delete_prefix(f"jobs/{job.job_id}/")
+        except Exception as exc:  # noqa: BLE001 -- the audit row still owes the count
+            raise _BucketStepFailed(deleted, exc) from exc
         finally:
             close = getattr(store, "close", None)
             if close is not None:
@@ -320,11 +325,11 @@ async def _purge_one_job(
             )
         )
         bucket_deleted = await _purge_bucket(job, phases, live_relay_store)
-    except LaneOutputUnavailable as exc:
-        return PurgeJobOutcome(job_id, job.environment, False, 0, 0, "bucket", str(exc))
-    except Exception as exc:  # noqa: BLE001 -- a bucket outage must not sink the job's row
-        logger.warning("run purge bucket step failed job=%s: %s", job_id, exc)
-        return PurgeJobOutcome(job_id, job.environment, False, 0, 0, "bucket", str(exc))
+    except _BucketStepFailed as failed:
+        logger.warning("run purge bucket step failed job=%s: %s", job_id, failed)
+        return PurgeJobOutcome(
+            job_id, job.environment, False, failed.deleted, 0, "bucket", str(failed)
+        )
 
     try:
         local_freed = await _purge_local(job, data_root)
@@ -348,25 +353,51 @@ async def execute_purge(
     data_root: Path,
     preview_token: str,
 ) -> RunPurge:
-    """Purges exactly the preview's job set -- `_consume_preview` is what makes
-    a purge without a matching preview refused, per job the admin never saw."""
+    """Purges exactly the jobs the preview showed, committing after each one: a
+    job's files cannot come back, so its stamp and its audit row must not roll back."""
     entry = _consume_preview(preview_token)
-    outcomes = [
-        await _purge_one_job(
-            session, job_id, entry.filters, live_relay_store, data_root
-        )
-        for job_id in entry.job_ids
-    ]
     purge = RunPurge(
         requested_by=requested_by,
         statuses=sorted(status.value for status in entry.filters.statuses),
         lanes=list(entry.filters.lanes) if entry.filters.lanes else None,
         older_than_days=entry.filters.older_than_days,
         job_ids=list(entry.job_ids),
-        outcomes=[outcome.as_row() for outcome in outcomes],
-        bucket_objects_deleted=sum(o.bucket_objects_deleted for o in outcomes),
-        local_bytes_freed=sum(o.local_bytes_freed for o in outcomes),
+        bucket_objects_deleted=0,
+        local_bytes_freed=0,
     )
     session.add(purge)
-    await session.flush()
-    return purge
+    await session.commit()
+    purge_id = purge.purge_id
+    outcomes: list[PurgeJobOutcome] = []
+    for job_id in entry.job_ids:
+        try:
+            outcome = await _purge_one_job(
+                session, job_id, entry.filters, live_relay_store, data_root
+            )
+        except Exception as exc:  # noqa: BLE001 -- one job must not undo the others
+            logger.exception("run purge failed job=%s", job_id)
+            await session.rollback()
+            reason = f"{type(exc).__name__}: {exc}"
+            outcome = PurgeJobOutcome(job_id, "", False, 0, 0, None, reason)
+        outcomes.append(outcome)
+        row = outcome.as_row()
+        row.purge_id = purge_id
+        session.add(row)
+        await session.commit()
+    await session.execute(
+        sa.update(RunPurge)
+        .where(RunPurge.purge_id == purge_id)
+        .values(
+            bucket_objects_deleted=sum(o.bucket_objects_deleted for o in outcomes),
+            local_bytes_freed=sum(o.local_bytes_freed for o in outcomes),
+        )
+    )
+    await session.commit()
+    done = await session.get(
+        RunPurge,
+        purge_id,
+        options=[selectinload(RunPurge.outcomes)],
+        populate_existing=True,
+    )
+    assert done is not None
+    return done

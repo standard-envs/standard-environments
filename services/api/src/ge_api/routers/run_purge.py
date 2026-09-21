@@ -41,7 +41,11 @@ async def preview_run_purge(
     )
 
 
-@router.post("/purge", response_model=RunPurgeRead)
+@router.post(
+    "/purge",
+    response_model=RunPurgeRead,
+    responses={409: {"description": "`purge_preview_expired`: no live preview"}},
+)
 async def run_purge_route(
     principal: Admin,
     session: DbSession,

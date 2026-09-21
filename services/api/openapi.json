@@ -14389,6 +14389,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "`purge_preview_expired`: no live preview"
+          },
           "422": {
             "content": {
               "application/json": {
