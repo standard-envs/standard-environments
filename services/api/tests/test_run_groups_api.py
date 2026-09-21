@@ -2023,6 +2023,39 @@ async def test_a_retry_that_creates_nothing_says_why_and_the_state_prices_it(
     assert priced.json()["skipped_reasons"] == {}
 
 
+async def test_a_tiny_retry_estimate_is_fixed_point_never_an_exponent(
+    client, session, users
+) -> None:
+    """PR 452 Codex: `str(Decimal("4E-8") / 4)` is `1E-8`; the runs table reads a
+    plain decimal, so an exponent put its limit back to 0 and every slot was skipped."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-tiny-estimate"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "image_publish_failed"
+    source.failure_retryable = False
+    source.estimated_usd = 0.00000004
+    await session.flush()
+
+    state = await client.get(
+        f"/run-groups/{created.json()['group_id']}/retry-state", headers=as_user(USER)
+    )
+
+    text = state.json()["retryable_estimated_usd"]
+    assert "e" not in text.lower(), text
+    assert Decimal(text) == Decimal("0.00000004")
+
+
 async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
     client, session, users
 ) -> None:

@@ -32,6 +32,7 @@ from pydantic import (
     Field,
     RootModel,
     computed_field,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -1067,6 +1068,11 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     recoverable_count: int = Field(default=0, ge=0)
     #: 458: the estimated cost of replacing every retryable slot, the ceiling it needs.
     retryable_estimated_usd: Decimal = Field(default=Decimal(0), ge=0)
+
+    @field_serializer("retryable_estimated_usd")
+    def _fixed_point(self, value: Decimal) -> str:
+        # `str(Decimal)` writes 4E-8; the runs table reads a plain decimal string.
+        return format(value, "f")
 
 
 class RunGroupResultRecoveryRead(BaseModel):

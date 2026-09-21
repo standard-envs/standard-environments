@@ -515,23 +515,33 @@ async def read_run_group_operator_retry_state(
     active_count, pending_count, retryable_count, failed_count, recoverable_count = (
         int(value) for value in row
     )
+    # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
+    slots = {
+        job_id: count
+        for job_id, count in await session.execute(
+            sa.select(JobSubmission.job_id, sa.func.count())
+            .select_from(RunGroupAttemptCurrentExecution)
+            .join(RunGroupAttemptExecution, current_join)
+            .join(
+                JobSubmission,
+                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+            )
+            .where(RunGroupAttemptExecution.group_id == group_id, retryable)
+            .group_by(JobSubmission.job_id)
+        )
+    }
     sources = await session.scalars(
         sa.select(JobSubmission)
         .options(
             load_only(JobSubmission.estimated_usd, JobSubmission.harbor_job_config),
             selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
         )
-        .select_from(RunGroupAttemptCurrentExecution)
-        .join(RunGroupAttemptExecution, current_join)
-        .join(
-            JobSubmission,
-            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
-        )
-        .where(RunGroupAttemptExecution.group_id == group_id, retryable)
+        .where(JobSubmission.job_id.in_(slots))
     )
     return GroupOperatorRetryStateRead(
         retryable_estimated_usd=sum(
-            (_slot_spend_or_zero(source) for source in sources), Decimal(0)
+            (_slot_spend_or_zero(source) * slots[source.job_id] for source in sources),
+            Decimal(0),
         ),
         active_count=active_count,
         pending_count=pending_count,

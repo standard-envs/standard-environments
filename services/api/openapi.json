@@ -9446,8 +9446,6 @@
             "type": "integer"
           },
           "retryable_estimated_usd": {
-            "default": "0",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Retryable Estimated Usd",
             "type": "string"
           },
