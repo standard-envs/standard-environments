@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-21T01:53:24.798606+00:00",
+    "extracted_at": "2026-09-21T02:38:41.195121+00:00",
     "root_path": ".",
-    "node_count": 371,
-    "edge_count": 904,
-    "density": 0.006586,
+    "node_count": 370,
+    "edge_count": 903,
+    "density": 0.006614,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -468,13 +468,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-19T00:58:27Z",
+      "timestamp": "2026-09-21T01:58:48Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1025c60877e80bbcc2e4d2b9bf9a79c91178533f810cd78939f5da55b42c7e30",
-        "word_count": 2609,
+        "sha256": "93905a4aca5993a58dc1e5dd69a7ca0ad956357b328a2c2a0832012913689153",
+        "word_count": 2910,
         "verified_count": 1
       }
     },
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-20T22:30:00Z",
+      "timestamp": "2026-09-20T20:19:38Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7fa2a66203fcc1488ef1c0fa12df8b5f23c86dca65a10639414758765b0b2d92",
-        "word_count": 5334,
+        "sha256": "a07d875143d507dc951fd55bc40d56eb714a58a6d75508ff46159ce9b6d3fd8b",
+        "word_count": 4897,
         "verified_count": 1
       }
     },
@@ -868,13 +868,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-20T23:45:00Z",
+      "timestamp": "2026-09-21T01:58:48Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a4ce63e6122162a553c0500be71cf390253b9ad8e953ee2a199f99491dde0b02",
-        "word_count": 3487,
+        "sha256": "b5a3e9789ed6a8450a974a6438ae0be923c8955b720e918861e95c06783d7576",
+        "word_count": 3434,
         "verified_count": 1
       }
     },
@@ -4886,25 +4886,6 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/objects.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "services/api/src/ge_api/services/run_purge.py",
-      "label": "Run Purge",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "services/api/src/ge_api/services/run_purge.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: services/api/src/ge_api/services/run_purge.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -11099,7 +11080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 229,
+        "line_number": 254,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -11113,7 +11094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 243,
+        "line_number": 268,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -11127,7 +11108,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 286,
+        "line_number": 311,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -11141,7 +11122,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 304,
+        "line_number": 329,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
@@ -13023,7 +13004,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 379,
+        "line_number": 327,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13037,7 +13018,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 380,
+        "line_number": 328,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13052,7 +13033,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 381,
+        "line_number": 329,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13066,7 +13047,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 381,
+        "line_number": 329,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13080,7 +13061,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 391,
+        "line_number": 339,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13094,7 +13075,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 490,
+        "line_number": 438,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14228,18 +14209,6 @@
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
-      "target": "services/api/src/ge_api/services/run_purge.py",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "services/api/src/ge_api/services/run_purge.py"
-      }
-    },
-    {
-      "source": "okf/architectures/two-vm-gcp-batch.md",
       "target": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -14296,7 +14265,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 246,
+        "line_number": 239,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -14310,7 +14279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 253,
+        "line_number": 246,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14324,7 +14293,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 285,
+        "line_number": 278,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
