@@ -24,6 +24,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live/vm.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "packages/ge-core/src/ge_core/batch_scratch.py"
+  - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
   by: "controller"
   at: "2026-09-21T01:58:48Z"
@@ -209,6 +210,15 @@ skips.
    conditional one is not built from the prefix table, or if any prefix but `jobs/` carries a
    role that can delete. The bucket declares a 90-day soft-delete window, so an object deleted
    or overwritten by anything stays recoverable.
+
+   No automatic or age-based rule deletes anything here (453) -- the one caller that deletes is
+   an admin's explicit purge of a failed/cancelled run (ticket 455,
+   `ge_api.services.run_purge._purge_bucket`), and it stays inside this same shape: it calls
+   `NamedObjectStore.delete_prefix(f"jobs/{job_id}/")` through a `LiveRelayStore`, the mutable
+   `jobs/` scratch this invariant already grants `objectAdmin` on, and it never touches
+   `sha256/`. `ObjectStorage` (the `sha256/`-addressed content store) has no delete method at
+   all, so a purge cannot remove a phase tree's manifest or file blobs, shared with another
+   job's tree or not.
 
 ## Per-task source builds (GE-265)
 

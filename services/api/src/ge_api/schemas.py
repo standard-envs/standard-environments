@@ -2495,6 +2495,8 @@ class RunRead(BaseModel):
     submitted_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    #: 455: set when an admin purged this run's files; seen only with `include_purged`.
+    purged_at: datetime | None = None
     attempts: int = 0
     #: The worker or server error that ended the run. Public on every visible
     #: row, by ruling.
@@ -2538,3 +2540,58 @@ class RunRead(BaseModel):
     #: True when this is the public view of someone else's run. Defaults to
     #: False so only the redacting projection can claim redaction.
     redacted: bool = False
+
+
+# --------------------------------------------------------------------------
+# run purge (455) -- admin deletion of failed/cancelled runs
+# --------------------------------------------------------------------------
+
+
+class RunPurgePreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    statuses: list[Literal["failed", "cancelled"]] = Field(min_length=1)
+    lanes: list[str] | None = None
+    #: Bounded so `_cutoff` cannot leave the range of a date.
+    older_than_days: int = Field(default=0, ge=0, le=36500)
+
+
+class RunPurgePreviewRead(BaseModel):
+    preview_token: str
+    total: int
+    job_ids: list[UUID]
+    #: True when `total` exceeds `job_ids`'s length -- the full set purges,
+    #: only the display is capped.
+    job_ids_truncated: bool
+    local_bytes_estimate: int
+    expires_at: datetime
+
+
+class RunPurgeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: The exact preview this purge executes. Without a live token naming one,
+    #: the route refuses -- nothing is deleted that the admin did not see.
+    preview_token: str
+
+
+class RunPurgeJobOutcomeRead(ORMModel):
+    job_id: UUID
+    lane: str
+    purged: bool
+    bucket_objects_deleted: int
+    local_bytes_freed: int
+    failed_step: Literal["bucket", "local", "database"] | None
+    reason: str | None
+
+
+class RunPurgeRead(ORMModel):
+    purge_id: UUID
+    requested_by: str | None
+    statuses: list[str]
+    lanes: list[str] | None
+    older_than_days: int
+    outcomes: list[RunPurgeJobOutcomeRead]
+    bucket_objects_deleted: int
+    local_bytes_freed: int
+    created_at: datetime

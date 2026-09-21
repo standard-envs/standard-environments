@@ -311,6 +311,7 @@ def run_read(row: RunRow, principal: Principal) -> RunRead:
         submitted_at=job.submitted_at,
         started_at=job.started_at,
         finished_at=job.finished_at,
+        purged_at=job.purged_at,
         attempts=job.attempts,
         last_error=job.last_error,
         failure_stage=job.failure_stage,
@@ -424,6 +425,7 @@ async def list_runs(
     submitted_by: str | None = None,
     q: str | None = None,
     since: datetime | None = None,
+    include_purged: bool = False,
     sort: RunSort = RunSort.SUBMITTED_AT,
     order: SortOrder = SortOrder.DESC,
     limit: int,
@@ -450,6 +452,9 @@ async def list_runs(
     ]
     if graded_only:
         conditions.append(completed_graded_run())
+    if not include_purged:
+        # 455: a purged run's files are gone; it is listed only when asked for.
+        conditions.append(JobSubmission.purged_at.is_(None))
     if statuses:
         conditions.append(JobSubmission.status.in_(list(statuses)))
     if task_id is not None:

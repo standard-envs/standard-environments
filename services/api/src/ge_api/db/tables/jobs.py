@@ -499,6 +499,8 @@ class JobSubmission(Base):
     submitted_at: Mapped[datetime] = created_at()
     started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: 455: an admin purged this run's files; the row stays for spend and lineage.
+    purged_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     @property
     def is_exhausted(self) -> bool:
