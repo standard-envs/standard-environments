@@ -84,7 +84,7 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
     )
     app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_services] = lambda: SimpleNamespace(
-        settings=None, secrets=None
+        settings=None, secrets=None, storage=None
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
@@ -366,7 +366,7 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
     )
     app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_services] = lambda: SimpleNamespace(
-        settings=None, secrets=store
+        settings=None, secrets=store, storage=None
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
@@ -539,7 +539,7 @@ async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
     )
     app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_services] = lambda: SimpleNamespace(
-        settings=None, secrets=store
+        settings=None, secrets=store, storage=None
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
@@ -667,6 +667,131 @@ async def test_a_relayed_tail_in_a_bucket_this_estate_cannot_open_is_unavailable
 
 
 @pytest.mark.anyio
+async def test_lane_output_storage_opens_the_default_bucket_for_a_docker_job(
+    tmp_path,
+) -> None:
+    """457: the docker lane needs no batch handle -- `lane_output_storage_for`
+    opens this deployment's own bucket directly, unlike gcpbatch's `external_ref`."""
+    from ge_api.services.job_logs import lane_output_storage_for
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.config import Settings, StorageSettings
+
+    settings = Settings(storage=StorageSettings(root=tmp_path / "blobs"))
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    job = SimpleNamespace(environment="docker", external_ref=None)
+    open_phase = lane_output_storage_for(settings, secrets)
+
+    storage = await open_phase(job, "grader")
+
+    assert storage is not None
+    stored = await storage.put_bytes(b"docker lane payload")
+    assert await storage.exists(stored.digest)
+
+
+@pytest.mark.anyio
+async def test_a_shipped_docker_job_serves_its_log_from_the_bucket(tmp_path) -> None:
+    """457: on a host without the folder, `harbor.log` is read from the shipped tree
+    (`<job_dir>/harbor.log` beside `jobs/<job_id>`, as `ship_run_folder` uploads it)."""
+    import shutil
+
+    from ge_api.services import job_logs
+    from ge_core.adapters.factory import build_object_storage
+    from ge_core.config import Settings, StorageSettings
+    from ge_core.ports.runner import RunStatus
+
+    settings = Settings(storage=StorageSettings(root=tmp_path / "blobs"))
+    job_id = uuid4()
+    job_dir = tmp_path / "runs" / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text("{}")
+    (job_dir / "harbor.log").write_text("harbor: trial finished\n")
+    stored = await build_object_storage(settings).put_dir_layered(job_dir)
+    shutil.rmtree(job_dir)
+    job = SimpleNamespace(
+        job_id=job_id,
+        environment="docker",
+        status=RunStatus.SUCCEEDED,
+        terminal_status=RunStatus.SUCCEEDED,
+        output_dir=str(output_dir),
+        external_ref=None,
+    )
+    phases = [SimpleNamespace(phase="grader", output_digest=stored.digest)]
+
+    logs = await job_logs.read_job_logs(job, phases, settings, None, lambda text: text)
+
+    assert [log.status for log in logs] == ["available"]
+    assert "harbor: trial finished" in (logs[0].content or "")
+
+
+@pytest.mark.anyio
+async def test_a_local_lane_read_borrows_the_applications_storage(tmp_path) -> None:
+    """PR 451 Codex P1: every read built a `GcsStorage`, whose constructor validates
+    the bucket with blocking retries; the resolver then closed it."""
+    from ge_api.services.job_logs import lane_output_storage_for
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.config import Settings, StorageSettings
+
+    class Owned(LocalFileStorage):
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    owned = Owned(tmp_path / "blobs")
+    stored = await owned.put_bytes(b"shipped")
+    settings = Settings(storage=StorageSettings(root=tmp_path / "elsewhere"))
+    open_phase = lane_output_storage_for(
+        settings, LocalFileSecretStore(tmp_path / "secrets"), default_storage=owned
+    )
+
+    lent = await open_phase(SimpleNamespace(environment="docker"), "grader")
+
+    assert lent is not None and await lent.exists(stored.digest)
+    # The readers close what they open (`run_outputs`); a lent storage offers no close.
+    assert getattr(lent, "close", None) is None
+    assert owned.closed is False
+
+
+@pytest.mark.anyio
+async def test_a_failing_storage_close_keeps_the_shipped_log(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 451 CodeRabbit: `close()` raising in `finally` replaced a good log result."""
+    import shutil
+
+    from ge_api.services import job_logs
+    from ge_core.ports.runner import RunStatus
+
+    class BadClose(LocalFileStorage):
+        async def close(self) -> None:
+            raise RuntimeError("socket already closed")
+
+    storage = BadClose(tmp_path / "blobs")
+    job_id = uuid4()
+    job_dir = tmp_path / "runs" / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    output_dir.mkdir(parents=True)
+    (job_dir / "harbor.log").write_text("harbor: trial finished\n")
+    stored = await storage.put_dir_layered(job_dir)
+    shutil.rmtree(job_dir)
+    monkeypatch.setattr(job_logs, "build_object_storage", lambda _settings: storage)
+    job = SimpleNamespace(
+        job_id=job_id,
+        environment="docker",
+        status=RunStatus.SUCCEEDED,
+        terminal_status=RunStatus.SUCCEEDED,
+        output_dir=str(output_dir),
+        external_ref=None,
+    )
+    phases = [SimpleNamespace(phase="grader", output_digest=stored.digest)]
+
+    logs = await job_logs.read_job_logs(job, phases, None, None, lambda text: text)
+
+    assert [log.status for log in logs] == ["available"]
+
+
+@pytest.mark.anyio
 async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypatch):
     import json
 
@@ -754,7 +879,7 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
     )
     app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_services] = lambda: SimpleNamespace(
-        settings=settings, secrets=store
+        settings=settings, secrets=store, storage=None
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
