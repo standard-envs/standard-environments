@@ -2245,12 +2245,14 @@ class JobService:
             / "regrade-sources"
             / str(job.job_id)
         )
-        try:
-            await asyncio.to_thread(_remove_grading_retry_wrapper, wrapper)
-        except FileNotFoundError:
-            return
-        except OSError:
-            logger.warning("could not discard grading retry wrapper for %s", job.job_id)
+        # 457: the trial `_shipped_trial_dir` rebuilt from the bucket sits beside it.
+        for tree in (wrapper, wrapper.with_name(f"{wrapper.name}-shipped")):
+            try:
+                await asyncio.to_thread(_remove_grading_retry_wrapper, tree)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                logger.warning("could not discard grading retry wrapper for %s", tree)
 
     async def _ack_terminal(
         self,

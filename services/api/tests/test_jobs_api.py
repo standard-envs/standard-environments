@@ -51,6 +51,7 @@ from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
     GRADING_OUTPUTS_UNAVAILABLE,
     JobSubmissionRefused,
+    bounded_tree_digest,
     estimate_task_job_usd,
     prepare_grading_retry,
     retry_agent_job,
@@ -3972,6 +3973,42 @@ async def test_a_regrade_reads_a_shipped_docker_trial_once_the_folder_is_gone(
     assert materialised != (job_dir / "jobs" / str(source.job_id) / trial.trial_name)
     assert (materialised / "config.json").is_file()
     assert (materialised / "agent" / "trajectory.json").is_file()
+
+
+async def test_a_regrade_of_a_trial_whose_folder_was_gone_at_submit_reads_the_bucket(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """457, the production order: the folder is removed after the ship, and the
+    regrade is submitted later. The worker recorded `trial.artifacts_digest` with
+    `bounded_tree_digest` at ingest (`_retain_local_evidence`), so submit accepts."""
+    source, trial, job_dir = await _shipped_grading_source(
+        client, api_app, session, task, tmp_path, suffix="gone-first"
+    )
+    trial_dir = job_dir / "jobs" / str(source.job_id) / trial.trial_name
+    trial.artifacts_digest = bounded_tree_digest(trial_dir)
+    storage = api_app.state.services.storage
+    shipped = await ship_run_folder(source, storage)
+    assert shipped is not None
+    record_shipped(source, shipped)
+    await session.flush()
+    shutil.rmtree(job_dir)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    await prepare_grading_retry(
+        session,
+        retry,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        storage=storage,
+    )
+
+    link = Path(retry.harbor_job_config["source_jobs"][0]["path"]) / trial.trial_name
+    assert (link.resolve() / "agent" / "trajectory.json").is_file()
+    assert retry.source_evidence_digest == trial.artifacts_digest
 
 
 async def test_a_regrade_reads_the_folder_when_it_still_exists(
