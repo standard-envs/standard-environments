@@ -1913,9 +1913,17 @@ class JobService:
             job.pending_image_publish_deadline_at is not None
             and datetime.now(UTC) >= job.pending_image_publish_deadline_at
         )
+        # A held run that failed for an outage may already be superseded by another
+        # job's successful restart of the same workflow id (PR 453 review).
+        superseded = (
+            publish_status.done
+            and publish_status.failed
+            and publish_status.retryable
+            and await self._newer_publish_succeeded(workflow_id)
+        )
         if past_deadline and (
             not publish_status.done
-            or (publish_status.failed and publish_status.retryable)
+            or (publish_status.failed and publish_status.retryable and not superseded)
         ):
             await store.fail_unstarted_launch(
                 session,
@@ -1938,7 +1946,7 @@ class JobService:
             return True
         cause = shape_scrub(publish_status.error or "")[:1000]
         if publish_status.failed and publish_status.retryable:
-            if not await self._newer_publish_succeeded(workflow_id):
+            if not superseded:
                 return await self._restart_image_publish(
                     session, job, workflow_id, cause
                 )

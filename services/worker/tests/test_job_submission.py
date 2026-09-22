@@ -870,6 +870,70 @@ async def test_a_job_claimed_after_its_deadline_launches_when_the_publish_comple
     assert [spec.job_id for spec in runner.submissions] == [job.job_id]
 
 
+async def test_a_newer_successful_run_still_wins_past_the_deadline(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """CodeRabbit, PR 472: the held run failed retryably and the deadline passed,
+    but another job's restart already succeeded; launch from it, no timeout."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.db.tables import EnvironmentImage
+    from ge_api.services.temporal_control import ImagesPublishStatus, StartedImages
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest="sha256:" + "a" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    job.pending_image_publish_run_id = "run-1"
+    job.pending_image_publish_deadline_at = datetime.now(UTC) - timedelta(minutes=5)
+    await session.flush()
+
+    class NewerRunSucceeded:
+        def __init__(self) -> None:
+            self.started: list[str] = []
+
+        async def poll_images(self, workflow_id, *, run_id=None):
+            if run_id == "run-1":
+                return ImagesPublishStatus(
+                    done=True,
+                    failed=True,
+                    error="build_host_unreachable",
+                    retryable=True,
+                )
+            assert run_id is None
+            return ImagesPublishStatus(done=True, failed=False, error=None)
+
+        async def start_images(self, dataset, *, force=False):
+            self.started.append(dataset)
+            return StartedImages("dataset-images/plain/example", "run-3")
+
+    fake = NewerRunSucceeded()
+    service._image_publish_client = fake
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert fake.started == []
+    assert job.status is RunStatus.SUCCEEDED
+    assert [spec.job_id for spec in runner.submissions] == [job.job_id]
+
+
 async def test_a_completed_publish_that_leaves_images_unmapped_fails_without_retry(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
