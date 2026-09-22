@@ -2112,6 +2112,37 @@ async def test_pinned_harbor_antigravity_uploads_the_host_token_into_the_contain
     assert uploads == [(selected_path, "/tmp/.agy-auth.json")]
 
 
+async def test_pinned_harbor_validates_antigravity_installer_before_bash(
+    tmp_path: Path,
+) -> None:
+    """A corrupt HTTP 200 installer body must never be piped into Bash."""
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+
+    commands: list[str] = []
+
+    class RecordingEnvironment:
+        default_user = "agent"
+
+        async def exec(self, **kwargs: object) -> SimpleNamespace:
+            commands.append(str(kwargs.get("command", "")))
+            return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    agent = AntigravityCli(logs_dir=tmp_path / "logs")
+    await agent.install(RecordingEnvironment())
+
+    install_command = next(
+        command
+        for command in commands
+        if "antigravity.google/cli/install.sh" in command
+    )
+    assert "--compressed" in install_command
+    assert '--output "$installer"' in install_command
+    assert '[ -s "$installer" ]' in install_command
+    assert 'bash -n "$installer"' in install_command
+    assert 'bash "$installer"' in install_command
+    assert "install.sh | bash" not in install_command
+
+
 def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
     """013's column comes from the spec, never from what a trial claims."""
     assert _spec().credential_source is CredentialSource.UNKNOWN
