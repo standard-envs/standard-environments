@@ -141,6 +141,21 @@ async def test_backfill_isolates_malformed_historical_payloads(
     assert report.projected_trial_ids == [resolved.trial_id]
 
 
+async def test_backfill_isolates_non_mapping_historical_payloads(
+    session, users
+) -> None:
+    malformed = _trial(trial_id=UUID(int=1))
+    malformed.harbor_payload = []
+    resolved = _trial(trial_id=UUID(int=2))
+    session.add_all([malformed, resolved])
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [malformed.trial_id]
+    assert report.projected_trial_ids == [resolved.trial_id]
+
+
 async def test_trial_evaluation_configuration_constraints(session, users) -> None:
     with pytest.raises(sa.exc.IntegrityError, match="evaluation_config_complete"):
         async with session.begin_nested():

@@ -12,10 +12,16 @@ from ge_core.harbor.launch_options import (
     provider_row_for_harness,
     user_facing_launch_options,
 )
+from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
     judge_provider_for_selector,
     safe_job_env_selectors,
+)
+from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.platform_gateway_providers import (
+    gateway_provider_for_model,
+    is_platform_gateway_model,
 )
 
 PROVIDER_DEFAULT = "provider_default"
@@ -49,12 +55,57 @@ def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] 
         return None
 
 
+def _model_identity(
+    harness: str,
+    config: Mapping[str, Any],
+    model_info: Mapping[str, Any],
+) -> tuple[str, str] | None:
+    """Return the requested route identity after validating observed evidence."""
+    observed_name = _text(model_info.get("name"))
+    observed_provider = _text(model_info.get("provider"))
+    agent = config.get("agent")
+    requested = _text(agent.get("model_name")) if isinstance(agent, Mapping) else None
+    if requested is None:
+        if observed_name is None or observed_provider is None:
+            return None
+        return observed_provider, observed_name
+
+    try:
+        channel = gateway_channel_for(harness)
+    except ValueError:
+        return None
+    gateway_model = requested
+    prefix = channel.harbor_model_prefix
+    if prefix is not None:
+        expected_prefix = f"{prefix}/"
+        if not requested.startswith(expected_prefix):
+            return None
+        gateway_model = requested.removeprefix(expected_prefix)
+    if (
+        observed_name != channel.reported_model(gateway_model)
+        or model_info.get("provider") not in channel.reported_providers(gateway_model)
+    ):
+        return None
+
+    if is_self_hosted_alias(gateway_model):
+        return "self-hosted", gateway_model
+    if is_platform_gateway_model(gateway_model):
+        gateway_provider = gateway_provider_for_model(gateway_model)
+        return gateway_provider.id, gateway_model.partition("/")[2]
+    provider_name, separator, model_name = gateway_model.partition("/")
+    if separator:
+        return provider_name, model_name
+    return observed_provider or channel.harbor_provider, gateway_model
+
+
 def evaluation_config(
     trial_payload: Mapping[str, Any],
     *,
     judge_env: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None."""
+    if not isinstance(trial_payload, Mapping):
+        return None
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):
         return None
@@ -63,18 +114,15 @@ def evaluation_config(
         return None
     harness = _text(agent_info.get("name"))
     harness_version = _text(agent_info.get("version"))
-    model_name = _text(model_info.get("name"))
-    model_provider = _text(model_info.get("provider"))
-    if (
-        harness is None
-        or harness_version is None
-        or model_name is None
-        or model_provider is None
-    ):
+    if harness is None or harness_version is None:
         return None
 
     config = trial_payload.get("config")
     config = config if isinstance(config, Mapping) else {}
+    identity = _model_identity(harness, config, model_info)
+    if identity is None:
+        return None
+    model_provider, model_name = identity
     options = _safe_options(harness, config)
     if options is None:
         return None
@@ -83,13 +131,14 @@ def evaluation_config(
         provider.effort_agent_kwarg if provider is not None else None
     ) or "reasoning_effort"
     effort = _text(options.get(effort_key)) or PROVIDER_DEFAULT
-    env = safe_job_env_selectors(
-        {
-            name: value
-            for name, value in (judge_env or {}).items()
-            if name in JUDGE_ENV_NAMES
-        }
-    )
+    requested_env = {
+        name: value
+        for name, value in (judge_env or {}).items()
+        if name in JUDGE_ENV_NAMES
+    }
+    env = safe_job_env_selectors(requested_env)
+    if requested_env.keys() - env.keys():
+        return None
     judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
     judge_provider = judge_provider_for_selector(judge_backend)
     judge_effort = (

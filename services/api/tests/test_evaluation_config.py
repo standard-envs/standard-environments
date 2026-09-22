@@ -114,14 +114,36 @@ def test_unapproved_historical_judge_values_are_never_projected() -> None:
         },
     )
 
-    assert projected is not None
-    assert projected[0]["judge"] == {
-        "backend": "task_default",
-        "model": "task_default",
-        "effort": "provider_default",
-    }
-    assert "secret" not in str(projected[0])
+    assert projected is None
+
+
+def test_non_mapping_historical_payload_is_unresolved() -> None:
+    assert evaluation_config([]) is None  # type: ignore[arg-type]
 
 
 def test_missing_observed_version_is_not_comparable() -> None:
     assert evaluation_config(payload(version=None)) is None
+
+
+def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None:
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    trial = payload()
+    trial["agent_info"] = {
+        "name": "kimi-code",
+        "version": "0.43.1",
+        "model_info": {"name": alias, "provider": None},
+    }
+    trial["config"]["agent"]["model_name"] = alias
+
+    projected = evaluation_config(trial)
+
+    assert projected is not None
+    assert projected[0]["model_provider"] == "self-hosted"
+    assert projected[0]["model_name"] == alias
+
+
+def test_requested_route_must_match_observed_model_evidence() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-opus-5"
+
+    assert evaluation_config(trial) is None

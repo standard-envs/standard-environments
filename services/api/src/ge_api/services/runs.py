@@ -540,8 +540,7 @@ async def list_runs(
     fetched = (await session.execute(statement)).all()
 
     job_ids = [job.job_id for job, *_ in fetched]
-    trials = await _trial_ids_by_job(session, job_ids)
-    evaluation_configs, unresolved_configs = await _evaluation_configs_by_job(
+    trials, evaluation_configs, unresolved_configs = await _trial_evidence_by_job(
         session, job_ids
     )
     replacements = await _replacements_by_job(session, job_ids)
@@ -571,10 +570,14 @@ async def list_runs(
     )
 
 
-async def _trial_ids_by_job(
+async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
-) -> dict[UUID, tuple[UUID, ...]]:
-    """Ingested trial ids for a page of runs, in one query.
+) -> tuple[
+    dict[UUID, tuple[UUID, ...]],
+    dict[UUID, tuple[EvaluationConfigurationRead, ...]],
+    dict[UUID, int],
+]:
+    """Ingested trial ids and public configuration identities for a run page.
 
     One `IN` over the page rather than the per-row work `routers/jobs.py::_read`
     does: that helper also scans the filesystem for live streams
@@ -583,34 +586,11 @@ async def _trial_ids_by_job(
     nothing that requires touching a disk.
     """
     if not job_ids:
-        return {}
-    rows = await session.execute(
-        sa.select(Trial.job_id, Trial.trial_id)
-        .where(
-            Trial.job_id.in_(list(job_ids)),
-            authoritative_trial(Trial),
-        )
-        .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
-    )
-    grouped: dict[UUID, list[UUID]] = {}
-    for job_id, trial_id in rows.all():
-        if job_id is not None:
-            grouped.setdefault(job_id, []).append(trial_id)
-    return {job_id: tuple(ids) for job_id, ids in grouped.items()}
-
-
-async def _evaluation_configs_by_job(
-    session: AsyncSession, job_ids: Sequence[UUID]
-) -> tuple[
-    dict[UUID, tuple[EvaluationConfigurationRead, ...]],
-    dict[UUID, int],
-]:
-    """Distinct public configuration identities for authoritative page trials."""
-    if not job_ids:
-        return {}, {}
+        return {}, {}, {}
     rows = await session.execute(
         sa.select(
             Trial.job_id,
+            Trial.trial_id,
             Trial.evaluation_config_digest,
             Trial.evaluation_config,
         )
@@ -618,13 +598,15 @@ async def _evaluation_configs_by_job(
             Trial.job_id.in_(list(job_ids)),
             authoritative_trial(Trial),
         )
-        .order_by(Trial.job_id, Trial.evaluation_config_digest.nulls_last())
+        .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
     )
-    grouped: dict[UUID, dict[str, EvaluationConfigurationRead]] = {}
+    trials: dict[UUID, list[UUID]] = {}
+    configurations: dict[UUID, dict[str, EvaluationConfigurationRead]] = {}
     unresolved: dict[UUID, int] = {}
-    for job_id, digest, document in rows.all():
+    for job_id, trial_id, digest, document in rows.all():
         if job_id is None:
             continue
+        trials.setdefault(job_id, []).append(trial_id)
         if digest is None or not isinstance(document, dict):
             unresolved[job_id] = unresolved.get(job_id, 0) + 1
             continue
@@ -635,9 +617,13 @@ async def _evaluation_configs_by_job(
         except ValidationError:
             unresolved[job_id] = unresolved.get(job_id, 0) + 1
             continue
-        grouped.setdefault(job_id, {}).setdefault(digest, configuration)
+        configurations.setdefault(job_id, {}).setdefault(digest, configuration)
     return (
-        {job_id: tuple(configs.values()) for job_id, configs in grouped.items()},
+        {job_id: tuple(ids) for job_id, ids in trials.items()},
+        {
+            job_id: tuple(configs.values())
+            for job_id, configs in configurations.items()
+        },
         unresolved,
     )
 
