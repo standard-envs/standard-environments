@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+import ge_orchestrator.taxonomy_classification as taxonomy_module
 from ge_core.task_taxonomy import (
     AxisDecision,
     ClassificationError,
@@ -38,6 +40,14 @@ class FakeClassifier:
     async def classify(self, request):
         self.calls += 1
         return self.response
+
+
+class RoutingClassifier:
+    def __init__(self, responses: dict[str, ClassifierResponse]) -> None:
+        self.responses = responses
+
+    async def classify(self, request):
+        return self.responses[request.task_id]
 
 
 def _accepted_response() -> ClassifierResponse:
@@ -210,6 +220,106 @@ async def test_report_retries_when_both_classifiers_have_transport_failures(
         )
 
 
+@pytest.mark.asyncio
+async def test_report_retries_when_fallback_transport_fails_after_schema_failure(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+
+    with pytest.raises(TaxonomyClassificationRetryable):
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+            FakeClassifier(ClassifierResponse(error=ClassificationError.TRANSPORT)),
+        )
+
+
+@pytest.mark.asyncio
+async def test_report_prioritizes_retryable_error_from_a_mixed_batch(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "tasks" / "incident-2" / "README.md").write_text(
+        "A distinct task so both outcomes share one batch."
+    )
+    primary = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    fallback = RoutingClassifier(
+        {
+            "incident-1": ClassifierResponse(error=ClassificationError.SCHEMA),
+            "incident-2": ClassifierResponse(error=ClassificationError.TRANSPORT),
+        }
+    )
+
+    with pytest.raises(TaxonomyClassificationRetryable):
+        await build_report(tmp_path, _manifest(), primary, fallback)
+
+
+@pytest.mark.asyncio
+async def test_report_accepts_non_utf8_readme_bytes(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    for task_id in ("incident-1", "incident-2"):
+        (tmp_path / "tasks" / task_id / "README.md").write_bytes(b"guide:\xff\n")
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+
+    assert len(report.tasks) == 2
+
+
+@pytest.mark.asyncio
+async def test_report_releases_each_evidence_batch_before_extracting_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counters = {"alive": 0, "maximum": 0}
+
+    class TrackedEvidence:
+        def __init__(self, task_id: str) -> None:
+            self.task_id = task_id
+            self.title = f"example/{task_id}"
+            counters["alive"] += 1
+            counters["maximum"] = max(counters["maximum"], counters["alive"])
+
+        def __del__(self) -> None:
+            counters["alive"] -= 1
+
+    def extract(root, dataset, task):
+        del root, dataset
+        return TrackedEvidence(task["source_task_id"])
+
+    def digest(evidence):
+        return f"sha256:{evidence.task_id:0>64}"
+
+    monkeypatch.setattr(taxonomy_module, "evidence_from_task", extract)
+    monkeypatch.setattr(taxonomy_module, "evidence_digest", digest)
+    manifest = {
+        "dataset": {"name": "example/many"},
+        "tasks": [
+            {
+                "source_task_id": str(index),
+                "harbor_name": f"example/{index}",
+                "bundle_path": f"tasks/{index}",
+            }
+            for index in range(24)
+        ],
+    }
+
+    report = await build_report(
+        tmp_path,
+        manifest,
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+    gc.collect()
+
+    assert len(report.tasks) == 24
+    assert counters["maximum"] <= taxonomy_module._CLASSIFICATION_CONCURRENCY
+
+
 def test_report_reader_rejects_noncanonical_or_open_vocabulary_data(
     tmp_path: Path,
 ) -> None:
@@ -331,3 +441,46 @@ async def test_activity_persists_and_reuses_the_report(
         "classification_total": 2,
         "classification_unresolved_total": 0,
     }
+
+
+@pytest.mark.asyncio
+async def test_activity_adopts_report_installed_by_a_concurrent_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    manifest = _manifest()
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(manifest))
+    primary = FakeClassifier(_accepted_response())
+    fallback = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=fallback,
+    )
+    original_write = write_report
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    def concurrent_write(path, report):
+        original_write(path, report)
+        raise FileExistsError(path)
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.write_report", concurrent_write
+    )
+
+    result = await activities.classify(
+        DatasetWorkflowInput(run_id=str(uuid4()), definition_id=str(uuid4()))
+    )
+
+    assert result.task_total == 2
+    assert primary.calls == 1
+    assert read_report(tmp_path / "taxonomy-classification.v1.json").digest == (
+        result.report_digest
+    )

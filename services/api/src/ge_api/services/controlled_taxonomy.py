@@ -15,6 +15,7 @@ from ge_api.db.tables import (
 )
 from ge_core.task_taxonomy import (
     TAXONOMY_REGISTRY,
+    TAXONOMY_REPORT_FORMAT,
     TaxonomyAssignment,
     TaxonomyAxis,
     assignments_are_valid,
@@ -40,6 +41,25 @@ def _task_documents(report: Mapping[str, object]) -> dict[str, Mapping[str, obje
     return result
 
 
+def require_controlled_taxonomy_evidence(
+    report: Mapping[str, object],
+    expected: Mapping[str, tuple[str, str]],
+) -> None:
+    """Require an exact task-identity and evidence-digest match."""
+    if report.get("format_version") != TAXONOMY_REPORT_FORMAT:
+        raise ControlledTaxonomyReportInvalid
+    documents = _task_documents(report)
+    if set(documents) != set(expected):
+        raise ControlledTaxonomyReportInvalid
+    for harbor_name, (source_task_id, evidence_digest) in expected.items():
+        document = documents[harbor_name]
+        if (
+            document.get("source_task_id") != source_task_id
+            or document.get("evidence_digest") != evidence_digest
+        ):
+            raise ControlledTaxonomyReportInvalid
+
+
 async def persist_controlled_taxonomy(
     session: AsyncSession,
     *,
@@ -50,7 +70,8 @@ async def persist_controlled_taxonomy(
     taxonomy_version = report.get("taxonomy_version")
     classifier_version = report.get("classifier_version")
     if (
-        taxonomy_version != TAXONOMY_REGISTRY.version
+        report.get("format_version") != TAXONOMY_REPORT_FORMAT
+        or taxonomy_version != TAXONOMY_REGISTRY.version
         or not isinstance(classifier_version, str)
         or not classifier_version
     ):
@@ -175,4 +196,5 @@ async def persist_controlled_taxonomy(
 __all__ = [
     "ControlledTaxonomyReportInvalid",
     "persist_controlled_taxonomy",
+    "require_controlled_taxonomy_evidence",
 ]

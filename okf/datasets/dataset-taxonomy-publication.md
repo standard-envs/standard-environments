@@ -15,6 +15,7 @@ sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
+  - "packages/ge-core/src/ge_core/taxonomy_evidence.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/planning/117-beast-native-publish-spec.md"
@@ -22,9 +23,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  details: "Ticket 211 adds strictly validated evaluation-configuration fields to run reads and counts malformed historical identities as unresolved; the controlled taxonomy and publication semantics remain as documented below."
-  at: "2026-09-22T19:03:17Z"
-  method: "Implemented and read against the v1 controlled registry, OpenRouter adapters, retained classification report, Temporal classify-before-publish gate, atomic classification persistence, repeated-key API filters/facets, multi-select benchmark UI, and resumable operator backfill. The review pass added destructive-downgrade refusal, canonical-CLI gating, policy validation, atomic report installation, retryable provider outages, legacy rollout filters, zero-count selected facets, rotating unresolved backfill rows, and shared task-identity locks. Core/orchestrator 44, focused API/migration 346, and focused web 64 tests pass; OpenAPI, ruff, mypy, and OKF checks are recorded in the PR."
+  at: "2026-09-22T20:55:36Z"
+  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, bounded evidence classification, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. The mandated Codex review findings are covered by regression tests. Core/orchestrator 103, focused API/migration 334, and focused web 80 tests pass; OpenAPI, ruff, mypy, and OKF checks are recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -42,6 +42,7 @@ covers:
   - "services/api/src/ge_api/schemas.py"
   - "services/api/openapi.json"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
+  - "packages/ge-core/src/ge_core/taxonomy_evidence.py"
   - "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
   - "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
@@ -65,12 +66,16 @@ environment. The registry contains 12 domains, 16 capabilities, and nine
 environments with stable keys, definitions, display order, selection caps, and
 required primary assignments for domain and capability.
 
-New dataset publications classify the retained task evidence after curation and
-before publication. OpenRouter's Jev decisions endpoint (`typesafe/jev-1.13`) is
+New dataset publications classify bounded retained task evidence after curation
+and before publication. Evidence extraction tolerates non-UTF-8 prose by using a
+deterministic replacement character, and classification memory is bounded by the
+concurrency window. OpenRouter's Jev decisions endpoint (`typesafe/jev-1.13`) is
 the primary classifier. The structured `openai/gpt-5.4-mini` fallback runs only
 for transport, schema, confidence, ambiguity, or capacity failures. An
 unresolved task stops publication. The envelope retains the canonical report.
-Publication writes its classifier run and assignments atomically.
+Publication reconstructs the same evidence from the validated task snapshots and
+requires each report row's task identity and evidence digest to match before any
+object upload. It then writes the classifier run and assignments atomically.
 
 Both the Temporal workflow and direct canonical CLI require that report for a
 new write. The CLI accepts only canonical JSON via `--taxonomy-report`. A report
@@ -88,8 +93,11 @@ During rollout, dataset filters also match the legacy scalar values so existing
 benchmarks remain discoverable before the controlled backfill reaches them.
 The backfill records unresolved attempts and orders never-attempted tasks first,
 then the oldest unresolved attempt. This order prevents a full unresolved batch
-from starving later tasks. The backfill shares publication's task-identity
-advisory locks and rechecks assignments after locking before calling a classifier.
+from starving later tasks. A task in several canonical publications uses its
+newest publication, with dataset id as the stable tie-breaker, as the authoritative
+evidence context. Classifier calls run before task-identity locks are taken. Apply
+then takes the locks, rechecks assignments, and persists only still-unassigned
+tasks in a short database phase.
 
 ## Benchmark discovery
 
@@ -122,7 +130,9 @@ search, otherwise null. `task_count` remains the full publication inventory.
 keys, labels, values, and distinct benchmark counts. Counts represent distinct
 current benchmarks with matching visible members, not task totals. Each facet
 applies the other filters while omitting its own selection. Blank labels are
-omitted; options sort by count descending, then label.
+omitted; options sort by count descending, then label. During the controlled
+backfill, members without a v1 assignment contribute their legacy scalar as a
+temporary key, label, and value so existing filters remain discoverable.
 
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.

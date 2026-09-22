@@ -138,6 +138,13 @@ from ge_core.layer_manifest import (
 from ge_core.models.catalog import SecurityReviewState
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_taxonomy import (
+    OPENROUTER_JEV_MODEL,
+    OPENROUTER_TAXONOMY_PROVIDER,
+    TAXONOMY_CLASSIFIER_VERSION,
+    TAXONOMY_REGISTRY,
+    TAXONOMY_REPORT_FORMAT,
+)
 
 MODULE_NAME = "ge_api.services.harbor_dataset_import"
 DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
@@ -1256,6 +1263,45 @@ async def test_pipeline_keeps_taxonomy_null_when_bundle_and_dataset_have_none(
     assert task is not None
     assert task.domain is None
     assert task.category is None
+
+
+async def test_taxonomy_report_must_match_validated_task_evidence_before_upload(
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    users: dict[str, str],
+) -> None:
+    storage = RecordingStorage(valid_storage())
+    report = {
+        "format_version": TAXONOMY_REPORT_FORMAT,
+        "taxonomy_version": TAXONOMY_REGISTRY.version,
+        "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+        "tasks": [
+            {
+                "harbor_name": task.record.harbor_name,
+                "source_task_id": task.record.source_task_id,
+                "evidence_digest": "sha256:" + "0" * 64,
+                "provider": OPENROUTER_TAXONOMY_PROVIDER,
+                "requested_model": OPENROUTER_JEV_MODEL,
+                "resolved_model": OPENROUTER_JEV_MODEL,
+                "fallback_reason": None,
+                "assignments": [],
+            }
+            for task in canonical_import.tasks
+        ],
+    }
+    publisher = PostgresDatasetPublisher(
+        principal=admin_principal(users["admin"]),
+        storage=storage,
+        session_scope=session_scope_for(session),
+        taxonomy_report=report,
+        taxonomy_report_digest="sha256:" + "1" * 64,
+    )
+
+    result = await publisher.publish(canonical_import)
+
+    assert result.status == "refused"
+    assert [item.code for item in result.diagnostics] == ["taxonomy_report_invalid"]
+    assert storage.calls == []
 
 
 async def test_canonical_publication_registers_dataset_taxonomy(

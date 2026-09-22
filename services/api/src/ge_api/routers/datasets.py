@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
 )
@@ -189,6 +190,30 @@ async def dataset_facets(
                 TaskTaxonomyRegistryTerm.label,
             )
         )
+        legacy_value = Task.domain if axis is TaxonomyAxis.DOMAIN else Task.category
+        legacy_text = sa.cast(legacy_value, sa.String)
+        legacy_query = (
+            sa.select(
+                sa.literal(axis.value).label("axis"),
+                legacy_text.label("term_key"),
+                legacy_text.label("label"),
+                count.label("benchmark_count"),
+            )
+            .select_from(members)
+            .join(Task, Task.task_id == members.c.task_id)
+            .where(
+                legacy_value.is_not(None),
+                sa.func.btrim(legacy_value) != "",
+                ~sa.exists().where(
+                    TaskTaxonomyAssignment.task_id == Task.task_id,
+                    TaskTaxonomyAssignment.taxonomy_version
+                    == TAXONOMY_REGISTRY.version,
+                    TaskTaxonomyAssignment.axis == axis.value,
+                ),
+            )
+            .group_by(legacy_value)
+        )
+        queries.append(legacy_query)
     rows = await session.execute(
         sa.union_all(*queries).order_by(
             "axis",

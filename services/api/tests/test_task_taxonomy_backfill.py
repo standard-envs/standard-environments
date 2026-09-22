@@ -350,6 +350,95 @@ async def test_controlled_backfill_moves_past_unresolved_tasks(session, users) -
     assert len(unresolved_task_ids) == 2
 
 
+async def test_controlled_backfill_classifies_a_shared_task_once(
+    session, users
+) -> None:
+    marker = uuid4().hex
+    task = await _publish_task(
+        session,
+        users["admin"],
+        dataset_name=f"example/shared-a-{marker}",
+    )
+    first_membership = await session.scalar(
+        sa.select(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.task_id == task.task_id
+        )
+    )
+    assert first_membership is not None
+    dataset = Dataset(
+        name=f"example/shared-b-{marker}",
+        org="example",
+        version="1",
+        content_hash=_digest(f"shared-dataset-{marker}"),
+        task_count=1,
+        harbor_payload={},
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=dataset.name,
+            version=dataset.version,
+            source_revision_kind="opaque",
+            source_revision_value=f"shared-{marker}",
+            manifest_digest=_digest(f"shared-manifest-{marker}"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="test",
+            converter_version="1",
+            converter_mapping_digest=_digest(f"shared-mapping-{marker}"),
+            harbor_version="test",
+            source_upstream=f"urn:test:shared:{marker}",
+            license_expression="UNKNOWN",
+            notices=[],
+            created_by=users["admin"],
+        )
+    )
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=dataset.dataset_id,
+            ordinal=0,
+            source_task_id=first_membership.source_task_id,
+            harbor_name=first_membership.harbor_name,
+            bundle_path=first_membership.bundle_path,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            bundle_manifest_digest=first_membership.bundle_manifest_digest,
+            step_count=first_membership.step_count,
+            verifier_environment_mode=first_membership.verifier_environment_mode,
+            environment_type=first_membership.environment_type,
+            criterion_count=first_membership.criterion_count,
+            dimensions=first_membership.dimensions,
+            app_identities=first_membership.app_identities,
+        )
+    )
+    await session.flush()
+    primary = _Classifier(_controlled_response())
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=10,
+    )
+
+    assert report.selected == report.classified == 1
+    assert primary.calls == 1
+    assert (
+        len(
+            (
+                await session.scalars(
+                    sa.select(TaskTaxonomyAssignment).where(
+                        TaskTaxonomyAssignment.task_id == task.task_id
+                    )
+                )
+            ).all()
+        )
+        == 3
+    )
+
+
 async def test_legacy_schema_1_0_missing_receipt_remains_backfill_eligible(
     session, users, tmp_path
 ) -> None:

@@ -1900,6 +1900,20 @@ async def test_benchmark_filters_preserve_legacy_scalar_values(
         assert page["total"] == 1
         assert page["items"][0]["dataset_id"] == str(alpha)
 
+    facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    assert {
+        "key": "Finance & Accounting",
+        "label": "Finance & Accounting",
+        "value": "Finance & Accounting",
+        "benchmark_count": 1,
+    } in facets["domains"]
+    assert {
+        "key": "Research & Information Retrieval",
+        "label": "Research & Information Retrieval",
+        "value": "Research & Information Retrieval",
+        "benchmark_count": 1,
+    } in facets["capabilities"]
+
 
 async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
     client, filter_corpus

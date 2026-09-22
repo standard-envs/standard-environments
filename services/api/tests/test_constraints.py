@@ -200,6 +200,7 @@ async def test_controlled_taxonomy_publication_is_atomic_with_legacy_projection(
     session.add(task)
     await session.flush()
     report = {
+        "format_version": "ge.task-taxonomy-classification/v1",
         "taxonomy_version": "v1",
         "classifier_version": "test-classifier-v1",
         "tasks": [

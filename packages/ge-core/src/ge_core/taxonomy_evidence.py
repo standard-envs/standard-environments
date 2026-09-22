@@ -1,0 +1,115 @@
+"""Bounded, deterministic evidence extraction for controlled taxonomy."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import tomllib
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
+from pathlib import Path
+
+from ge_core.layer_manifest import digest_bytes
+from ge_core.task_taxonomy import TaxonomyEvidence
+
+MAX_TAXONOMY_EVIDENCE_FILE_BYTES = 32_768
+
+
+class TaxonomyEvidenceError(ValueError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _regular_prefix(path: Path, limit: int) -> tuple[bytes, bool]:
+    flags = os.O_RDONLY | os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(path, flags)
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise OSError("taxonomy evidence is not a regular file")
+        chunks: list[bytes] = []
+        remaining = limit + 1
+        while remaining:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    return raw[:limit], metadata.st_size > limit or len(raw) > limit
+
+
+def _bounded_text(path: Path, *, required: bool = False) -> str:
+    try:
+        raw, truncated = _regular_prefix(path, MAX_TAXONOMY_EVIDENCE_FILE_BYTES)
+    except FileNotFoundError as exc:
+        if not required:
+            return ""
+        raise TaxonomyEvidenceError("taxonomy_evidence_missing") from exc
+    except OSError as exc:
+        raise TaxonomyEvidenceError("taxonomy_evidence_invalid") from exc
+    text = raw.decode("utf-8", errors="replace")
+    if truncated:
+        return f"{text}\n[truncated at {MAX_TAXONOMY_EVIDENCE_FILE_BYTES} bytes]\n"
+    return text
+
+
+def taxonomy_evidence_from_bundle(
+    bundle: Path,
+    *,
+    task_id: str,
+    benchmark_id: str,
+    title: str,
+    summary: str,
+    source_labels: Sequence[tuple[str, str]] = (),
+    declared_tools: Sequence[str] = (),
+    runtime_shape: Sequence[tuple[str, str]] = (),
+) -> TaxonomyEvidence:
+    runtime = list(runtime_shape)
+    task_toml = _bounded_text(bundle / "task.toml", required=True)
+    try:
+        parsed = tomllib.loads(task_toml)
+    except tomllib.TOMLDecodeError:
+        parsed = {}
+    environment = parsed.get("environment")
+    if isinstance(environment, Mapping):
+        runtime.extend(
+            (str(key), str(value))
+            for key, value in environment.items()
+            if isinstance(key, str) and isinstance(value, (str, int, float, bool))
+        )
+    return TaxonomyEvidence(
+        task_id=task_id,
+        benchmark_id=benchmark_id,
+        title=title,
+        summary=summary,
+        instructions=_bounded_text(bundle / "instruction.md", required=True),
+        readme=_bounded_text(bundle / "README.md"),
+        source_labels=tuple(source_labels),
+        declared_tools=tuple(declared_tools),
+        runtime_shape=tuple(sorted(runtime)),
+    )
+
+
+def taxonomy_evidence_digest(evidence: TaxonomyEvidence) -> str:
+    content = asdict(evidence)
+    content.pop("task_id")
+    content.pop("benchmark_id")
+    content.pop("title")
+    raw = json.dumps(content, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+    return digest_bytes(raw)
+
+
+__all__ = [
+    "TaxonomyEvidenceError",
+    "taxonomy_evidence_digest",
+    "taxonomy_evidence_from_bundle",
+]

@@ -10,6 +10,7 @@ OPENROUTER_TAXONOMY_PROVIDER = "openrouter"
 OPENROUTER_JEV_MODEL = "typesafe/jev-1.13"
 OPENROUTER_FALLBACK_MODEL = "openai/gpt-5.4-mini"
 TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
+TAXONOMY_REPORT_FORMAT = "ge.task-taxonomy-classification/v1"
 
 
 class TaxonomyAxis(StrEnum):
@@ -494,6 +495,7 @@ __all__ = [
     "SecondaryScore",
     "TAXONOMY_REGISTRY",
     "TAXONOMY_CLASSIFIER_VERSION",
+    "TAXONOMY_REPORT_FORMAT",
     "TaxonomyAssignment",
     "TaxonomyAxis",
     "TaxonomyEvidence",

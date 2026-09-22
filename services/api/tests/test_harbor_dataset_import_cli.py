@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -12,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 from ge_api import cli
+from ge_api.services.controlled_taxonomy_backfill import ControlledBackfillReport
 from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.ports.identity import Principal, Role
@@ -213,6 +215,100 @@ def test_controlled_taxonomy_backfill_cli_parses_batch_limits(tmp_path: Path) ->
     assert args.limit == 25
     assert args.concurrency == 3
     assert args.apply is True
+
+
+async def test_controlled_taxonomy_backfill_requires_key_before_opening_dependencies(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> object:
+        pytest.fail("missing classifier key opened a dependency")
+
+    monkeypatch.setattr(
+        cli,
+        "get_api_settings",
+        lambda: type("Settings", (), {"taxonomy_openrouter_api_key": None})(),
+    )
+    monkeypatch.setattr(cli, "session_scope", forbidden)
+    monkeypatch.setattr(cli.httpx, "AsyncClient", forbidden)
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "controlled.json"),
+        ]
+    )
+
+    assert await cli._run_controlled_taxonomy_backfill(args) == 2
+
+
+async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    reached: dict[str, object] = {}
+
+    class Secret:
+        def get_secret_value(self) -> str:
+            return "test-key"
+
+    class Client:
+        async def __aenter__(self) -> object:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    @asynccontextmanager
+    async def scope(settings):
+        reached["settings"] = settings
+        yield object()
+
+    async def ensure_user(session, user_id):
+        reached["user_id"] = user_id
+        return type("User", (), {"is_admin": True})()
+
+    async def backfill(session, **kwargs):
+        reached["backfill"] = kwargs
+        return ControlledBackfillReport(
+            apply=False,
+            selected=2,
+            classified=1,
+            fallback=0,
+            reused=0,
+            unresolved=1,
+            remaining=2,
+        )
+
+    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
+    monkeypatch.setattr(cli.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(cli, "OpenRouterJevTaxonomyClassifier", lambda *a, **k: "jev")
+    monkeypatch.setattr(
+        cli, "OpenRouterStructuredTaxonomyClassifier", lambda *a, **k: "fallback"
+    )
+    report_path = tmp_path / "controlled.json"
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(report_path),
+        ]
+    )
+
+    assert await cli._run_controlled_taxonomy_backfill(args) == 4
+    assert reached["user_id"] == "dev-admin"
+    assert reached["backfill"] == {
+        "primary": "jev",
+        "fallback": "fallback",
+        "apply": False,
+        "limit": 100,
+        "concurrency": 4,
+    }
+    assert json.loads(report_path.read_text())["unresolved"] == 1
 
 
 async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(

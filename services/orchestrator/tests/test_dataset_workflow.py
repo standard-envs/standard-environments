@@ -240,6 +240,33 @@ async def test_workflow_refuses_unresolved_taxonomy_before_publish() -> None:
     ]
 
 
+async def test_workflow_refuses_partial_taxonomy_before_publish() -> None:
+    class PartialTaxonomyActivities(SuccessfulActivities):
+        @activity.defn(name="dataset_classify")
+        async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
+            self.calls.append("classify")
+            return ClassificationResult(
+                report_digest="sha256:" + "c" * 64,
+                task_total=3,
+                unresolved_total=0,
+            )
+
+    activities = PartialTaxonomyActivities()
+
+    with pytest.raises(WorkflowFailureError) as caught:
+        await _run_workflow(activities)
+
+    assert isinstance(caught.value.cause, ApplicationError)
+    assert caught.value.cause.type == "taxonomy_classification_incomplete"
+    assert activities.calls == [
+        "prepare",
+        "convert",
+        "curate",
+        "classify",
+        "mark_failed:taxonomy_classification_incomplete",
+    ]
+
+
 async def test_workflow_persists_activity_failure_before_failing() -> None:
     class FailedPublishActivities(SuccessfulActivities):
         @activity.defn(name="dataset_publish")

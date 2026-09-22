@@ -257,6 +257,7 @@ async def test_cancelled_publication_commits_nothing_through_real_session_scope(
         principal=admin_principal(publication_admin),
         storage=valid_storage(),
         session_scope=production_session_scope,
+        allow_legacy_unclassified=True,
     )
 
     publication = asyncio.create_task(publisher.publish(isolation_import))
