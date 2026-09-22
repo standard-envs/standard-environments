@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.engine import RowMapping
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -31,6 +32,44 @@ class DatasetLeaderboard:
     rows: list[DatasetLeaderboardRow]
     total: int
     task_count: int
+
+
+def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
+    return sa.case(
+        (
+            sa.func.jsonb_typeof(value) == "object",
+            value.op("-")(sa.cast(list(keys), ARRAY(sa.Text()))) == sa.cast({}, JSONB),
+        ),
+        else_=False,
+    )
+
+
+def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
+    judge = value["judge"]
+    return sa.and_(
+        _json_object_has_only(
+            value,
+            (
+                "model_provider",
+                "model_name",
+                "harness",
+                "harness_version",
+                "reasoning_effort",
+                "agent_options",
+                "judge",
+            ),
+        ),
+        sa.func.jsonb_typeof(value["model_provider"]) == "string",
+        sa.func.jsonb_typeof(value["model_name"]) == "string",
+        sa.func.jsonb_typeof(value["harness"]) == "string",
+        sa.func.jsonb_typeof(value["harness_version"]) == "string",
+        sa.func.jsonb_typeof(value["reasoning_effort"]) == "string",
+        sa.func.jsonb_typeof(value["agent_options"]) == "object",
+        _json_object_has_only(judge, ("backend", "model", "effort")),
+        sa.func.jsonb_typeof(judge["backend"]) == "string",
+        sa.func.jsonb_typeof(judge["model"]) == "string",
+        sa.func.jsonb_typeof(judge["effort"]) == "string",
+    )
 
 
 async def dataset_leaderboard(
@@ -107,13 +146,15 @@ async def dataset_leaderboard(
         CliJobImport.canonical_task_id == Trial.task_id,
         CliJobImport.projection_kind == CLI_TASK_RUN,
     )
+    root_trial = sa.orm.aliased(Trial, name="root_trial")
     ordinal = sa.func.row_number().over(
         partition_by=(Trial.evaluation_config_digest, Trial.task_id),
-        order_by=(Trial.finished_at, Trial.trial_id),
+        order_by=(root_trial.finished_at, root_trial.trial_id),
     )
     numbered = (
         sa.select(
             Trial.trial_id,
+            roots.c.root_trial_id,
             Trial.evaluation_config_digest.label("config_digest"),
             Trial.evaluation_config.label("config"),
             Trial.task_id.label("task_id"),
@@ -129,12 +170,15 @@ async def dataset_leaderboard(
                 CanonicalDatasetTask.task_digest == Trial.task_digest,
             ),
         )
+        .join(roots, roots.c.leaf_trial_id == Trial.trial_id)
+        .join(root_trial, root_trial.trial_id == roots.c.root_trial_id)
         .where(
             authoritative_trial(Trial),
             public_task_trial_clause(),
             JobSubmission.kind == HARBOR_RUN_KIND,
             Trial.evaluation_config.is_not(None),
             Trial.evaluation_config_digest.is_not(None),
+            _valid_evaluation_configuration(Trial.evaluation_config),
         )
         .cte("numbered_community_trials")
     )
@@ -155,8 +199,10 @@ async def dataset_leaderboard(
         .join(Trial, Trial.trial_id == numbered.c.trial_id)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .join(Job, Job.job_id == Trial.job_id)
-        .join(roots, roots.c.leaf_trial_id == Trial.trial_id)
-        .join(attempt_counts, attempt_counts.c.root_trial_id == roots.c.root_trial_id)
+        .join(
+            attempt_counts,
+            attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
+        )
         .join(
             TrialReward,
             sa.and_(
@@ -193,26 +239,25 @@ async def dataset_leaderboard(
         .having(sa.func.count() == task_count)
         .cte("complete_community_rounds")
     )
+    total = int(
+        await session.scalar(sa.select(sa.func.count()).select_from(rounds)) or 0
+    )
     result = await session.execute(
-        sa.select(rounds).order_by(
+        sa.select(rounds)
+        .order_by(
             rounds.c.score.desc(),
             rounds.c.completed_at.desc(),
             rounds.c.config_digest,
             rounds.c.round_number,
         )
+        .limit(limit)
+        .offset(offset)
     )
-    valid_rows: list[tuple[RowMapping, EvaluationConfigurationRead]] = []
-    for row in result.mappings():
-        try:
-            configuration = EvaluationConfigurationRead.model_validate(
-                {"digest": row["config_digest"], **row["config"]}
-            )
-        except (TypeError, ValueError):
-            continue
-        valid_rows.append((row, configuration))
-
     rows = []
-    for row, configuration in valid_rows[offset : offset + limit]:
+    for row in result.mappings():
+        configuration = EvaluationConfigurationRead.model_validate(
+            {"digest": row["config_digest"], **row["config"]}
+        )
         rows.append(
             DatasetLeaderboardRow(
                 configuration=configuration,
@@ -234,4 +279,4 @@ async def dataset_leaderboard(
                 imported_task_count=row["imported_task_count"],
             )
         )
-    return DatasetLeaderboard(rows, len(valid_rows), task_count)
+    return DatasetLeaderboard(rows, total, task_count)

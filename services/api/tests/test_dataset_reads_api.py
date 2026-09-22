@@ -523,7 +523,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         seed="first-0-second-regrade",
         value=0.8,
         config_version="1.0.0",
-        finished_at=first_time,
+        finished_at=first_time + timedelta(days=3),
         cost_usd=1.0,
         include_runtime=True,
     )
@@ -576,12 +576,31 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert (third["cost_usd"], third["cost_covered_tasks"]) == (None, 0)
     assert (third["runtime_seconds"], third["runtime_covered_tasks"]) == (None, 0)
 
-    window = await client.get(f"{url}?limit=1&offset=1", headers=as_user(READER))
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture_sql(
+        _connection, _cursor, statement, _parameters, _context, _executemany
+    ) -> None:
+        statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture_sql)
+    try:
+        window = await client.get(f"{url}?limit=1&offset=1", headers=as_user(READER))
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture_sql)
     assert window.status_code == 200, window.text
     assert window.json()["total"] == 3
     assert window.json()["limit"] == 1
     assert window.json()["offset"] == 1
     assert [item["round_number"] for item in window.json()["items"]] == [2]
+    leaderboard_statements = [
+        statement
+        for statement in statements
+        if "complete_community_rounds" in statement
+    ]
+    assert len(leaderboard_statements) == 2
+    assert sum(" LIMIT " in statement for statement in leaderboard_statements) == 1
 
     past_end = await client.get(f"{url}?limit=1&offset=3", headers=as_user(READER))
     assert past_end.status_code == 200, past_end.text
