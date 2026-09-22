@@ -2463,6 +2463,25 @@ class EvaluationConfigurationRead(BaseModel):
     judge: EvaluationJudgeConfigurationRead
 
 
+class DatasetLeaderboardRow(BaseModel):
+    """One complete community-assembled benchmark round."""
+
+    configuration: EvaluationConfigurationRead
+    round_number: int = Field(ge=1)
+    score: float
+    completed_at: datetime
+    task_count: int = Field(ge=1)
+    cost_usd: float | None = None
+    cost_covered_tasks: int = Field(ge=0)
+    runtime_seconds: float | None = None
+    runtime_covered_tasks: int = Field(ge=0)
+
+
+class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
+    dataset_id: UUID
+    task_count: int = Field(ge=0)
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 

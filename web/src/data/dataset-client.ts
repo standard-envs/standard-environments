@@ -167,6 +167,32 @@ export interface DatasetDetail extends DatasetSummary {
   readonly provenance: DatasetProvenance;
 }
 
+export interface DatasetLeaderboardRow {
+  readonly configuration: {
+    readonly digest: string;
+    readonly modelProvider: string;
+    readonly modelName: string;
+    readonly harness: string;
+    readonly harnessVersion: string;
+    readonly reasoningEffort: string;
+    readonly judge: { readonly backend: string; readonly model: string; readonly effort: string };
+  };
+  readonly roundNumber: number;
+  readonly score: number;
+  readonly completedAt: string;
+  readonly taskCount: number;
+  readonly costUsd: number | null;
+  readonly costCoveredTasks: number;
+  readonly runtimeSeconds: number | null;
+  readonly runtimeCoveredTasks: number;
+}
+
+export interface DatasetLeaderboardPage {
+  readonly items: readonly DatasetLeaderboardRow[];
+  readonly total: number;
+  readonly taskCount: number;
+}
+
 /** `UNKNOWN` is a real wire value meaning "no license was found," not a license. */
 export function knownLicense(expression: string | null): string | null {
   return expression && expression !== "UNKNOWN" ? expression : null;
@@ -211,6 +237,33 @@ const datasetDetailWireSchema = datasetWireSchema.extend({
   license_source: z.string().nullable(),
   notices: z.array(z.string()),
   created_at: z.string().datetime({ offset: true }),
+});
+
+const evaluationConfigurationWireSchema = z.object({
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  model_provider: z.string(),
+  model_name: z.string(),
+  harness: z.string(),
+  harness_version: z.string(),
+  reasoning_effort: z.string(),
+  agent_options: z.record(z.string(), z.unknown()),
+  judge: z.object({ backend: z.string(), model: z.string(), effort: z.string() }),
+});
+
+const datasetLeaderboardWireSchema = z.object({
+  items: z.array(z.object({
+    configuration: evaluationConfigurationWireSchema,
+    round_number: z.number().int().positive(),
+    score: z.number(),
+    completed_at: z.string().datetime({ offset: true }),
+    task_count: z.number().int().positive(),
+    cost_usd: z.number().nullable(),
+    cost_covered_tasks: z.number().int().nonnegative(),
+    runtime_seconds: z.number().nullable(),
+    runtime_covered_tasks: z.number().int().nonnegative(),
+  })),
+  total: z.number().int().nonnegative(),
+  task_count: z.number().int().nonnegative(),
 });
 
 function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummary {
@@ -442,6 +495,42 @@ export async function fetchDataset(
       notices: wire.notices,
       createdAt: wire.created_at,
     },
+  };
+}
+
+export async function fetchDatasetLeaderboard(
+  datasetId: string,
+  signal?: AbortSignal,
+): Promise<DatasetLeaderboardPage | undefined> {
+  if (datasetId === DERIVED_CORPUS_ID) return undefined;
+  const payload = await proposedJson(
+    `/datasets/${encodeURIComponent(datasetId)}/leaderboard`,
+    signal,
+  );
+  if (payload === undefined) return undefined;
+  const page = datasetLeaderboardWireSchema.parse(payload);
+  return {
+    total: page.total,
+    taskCount: page.task_count,
+    items: page.items.map((row) => ({
+      configuration: {
+        digest: row.configuration.digest,
+        modelProvider: row.configuration.model_provider,
+        modelName: row.configuration.model_name,
+        harness: row.configuration.harness,
+        harnessVersion: row.configuration.harness_version,
+        reasoningEffort: row.configuration.reasoning_effort,
+        judge: row.configuration.judge,
+      },
+      roundNumber: row.round_number,
+      score: row.score,
+      completedAt: row.completed_at,
+      taskCount: row.task_count,
+      costUsd: row.cost_usd,
+      costCoveredTasks: row.cost_covered_tasks,
+      runtimeSeconds: row.runtime_seconds,
+      runtimeCoveredTasks: row.runtime_covered_tasks,
+    })),
   };
 }
 

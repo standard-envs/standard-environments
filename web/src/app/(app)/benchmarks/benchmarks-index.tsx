@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { knownLicense, type DatasetSummary } from "@/data/dataset-client";
-import { useDatasetFacets, useDatasets } from "@/data/hooks";
+import { useDatasetFacets, useDatasetLeaderboard, useDatasets } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
@@ -144,11 +145,13 @@ function publishedLine(value: string): string {
 
 function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
   const license = knownLicense(benchmark.licenseExpression);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
   return (
-    <Link
-      href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
-      className="surface-card group relative flex flex-col gap-2 overflow-hidden p-5 pl-6 transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:-translate-y-0.5 hover:border-accent/55 hover:bg-elev"
-    >
+    <article className="surface-card group relative overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55">
+      <Link
+        href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
+        className="flex flex-col gap-2 p-5 pl-6 hover:bg-elev"
+      >
       <div className="flex items-start justify-between gap-2">
         <h2 className="text-[16px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent">
           {prettyBenchmarkName(benchmark)}
@@ -184,6 +187,66 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
       ) : (
         <p className="text-[12px] italic text-faint">No description yet.</p>
       )}
-    </Link>
+      </Link>
+      <button
+        type="button"
+        className="w-full border-t border-border-soft px-6 py-2 text-left font-mono text-[11px] font-medium text-accent hover:bg-elev"
+        aria-expanded={showLeaderboard}
+        onClick={() => setShowLeaderboard((shown) => !shown)}
+      >
+        {showLeaderboard ? "Hide leaderboard" : "Show leaderboard"}
+      </button>
+      {showLeaderboard ? (
+        <BenchmarkLeaderboard datasetId={benchmark.id} />
+      ) : null}
+    </article>
+  );
+}
+
+function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
+  const { identity } = useIdentity();
+  const leaderboard = useDatasetLeaderboard(datasetId, identity.userId);
+  if (leaderboard.isPending) {
+    return <p className="border-t border-border-soft px-6 py-4 font-mono text-[11px] text-faint">loading leaderboard…</p>;
+  }
+  if (leaderboard.error) {
+    return <p role="alert" className="border-t border-border-soft px-6 py-4 text-xs text-err">{leaderboard.error.message}</p>;
+  }
+  if (!leaderboard.data) {
+    return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">Leaderboard unavailable.</p>;
+  }
+  if (leaderboard.data.items.length === 0) {
+    return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">No complete comparable rounds yet.</p>;
+  }
+  return (
+    <div className="overflow-x-auto border-t border-border-soft px-5 py-4">
+      <table aria-label="Benchmark leaderboard" className="w-full text-left font-mono text-[11px]">
+        <thead className="text-faint">
+          <tr>{["Score", "Model", "Harness", "Reasoning", "Round", "Cost", "Runtime", "Completed"].map((heading) => <th key={heading} className="px-2 py-1 font-normal">{heading}</th>)}</tr>
+        </thead>
+        <tbody>
+          {leaderboard.data.items.map((row) => {
+            const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
+            const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
+            return (
+              <tr key={`${row.configuration.digest}-${row.roundNumber}`} className="border-t border-border-soft">
+                <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
+                <td className="px-2 py-2">{row.configuration.modelProvider}/{row.configuration.modelName}</td>
+                <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
+                <td className="px-2 py-2">{row.configuration.reasoningEffort}</td>
+                <td className="px-2 py-2">#{row.roundNumber}</td>
+                <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
+                  {row.costUsd === null ? "—" : `$${row.costUsd.toFixed(2)}`} · {costCoverage}
+                </td>
+                <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
+                  {row.runtimeSeconds === null ? "—" : `${Math.round(row.runtimeSeconds)}s`} · {runtimeCoverage}
+                </td>
+                <td className="whitespace-nowrap px-2 py-2">{new Date(row.completedAt).toISOString().slice(0, 10)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

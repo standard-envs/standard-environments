@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -48,7 +48,7 @@ from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewSt
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.models.trial import RewardStatus
+from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.runner import RunStatus
 
 CURATOR = "dev-admin"
@@ -208,7 +208,12 @@ async def _score(
     seed: str,
     dimension: str = "reward",
     status: RewardStatus = RewardStatus.SCORED,
-) -> None:
+    value: float = 1.0,
+    config_version: str | None = None,
+    finished_at: datetime = datetime(2026, 9, 7, tzinfo=UTC),
+    cost_usd: float | None = None,
+    include_runtime: bool = False,
+) -> Trial:
     session.add(
         Job(
             job_id=job.job_id,
@@ -218,16 +223,43 @@ async def _score(
         )
     )
     await session.flush()
+    configuration = (
+        {
+            "model_provider": "openai",
+            "model_name": "gpt-test",
+            "harness": "codex",
+            "harness_version": config_version,
+            "reasoning_effort": "high",
+            "agent_options": {"reasoning_effort": "high"},
+            "judge": {
+                "backend": "task_default",
+                "model": "task_default",
+                "effort": "provider_default",
+            },
+        }
+        if config_version is not None
+        else None
+    )
     trial = Trial(
         trial_id=uuid4(),
         job_id=job.job_id,
         trial_name=f"trial-{seed}",
-        finished_at=datetime(2026, 9, 7, tzinfo=UTC),
+        started_at=finished_at - timedelta(minutes=1) if include_runtime else None,
+        finished_at=finished_at,
         task_id=task.task_id,
         task_name=task.name,
         task_digest=task.digest,
         agent_name="codex",
         model_name="gpt-test",
+        model_provider="openai",
+        evaluation_config=configuration,
+        evaluation_config_digest=(
+            _digest(f"evaluation-{config_version}") if configuration else None
+        ),
+        cost_usd=cost_usd,
+        cost_measurement_source=(
+            CostMeasurementSource.HARBOR_CONTEXT if cost_usd is not None else None
+        ),
         submitted_by=job.submitted_by,
         credential_source=CredentialSource.UNKNOWN,
         harbor_payload={"_ge_evidence_authority": "batch_attested"},
@@ -238,13 +270,14 @@ async def _score(
         TrialReward(
             trial_id=trial.trial_id,
             dimension=dimension,
-            value=1.0 if status is RewardStatus.SCORED else None,
+            value=value if status is RewardStatus.SCORED else None,
             status=status,
             error="verifier failed" if status is RewardStatus.ERRORED else None,
             kind="verifier_error" if status is RewardStatus.ERRORED else None,
         )
     )
     await session.flush()
+    return trial
 
 
 async def _scored_run(session: AsyncSession, task: Task, *, seed: str) -> JobSubmission:
@@ -387,6 +420,91 @@ async def test_scored_run_count_excludes_a_trial_superseded_by_successful_retry(
 
     alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
     assert alpha["scored_run_count"] == 1
+
+
+async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    first_time = datetime(2026, 9, 20, tzinfo=UTC)
+
+    for index, task in enumerate(tasks[:2]):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"first-{index}",
+            value=0.8,
+            config_version="1.0.0",
+            finished_at=first_time,
+            cost_usd=1.0 if index == 0 else None,
+            include_runtime=True,
+        )
+    mismatched = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        mismatched,
+        tasks[2],
+        seed="mismatch",
+        value=1.0,
+        config_version="2.0.0",
+        finished_at=first_time,
+    )
+
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+    empty = await client.get(url, headers=as_user(READER))
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["items"] == []
+
+    completing = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        completing,
+        tasks[2],
+        seed="first-2",
+        value=0.8,
+        config_version="1.0.0",
+        finished_at=first_time,
+        cost_usd=3.0,
+    )
+    second_time = first_time + timedelta(days=1)
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"second-{index}",
+            value=0.2,
+            config_version="1.0.0",
+            finished_at=second_time,
+        )
+
+    response = await client.get(url, headers=as_user(READER))
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert (page["task_count"], page["total"]) == (3, 2)
+    first, second = page["items"]
+    assert first["round_number"] == 1
+    assert first["score"] == pytest.approx(0.8)
+    assert first["configuration"]["harness_version"] == "1.0.0"
+    assert first["configuration"]["reasoning_effort"] == "high"
+    assert (first["cost_usd"], first["cost_covered_tasks"]) == (4.0, 2)
+    assert (first["runtime_seconds"], first["runtime_covered_tasks"]) == (
+        120.0,
+        2,
+    )
+    assert second["round_number"] == 2
+    assert second["score"] == pytest.approx(0.2)
 
 
 async def test_only_the_latest_successful_regrade_of_a_trial_is_graded(

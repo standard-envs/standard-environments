@@ -6,6 +6,7 @@ import {
   fetchBenchmarkTaskNames,
   fetchCorpusTaskPage,
   fetchDataset,
+  fetchDatasetLeaderboard,
   fetchDatasets,
   fetchTaxonomyFacets,
   fetchTaskInspection,
@@ -480,6 +481,50 @@ describe("fetchDataset", () => {
     await expect(
       fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11"),
     ).resolves.toBe(undefined);
+  });
+});
+
+describe("fetchDatasetLeaderboard", () => {
+  it("maps strict configuration and partial metadata coverage", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      items: [{
+        configuration: {
+          digest: DIGEST,
+          model_provider: "openai",
+          model_name: "gpt-5.5",
+          harness: "codex",
+          harness_version: "1.2.3",
+          reasoning_effort: "xhigh",
+          agent_options: { reasoning_effort: "xhigh" },
+          judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+        },
+        round_number: 2,
+        score: 0.75,
+        completed_at: "2026-09-22T10:00:00Z",
+        task_count: 240,
+        cost_usd: 12.5,
+        cost_covered_tasks: 200,
+        runtime_seconds: null,
+        runtime_covered_tasks: 0,
+      }],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+      task_count: 240,
+    })));
+
+    await expect(fetchDatasetLeaderboard(
+      "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+    )).resolves.toMatchObject({
+      total: 1,
+      items: [{
+        roundNumber: 2,
+        costCoveredTasks: 200,
+        runtimeSeconds: null,
+        configuration: { harnessVersion: "1.2.3", reasoningEffort: "xhigh" },
+      }],
+    });
   });
 });
 

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -146,6 +147,42 @@ describe("BenchmarksPage", () => {
 
     expect(await screen.findByText("7 scored runs")).toBeInTheDocument();
     expect(screen.getByText("0 scored runs")).toBeInTheDocument();
+  });
+
+  it("opens a complete-round leaderboard inline with reasoning and coverage", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
+      total: 1,
+      taskCount: 480,
+      items: [{
+        configuration: {
+          digest: `sha256:${"a".repeat(64)}`,
+          modelProvider: "openai",
+          modelName: "gpt-5.5",
+          harness: "codex",
+          harnessVersion: "1.2.3",
+          reasoningEffort: "xhigh",
+          judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+        },
+        roundNumber: 1,
+        score: 0.73,
+        completedAt: "2026-09-22T10:00:00Z",
+        taskCount: 480,
+        costUsd: 18.5,
+        costCoveredTasks: 470,
+        runtimeSeconds: 3600,
+        runtimeCoveredTasks: 480,
+      }],
+    });
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+
+    expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
+    expect(screen.getByText("xhigh")).toBeInTheDocument();
+    expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
+    expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
   });
 
   it("uses the server total instead of the number of loaded cards", async () => {
