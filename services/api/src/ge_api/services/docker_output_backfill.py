@@ -3,7 +3,9 @@ jobs whose worker never ran the upload (an older build, or a crash mid-cleanup).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import shutil
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -15,6 +17,7 @@ from ge_api.db.tables import JobProviderPhase, JobSubmission
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_LANES,
     LOCAL_SHIP_PHASE,
+    _tree_bytes,
     local_run_folder,
     record_shipped,
     ship_run_folder,
@@ -108,4 +111,87 @@ async def backfill_docker_run_outputs(
         uploaded_job_ids=uploaded,
         skipped_job_ids=skipped,
         failed_job_ids=failed,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class DockerOutputRemovalReport:
+    considered: int = 0
+    removed_job_ids: list[UUID] = field(default_factory=list)
+    bytes_freed: int = 0
+    #: No row, no verified digest, no folder, or a digest this bucket lacks.
+    skipped_job_ids: list[UUID] = field(default_factory=list)
+
+
+async def remove_shipped_docker_run_outputs(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    *,
+    job_id: UUID | None = None,
+    dry_run: bool = False,
+) -> DockerOutputRemovalReport:
+    """457: free a docker job's folder once its shipped digest is verified in
+    the bucket. Same guards as the ship itself: never a folder without a row,
+    an unconfirmed digest, or a shape `local_run_folder` does not recognise."""
+    query = (
+        sa.select(JobSubmission.job_id)
+        .join(
+            JobProviderPhase,
+            sa.and_(
+                JobProviderPhase.job_id == JobSubmission.job_id,
+                JobProviderPhase.phase == LOCAL_SHIP_PHASE,
+            ),
+        )
+        .where(
+            JobSubmission.environment.in_(LOCAL_SHIP_LANES),
+            JobProviderPhase.output_digest.is_not(None),
+        )
+        .order_by(JobSubmission.job_id)
+    )
+    if job_id is not None:
+        query = query.where(JobSubmission.job_id == job_id)
+    considered = 0
+    removed: list[UUID] = []
+    skipped: list[UUID] = []
+    freed = 0
+    for candidate in list(await session.scalars(query)):
+        considered += 1
+        job = await session.get(
+            JobSubmission,
+            candidate,
+            options=[selectinload(JobSubmission.provider_phases)],
+            populate_existing=True,
+        )
+        if job is None:
+            skipped.append(candidate)
+            continue
+        row = next(
+            (r for r in job.provider_phases if r.phase == LOCAL_SHIP_PHASE), None
+        )
+        job_dir = local_run_folder(job)
+        if row is None or row.output_digest is None or job_dir is None:
+            skipped.append(candidate)
+            continue
+        if not await asyncio.to_thread(job_dir.is_dir) or not await storage.exists(
+            row.output_digest
+        ):
+            skipped.append(candidate)
+            continue
+        size = await asyncio.to_thread(_tree_bytes, job_dir)
+        if not dry_run:
+            try:
+                await asyncio.to_thread(shutil.rmtree, job_dir)
+            except OSError as exc:
+                logger.warning(
+                    "docker output removal failed for %s (%s)", candidate, exc
+                )
+                skipped.append(candidate)
+                continue
+        removed.append(candidate)
+        freed += size
+    return DockerOutputRemovalReport(
+        considered=considered,
+        removed_job_ids=removed,
+        bytes_freed=freed,
+        skipped_job_ids=skipped,
     )

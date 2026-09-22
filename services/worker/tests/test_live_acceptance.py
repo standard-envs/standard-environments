@@ -21,7 +21,7 @@ from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import RunnerSettings, Settings
 from ge_core.harbor import evidence as harbor_evidence
-from ge_core.live_trajectory import LiveStreamState, read_authoritative, read_meta
+from ge_core.live_trajectory import LiveStreamState, read_meta
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -181,6 +181,11 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         storage=bundle_storage,
     )
     api_app.state.services = services
+    # 166: the stream generator's background reads open a fresh connection
+    # (`stream_sessionmaker`); a second, uncommitted one can never see this
+    # test's writes, so it is wired to the fixture session, as in
+    # `test_trial_stream.py`'s `client` fixture.
+    api_app.state.sessionmaker = lambda: _NonClosingSession(session)
     worker = JobService(
         _Sessionmaker(session),
         services,
@@ -257,20 +262,35 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
 
         await session.refresh(job)
         assert job.status is RunStatus.SUCCEEDED
-        sealed = read_meta(trial_dir)
-        assert sealed is not None
-        assert sealed.state is LiveStreamState.COMPLETE
-        assert sealed.trial_id == trial_id
-        authoritative = read_authoritative(trial_dir, stream_ref=sealed.stream_ref)
-        assert authoritative is not None
-        assert (
-            sealed.estimated_cost_usd
-            == authoritative["final_metrics"]["total_cost_usd"]
+
+        # 457: the docker lane's folder is gone once the ship confirms. Once a
+        # trial is ingested, a client resolves it by id, not by stream ref;
+        # `resolve_trial_stream` no longer trusts `read_meta` against a
+        # materialised copy (its 0600 self-ownership checks never match a
+        # bundle-restored file) and answers from the database instead, the
+        # same as a batch lane with nothing pushed under this name.
+        from ge_api.services.job_logs import lane_output_storage_for
+        from ge_api.services.trial_stream import resolve_trial_stream
+        from ge_core.adapters.local_secrets import LocalFileSecretStore
+
+        assert not trial_dir.exists()
+        lane_output_storage = lane_output_storage_for(
+            settings,
+            LocalFileSecretStore(tmp_path / "secrets"),
+            default_storage=bundle_storage,
         )
-        assert authoritative["authoritative_marker"] == "terminal-only"
-        assert authoritative["steps"][-1]["message"] == (
-            "Authoritative terminal replacement."
+        resolved = await resolve_trial_stream(
+            session,
+            CONTRIBUTOR,
+            str(trial_id),
+            storage=bundle_storage,
+            artifact_cache_root=tmp_path / "trial-cache",
+            lane_output_storage=lane_output_storage,
         )
+        assert resolved is not None
+        assert resolved.trial_dir is None
+        assert resolved.meta.state is LiveStreamState.COMPLETE
+        assert resolved.meta.trial_id == trial_id
 
         streamed = await asyncio.wait_for(stream_request, timeout=5)
         assert streamed.status_code == 200, streamed.text
@@ -279,8 +299,11 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         assert streamed.text.count("id: 36\n") == 1
         assert streamed.text.count("id: 39\n") == 1
         assert '"message":"Sanitized message 828."' in streamed.text
-        assert '"authoritative_marker":"terminal-only"' in streamed.text
-        assert '"message":"Authoritative terminal replacement."' in streamed.text
+        # 457: the folder went while this connection was still open; the
+        # stream closes from the database (`_shipped_closing_events`)
+        # instead of failing, with no local trajectory left to attach.
+        assert 'event: complete\ndata: {"state":"complete"' in streamed.text
+        assert '"trajectory":null' in streamed.text
         assert streamed.text.index("event: step") < streamed.text.index(
             "event: complete"
         )

@@ -104,6 +104,7 @@ from ge_api.services.run_group_retries import schedule_automatic_run_group_retri
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
+    local_run_folder,
     record_shipped,
     ship_run_folder,
 )
@@ -3305,9 +3306,10 @@ class JobService:
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
         """445: a batch job's local trees were ingest scratch and go; 457: a local
-        lane's run folder is uploaded and kept. The bucket holds the record."""
+        lane's run folder ships to the bucket, then goes too. The bucket holds
+        the record."""
         if job.environment in LOCAL_SHIP_LANES:
-            await self._ship_local_output(job)
+            await self._ship_local_output(session, job)
             return
         if job.environment not in REMOTE_PHASE_LANES:
             return
@@ -3326,13 +3328,17 @@ class JobService:
         if removed:
             logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
-    async def _ship_local_output(self, job: JobSubmission) -> None:
-        """457: a local lane's finished tree ships to the CAS bucket, recorded by a
-        `job_provider_phases` row. The folder stays: a local regrade still reads it."""
+    async def _ship_local_output(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
+        """457: a local lane's finished tree ships to the CAS bucket, recorded by
+        a `job_provider_phases` row; once that row is durable, the folder goes."""
         rows = {row.phase: row for row in job.provider_phases}
         row = rows.get(LOCAL_SHIP_PHASE)
         if row is not None and row.output_digest:
-            return  # a retried cleanup pass already shipped this tree
+            # A retried cleanup pass already shipped this tree; only remove is owed.
+            await self._remove_shipped_local_output(job, row, row.output_digest)
+            return
         try:
             shipped = await asyncio.wait_for(
                 ship_run_folder(job, self._services.storage), _SHIP_DEADLINE_SECONDS
@@ -3345,8 +3351,36 @@ class JobService:
                 exc,
             )
             return
-        if shipped is not None:
-            record_shipped(job, shipped)
+        if shipped is None:
+            return
+        digest = shipped.output_digest
+        assert digest is not None  # `ship_run_folder` always sets one
+        record_shipped(job, shipped)
+        await session.commit()
+        row = next(r for r in job.provider_phases if r.phase == LOCAL_SHIP_PHASE)
+        await self._remove_shipped_local_output(job, row, digest)
+
+    async def _remove_shipped_local_output(
+        self, job: JobSubmission, row: JobProviderPhase, digest: str
+    ) -> None:
+        """The folder goes only while the durable row still names this exact
+        upload; a row a later ship overwrote with another digest keeps it."""
+        if row.output_digest != digest:
+            logger.warning(
+                "run folder kept for %s: row digest no longer matches the "
+                "verified upload",
+                job.job_id,
+            )
+            return
+        job_dir = local_run_folder(job)
+        if job_dir is None or not job_dir.is_dir():
+            return
+        try:
+            await asyncio.to_thread(shutil.rmtree, job_dir)
+        except OSError as exc:
+            logger.warning(
+                "run folder removal failed for %s (%s)", job.job_id, type(exc).__name__
+            )
 
     # -- poll ------------------------------------------------------------
 

@@ -82,7 +82,11 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
-from ge_api.services.run_outputs import LaneOutputStorage, LaneOutputUnavailable
+from ge_api.services.run_outputs import (
+    LaneOutputStorage,
+    LaneOutputUnavailable,
+    LiveRelayStore,
+)
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -266,6 +270,32 @@ def _closing_events(
     ]
 
 
+async def _shipped_closing_events(
+    stream_sessionmaker: Any,
+    principal: Principal,
+    reference: str,
+    live_relay_store: LiveRelayStore | None,
+    output_lease: dict[str, Any],
+) -> list[str] | None:
+    """457: a local lane's folder can go between one poll and the next; if the
+    job really is terminal, close from the database rather than fail the
+    stream. None when it is not (a genuinely unavailable preview)."""
+    async with stream_sessionmaker() as fallback_session:
+        refallback = await resolve_trial_stream(
+            fallback_session,
+            principal,
+            reference,
+            live_relay_store=live_relay_store,
+            **output_lease,
+        )
+    if refallback is None or refallback.trial_dir is not None:
+        return None
+    failure = await _closing_failure(refallback.meta, refallback, stream_sessionmaker)
+    return _closing_events(
+        refallback.meta, None, TrajectoryAvailability.ABSENT, failure
+    )
+
+
 class EventStreamResponse(StreamingResponse):
     media_type = "text/event-stream"
 
@@ -293,7 +323,8 @@ async def stream_trial(
     trial_id: str,
 ) -> StreamingResponse:
     """Stream normalized preview steps, then the final ATIF document: a batch
-    lane's from its bucket (445), the docker lane's from the worker's files."""
+    lane's from its bucket (445), a local lane's from the worker's files while
+    it holds them and, once shipped (457), from the database like a batch lane."""
     output_lease: dict[str, Any] = {
         "storage": artifact_storage,
         "artifact_cache_root": services.settings.bundle_root / "trial-artifacts",
@@ -444,10 +475,17 @@ async def stream_trial(
             await asyncio.sleep(0)
             initial_snapshot = await asyncio.to_thread(read_meta, trial_dir)
             if initial_snapshot is None:
-                yield _sse(
-                    "failed",
-                    {"state": "failed", "detail": "live preview unavailable"},
+                fallback_events = await _shipped_closing_events(
+                    stream_sessionmaker, principal, trial_id, live_relays, output_lease
                 )
+                if fallback_events is None:
+                    yield _sse(
+                        "failed",
+                        {"state": "failed", "detail": "live preview unavailable"},
+                    )
+                    return
+                for fallback_event in fallback_events:
+                    yield fallback_event
                 return
             previous_meta = initial_snapshot
             files_changed = True
@@ -463,13 +501,24 @@ async def stream_trial(
                     else:
                         refreshed = await asyncio.to_thread(read_meta, trial_dir)
                         if refreshed is None:
-                            yield _sse(
-                                "failed",
-                                {
-                                    "state": "failed",
-                                    "detail": "live preview unavailable",
-                                },
+                            fallback_events = await _shipped_closing_events(
+                                stream_sessionmaker,
+                                principal,
+                                trial_id,
+                                live_relays,
+                                output_lease,
                             )
+                            if fallback_events is None:
+                                yield _sse(
+                                    "failed",
+                                    {
+                                        "state": "failed",
+                                        "detail": "live preview unavailable",
+                                    },
+                                )
+                                return
+                            for fallback_event in fallback_events:
+                                yield fallback_event
                             return
                         meta = refreshed
                     if meta.last_step_id > cursor:

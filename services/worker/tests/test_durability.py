@@ -5136,8 +5136,9 @@ async def test_a_finished_docker_job_records_a_provider_phase_row_with_its_diges
     assert rows["grader"].external_job_name == str(job.job_id)
     digest = rows["grader"].output_digest
     assert digest is not None and await storage.exists(digest)
-    # A local-lane regrade reads `<output_dir>/<trial>` (`jobs.py`, `type: local`).
-    assert (output_dir / "result.json").is_file()
+    # 457: the row is durable and the upload confirmed, so the folder is gone.
+    # A local-lane regrade now rebuilds its trial from the shipped tree.
+    assert not job_dir.exists()
 
 
 async def test_a_docker_job_outside_a_run_folder_is_neither_shipped_nor_removed(

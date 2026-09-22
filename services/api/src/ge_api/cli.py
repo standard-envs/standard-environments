@@ -115,7 +115,10 @@ from ge_api.services.dataset_pipelines import (
     replace_catalog_snapshot,
     start_run,
 )
-from ge_api.services.docker_output_backfill import backfill_docker_run_outputs
+from ge_api.services.docker_output_backfill import (
+    backfill_docker_run_outputs,
+    remove_shipped_docker_run_outputs,
+)
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import (
     NOP_AGENT,
@@ -532,7 +535,13 @@ def build_parser() -> argparse.ArgumentParser:
     docker_output_backfill.add_argument("--limit", type=int, default=None)
     docker_output_backfill.add_argument("--job-id", type=UUID, default=None)
     docker_output_backfill.add_argument(
-        "--dry-run", action="store_true", help="Report, upload nothing."
+        "--dry-run", action="store_true", help="Report, upload or remove nothing."
+    )
+    docker_output_backfill.add_argument(
+        "--remove-shipped",
+        action="store_true",
+        help="Remove a job's folder once its shipped digest is verified, "
+        "instead of uploading unshipped ones.",
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -2268,12 +2277,28 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
 
 
 async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
-    """457: a docker job whose worker never shipped its folder to the bucket."""
+    """457: a docker job whose worker never shipped its folder to the bucket,
+    or (`--remove-shipped`) one whose shipped folder is safe to free."""
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
     settings = get_settings()
     storage = build_object_storage(settings)
+    if args.remove_shipped:
+        async with session_scope() as session:
+            removal = await remove_shipped_docker_run_outputs(
+                session, storage, job_id=args.job_id, dry_run=args.dry_run
+            )
+        verb = "would remove" if args.dry_run else "removed"
+        print(
+            f"docker output: considered={removal.considered} "
+            f"{verb}={len(removal.removed_job_ids)} "
+            f"bytes_freed={removal.bytes_freed} "
+            f"skipped={len(removal.skipped_job_ids)}"
+        )
+        for job_id in removal.removed_job_ids:
+            print(f"  {job_id}")
+        return 0
     async with session_scope() as session:
         report = await backfill_docker_run_outputs(
             session,
