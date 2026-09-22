@@ -1,20 +1,5 @@
-"""462: agy's model catalog is live-enumerated, not a frozen list.
-
-`agy models` on the account listed Gemini 3.8, 3.7 and 3.6 Flash; the row
-this replaces still checked job_env against the 14 slugs measured on
-2026-08-26, which no longer include 3.8 and still admit the retired 3.5.
-
-`REWARDKIT_MODEL` for `agy` is now admitted by shape
-(``^(gemini|claude|gpt-oss)-[a-z0-9][a-z0-9.-]{0,60}$``, the three families
-the account owner decided to offer -- agy_models.py), the same way codex and
-claude-code already are. With every CLI judge shape-admitted, the exact
-`REWARDKIT_MODEL` registry is empty, so that clause drops out entirely
-(``value IN ()`` is a Postgres syntax error, not a vacuous truth).
-
-`AGY_MODEL_EFFORT`'s required value no longer comes from a per-slug table
-pasted here: it is a regex over the slug's own suffix
-(``-(high|medium|low)$``), applied to whatever `REWARDKIT_MODEL` the caller
-sent.
+"""462: agy judge models are shape-admitted and effort is a suffix rule, so the
+job_env CHECK and trigger drop the frozen slug list (see agy_models.py).
 
 Revision ID: 462a1b2c3d4e
 Revises: 461a1b2c3d4e
@@ -131,7 +116,9 @@ _EFFORT_LOOKUP_BEFORE = f"""SELECT effort INTO required_effort
 ) AS agy(slug, effort)
                 WHERE slug = model_value;"""
 
-_EFFORT_LOOKUP_AFTER = "required_effort := substring(model_value from '-(high|medium|low)$');"
+_EFFORT_LOOKUP_AFTER = (
+    "required_effort := substring(model_value from '-(high|medium|low)$');"
+)
 
 
 def _mapping_function(pairing: str, effort_lookup: str) -> str:
@@ -225,10 +212,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Refuse rather than silently narrow: an agy row outside the old frozen
-    # list, or an AGY_MODEL_EFFORT that no longer matches a pasted lookup,
-    # would fail the restored CHECK/trigger -- and deleting job rows to make a
-    # rollback succeed is worse than refusing the rollback.
+    # Refuse rather than narrow: an agy row the old frozen list lacks would fail
+    # the restored CHECK, and deleting job rows for a rollback is worse.
     op.execute(
         f"""
         DO $$ BEGIN
