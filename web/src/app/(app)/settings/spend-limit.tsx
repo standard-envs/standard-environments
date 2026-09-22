@@ -39,7 +39,10 @@ export function SpendLimit() {
               placeholder="no limit"
               disabled={limit.isLoading || write.isPending}
               value={draft}
-              onChange={(event) => setEdited(event.target.value)}
+              onChange={(event) => {
+                write.reset();
+                setEdited(event.target.value);
+              }}
               className="input w-32"
             />
           </label>

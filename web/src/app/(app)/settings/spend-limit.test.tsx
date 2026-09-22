@@ -89,5 +89,9 @@ describe("SpendLimit", () => {
     await user.type(input, "7");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("not this one");
+
+    // Editing the box again clears the stale failure.
+    await user.type(input, "5");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
