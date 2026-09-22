@@ -22,7 +22,10 @@ import {
   useDataset,
 } from "@/data/hooks";
 import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
-import type { EvaluationConfiguration, RunPage } from "@/data/runs-client";
+import type {
+  EvaluationConfiguration,
+  TaskRunBatchPage,
+} from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
@@ -110,11 +113,11 @@ function BenchmarkDetailForDataset({
     selectedTaskIds: new Set<string>(),
     wholeBenchmarkSelected: false,
   }));
-  /* Independently expanded task results. Bulk expansion is page-scoped and
-     never changes task selection. */
-  const [expandedRuns, setExpandedRuns] = useState<Set<string>>(() => new Set());
-  const [batchExpandedRuns, setBatchExpandedRuns] = useState<Set<string>>(
-    () => new Set(),
+  /* Run expansion stays independent from task selection. */
+  const [runExpansion, setRunExpansion] = useState<
+    Map<string, "individual" | "batch">
+  >(
+    () => new Map(),
   );
 
   /** Return to page one so a narrower filter cannot strand the offset. */
@@ -180,9 +183,9 @@ function BenchmarkDetailForDataset({
     .map((task) => task.id) ?? [];
   const allPageRunsExpanded =
     pageGradedTaskIds.length > 0 &&
-    pageGradedTaskIds.every((taskId) => expandedRuns.has(taskId));
+    pageGradedTaskIds.every((taskId) => runExpansion.has(taskId));
   const pageBatchTaskIds = pageGradedTaskIds.filter(
-    (taskId) => expandedRuns.has(taskId) && batchExpandedRuns.has(taskId),
+    (taskId) => runExpansion.get(taskId) === "batch",
   );
   const batchRuns = useTaskRunBatch(
     identity.userId,
@@ -192,24 +195,21 @@ function BenchmarkDetailForDataset({
   );
 
   function toggleAllPageRuns() {
-    setExpandedRuns(
-      allPageRunsExpanded ? new Set() : new Set(pageGradedTaskIds),
-    );
-    setBatchExpandedRuns(
-      allPageRunsExpanded ? new Set() : new Set(pageGradedTaskIds),
-    );
+    setRunExpansion((current) => {
+      const next = new Map(current);
+      for (const taskId of pageGradedTaskIds) {
+        if (allPageRunsExpanded) next.delete(taskId);
+        else next.set(taskId, "batch");
+      }
+      return next;
+    });
   }
 
   function toggleTaskRuns(taskId: string) {
-    setBatchExpandedRuns((current) => {
-      const next = new Set(current);
-      next.delete(taskId);
-      return next;
-    });
-    setExpandedRuns((current) => {
-      const next = new Set(current);
+    setRunExpansion((current) => {
+      const next = new Map(current);
       if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
+      else next.set(taskId, "individual");
       return next;
     });
   }
@@ -607,17 +607,36 @@ function BenchmarkDetailForDataset({
                     {(() => {
                       const qualified = qualifiedTaskName(task);
                       const count = runCounts.get(qualified);
+                      const expanded = runExpansion.has(task.id);
                       if (count === undefined) {
-                        return <span className="text-faint">—</span>;
+                        return expanded ? (
+                          <button
+                            type="button"
+                            className="text-left underline decoration-dotted"
+                            aria-expanded
+                            onClick={() => toggleTaskRuns(task.id)}
+                          >
+                            Hide graded runs
+                          </button>
+                        ) : <span className="text-faint">—</span>;
                       }
                       if (count === 0) {
-                        return <span className="text-faint">0 graded runs</span>;
+                        return expanded ? (
+                          <button
+                            type="button"
+                            className="text-left underline decoration-dotted"
+                            aria-expanded
+                            onClick={() => toggleTaskRuns(task.id)}
+                          >
+                            Hide graded runs
+                          </button>
+                        ) : <span className="text-faint">0 graded runs</span>;
                       }
                       return (
                         <button
                           type="button"
                           className="text-left underline decoration-dotted"
-                          aria-expanded={expandedRuns.has(task.id)}
+                          aria-expanded={expanded}
                           onClick={() => toggleTaskRuns(task.id)}
                         >
                           {count} graded {count === 1 ? "run" : "runs"}
@@ -656,18 +675,19 @@ function BenchmarkDetailForDataset({
                     </span>
                   </td>
                 </tr>
-                {expandedRuns.has(task.id) ? (
+                {runExpansion.has(task.id) ? (
                   <tr className="border-b border-border-soft bg-elev/50">
                     <td colSpan={8} className="px-3.5 py-2">
                       <TaskRunExpansion
                         key={identity.userId}
                         taskId={task.id}
                         devUserId={identity.userId}
-                        batchManaged={batchExpandedRuns.has(task.id)}
-                        batchPage={batchRuns.data?.get(task.id)}
-                        batchUnavailable={batchRuns.data === null}
-                        batchError={batchRuns.error}
-                        batchIsFetching={batchRuns.isFetching}
+                        batchResult={pageBatchTaskIds.includes(task.id) ? {
+                          page: batchRuns.data?.get(task.id),
+                          unavailable: batchRuns.data === null,
+                          error: batchRuns.error,
+                          isFetching: batchRuns.isFetching,
+                        } : undefined}
                       />
                     </td>
                   </tr>
@@ -743,31 +763,31 @@ const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
 
 function configurationLabel(
   configurations: readonly EvaluationConfiguration[],
+  unresolvedCount: number,
   value: (configuration: EvaluationConfiguration) => string,
 ): string {
-  if (configurations.length === 0) return "unspecified";
-  return [...new Set(configurations.map(value))].join(" + ");
+  const resolved = [...new Set(configurations.map(value))].join(" + ");
+  if (unresolvedCount === 0) return resolved || "unspecified";
+  const unresolved = `${unresolvedCount} unresolved`;
+  return resolved ? `${resolved} + ${unresolved}` : unresolved;
 }
 
 function TaskRunExpansion({
   taskId,
   devUserId,
-  batchManaged = false,
-  batchPage,
-  batchUnavailable = false,
-  batchError = null,
-  batchIsFetching = false,
+  batchResult,
 }: {
   taskId: string;
   devUserId: string;
-  batchManaged?: boolean;
-  batchPage?: RunPage;
-  batchUnavailable?: boolean;
-  batchError?: Error | null;
-  batchIsFetching?: boolean;
+  batchResult?: {
+    page?: TaskRunBatchPage;
+    unavailable: boolean;
+    error: Error | null;
+    isFetching: boolean;
+  };
 }) {
   const [offset, setOffset] = useState(0);
-  const usesBatchPage = batchManaged && offset === 0;
+  const usesBatchPage = batchResult !== undefined && offset === 0;
   const runs = useRuns(devUserId, {
     taskId,
     gradedOnly: true,
@@ -779,15 +799,22 @@ function TaskRunExpansion({
     enabled: !usesBatchPage,
     refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
   });
-  const error = usesBatchPage ? batchError : runs.error;
-  const page = usesBatchPage ? batchPage : runs.data;
-  const isFetching = usesBatchPage ? batchIsFetching : runs.isFetching;
+  const error = usesBatchPage ? batchResult.error : runs.error;
+  const page = usesBatchPage ? batchResult.page : runs.data;
+  const isFetching = usesBatchPage ? batchResult.isFetching : runs.isFetching;
   if (error) return <p role="alert" className="text-err">{error.message}</p>;
-  if (usesBatchPage && batchUnavailable) {
+  if (usesBatchPage && batchResult.unavailable) {
     return <p className="text-faint">Batch graded runs unavailable.</p>;
   }
   if (page === undefined) return <p className="text-faint">loading…</p>;
   if (page === null) return <p className="text-faint">Graded runs unavailable.</p>;
+  const isBatchPage = "hasMore" in page;
+  const hasNextPage = isBatchPage
+    ? page.hasMore
+    : page.offset + page.limit < page.total;
+  const pageSummary = isBatchPage
+    ? `${page.items.length === 0 ? "0" : `${page.offset + 1}–${page.offset + page.items.length}`}${page.hasMore ? "+" : ""} graded runs`
+    : `${page.items.length === 0 ? `0 of ${page.total}` : `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`} graded runs`;
 
   return (
     <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={isFetching}>
@@ -808,16 +835,20 @@ function TaskRunExpansion({
               {page.items.map((run) => {
                 const date = run.startedAt ?? run.submittedAt;
                 const configurations = run.evaluationConfigurations ?? [];
+                const unresolved = run.evaluationConfigurationUnresolvedCount ?? 0;
                 const model = configurationLabel(
                   configurations,
+                  unresolved,
                   (configuration) => `${configuration.modelProvider}/${configuration.modelName}`,
                 );
                 const harness = configurationLabel(
                   configurations,
+                  unresolved,
                   (configuration) => `${configuration.harness} ${configuration.harnessVersion}`,
                 );
                 const reasoning = configurationLabel(
                   configurations,
+                  unresolved,
                   (configuration) => configuration.reasoningEffort,
                 );
                 return (
@@ -852,10 +883,10 @@ function TaskRunExpansion({
         </div>
       )}
       <div className="flex items-center gap-3 text-faint">
-        <span>{page.items.length === 0 ? `0 of ${page.total}` : `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`} graded runs</span>
+        <span>{pageSummary}</span>
         <Button size="sm" aria-label="Previous graded runs" disabled={offset === 0 || isFetching}
           onClick={() => setOffset(Math.max(0, offset - GRADED_RUN_PAGE_SIZE))}>Previous</Button>
-        <Button size="sm" aria-label="Next graded runs" disabled={page.offset + page.limit >= page.total || isFetching}
+        <Button size="sm" aria-label="Next graded runs" disabled={!hasNextPage || isFetching}
           onClick={() => setOffset(offset + GRADED_RUN_PAGE_SIZE)}>Next</Button>
       </div>
     </section>

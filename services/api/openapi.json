@@ -12399,6 +12399,10 @@
       },
       "TaskRunPage": {
         "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/RunRead"
@@ -12421,17 +12425,12 @@
             "format": "uuid",
             "title": "Task Id",
             "type": "string"
-          },
-          "total": {
-            "minimum": 0.0,
-            "title": "Total",
-            "type": "integer"
           }
         },
         "required": [
           "task_id",
           "items",
-          "total",
+          "has_more",
           "limit"
         ],
         "title": "TaskRunPage",

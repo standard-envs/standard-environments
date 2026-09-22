@@ -794,7 +794,22 @@ async def test_batch_lists_one_graded_run_page_per_task(
         submitted_by=RUNNER,
         rewards={"reward": 0.75},
     )
-    for trial in (corpus["succeeded_trial"], second_trial):
+    third = await _run(
+        session,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    await _stats(session, third, cost_usd=0.5)
+    third_trial = await _trial(
+        session,
+        job=third,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.8},
+    )
+    for trial in (corpus["succeeded_trial"], second_trial, third_trial):
         trial.finished_at = NOW
         trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
     await session.flush()
@@ -807,7 +822,7 @@ async def test_batch_lists_one_graded_run_page_per_task(
                 str(corpus["private_task"].task_id),
                 str(corpus["benchmark_task"].task_id),
             ],
-            "limit": 20,
+            "limit": 1,
         },
     )
 
@@ -815,12 +830,28 @@ async def test_batch_lists_one_graded_run_page_per_task(
     pages = {page["task_id"]: page for page in response.json()["tasks"]}
     private_page = pages[str(corpus["private_task"].task_id)]
     benchmark_page = pages[str(corpus["benchmark_task"].task_id)]
-    assert private_page["total"] == 1
+    assert private_page["has_more"] is False
     assert [row["job_id"] for row in private_page["items"]] == [
         str(corpus["private_succeeded"].job_id)
     ]
-    assert benchmark_page["total"] == 1
-    assert [row["job_id"] for row in benchmark_page["items"]] == [str(second.job_id)]
+    assert benchmark_page["has_more"] is True
+    assert [row["job_id"] for row in benchmark_page["items"]] == [str(third.job_id)]
+
+    hidden = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(STRANGER),
+        json={"task_ids": [str(corpus["private_task"].task_id)], "limit": 20},
+    )
+    assert hidden.status_code == 200
+    assert hidden.json()["tasks"] == [
+        {
+            "task_id": str(corpus["private_task"].task_id),
+            "items": [],
+            "has_more": False,
+            "limit": 20,
+            "offset": 0,
+        }
+    ]
 
 
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:

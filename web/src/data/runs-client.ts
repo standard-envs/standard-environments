@@ -147,6 +147,7 @@ const runWireSchema = z.object({
     agent_options: z.record(z.string(), z.unknown()),
     judge: z.object({ backend: z.string(), model: z.string(), effort: z.string() }),
   })).default([]),
+  evaluation_configuration_unresolved_count: z.number().int().nonnegative().default(0),
 });
 
 const runPageWireSchema = z.object({
@@ -157,7 +158,13 @@ const runPageWireSchema = z.object({
 });
 
 const taskRunBatchWireSchema = z.object({
-  tasks: z.array(runPageWireSchema.extend({ task_id: z.string().uuid() })),
+  tasks: z.array(z.object({
+    task_id: z.string().uuid(),
+    items: z.array(runWireSchema),
+    has_more: z.boolean(),
+    limit: z.number().int().positive(),
+    offset: z.number().int().nonnegative(),
+  })),
 });
 
 export interface Run {
@@ -199,6 +206,7 @@ export interface Run {
   readonly submittedBy: string | null;
   readonly trialIds: readonly string[];
   readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
+  readonly evaluationConfigurationUnresolvedCount?: number;
 }
 
 export interface EvaluationConfiguration {
@@ -215,6 +223,13 @@ export interface EvaluationConfiguration {
 export interface RunPage {
   readonly items: readonly Run[];
   readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}
+
+export interface TaskRunBatchPage {
+  readonly items: readonly Run[];
+  readonly hasMore: boolean;
   readonly limit: number;
   readonly offset: number;
 }
@@ -345,15 +360,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
       agentOptions: configuration.agent_options,
       judge: configuration.judge,
     })),
-  };
-}
-
-function runPageFromWire(wire: z.infer<typeof runPageWireSchema>): RunPage {
-  return {
-    items: wire.items.map(runFromWire),
-    total: wire.total,
-    limit: wire.limit,
-    offset: wire.offset,
+    evaluationConfigurationUnresolvedCount: wire.evaluation_configuration_unresolved_count,
   };
 }
 
@@ -397,7 +404,7 @@ export async function fetchTaskRunBatch(
   taskIds: readonly string[],
   limit: number,
   signal?: AbortSignal,
-): Promise<ReadonlyMap<string, RunPage> | undefined> {
+): Promise<ReadonlyMap<string, TaskRunBatchPage> | undefined> {
   let payload: unknown;
   try {
     payload = await runsJson("/runs/by-tasks", signal, {
@@ -413,7 +420,12 @@ export async function fetchTaskRunBatch(
   }
   const wire = taskRunBatchWireSchema.parse(payload);
   return new Map(
-    wire.tasks.map((page) => [page.task_id, runPageFromWire(page)]),
+    wire.tasks.map((page) => [page.task_id, {
+      items: page.items.map(runFromWire),
+      hasMore: page.has_more,
+      limit: page.limit,
+      offset: page.offset,
+    }]),
   );
 }
 

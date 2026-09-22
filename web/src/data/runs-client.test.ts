@@ -149,6 +149,7 @@ describe("fetchRuns", () => {
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
       evaluationConfigurations: [],
+      evaluationConfigurationUnresolvedCount: 0,
     });
   });
 
@@ -316,11 +317,11 @@ describe("fetchTaskRunBatch", () => {
     const secondTaskId = "238920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const fetchMock = vi.fn().mockResolvedValue(json({
       tasks: [
-        { task_id: TASK_ID, items: [runWire()], total: 1, limit: 20, offset: 0 },
+        { task_id: TASK_ID, items: [runWire()], has_more: true, limit: 20, offset: 0 },
         {
           task_id: secondTaskId,
           items: [runWire({ task_id: secondTaskId })],
-          total: 1,
+          has_more: false,
           limit: 20,
           offset: 0,
         },
@@ -337,7 +338,9 @@ describe("fetchTaskRunBatch", () => {
       body: JSON.stringify({ task_ids: [TASK_ID, secondTaskId], limit: 20 }),
     });
     expect(result?.get(TASK_ID)?.items[0]?.taskId).toBe(TASK_ID);
+    expect(result?.get(TASK_ID)?.hasMore).toBe(true);
     expect(result?.get(secondTaskId)?.items[0]?.taskId).toBe(secondTaskId);
+    expect(result?.get(secondTaskId)?.hasMore).toBe(false);
   });
 });
 

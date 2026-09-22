@@ -266,6 +266,13 @@ class JobSubmission(Base):
             ),
         ),
         sa.Index("ix_job_submissions_status", "status"),
+        sa.Index(
+            "ix_job_submissions_task_recent_runs",
+            "task_id",
+            sa.desc("submitted_at"),
+            sa.desc("job_id"),
+            postgresql_where=sa.text("kind = 'harbor_run' AND purged_at IS NULL"),
+        ),
     )
 
     #: Ours, generated at submit time -- before Harbor has produced anything to

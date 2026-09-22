@@ -182,7 +182,7 @@ async def list_graded_runs_by_tasks_route(
             TaskRunPage(
                 task_id=task_id,
                 items=[run_read(row, principal) for row in pages[task_id][0]],
-                total=pages[task_id][1],
+                has_more=pages[task_id][1],
                 limit=body.limit,
             )
             for task_id in body.task_ids

@@ -413,13 +413,15 @@ for callers that do not opt in.
 The task toolbar's independent `Show all graded runs` control expands only tasks
 with completed grades on the currently rendered page. It neither selects tasks
 nor emits the whole-benchmark launch mode; individual result toggles continue to
-work. Bulk expansion uses one `POST /runs/by-tasks` request and one partitioned
-database query for the first page of every visible task, then refreshes that batch
-once instead of mounting one poller per task. Each expanded run reports its strict
-evaluation configuration when known: model/provider, harness and observed version,
-and reasoning effort. Historical rows that cannot prove that identity say
-`unspecified` rather than being grouped under a guessed default; an observed
-omitted effort says `provider default`.
+work. Bulk expansion uses one `POST /runs/by-tasks` request. A lateral query reads
+at most one page plus a `has_more` sentinel per visible task through the recent-run
+index, then refreshes that batch once instead of mounting one poller per task. A
+task that loses its completed-grade count falls back to its individual query and
+keeps a collapse control. Each expanded run reports its strict evaluation
+configuration when known: model/provider, harness and observed version, and
+reasoning effort. Historical rows report the number of unresolved trial identities
+rather than being grouped under a guessed default; a run with no projected identity
+says `unspecified`, and an observed omitted effort says `provider default`.
 
 ## Legacy no-answer repair
 

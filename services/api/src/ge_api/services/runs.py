@@ -35,7 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -115,6 +115,15 @@ class RunRow:
     evaluation_configuration_unresolved_count: int
     replaced_by_job_id: UUID | None
     replaced_by_job_status: str | None
+
+
+RunRowTuple = tuple[
+    JobSubmission,
+    Job | None,
+    Task | None,
+    Dataset | None,
+    float | None,
+]
 
 
 # --------------------------------------------------------------------------
@@ -539,7 +548,12 @@ async def list_runs(
     )
     fetched = (await session.execute(statement)).all()
 
-    return (await _hydrate_run_rows(session, fetched), total or 0)
+    return (
+        await _hydrate_run_rows(
+            session, [cast(RunRowTuple, tuple(row)) for row in fetched]
+        ),
+        total or 0,
+    )
 
 
 async def list_graded_runs_by_tasks(
@@ -548,33 +562,36 @@ async def list_graded_runs_by_tasks(
     *,
     task_ids: Sequence[UUID],
     limit: int,
-) -> dict[UUID, tuple[list[RunRow], int]]:
+) -> dict[UUID, tuple[list[RunRow], bool]]:
     """The newest completed graded runs per task in one bounded query."""
     requested = list(task_ids)
     if not requested:
         return {}
 
-    order = (
-        JobSubmission.submitted_at.desc().nullslast(),
-        JobSubmission.job_id.desc(),
-    )
-    ranked = (
-        sa.select(
-            JobSubmission.job_id.label("job_id"),
-            JobSubmission.task_id.label("task_id"),
-            sa.func.row_number()
-            .over(partition_by=JobSubmission.task_id, order_by=order)
-            .label("row_number"),
-            sa.func.count().over(partition_by=JobSubmission.task_id).label("total"),
+    requested_tasks = (
+        sa.values(
+            sa.column("task_id", sa.Uuid),
+            name="requested_tasks",
         )
+        .data([(task_id,) for task_id in requested])
+        .alias()
+    )
+    candidates = (
+        sa.select(JobSubmission.job_id.label("job_id"))
         .where(
+            JobSubmission.task_id == requested_tasks.c.task_id,
             JobSubmission.kind == HARBOR_RUN_KIND,
             job_visible_to(principal),
             completed_graded_run(),
             JobSubmission.purged_at.is_(None),
-            JobSubmission.task_id.in_(requested),
         )
-        .subquery("task_run_rank")
+        .order_by(
+            JobSubmission.submitted_at.desc().nullslast(),
+            JobSubmission.job_id.desc(),
+        )
+        .limit(limit + 1)
+        .correlate(requested_tasks)
+        .lateral("candidate_runs")
     )
     membership = _membership()
     reward_summary = _best_reward_summary()
@@ -585,11 +602,11 @@ async def list_graded_runs_by_tasks(
             Task,
             Dataset,
             reward_summary.c.best_reward,
-            ranked.c.task_id,
-            ranked.c.total,
+            requested_tasks.c.task_id,
         )
-        .select_from(ranked)
-        .join(JobSubmission, JobSubmission.job_id == ranked.c.job_id)
+        .select_from(requested_tasks)
+        .join(candidates, sa.true())
+        .join(JobSubmission, JobSubmission.job_id == candidates.c.job_id)
         .outerjoin(Job, Job.job_id == JobSubmission.job_id)
         .outerjoin(Task, Task.task_id == JobSubmission.task_id)
         .outerjoin(
@@ -601,25 +618,31 @@ async def list_graded_runs_by_tasks(
         )
         .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
         .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
-        .where(ranked.c.row_number <= limit)
-        .order_by(ranked.c.task_id, ranked.c.row_number)
+        .order_by(
+            requested_tasks.c.task_id,
+            JobSubmission.submitted_at.desc().nullslast(),
+            JobSubmission.job_id.desc(),
+        )
     )
     fetched = (await session.execute(statement)).all()
-    rows = await _hydrate_run_rows(session, [tuple(row[:5]) for row in fetched])
-    result: dict[UUID, tuple[list[RunRow], int]] = {
-        task_id: ([], 0) for task_id in requested
-    }
-    for row, fetched_row in zip(rows, fetched, strict=True):
-        task_id = fetched_row[5]
-        total = fetched_row[6]
-        page, _ = result[task_id]
-        page.append(row)
-        result[task_id] = (page, total)
+    grouped: dict[UUID, list[RunRowTuple]] = {task_id: [] for task_id in requested}
+    for row in fetched:
+        grouped[row[5]].append(cast(RunRowTuple, tuple(row[:5])))
+
+    selected = [row for task_id in requested for row in grouped[task_id][:limit]]
+    hydrated = iter(await _hydrate_run_rows(session, selected))
+    result: dict[UUID, tuple[list[RunRow], bool]] = {}
+    for task_id in requested:
+        count = min(len(grouped[task_id]), limit)
+        result[task_id] = (
+            [next(hydrated) for _ in range(count)],
+            len(grouped[task_id]) > limit,
+        )
     return result
 
 
 async def _hydrate_run_rows(
-    session: AsyncSession, fetched: Sequence[Any]
+    session: AsyncSession, fetched: Sequence[RunRowTuple]
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row[0].job_id for row in fetched]

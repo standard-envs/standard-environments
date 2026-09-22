@@ -2595,7 +2595,7 @@ class TaskRunBatchRequest(BaseModel):
 class TaskRunPage(BaseModel):
     task_id: UUID
     items: list[RunRead]
-    total: int = Field(ge=0)
+    has_more: bool
     limit: int = Field(ge=1)
     offset: int = Field(default=0, ge=0)
 
