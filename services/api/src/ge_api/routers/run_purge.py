@@ -64,6 +64,7 @@ async def run_purge_route(
             requested_by=principal.user_id,
             live_relay_store=live_relay_store,
             data_root=services.settings.runner_work_dir,
+            storage=services.storage,
             preview_token=body.preview_token,
         )
     except PreviewExpired as exc:

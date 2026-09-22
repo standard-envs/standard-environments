@@ -81,6 +81,7 @@ from ge_api.services.cli_run_import import (
     apply_cli_run_import,
     plan_cli_run_import,
 )
+from ge_api.services.content_store_sweep import sweep_content_store
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
@@ -533,6 +534,26 @@ def build_parser() -> argparse.ArgumentParser:
     docker_output_backfill.add_argument("--job-id", type=UUID, default=None)
     docker_output_backfill.add_argument(
         "--dry-run", action="store_true", help="Report, upload nothing."
+    )
+
+    content_store_sweep = sub.add_parser(
+        "content-store-sweep",
+        help="Reclaim a purged run's content-store tree (459). Dry run by default.",
+    )
+    content_store_sweep.add_argument(
+        "--delete",
+        action="store_true",
+        help=(
+            "Remove exactly the objects this pass can prove were a purged "
+            "run's own, unshared tree. Everything else this command finds "
+            "unreferenced is reported, never removed by --delete."
+        ),
+    )
+    content_store_sweep.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Scan at most this many stored objects (default: no bound).",
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -2296,6 +2317,38 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failed_job_ids else 0
 
 
+async def _run_content_store_sweep(args: argparse.Namespace) -> int:
+    """459: reports every `sha256/` object no live reference reaches; with
+    `--delete`, removes exactly the ones traceable to a purged run's own,
+    now-orphaned tree. Everything else this finds unreferenced is left for a
+    human to judge -- this command never guesses at plain garbage."""
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    storage = build_object_storage(get_settings())
+    async with session_scope() as session:
+        report = await sweep_content_store(
+            session, storage, limit=args.limit, delete=args.delete
+        )
+    from_purged = [item for item in report.unreferenced if item.from_purged_run]
+    unknown = [item for item in report.unreferenced if not item.from_purged_run]
+    from_purged_bytes = sum(item.size_bytes for item in from_purged)
+    unknown_bytes = sum(item.size_bytes for item in unknown)
+    verb = "deleted" if args.delete else "would delete"
+    print(
+        f"content store: scanned={report.scanned} ({report.scanned_bytes} bytes) "
+        f"referenced={report.referenced} "
+        f"from_purged_runs={len(from_purged)} ({from_purged_bytes} bytes) "
+        f"unknown={len(unknown)} ({unknown_bytes} bytes) "
+        f"{verb}={len(report.deleted)} ({report.deleted_bytes} bytes)"
+    )
+    for item in from_purged[:50]:
+        print(f"  from a purged run: {item.digest} ({item.size_bytes} bytes)")
+    for item in unknown[:50]:
+        print(f"  unknown: {item.digest} ({item.size_bytes} bytes)")
+    return 0
+
+
 async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
@@ -3179,6 +3232,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_verifier_details_backfill(args)
         if args.command == "docker-output-backfill":
             return await _run_docker_output_backfill(args)
+        if args.command == "content-store-sweep":
+            return await _run_content_store_sweep(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":

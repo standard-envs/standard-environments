@@ -88,6 +88,27 @@ class S3Storage:
             raise
         return True
 
+    async def stat(self, digest: str) -> int:
+        try:
+            response = await asyncio.to_thread(
+                self.client.head_object, Bucket=self.bucket, Key=self.key(digest)
+            )
+        except ClientError as exc:
+            if missing(exc):
+                raise FileNotFoundError(f"no object for {digest}") from exc
+            raise
+        return int(response["ContentLength"])
+
+    async def delete(self, digest: str) -> bool:
+        """S3's `delete_object` is a no-error no-op on a missing key, so
+        existence is checked first to report what actually happened (459)."""
+        if not await self.exists(digest):
+            return False
+        await asyncio.to_thread(
+            self.client.delete_object, Bucket=self.bucket, Key=self.key(digest)
+        )
+        return True
+
     async def get_bytes(self, digest: str) -> bytes:
         def read() -> bytes:
             try:

@@ -57,6 +57,8 @@ async def _job(
     with_reward: bool = False,
     with_criterion: bool = False,
     with_phase: bool = False,
+    phase: str = "agent",
+    output_digest: str | None = None,
     kind: str = "harbor_run",
 ) -> JobSubmission:
     job_id = uuid4()
@@ -91,9 +93,10 @@ async def _job(
         session.add(
             JobProviderPhase(
                 job_id=job_id,
-                phase="agent",
+                phase=phase,
                 provider=environment,
                 external_job_name="ge-agent",
+                output_digest=output_digest,
             )
         )
         await session.flush()
@@ -394,6 +397,135 @@ async def test_a_blob_shared_with_another_job_survives(
     assert outcome["job_id"] == str(job.job_id)
     assert outcome["purged"] is True
     assert await cas.exists(stored.digest)
+
+
+async def test_purge_deletes_the_jobs_own_unreferenced_manifest(
+    session, users, api_app, client, tmp_path, bundle_storage
+) -> None:
+    """459: nothing else names this job's grader tree, so its root manifest
+    object goes at purge time -- not just the named `jobs/<id>/...` prefix."""
+    tree = tmp_path / "grader-tree"
+    (tree / "jobs" / "j").mkdir(parents=True)
+    (tree / "jobs" / "j" / "result.json").write_text("{}")
+    stored = await bundle_storage.put_dir_layered(tree)
+
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    await _job(
+        session,
+        runs_root,
+        environment="gcpbatch",
+        with_phase=True,
+        phase="grader",
+        output_digest=stored.digest,
+    )
+
+    async def _relay(job, phase):
+        return LocalNamedObjectStore(tmp_path / "lane-bucket")
+
+    api_app.state.live_relay_store = _relay
+    try:
+        preview = await _preview(client, lanes=["gcpbatch"])
+        purge = await client.post(
+            "/admin/runs/purge",
+            json={"preview_token": preview["preview_token"]},
+            headers=as_user(ADMIN),
+        )
+    finally:
+        del api_app.state.live_relay_store
+    assert purge.status_code == 200, purge.text
+    outcome = purge.json()["outcomes"][0]
+    assert outcome["purged"] is True
+    assert outcome["bucket_objects_deleted"] >= 1
+    assert not await bundle_storage.exists(stored.digest)
+
+
+async def test_purge_keeps_a_manifest_a_regrade_still_names(
+    session, users, api_app, client, tmp_path, bundle_storage
+) -> None:
+    """459: a regrade job's `retained_output_ref` points at the source job's
+    own tree -- purging the source must not take the regrade's evidence."""
+    tree = tmp_path / "shared-tree"
+    (tree / "jobs" / "j").mkdir(parents=True)
+    (tree / "jobs" / "j" / "result.json").write_text("{}")
+    stored = await bundle_storage.put_dir_layered(tree)
+
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(
+        session,
+        runs_root,
+        environment="gcpbatch",
+        with_phase=True,
+        phase="grader",
+        output_digest=stored.digest,
+    )
+    # A separate, unpurged regrade job whose retained evidence is the same tree.
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            env=[],
+            credentials=[],
+            submitted_by=RUNNER,
+            kind="harbor_run",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            harbor_job_config={},
+            retained_output_ref=f"cas:{stored.digest}:{job.job_id}",
+        )
+    )
+    await session.flush()
+
+    async def _relay(job, phase):
+        return LocalNamedObjectStore(tmp_path / "lane-bucket")
+
+    api_app.state.live_relay_store = _relay
+    try:
+        preview = await _preview(client, lanes=["gcpbatch"])
+        purge = await client.post(
+            "/admin/runs/purge",
+            json={"preview_token": preview["preview_token"]},
+            headers=as_user(ADMIN),
+        )
+    finally:
+        del api_app.state.live_relay_store
+    assert purge.status_code == 200, purge.text
+    outcome = purge.json()["outcomes"][0]
+    assert outcome["purged"] is True
+    # Kept, unlike the sibling test above: a live row still names it.
+    assert await bundle_storage.exists(stored.digest)
+
+
+async def test_purge_deletes_a_docker_jobs_shipped_manifest(
+    session, users, api_app, client, tmp_path, bundle_storage
+) -> None:
+    """459: a docker lane's `_purge_bucket` named-object step is a no-op (its
+    shipped tree lives only in the content store, 457) -- the manifest step
+    is what actually reclaims it."""
+    tree = tmp_path / "docker-tree"
+    (tree / "jobs" / "j").mkdir(parents=True)
+    (tree / "jobs" / "j" / "result.json").write_text("{}")
+    stored = await bundle_storage.put_dir_layered(tree)
+
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    await _job(
+        session,
+        runs_root,
+        environment="docker",
+        with_phase=True,
+        phase="grader",
+        output_digest=stored.digest,
+    )
+
+    preview = await _preview(client, lanes=["docker"])
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+    assert purge.status_code == 200, purge.text
+    outcome = purge.json()["outcomes"][0]
+    assert outcome["purged"] is True
+    assert outcome["bucket_objects_deleted"] == 1
+    assert not await bundle_storage.exists(stored.digest)
 
 
 async def test_the_audit_record_is_written(

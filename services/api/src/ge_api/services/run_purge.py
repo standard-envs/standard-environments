@@ -1,5 +1,8 @@
 """455: an admin purges failed and cancelled runs: their files go, their rows stay
-stamped `purged_at`, so spend, retry chains and run-group lineage stay true."""
+stamped `purged_at`, so spend, retry chains and run-group lineage stay true. 459:
+"files" now includes the run's own content-store tree root, not just its
+named bucket objects -- purged means gone, and a leaf blob it shared with a
+kept run stays for `content-store-sweep` to judge once nothing needs it."""
 
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_api.services.content_store_sweep import delete_unreferenced_job_manifests
 from ge_api.services.run_outputs import (
     REMOTE_PHASE_LANES,
     LiveRelayStore,
@@ -37,6 +41,7 @@ from ge_api.services.run_outputs import (
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_core.harbor.batch_evidence import batch_job_dir
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
@@ -319,23 +324,31 @@ async def preview_purge(
 
 
 async def _purge_bucket(
-    job: JobSubmission, phases: list[str], live_relay_store: LiveRelayStore
+    session: AsyncSession,
+    job: JobSubmission,
+    phases: list[str],
+    live_relay_store: LiveRelayStore,
+    storage: ObjectStorage,
 ) -> int:
-    """The job's named `jobs/<job_id>/...` objects only. Nothing under `sha256/` is
-    touched: a content-addressed blob can belong to a kept run as well (453)."""
-    if job.environment not in REMOTE_PHASE_LANES or not phases:
-        return 0
+    """The job's named `jobs/<job_id>/...` objects (remote lanes only), plus its
+    own tree-root manifest(s) when no other row still needs them (459) --
+    leaf blobs stay, since `content-store-sweep` reclaims an orphan one later."""
     deleted = 0
-    for phase in phases:
-        store = None
-        try:
-            store = await live_relay_store(job, phase)
-            if store is not None:
-                deleted += await store.delete_prefix(f"jobs/{job.job_id}/")
-        except Exception as exc:  # noqa: BLE001 -- the audit row still owes the count
-            raise _BucketStepFailed(deleted, exc) from exc
-        finally:
-            await _close_store(store)
+    if job.environment in REMOTE_PHASE_LANES and phases:
+        for phase in phases:
+            store = None
+            try:
+                store = await live_relay_store(job, phase)
+                if store is not None:
+                    deleted += await store.delete_prefix(f"jobs/{job.job_id}/")
+            except Exception as exc:  # noqa: BLE001 -- the audit row still owes the count
+                raise _BucketStepFailed(deleted, exc) from exc
+            finally:
+                await _close_store(store)
+    try:
+        deleted += await delete_unreferenced_job_manifests(session, storage, job.job_id)
+    except Exception as exc:  # noqa: BLE001 -- the audit row still owes the count
+        raise _BucketStepFailed(deleted, exc) from exc
     return deleted
 
 
@@ -372,6 +385,7 @@ async def _purge_one_job(
     filters: RunPurgeFilterValues,
     live_relay_store: LiveRelayStore,
     data_root: Path,
+    storage: ObjectStorage,
 ) -> PurgeJobOutcome:
     # The lock `ingest_job_result` takes, held to this job's commit: a grade cannot
     # land between the eligibility read below and the deletes.
@@ -398,7 +412,9 @@ async def _purge_one_job(
                 .distinct()
             )
         )
-        bucket_deleted = await _purge_bucket(job, phases, live_relay_store)
+        bucket_deleted = await _purge_bucket(
+            session, job, phases, live_relay_store, storage
+        )
     except _BucketStepFailed as failed:
         logger.warning("run purge bucket step failed job=%s: %s", job_id, failed)
         return PurgeJobOutcome(
@@ -446,6 +462,7 @@ async def execute_purge(
     requested_by: str | None,
     live_relay_store: LiveRelayStore,
     data_root: Path,
+    storage: ObjectStorage,
     preview_token: str,
 ) -> RunPurge:
     """Purges exactly the jobs the preview showed, committing after each one: a
@@ -467,7 +484,7 @@ async def execute_purge(
         outcome = None
         try:
             outcome = await _purge_one_job(
-                session, job_id, entry.filters, live_relay_store, data_root
+                session, job_id, entry.filters, live_relay_store, data_root, storage
             )
             await _record_outcome(session, purge_id, outcome)
         except Exception as exc:  # noqa: BLE001 -- one job must not undo the others
