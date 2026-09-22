@@ -1886,22 +1886,6 @@ class JobService:
         workflow_id = job.pending_image_publish_workflow_id
         assert workflow_id is not None
         dataset = job.pending_image_publish_dataset or "the dataset"
-        now = datetime.now(UTC)
-        if (
-            job.pending_image_publish_deadline_at is not None
-            and now >= job.pending_image_publish_deadline_at
-        ):
-            await store.fail_unstarted_launch(
-                session,
-                job,
-                error=(
-                    f"publishing {dataset!r} images did not finish in time; "
-                    f"run `ge-ingest dataset-images publish {dataset}`"
-                ),
-                failure_reason="image_publish_timeout",
-                failure_retryable=False,
-            )
-            return True
         if self._image_publish_client is None:
             self._image_publish_client = TemporalDatasetWorkflowClient(
                 self._services.settings.temporal
@@ -1923,6 +1907,27 @@ class JobService:
                 retry_in_seconds=self._settings.retry_backoff_seconds,
             )
             return True
+        # 472: the ceiling bounds a publish still in flight (or one being restarted),
+        # never a completed one; a job queued behind quota past it still launches.
+        past_deadline = (
+            job.pending_image_publish_deadline_at is not None
+            and datetime.now(UTC) >= job.pending_image_publish_deadline_at
+        )
+        if past_deadline and (
+            not publish_status.done
+            or (publish_status.failed and publish_status.retryable)
+        ):
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=(
+                    f"publishing {dataset!r} images did not finish in time; "
+                    f"run `ge-ingest dataset-images publish {dataset}`"
+                ),
+                failure_reason="image_publish_timeout",
+                failure_retryable=False,
+            )
+            return True
         if not publish_status.done:
             await store.defer_unstarted_launch(
                 session,
@@ -1933,7 +1938,6 @@ class JobService:
             return True
         cause = shape_scrub(publish_status.error or "")[:1000]
         if publish_status.failed and publish_status.retryable:
-            # 458: a build host that is down is a wait, bounded by the deadline above.
             if not await self._newer_publish_succeeded(workflow_id):
                 return await self._restart_image_publish(
                     session, job, workflow_id, cause
