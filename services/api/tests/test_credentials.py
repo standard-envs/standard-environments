@@ -3004,7 +3004,6 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
     """
     from ge_api.schemas import JobEnvSelectors
     from ge_core.models.job_env import (
-        AGY_JUDGE_MODEL_EFFORTS,
         JOB_ENV_SELECTOR_VALUES,
         JUDGE_MODEL_VALUES,
         SHAPED_JUDGE_MODELS,
@@ -3023,7 +3022,13 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
         assert accepts({"REWARDKIT_JUDGE": judge}), judge
         exercised.add(("REWARDKIT_JUDGE", judge))
         if judge in SHAPED_JUDGE_MODELS:
-            sample = "gpt-5.6-sol" if judge == "codex" else "fable[1m]"
+            sample = (
+                "gpt-5.6-sol"
+                if judge == "codex"
+                else "claude-sonnet-4-6"
+                if judge == "agy"
+                else "fable[1m]"
+            )
             assert accepts({"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": sample})
             assert not accepts(
                 {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": "Not_A_Slug"}
@@ -3041,17 +3046,35 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
                         }
                     )
                     exercised.add(("CODEX_MODEL_EFFORT", effort))
+            if judge == "agy":
+                # `sample` (claude-sonnet-4-6) takes no effort at all; every
+                # tiered slug's suffix pairs only with the effort it names.
+                for effort in JOB_ENV_SELECTOR_VALUES["AGY_MODEL_EFFORT"]:
+                    assert accepts(
+                        {
+                            "REWARDKIT_JUDGE": "agy",
+                            "REWARDKIT_MODEL": f"gemini-3.7-flash-{effort}",
+                            "AGY_MODEL_EFFORT": effort,
+                        }
+                    )
+                    exercised.add(("AGY_MODEL_EFFORT", effort))
+                assert not accepts(
+                    {
+                        "REWARDKIT_JUDGE": "agy",
+                        "REWARDKIT_MODEL": "gemini-3.7-flash-high",
+                        "AGY_MODEL_EFFORT": "medium",
+                    }
+                )
+                assert not accepts(
+                    {
+                        "REWARDKIT_JUDGE": "agy",
+                        "REWARDKIT_MODEL": sample,
+                        "AGY_MODEL_EFFORT": "high",
+                    }
+                )
             continue
         for model in JUDGE_MODEL_VALUES[judge]:
             env = {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": model}
-            efforts = (
-                AGY_JUDGE_MODEL_EFFORTS.get(model, frozenset())
-                if judge == "agy"
-                else frozenset()
-            )
-            for effort in efforts:
-                env["AGY_MODEL_EFFORT"] = effort
-                exercised.add(("AGY_MODEL_EFFORT", effort))
             assert accepts(env), env
             exercised.add(("REWARDKIT_MODEL", model))
         # A model reviewed for a different backend must not travel.

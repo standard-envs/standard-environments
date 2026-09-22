@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
+    _SAFETY_CEILING,
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
     OpenAIModelsCatalog,
@@ -47,6 +48,7 @@ from ge_core.ports.secrets import SecretStore
 
 __all__ = [
     "CLI_CATALOG_ADAPTERS",
+    "AgyCliCatalog",
     "ClaudeCliCatalog",
     "CodexCliCatalog",
     "CodexModelsCatalog",
@@ -153,6 +155,10 @@ class _CachedCatalog:
     catalog: ModelCatalog
 
 
+class _OutputTooLarge(RuntimeError):
+    """A CLI stream or row count past its bound; agy maps it to TOO_LARGE."""
+
+
 class _CachedCliCatalog:
     """Shared single-flight and bounded caching for local CLI catalogs."""
 
@@ -243,7 +249,7 @@ class _CachedCliCatalog:
             chunks.append(chunk)
             size += len(chunk)
             if size > self.MAX_OUTPUT_BYTES:
-                raise RuntimeError("claude /model output exceeded the size limit")
+                raise _OutputTooLarge("CLI output exceeded the size limit")
         return b"".join(chunks)
 
 
@@ -345,6 +351,104 @@ class CodexCliCatalog(_CachedCliCatalog):
         if not isinstance(parsed, dict):
             raise ValueError("codex debug models returned a non-object payload")
         return parsed
+
+
+class AgyCliCatalog(_CachedCliCatalog):
+    """The agy account catalog via ``agy models``: one ``slug<TAB>display
+    name`` line per model, after a status line the CLI writes to stderr."""
+
+    ENDPOINT = "agy models"
+    _LINE = re.compile(r"^([^\t]+)\t(.+)$")
+
+    async def _enumerate(self) -> ModelCatalog:
+        provider = self._provider
+        try:
+            stdout = await self._read()
+            models = tuple(
+                CatalogModel(
+                    provider_model_id=slug,
+                    harbor_model_name=provider.harbor_model_name(slug),
+                    display_name=display_name,
+                    efforts=tuple(sorted(provider.efforts_for_slug(slug))),
+                )
+                for slug, display_name in self._parse(stdout)
+                if provider.admits_model(slug)
+            )
+            if not models:
+                raise ValueError("agy models returned no admissible model")
+        except TimeoutError:  # before OSError, its base class
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_TIMEOUT
+            )
+        except OSError:  # absent, unexecutable or otherwise unspawnable binary
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+            )
+        except _OutputTooLarge:  # before RuntimeError, its base class
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.RESPONSE_TOO_LARGE
+            )
+        except (RuntimeError, ValueError):
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.INVALID_RESPONSE
+            )
+        return ModelCatalog(
+            provider=provider.credential_provider,
+            credential_id=None,
+            endpoint=self.ENDPOINT,
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=len(models),
+        )
+
+    def _parse(self, stdout: bytes) -> list[tuple[str, str]]:
+        """Rows in CLI order; a repeated slug or a count past the shared
+        catalog ceiling is a relayed catalog no account has (Codex, PR 470)."""
+        rows: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for line in stdout.decode().splitlines():
+            if not line.strip():
+                continue
+            match = self._LINE.match(line)
+            if match is None:
+                raise ValueError("agy models returned an unparseable line")
+            if match.group(1) in seen:
+                raise ValueError("agy models repeated a slug")
+            if len(rows) >= _SAFETY_CEILING:
+                raise _OutputTooLarge("agy models exceeded the catalog ceiling")
+            seen.add(match.group(1))
+            rows.append((match.group(1), match.group(2)))
+        return rows
+
+    async def _read(self) -> bytes:
+        proc = await asyncio.create_subprocess_exec(
+            "agy",
+            "models",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        if proc.stdout is None or proc.stderr is None:
+            raise RuntimeError("agy models pipes were not created")
+        tasks = (
+            asyncio.create_task(self._read_bounded(proc.stdout)),
+            asyncio.create_task(self._read_bounded(proc.stderr)),
+            asyncio.create_task(proc.wait()),
+        )
+        try:
+            stdout, _, _ = await asyncio.wait_for(
+                asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
+            )
+        except (Exception, asyncio.CancelledError):
+            await self._reap(proc, tasks)
+            raise
+        if proc.returncode != 0:
+            # stderr may carry account identifiers; report the class, not text.
+            raise RuntimeError("agy models did not return a usable catalog")
+        return stdout
 
 
 class ClaudeCliCatalog(_CachedCliCatalog):
@@ -685,7 +789,7 @@ class CodexModelsCatalog(OpenAIModelsCatalog):
 #: Live host-CLI enumerators, by provider id. `claude-code` is not here --
 #: its catalog is a direct API-key fetch below (ticket 191).
 CLI_CATALOG_ADAPTERS: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
-    MappingProxyType({"codex": CodexCliCatalog})
+    MappingProxyType({"codex": CodexCliCatalog, "agy": AgyCliCatalog})
 )
 #: HTTP-backed rows; codex composes the OpenAI list with its CLI tiers (2026-09-14).
 DEFAULT_HTTP_CATALOG_ADAPTERS: Mapping[str, Callable[..., ModelCatalogSource]] = (
