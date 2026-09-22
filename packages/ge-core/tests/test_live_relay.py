@@ -9,6 +9,8 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import (
     _BATCH_NAME,
@@ -634,6 +636,64 @@ async def test_a_stray_object_named_like_a_boundary_is_ignored(tmp_path: Path) -
     steps, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
 
     assert len(steps) == MAX_BATCHES_PER_READ and reached == MAX_BATCHES_PER_READ
+
+
+class _BoundaryWriteFails(LocalNamedObjectStore):
+    """The VM dies between the two boundary writes: the boundary object is lost."""
+
+    async def write(self, name: str, data: bytes) -> None:
+        if name.endswith(".restart.jsonl"):
+            raise OSError("connection reset")
+        await super().write(name, data)
+
+
+async def test_a_pointer_written_first_survives_a_lost_boundary_object(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r4: the boundary went up before the pointer, so a VM dying
+    between the two left no pointer and a long dead execution leaked a page."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    dead = MAX_BATCHES_PER_READ + 6
+    for step in range(1, dead + 1):
+        _publish_step(trial, step)
+    store = _BoundaryWriteFails(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_meta_only(_trial(retry_out))
+    with pytest.raises(OSError):
+        await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    fresh, _ = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    returning, _ = await reader.steps("task__trial", after_sequence=3, after_step=3)
+
+    assert fresh == []
+    assert (returning, reader.restarted) == ([], True)
+
+
+async def test_a_stray_name_in_a_full_page_does_not_hide_the_boundary(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r4: a full listing with one non-batch name counted as 63
+    batches, so the page was not "full" and the pointer was never read."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    dead = MAX_BATCHES_PER_READ + 6
+    for step in range(1, dead + 1):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    prefix = live_prefix(JOB_ID, PHASE)
+    await store.write(f"{prefix}task__trial/batches/00000000.tmp", b"")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_meta_only(_trial(retry_out))
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    fresh, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert (fresh, reached) == ([], dead + 1)
 
 
 def test_a_boundary_object_is_invisible_to_a_reader_one_release_behind() -> None:

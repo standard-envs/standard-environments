@@ -133,13 +133,15 @@ class LiveRelayPush:
                 # 450: no local offset for a trial the store already holds
                 # batches for -- mark the boundary before this execution's own.
                 state.sequence += 1
-                await self._store.write(
-                    f"{self._prefix}{name}/{boundary_object_name(state.sequence)}",
-                    _BOUNDARY_BATCH,
-                )
+                # The pointer first: a VM dying between the two writes must not
+                # leave a boundary no reader past its first page can find.
                 await self._store.write(
                     f"{self._prefix}{name}/{RESTART_POINTER_NAME}",
                     json.dumps({"sequence": state.sequence}).encode(),
+                )
+                await self._store.write(
+                    f"{self._prefix}{name}/{boundary_object_name(state.sequence)}",
+                    _BOUNDARY_BATCH,
                 )
                 written += 1
             state.resumed = True
@@ -273,16 +275,18 @@ class LiveRelayReader:
             return []
         batch_prefix = f"{self._prefix}{trial}/batches/"
         ordered: list[tuple[int, str]] = []
+        listed = 0
         async for name in self._store.names(
             batch_prefix, after=f"{batch_prefix}{after_sequence:08d}.jsonl", limit=limit
         ):
+            listed += 1
             match = _BATCH_NAME.fullmatch(name[len(f"{self._prefix}{trial}/") :])
             if match is not None and int(match.group(1)) > after_sequence:
                 ordered.append((int(match.group(1)), name))
         read: list[tuple[int, LiveStepBatch]] = []
         budget = MAX_READ_BYTES
         self.stalled_at = None
-        self.page_full = len(ordered) >= limit
+        self.page_full = listed >= limit  # the raw listing, stray names included
         for sequence, name in sorted(ordered):
             try:
                 raw = await self._store.read_prefix(name, _MAX_BATCH_OBJECT_BYTES + 1)
@@ -330,6 +334,12 @@ class LiveRelayReader:
             if boundary:
                 read = await self.batches(trial, after_sequence=boundary - 1)
                 seen_steps = True  # the skipped pages held the dead steps
+                if not read:  # the boundary object itself was lost
+                    self.restarted, after_step, reached = (
+                        after_sequence > 0,
+                        0,
+                        boundary,
+                    )
         for sequence, batch in read:
             reached = sequence
             if batch.restart or (batch.steps and batch.steps[0].get("step_id") == 1):
