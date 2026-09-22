@@ -259,6 +259,9 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         terminal = await worker.poll(session, job)
         assert terminal.status is RunStatus.SUCCEEDED
         assert provider_probes == process_only_sessions
+        # The open stream now closes from the database on the shared session
+        # (`_shipped_closing_events`); let it finish before this test uses it.
+        streamed = await asyncio.wait_for(stream_request, timeout=5)
 
         await session.refresh(job)
         assert job.status is RunStatus.SUCCEEDED
@@ -292,7 +295,6 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         assert resolved.meta.state is LiveStreamState.COMPLETE
         assert resolved.meta.trial_id == trial_id
 
-        streamed = await asyncio.wait_for(stream_request, timeout=5)
         assert streamed.status_code == 200, streamed.text
         assert '"state":"running"' in streamed.text
         assert "id: 35\n" not in streamed.text

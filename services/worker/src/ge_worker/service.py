@@ -3336,7 +3336,10 @@ class JobService:
         rows = {row.phase: row for row in job.provider_phases}
         row = rows.get(LOCAL_SHIP_PHASE)
         if row is not None and row.output_digest:
-            # A retried cleanup pass already shipped this tree; only remove is owed.
+            # Already shipped (a cancel or a second discard on one pass); only
+            # remove is owed. A removal that fails here is not retried by the
+            # worker, since the job is already acked: `docker-output-backfill
+            # --remove-shipped` is the retry.
             await self._remove_shipped_local_output(job, row, row.output_digest)
             return
         try:

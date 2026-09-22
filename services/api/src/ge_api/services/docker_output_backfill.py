@@ -128,6 +128,7 @@ async def remove_shipped_docker_run_outputs(
     storage: ObjectStorage,
     *,
     job_id: UUID | None = None,
+    limit: int | None = None,
     dry_run: bool = False,
 ) -> DockerOutputRemovalReport:
     """457: free a docker job's folder once its shipped digest is verified in
@@ -150,6 +151,8 @@ async def remove_shipped_docker_run_outputs(
     )
     if job_id is not None:
         query = query.where(JobSubmission.job_id == job_id)
+    if limit is not None:
+        query = query.limit(limit)
     considered = 0
     removed: list[UUID] = []
     skipped: list[UUID] = []

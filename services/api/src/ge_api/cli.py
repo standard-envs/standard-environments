@@ -2287,7 +2287,11 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
     if args.remove_shipped:
         async with session_scope() as session:
             removal = await remove_shipped_docker_run_outputs(
-                session, storage, job_id=args.job_id, dry_run=args.dry_run
+                session,
+                storage,
+                job_id=args.job_id,
+                limit=args.limit,
+                dry_run=args.dry_run,
             )
         verb = "would remove" if args.dry_run else "removed"
         print(

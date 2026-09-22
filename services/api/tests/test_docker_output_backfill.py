@@ -269,6 +269,35 @@ async def test_remove_shipped_frees_a_verified_folder_and_reports_bytes(
     assert not job_dir.exists()
 
 
+async def test_remove_shipped_honours_the_limit(session, users, tmp_path) -> None:
+    """`--limit 1` must free one folder, not every eligible one (CodeRabbit)."""
+    from ge_api.services.docker_output_backfill import remove_shipped_docker_run_outputs
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    dirs = []
+    for job_id in sorted((uuid4(), uuid4())):
+        job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+        await _docker_job(session, job_id, output_dir)
+        shipped = await storage.put_dir_layered(job_dir)
+        session.add(
+            JobProviderPhase(
+                job_id=job_id,
+                phase="grader",
+                provider="docker",
+                external_job_name=str(job_id),
+                output_digest=shipped.digest,
+            )
+        )
+        dirs.append(job_dir)
+    await session.flush()
+
+    report = await remove_shipped_docker_run_outputs(session, storage, limit=1)
+
+    assert report.considered == 1
+    assert len(report.removed_job_ids) == 1
+    assert sum(not d.exists() for d in dirs) == 1
+
+
 async def test_remove_shipped_dry_run_removes_nothing(session, users, tmp_path) -> None:
     from ge_api.services.docker_output_backfill import remove_shipped_docker_run_outputs
 
