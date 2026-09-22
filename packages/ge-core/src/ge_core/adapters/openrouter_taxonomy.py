@@ -1,0 +1,419 @@
+"""OpenRouter adapters for closed benchmark taxonomy classification."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+from collections.abc import Mapping
+
+import httpx
+
+from ge_core.task_taxonomy import (
+    TAXONOMY_REGISTRY,
+    AxisDecision,
+    ClassificationError,
+    ClassifierResponse,
+    PrimaryChoice,
+    SecondaryScore,
+    TaxonomyAxis,
+    TaxonomyEvidence,
+    TaxonomyRegistry,
+)
+
+_DEFAULT_BASE_URL = "https://openrouter.ai"
+_JEV_PATH = "/api/alpha/decisions"
+_CHAT_PATH = "/api/v1/chat/completions"
+_JEV_MODEL = "typesafe/jev-1.13"
+_FALLBACK_MODEL = "openai/gpt-5.4-mini"
+_HTTP_TIMEOUT_SECONDS = 15.0
+_DEADLINE_SECONDS = 30.0
+_MAX_REQUEST_BODY = 131_072
+_MAX_RESPONSE_BODY = 1_048_576
+_MAX_LIST_ITEMS = 32
+_MAX_PAIR_NAME = 128
+_MAX_PAIR_VALUE = 512
+_MAX_TOOL_NAME = 256
+_SCALAR_LIMITS = {
+    "task_id": 256,
+    "benchmark_id": 256,
+    "title": 512,
+    "summary": 2_048,
+    "instructions": 8_192,
+    "readme": 8_192,
+}
+
+
+class _SchemaFailure(Exception):
+    pass
+
+
+def _text(value: str, limit: int) -> str:
+    return value[:limit]
+
+
+def _bounded_pairs(values: tuple[tuple[str, str], ...]) -> list[dict[str, str]]:
+    rows = (
+        {"name": _text(name, _MAX_PAIR_NAME), "value": _text(value, _MAX_PAIR_VALUE)}
+        for name, value in values
+    )
+    return sorted(rows, key=lambda row: (row["name"], row["value"]))[:_MAX_LIST_ITEMS]
+
+
+def _build_state(evidence: TaxonomyEvidence) -> dict[str, object]:
+    record: dict[str, object] = {
+        name: _text(getattr(evidence, name), limit)
+        for name, limit in _SCALAR_LIMITS.items()
+    }
+    record["source_labels"] = _bounded_pairs(evidence.source_labels)
+    record["declared_tools"] = sorted(
+        _text(value, _MAX_TOOL_NAME) for value in evidence.declared_tools
+    )[:_MAX_LIST_ITEMS]
+    record["runtime_shape"] = _bounded_pairs(evidence.runtime_shape)
+    return {"description": "A benchmark task to classify.", "record": record}
+
+
+def _probability(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _SchemaFailure
+    result = float(value)
+    if not math.isfinite(result) or not 0 <= result <= 1:
+        raise _SchemaFailure
+    return result
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    if not isinstance(value, Mapping) or not all(isinstance(key, str) for key in value):
+        raise _SchemaFailure
+    return value
+
+
+def _exact_keys(value: Mapping[str, object], expected: set[str]) -> None:
+    if set(value) != expected:
+        raise _SchemaFailure
+
+
+def _json_object(body: bytes) -> Mapping[str, object]:
+    if len(body) > _MAX_RESPONSE_BODY:
+        raise _SchemaFailure
+    try:
+        value = json.loads(body)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise _SchemaFailure from exc
+    return _mapping(value)
+
+
+class _OpenRouterTaxonomyClassifier:
+    _path: str
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        *,
+        api_key: str,
+        base_url: str = _DEFAULT_BASE_URL,
+        model: str,
+        registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
+    ) -> None:
+        self._http = http
+        self._api_key = api_key
+        self._base_url = base_url.rstrip("/")
+        self._model = model
+        self._registry = registry
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}()"
+
+    async def _request(self, body: dict[str, object]) -> Mapping[str, object]:
+        encoded = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
+        if len(encoded) > _MAX_REQUEST_BODY:
+            raise _SchemaFailure
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        async with asyncio.timeout(_DEADLINE_SECONDS):
+            response = await self._http.post(
+                f"{self._base_url}{self._path}",
+                headers=headers,
+                content=encoded,
+                timeout=_HTTP_TIMEOUT_SECONDS,
+            )
+        if not 200 <= response.status_code < 300:
+            raise httpx.HTTPStatusError(
+                "taxonomy provider rejected request",
+                request=response.request,
+                response=response,
+            )
+        return _json_object(response.content)
+
+    async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
+        try:
+            body = self._body(request)
+            payload = await self._request(body)
+            return ClassifierResponse(decisions=self._parse(payload))
+        except _SchemaFailure:
+            return ClassifierResponse(error=ClassificationError.SCHEMA)
+        except (TimeoutError, httpx.HTTPError):
+            return ClassifierResponse(error=ClassificationError.TRANSPORT)
+
+    def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:
+        raise NotImplementedError
+
+    def _parse(self, payload: Mapping[str, object]) -> tuple[AxisDecision, ...]:
+        raise NotImplementedError
+
+
+class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
+    """Classify through OpenRouter's typed Jev decisions endpoint."""
+
+    _path = _JEV_PATH
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        *,
+        api_key: str,
+        base_url: str = _DEFAULT_BASE_URL,
+        model: str = _JEV_MODEL,
+        registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
+    ) -> None:
+        super().__init__(
+            http,
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            registry=registry,
+        )
+
+    def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:
+        questions: dict[str, object] = {}
+        for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY):
+            questions[f"primary_{axis.value}"] = {
+                "type": "choice",
+                "instructions": (
+                    f"Choose the single primary {axis.value} that best describes "
+                    "the benchmark task."
+                ),
+                "criteria": {
+                    term.key: term.definition for term in self._registry.terms_for(axis)
+                },
+            }
+        for term in self._registry.terms:
+            questions[f"{term.axis.value}__{term.key}"] = {
+                "type": "noul",
+                "instructions": (
+                    f"Is {term.label} materially required to describe this task?"
+                ),
+                "criteria": {
+                    "true": term.definition,
+                    "false": (
+                        "This label is not materially required to describe the task."
+                    ),
+                },
+            }
+        return {
+            "model": self._model,
+            "state": _build_state(evidence),
+            "questions": questions,
+        }
+
+    def _parse_choice(self, answer: object, axis: TaxonomyAxis) -> PrimaryChoice:
+        value = _mapping(answer)
+        if value.get("type") != "choice":
+            raise _SchemaFailure
+        choice = value.get("choice")
+        if not isinstance(choice, str) or self._registry.term(axis, choice) is None:
+            raise _SchemaFailure
+        probabilities = _mapping(value.get("probabilities"))
+        expected = {term.key for term in self._registry.terms_for(axis)}
+        _exact_keys(probabilities, expected)
+        confidence = _probability(probabilities.get(choice))
+        return PrimaryChoice(choice, confidence)
+
+    def _parse_noul(self, answer: object) -> float:
+        value = _mapping(answer)
+        if value.get("type") != "noul":
+            raise _SchemaFailure
+        if "probabilities" in value:
+            probabilities = _mapping(value["probabilities"])
+            _exact_keys(probabilities, {"false", "true"})
+            _probability(probabilities["false"])
+            return _probability(probabilities["true"])
+        return _probability(value.get("noul"))
+
+    def _parse(self, payload: Mapping[str, object]) -> tuple[AxisDecision, ...]:
+        answers = _mapping(payload.get("answers"))
+        expected = {
+            "primary_domain",
+            "primary_capability",
+            *(f"{term.axis.value}__{term.key}" for term in self._registry.terms),
+        }
+        _exact_keys(answers, expected)
+        primaries = {
+            axis: self._parse_choice(answers[f"primary_{axis.value}"], axis)
+            for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY)
+        }
+        decisions: list[AxisDecision] = []
+        for axis in self._registry.axes:
+            primary = primaries.get(axis)
+            scores = tuple(
+                SecondaryScore(
+                    term.key,
+                    self._parse_noul(answers[f"{axis.value}__{term.key}"]),
+                )
+                for term in self._registry.terms_for(axis)
+                if primary is None or term.key != primary.key
+            )
+            decisions.append(AxisDecision(axis, primary=primary, secondary=scores))
+        return tuple(decisions)
+
+
+def _scores_schema(registry: TaxonomyRegistry, axis: TaxonomyAxis) -> dict[str, object]:
+    keys = [term.key for term in registry.terms_for(axis)]
+    return {
+        "type": "object",
+        "properties": {
+            key: {"type": "number", "minimum": 0, "maximum": 1} for key in keys
+        },
+        "required": keys,
+        "additionalProperties": False,
+    }
+
+
+def _fallback_schema(registry: TaxonomyRegistry) -> dict[str, object]:
+    properties: dict[str, object] = {}
+    for axis in registry.axes:
+        axis_properties: dict[str, object] = {"scores": _scores_schema(registry, axis)}
+        required = ["scores"]
+        if registry.policy_for(axis).requires_primary:
+            axis_properties.update(
+                primary_key={
+                    "type": "string",
+                    "enum": [term.key for term in registry.terms_for(axis)],
+                },
+                primary_confidence={"type": "number", "minimum": 0, "maximum": 1},
+            )
+            required.extend(("primary_key", "primary_confidence"))
+        properties[axis.value] = {
+            "type": "object",
+            "properties": axis_properties,
+            "required": required,
+            "additionalProperties": False,
+        }
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": [axis.value for axis in registry.axes],
+        "additionalProperties": False,
+    }
+
+
+class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
+    """Classify with a chat model constrained to the closed registry schema."""
+
+    _path = _CHAT_PATH
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        *,
+        api_key: str,
+        base_url: str = _DEFAULT_BASE_URL,
+        model: str = _FALLBACK_MODEL,
+        registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
+    ) -> None:
+        super().__init__(
+            http,
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            registry=registry,
+        )
+
+    def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:
+        definitions = {
+            axis.value: {
+                term.key: term.definition for term in self._registry.terms_for(axis)
+            }
+            for axis in self._registry.axes
+        }
+        user_content = json.dumps(
+            {"evidence": _build_state(evidence)["record"], "definitions": definitions},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return {
+            "model": self._model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Classify the benchmark task using only the supplied closed "
+                        "taxonomy. Return every label's probability, plus one primary "
+                        "domain and capability. Environment has no primary."
+                    ),
+                },
+                {"role": "user", "content": user_content},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "benchmark_taxonomy",
+                    "strict": True,
+                    "schema": _fallback_schema(self._registry),
+                },
+            },
+            "temperature": 0,
+            "max_tokens": 4_096,
+        }
+
+    def _parse_axis(
+        self, output: Mapping[str, object], axis: TaxonomyAxis
+    ) -> AxisDecision:
+        value = _mapping(output.get(axis.value))
+        required = {"scores"}
+        policy = self._registry.policy_for(axis)
+        if policy.requires_primary:
+            required.update(("primary_key", "primary_confidence"))
+        _exact_keys(value, required)
+        scores = _mapping(value["scores"])
+        expected = {term.key for term in self._registry.terms_for(axis)}
+        _exact_keys(scores, expected)
+        parsed_scores = {key: _probability(score) for key, score in scores.items()}
+        primary: PrimaryChoice | None = None
+        if policy.requires_primary:
+            primary_key = value["primary_key"]
+            if not isinstance(primary_key, str) or primary_key not in expected:
+                raise _SchemaFailure
+            primary = PrimaryChoice(
+                primary_key, _probability(value["primary_confidence"])
+            )
+        secondary = tuple(
+            SecondaryScore(term.key, parsed_scores[term.key])
+            for term in self._registry.terms_for(axis)
+            if primary is None or term.key != primary.key
+        )
+        return AxisDecision(axis, primary=primary, secondary=secondary)
+
+    def _parse(self, payload: Mapping[str, object]) -> tuple[AxisDecision, ...]:
+        choices = payload.get("choices")
+        if not isinstance(choices, list) or len(choices) != 1:
+            raise _SchemaFailure
+        message = _mapping(_mapping(choices[0]).get("message"))
+        content = message.get("content")
+        if not isinstance(content, str) or len(content.encode()) > _MAX_RESPONSE_BODY:
+            raise _SchemaFailure
+        try:
+            output = _mapping(json.loads(content))
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            raise _SchemaFailure from exc
+        _exact_keys(output, {axis.value for axis in self._registry.axes})
+        return tuple(self._parse_axis(output, axis) for axis in self._registry.axes)
+
+
+__all__ = [
+    "OpenRouterJevTaxonomyClassifier",
+    "OpenRouterStructuredTaxonomyClassifier",
+]

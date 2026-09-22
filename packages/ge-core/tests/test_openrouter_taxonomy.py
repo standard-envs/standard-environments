@@ -1,0 +1,338 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any, cast
+
+import httpx
+import pytest
+
+from ge_core.adapters.openrouter_taxonomy import (
+    OpenRouterJevTaxonomyClassifier,
+    OpenRouterStructuredTaxonomyClassifier,
+)
+from ge_core.task_taxonomy import (
+    TAXONOMY_REGISTRY,
+    ClassificationError,
+    TaxonomyAxis,
+    TaxonomyEvidence,
+)
+
+API_KEY = "sk-secret-taxonomy-key"
+
+
+def _evidence(**overrides: object) -> TaxonomyEvidence:
+    values: dict[str, object] = {
+        "task_id": "task-1",
+        "benchmark_id": "chemistry",
+        "title": "Plan an organic synthesis",
+        "summary": "Find an efficient synthesis route.",
+        "instructions": "Use the available reagents and explain the route.",
+        "readme": "This benchmark evaluates organic chemistry planning.",
+        "source_labels": (("domain", "organic synthesis"),),
+        "declared_tools": ("search", "calculator"),
+        "runtime_shape": (("interface", "text"),),
+    }
+    values.update(overrides)
+    return TaxonomyEvidence(**values)  # type: ignore[arg-type]
+
+
+def _client(
+    respond: Callable[[httpx.Request], httpx.Response],
+) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+
+def _json_response(
+    payload: dict[str, object],
+) -> Callable[[httpx.Request], httpx.Response]:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    return respond
+
+
+def _jev_answers(request_body: dict[str, object]) -> dict[str, object]:
+    questions = request_body["questions"]
+    assert isinstance(questions, dict)
+    answers: dict[str, object] = {
+        "primary_domain": {
+            "type": "choice",
+            "choice": "natural_sciences",
+            "probabilities": {
+                term.key: 0.99 if term.key == "natural_sciences" else 0.001
+                for term in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)
+            },
+            "confidence": 0.01,
+        },
+        "primary_capability": {
+            "type": "choice",
+            "choice": "planning_optimization",
+            "probabilities": {
+                term.key: 0.97 if term.key == "planning_optimization" else 0.002
+                for term in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)
+            },
+            "confidence": 0.02,
+        },
+    }
+    for question_id in questions:
+        if question_id.startswith("primary_"):
+            continue
+        score = 0.94 if question_id == "domain__engineering" else 0.08
+        answers[question_id] = {"type": "noul", "noul": score}
+    answers["capability__analysis_reasoning"] = {
+        "type": "noul",
+        "noul": False,
+        "probabilities": {"false": 0.04, "true": 0.96},
+        "confidence": 0.96,
+    }
+    return answers
+
+
+@pytest.mark.asyncio
+async def test_jev_request_shape_and_probability_parsing() -> None:
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        body = json.loads(request.content)
+        return httpx.Response(200, json={"answers": _jev_answers(body)})
+
+    async with _client(respond) as http:
+        classifier = OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY)
+        result = await classifier.classify(_evidence())
+
+    assert result.error is None
+    assert len(seen) == 1
+    request = seen[0]
+    body = json.loads(request.content)
+    assert request.url == "https://openrouter.ai/api/alpha/decisions"
+    assert request.headers["authorization"] == f"Bearer {API_KEY}"
+    assert body["model"] == "typesafe/jev-1.13"
+    assert body["state"]["description"] == "A benchmark task to classify."
+    assert body["state"]["record"]["task_id"] == "task-1"
+    assert set(body["questions"]) == {
+        "primary_domain",
+        "primary_capability",
+        *(f"{term.axis.value}__{term.key}" for term in TAXONOMY_REGISTRY.terms),
+    }
+    natural_sciences = TAXONOMY_REGISTRY.term(TaxonomyAxis.DOMAIN, "natural_sciences")
+    assert natural_sciences is not None
+    assert body["questions"]["domain__natural_sciences"]["criteria"] == {
+        "true": natural_sciences.definition,
+        "false": "This label is not materially required to describe the task.",
+    }
+
+    decisions = {decision.axis: decision for decision in result.decisions}
+    domain = decisions[TaxonomyAxis.DOMAIN]
+    assert domain.primary is not None
+    assert (domain.primary.key, domain.primary.confidence) == (
+        "natural_sciences",
+        0.99,
+    )
+    assert {score.key: score.score for score in domain.secondary}["engineering"] == 0.94
+    capability = decisions[TaxonomyAxis.CAPABILITY]
+    assert capability.primary is not None
+    assert capability.primary.confidence == 0.97
+    assert {score.key: score.score for score in capability.secondary}[
+        "analysis_reasoning"
+    ] == 0.96
+    environment = decisions[TaxonomyAxis.ENVIRONMENT]
+    assert environment.primary is None
+
+
+def _structured_output() -> dict[str, object]:
+    output: dict[str, object] = {}
+    primaries = {
+        TaxonomyAxis.DOMAIN: "natural_sciences",
+        TaxonomyAxis.CAPABILITY: "planning_optimization",
+    }
+    for axis in TaxonomyAxis:
+        scores = {
+            term.key: 0.95 if term.key in {"engineering", "text_only"} else 0.05
+            for term in TAXONOMY_REGISTRY.terms_for(axis)
+        }
+        value: dict[str, object] = {"scores": scores}
+        if axis in primaries:
+            value.update(
+                primary_key=primaries[axis],
+                primary_confidence=0.98,
+            )
+        output[axis.value] = value
+    return output
+
+
+@pytest.mark.asyncio
+async def test_structured_fallback_uses_strict_registry_schema() -> None:
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": json.dumps(_structured_output())}}]
+            },
+        )
+
+    async with _client(respond) as http:
+        classifier = OpenRouterStructuredTaxonomyClassifier(http, api_key=API_KEY)
+        result = await classifier.classify(_evidence())
+
+    assert result.error is None
+    body = json.loads(seen[0].content)
+    assert seen[0].url == "https://openrouter.ai/api/v1/chat/completions"
+    assert body["model"] == "openai/gpt-5.4-mini"
+    assert body["temperature"] == 0
+    response_format = body["response_format"]["json_schema"]
+    assert response_format["strict"] is True
+    schema = response_format["schema"]
+    domain_schema = schema["properties"]["domain"]["properties"]
+    assert domain_schema["primary_key"]["enum"] == [
+        term.key for term in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)
+    ]
+    assert domain_schema["scores"]["additionalProperties"] is False
+    assert set(domain_schema["scores"]["required"]) == set(
+        domain_schema["scores"]["properties"]
+    )
+
+    decisions = {decision.axis: decision for decision in result.decisions}
+    primary = decisions[TaxonomyAxis.DOMAIN].primary
+    assert primary is not None
+    assert primary.key == "natural_sciences"
+    assert {score.key for score in decisions[TaxonomyAxis.DOMAIN].secondary} == {
+        term.key
+        for term in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)
+        if term.key != "natural_sciences"
+    }
+    assert decisions[TaxonomyAxis.ENVIRONMENT].primary is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "classifier_type",
+    [OpenRouterJevTaxonomyClassifier, OpenRouterStructuredTaxonomyClassifier],
+)
+@pytest.mark.parametrize("failure", ["status", "invalid_json", "oversized"])
+async def test_provider_and_schema_failures_are_normalized(
+    classifier_type: type[
+        OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
+    ],
+    failure: str,
+) -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        if failure == "status":
+            return httpx.Response(503, text=f"provider failed {API_KEY}")
+        if failure == "invalid_json":
+            return httpx.Response(200, content=b"not json")
+        return httpx.Response(200, content=b"x" * 1_048_577)
+
+    async with _client(respond) as http:
+        classifier = classifier_type(http, api_key=API_KEY)
+        result = await classifier.classify(_evidence())
+
+    expected = (
+        ClassificationError.TRANSPORT
+        if failure == "status"
+        else ClassificationError.SCHEMA
+    )
+    assert result.error is expected
+    assert API_KEY not in repr(classifier)
+    assert API_KEY not in repr(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "classifier_type",
+    [OpenRouterJevTaxonomyClassifier, OpenRouterStructuredTaxonomyClassifier],
+)
+async def test_transport_failure_is_normalized_without_secret(
+    classifier_type: type[
+        OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
+    ],
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"could not send {request.headers['authorization']}")
+
+    async with _client(respond) as http:
+        classifier = classifier_type(http, api_key=API_KEY)
+        result = await classifier.classify(_evidence())
+
+    assert result.error is ClassificationError.TRANSPORT
+    assert API_KEY not in repr(classifier)
+    assert API_KEY not in repr(result)
+
+
+@pytest.mark.asyncio
+async def test_evidence_fields_are_sorted_and_bounded() -> None:
+    seen: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        return httpx.Response(200, json={"answers": _jev_answers(body)})
+
+    evidence = _evidence(
+        title="t" * 10_000,
+        readme="r" * 30_000,
+        source_labels=tuple(
+            (f"label-{index:03}", "v" * 1_000) for index in reversed(range(80))
+        ),
+        declared_tools=tuple(f"tool-{index:03}" for index in reversed(range(80))),
+        runtime_shape=tuple(
+            (f"runtime-{index:03}", "v" * 1_000) for index in reversed(range(80))
+        ),
+    )
+    async with _client(respond) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            evidence
+        )
+
+    assert result.error is None
+    encoded = json.dumps(seen[0], sort_keys=True)
+    state = cast(dict[str, Any], seen[0]["state"])
+    record = cast(dict[str, Any], state["record"])
+    assert len(encoded.encode()) <= 131_072
+    assert len(record["title"]) == 512
+    assert len(record["readme"]) == 8_192
+    assert len(record["source_labels"]) == 32
+    assert record["source_labels"] == sorted(
+        record["source_labels"], key=lambda value: (value["name"], value["value"])
+    )
+    assert record["declared_tools"] == sorted(record["declared_tools"])
+    assert record["runtime_shape"] == sorted(
+        record["runtime_shape"], key=lambda value: (value["name"], value["value"])
+    )
+
+
+@pytest.mark.asyncio
+async def test_incomplete_or_out_of_registry_outputs_fail_schema() -> None:
+    responses: list[dict[str, object]] = [
+        {"answers": {"primary_domain": {"choice": "unknown"}}},
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                **_structured_output(),
+                                "domain": {
+                                    "primary_key": "unknown",
+                                    "primary_confidence": 0.99,
+                                    "scores": {},
+                                },
+                            }
+                        )
+                    }
+                }
+            ]
+        },
+    ]
+    classifiers = (
+        OpenRouterJevTaxonomyClassifier,
+        OpenRouterStructuredTaxonomyClassifier,
+    )
+    for classifier_type, payload in zip(classifiers, responses, strict=True):
+        async with _client(_json_response(payload)) as http:
+            result = await classifier_type(http, api_key=API_KEY).classify(_evidence())
+        assert result.error is ClassificationError.SCHEMA
