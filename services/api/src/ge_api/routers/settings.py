@@ -29,15 +29,17 @@ from collections import OrderedDict, deque
 from uuid import UUID
 from weakref import WeakValueDictionary
 
+import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import User, UserCredential
 from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.schemas import (
     AgentCatalogModelRead,
     CatalogRefreshRead,
     CredentialModelsRead,
     CredentialOptionRead,
+    SpendLimitRead,
     UserCredentialCreate,
     UserCredentialRead,
     UserCredentialRename,
@@ -573,3 +575,34 @@ async def refresh_credential_catalog(
             detail=f"provider {provider!r} has no refreshable catalog",
         )
     return CatalogRefreshRead(cleared=list(cleared))
+
+
+@router.get(
+    "/spend-limit",
+    response_model=SpendLimitRead,
+    summary="Your own cap on one run's gateway spend",
+)
+async def read_spend_limit(
+    principal: CurrentUser, session: DbSession
+) -> SpendLimitRead:
+    cap = await session.scalar(
+        sa.select(User.max_spend_per_run_usd).where(User.user_id == principal.user_id)
+    )
+    return SpendLimitRead(max_spend_per_run_usd=cap)
+
+
+@router.put(
+    "/spend-limit",
+    response_model=SpendLimitRead,
+    summary="Set or clear your own cap on one run's gateway spend",
+)
+async def write_spend_limit(
+    principal: CurrentUser, session: DbSession, body: SpendLimitRead
+) -> SpendLimitRead:
+    """461: null clears the cap. The number applies to runs launched from now on."""
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == principal.user_id)
+        .values(max_spend_per_run_usd=body.max_spend_per_run_usd)
+    )
+    return body

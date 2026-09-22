@@ -1,6 +1,7 @@
 /** The settings sections, one row each. Server-safe: `page.tsx` reads it too. */
 export const SETTINGS_SECTIONS = [
   { id: "credentials", label: "Credentials", adminOnly: false },
+  { id: "spend-limit", label: "Spend limit", adminOnly: false },
   { id: "dataset-imports", label: "Dataset imports", adminOnly: true },
   { id: "failed-runs", label: "Failed runs", adminOnly: true },
 ] as const;

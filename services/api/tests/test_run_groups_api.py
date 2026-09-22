@@ -2725,6 +2725,13 @@ async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
         secret_ref=f"secret://gateway/{source_id}",
     )
     lifecycle = _RetryGatewayLifecycle()
+    # 461: the replacement takes the submitter's cap as set now, not the frozen 1.0.
+    limit = await client.put(
+        "/settings/spend-limit",
+        json={"max_spend_per_run_usd": 4},
+        headers=as_user(USER),
+    )
+    assert limit.status_code == 200, limit.text
 
     result = await schedule_automatic_run_group_retries(
         session,
@@ -2743,6 +2750,7 @@ async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
     assert route.token_id is None
     assert route.model == "openrouter/example/model"
     assert route.protocol == "openai_compatible"
+    assert route.max_budget_usd == 4.0
 
 
 async def test_automatic_retry_refuses_a_self_hosted_alias_no_longer_served(
