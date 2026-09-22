@@ -20,7 +20,9 @@ the assertions are about identity rather than outcome:
 * `job_submissions.external_ref` is byte-identical before and after the kill;
 * `handle.json` holds that same pid, and the pid is *the same live process* --
   checked while it is still running, so a recycled pid cannot fake it;
-* exactly one `<work_dir>/<job_id>/jobs/<job_id>` output directory exists;
+* exactly one `job_provider_phases` row ships the run folder (457: the local
+  copy goes once that row is durable, so a second `harbor run` would have
+  overwritten it before the same, single upload);
 * `attempts` does not increase, because a claim is what increments it and a
   relaunch would have to claim.
 
@@ -61,6 +63,7 @@ from ge_api.db.tables import (
     Agent,
     CostAttribution,
     Job,
+    JobProviderPhase,
     JobSubmission,
     Model,
     Trial,
@@ -382,12 +385,22 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
             "attempts increased, so the job was re-claimed and relaunched"
         )
 
-        # Exactly one output directory. Two would mean a second `harbor run`
-        # had been pointed at the same job, which is the failure the whole
-        # design is built to prevent.
-        outputs = sorted((work_dir / "jobs").iterdir())
-        assert [p.name for p in outputs] == [str(job_id)]
-        assert (outputs[0] / "launched").read_text().strip() != ""
+        # 457: the run folder ships and is then removed. A second `harbor run`
+        # pointed at the same job would still leave only one shipped digest,
+        # since the folder it overwrote would have shipped first.
+        assert not (work_dir / "jobs").exists()
+        async with factory() as session:
+            phases = list(
+                (
+                    await session.execute(
+                        sa.select(JobProviderPhase).where(
+                            JobProviderPhase.job_id == job_id
+                        )
+                    )
+                ).scalars()
+            )
+        assert [p.phase for p in phases] == ["grader"]
+        assert phases[0].output_digest is not None
 
         async with factory() as session:
             trials = list(

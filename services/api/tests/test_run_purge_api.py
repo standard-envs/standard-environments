@@ -996,6 +996,42 @@ async def test_the_purge_totals_are_durable_as_each_job_commits(
     assert stored == purge.json()["local_bytes_freed"]
 
 
+async def test_a_docker_job_already_shipped_and_removed_purges_with_nothing_local(
+    session, users, api_app, client, tmp_path
+) -> None:
+    """457: `_ship_local_output` already removed the folder once it shipped;
+    the purge's local step finds nothing there and reports 0, not an error."""
+    import shutil
+
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    job = await _job(session, runs_root, environment="docker", with_phase=False)
+    job_dir = Path(job.output_dir).parent.parent
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="docker",
+            external_job_name=str(job.job_id),
+            output_digest="sha256:" + "a" * 64,
+        )
+    )
+    await session.flush()
+    shutil.rmtree(job_dir)
+
+    preview = await _preview(client, lanes=["docker"])
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+
+    assert purge.status_code == 200, purge.text
+    outcome = purge.json()["outcomes"][0]
+    assert outcome["purged"] is True
+    assert outcome["failed_step"] is None
+    assert outcome["local_bytes_freed"] == 0
+
+
 async def test_the_preview_counts_every_eligible_run_by_lane_and_status(
     session, users, api_app, client, tmp_path, monkeypatch
 ) -> None:

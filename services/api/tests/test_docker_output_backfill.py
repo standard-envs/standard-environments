@@ -236,3 +236,137 @@ def test_a_run_folder_is_absolute_and_named_for_its_job(tmp_path) -> None:
     real = tmp_path / str(job_id) / "jobs" / str(job_id)
     job = SimpleNamespace(job_id=job_id, output_dir=str(real))
     assert local_run_folder(job) == tmp_path / str(job_id)
+
+
+async def test_remove_shipped_frees_a_verified_folder_and_reports_bytes(
+    session, users, tmp_path
+) -> None:
+    from ge_api.services.docker_output_backfill import remove_shipped_docker_run_outputs
+
+    job_id = uuid4()
+    job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+    await _docker_job(session, job_id, output_dir)
+    storage = LocalFileStorage(tmp_path / "cas")
+    shipped = await storage.put_dir_layered(job_dir)
+    session.add(
+        JobProviderPhase(
+            job_id=job_id,
+            phase="grader",
+            provider="docker",
+            external_job_name=str(job_id),
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+    on_disk_bytes = sum(f.stat().st_size for f in job_dir.rglob("*") if f.is_file())
+
+    report = await remove_shipped_docker_run_outputs(session, storage)
+
+    assert report.considered == 1
+    assert report.removed_job_ids == [job_id]
+    assert report.bytes_freed == on_disk_bytes
+    assert report.skipped_job_ids == []
+    assert not job_dir.exists()
+
+
+async def test_remove_shipped_honours_the_limit(session, users, tmp_path) -> None:
+    """`--limit 1` must free one folder, not every eligible one (CodeRabbit)."""
+    from ge_api.services.docker_output_backfill import remove_shipped_docker_run_outputs
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    dirs = []
+    for job_id in sorted((uuid4(), uuid4())):
+        job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+        await _docker_job(session, job_id, output_dir)
+        shipped = await storage.put_dir_layered(job_dir)
+        session.add(
+            JobProviderPhase(
+                job_id=job_id,
+                phase="grader",
+                provider="docker",
+                external_job_name=str(job_id),
+                output_digest=shipped.digest,
+            )
+        )
+        dirs.append(job_dir)
+    await session.flush()
+
+    report = await remove_shipped_docker_run_outputs(session, storage, limit=1)
+
+    assert report.considered == 1
+    assert len(report.removed_job_ids) == 1
+    assert sum(not d.exists() for d in dirs) == 1
+
+
+async def test_remove_shipped_dry_run_removes_nothing(session, users, tmp_path) -> None:
+    from ge_api.services.docker_output_backfill import remove_shipped_docker_run_outputs
+
+    job_id = uuid4()
+    job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+    await _docker_job(session, job_id, output_dir)
+    storage = LocalFileStorage(tmp_path / "cas")
+    shipped = await storage.put_dir_layered(job_dir)
+    session.add(
+        JobProviderPhase(
+            job_id=job_id,
+            phase="grader",
+            provider="docker",
+            external_job_name=str(job_id),
+            output_digest=shipped.digest,
+        )
+    )
+    await session.flush()
+
+    report = await remove_shipped_docker_run_outputs(session, storage, dry_run=True)
+
+    assert report.removed_job_ids == [job_id]
+    assert report.bytes_freed > 0
+    assert job_dir.is_dir()
+
+
+async def test_remove_shipped_skips_a_job_with_no_shipped_row(
+    session, users, tmp_path
+) -> None:
+    """No `grader` row at all -- never a candidate, so it's never even seen."""
+    from ge_api.services.docker_output_backfill import remove_shipped_docker_run_outputs
+
+    job_id = uuid4()
+    job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+    await _docker_job(session, job_id, output_dir)
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    report = await remove_shipped_docker_run_outputs(session, storage)
+
+    assert report.considered == 0
+    assert report.removed_job_ids == []
+    assert job_dir.is_dir()
+
+
+async def test_remove_shipped_skips_a_digest_absent_from_the_bucket(
+    session, users, tmp_path
+) -> None:
+    """A row exists, but this deployment's bucket never confirms the digest --
+    never remove the only copy of an upload that never really landed."""
+    from ge_api.services.docker_output_backfill import remove_shipped_docker_run_outputs
+
+    job_id = uuid4()
+    job_dir, output_dir = _write_run_folder(tmp_path, job_id)
+    await _docker_job(session, job_id, output_dir)
+    session.add(
+        JobProviderPhase(
+            job_id=job_id,
+            phase="grader",
+            provider="docker",
+            external_job_name=str(job_id),
+            output_digest="sha256:" + "0" * 64,
+        )
+    )
+    await session.flush()
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    report = await remove_shipped_docker_run_outputs(session, storage)
+
+    assert report.considered == 1
+    assert report.removed_job_ids == []
+    assert report.skipped_job_ids == [job_id]
+    assert job_dir.is_dir()
