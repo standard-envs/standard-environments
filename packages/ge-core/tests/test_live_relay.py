@@ -15,6 +15,7 @@ from ge_core.live_relay import (
     LOG_TAIL_BYTES,
     LOG_TAIL_NAME,
     MAX_BATCHES_PER_READ,
+    MAX_DISCOVERY_NAMES,
     MAX_READ_BYTES,
     TRIAL_INDEX_NAME,
     LiveRelayPush,
