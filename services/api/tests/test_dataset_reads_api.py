@@ -197,7 +197,7 @@ async def _classify(
         requested_model="test/model",
         resolved_model="test/model",
         status="accepted",
-        decision={},
+        decision="{}",
         cost_usd=0,
         report_digest=_digest(f"report-{task.name}"),
     )

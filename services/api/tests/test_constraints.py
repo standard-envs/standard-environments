@@ -385,7 +385,7 @@ async def _classification_run(
         requested_model="test/model",
         resolved_model="test/model",
         status="accepted",
-        decision={},
+        decision="{}",
         cost_usd=0,
         report_digest="sha256:" + "4" * 64,
     )

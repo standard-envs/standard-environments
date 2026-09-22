@@ -213,7 +213,13 @@ async def backfill_controlled_taxonomy(
             .order_by(TaskTaxonomyClassificationRun.created_at.desc())
             .limit(1)
         )
-        cached = None if previous is None else _cached_resolution(previous.decision)
+        if previous is None:
+            cached = None
+        else:
+            try:
+                cached = _cached_resolution(json.loads(previous.decision))
+            except (json.JSONDecodeError, TypeError):
+                cached = None
         if cached is not None:
             reused_digests.add(candidate.evidence_digest)
             cache[candidate.evidence_digest] = asyncio.create_task(_ready(cached))

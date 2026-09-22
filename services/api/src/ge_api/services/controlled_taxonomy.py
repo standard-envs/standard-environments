@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 
 import sqlalchemy as sa
@@ -85,7 +86,7 @@ async def persist_controlled_taxonomy(
                 resolved_model=strings["resolved_model"],
                 status="accepted",
                 fallback_reason=document.get("fallback_reason"),
-                decision=dict(document),
+                decision=json.dumps(document, separators=(",", ":"), sort_keys=True),
                 cost_usd=None,
                 report_digest=report_digest,
             )

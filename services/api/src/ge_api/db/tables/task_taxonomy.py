@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
@@ -159,7 +157,7 @@ class TaskTaxonomyClassificationRun(Base):
     resolved_model: Mapped[str | None] = mapped_column(sa.Text)
     status: Mapped[str] = mapped_column(sa.Text, nullable=False)
     fallback_reason: Mapped[str | None] = mapped_column(sa.Text)
-    decision: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    decision: Mapped[str] = mapped_column(sa.Text, nullable=False)
     cost_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric(30, 18))
     report_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()

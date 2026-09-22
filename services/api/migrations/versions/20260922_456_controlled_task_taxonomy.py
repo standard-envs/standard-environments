@@ -6,7 +6,6 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 revision: str = "456a1b2c3d4e"
 down_revision: str | None = "211a1b2c3d4e"
@@ -90,7 +89,7 @@ def upgrade() -> None:
         sa.Column("resolved_model", sa.Text(), nullable=True),
         sa.Column("status", sa.Text(), nullable=False),
         sa.Column("fallback_reason", sa.Text(), nullable=True),
-        sa.Column("decision", postgresql.JSONB(), nullable=False),
+        sa.Column("decision", sa.Text(), nullable=False),
         sa.Column("cost_usd", sa.Numeric(30, 18), nullable=True),
         sa.Column("report_digest", sa.Text(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
