@@ -431,7 +431,7 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
         token_id=None,
         secret_ref="secret://gateway/x",
     )
-    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4())
+    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4(), None)
     assert clone is not None
     assert clone.judge_model == "sh-1a2b3c4d-gemma"
     assert clone.model == source.model

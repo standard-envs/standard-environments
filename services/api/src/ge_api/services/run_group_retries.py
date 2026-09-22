@@ -50,6 +50,7 @@ from ge_api.services.jobs import (
     dead_sandbox_image_reason,
     pending_publish_hold,
     sandbox_preflight_hold,
+    user_spend_cap_usd,
 )
 from ge_api.services.run_groups import (
     RunGroupNotFound,
@@ -869,6 +870,7 @@ def _clone_gateway_route(
     source: JobGatewayRoute | None,
     lifecycle: GatewayRouteLifecycle | None,
     replacement_job_id: UUID,
+    max_budget_usd: float | None,
 ) -> JobGatewayRoute | None:
     if source is None:
         return None
@@ -887,7 +889,8 @@ def _clone_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         protocol=source.protocol,
-        max_budget_usd=source.max_budget_usd,
+        # 461: the submitter's cap as it stands now, never the frozen one.
+        max_budget_usd=max_budget_usd,
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
         funding_route=source.funding_route,
@@ -912,6 +915,7 @@ def _build_frozen_replacement(
     source_attempt_number: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
     credentials: Sequence[tuple[CredentialRole, UUID]] | None = None,
+    max_budget_usd: float | None = None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -968,6 +972,7 @@ def _build_frozen_replacement(
             source.gateway_route,
             gateway_route_lifecycle,
             replacement_job_id,
+            max_budget_usd,
         ),
         sandbox_images=[
             JobSandboxImage(
@@ -1280,7 +1285,12 @@ async def _create_run_group_attempt_replacement(
         _build_frozen_grading_replacement(source, slot, credentials)
         if grader_regrade
         else _build_frozen_replacement(
-            source, slot, current.attempt_number, gateway_route_lifecycle, credentials
+            source,
+            slot,
+            current.attempt_number,
+            gateway_route_lifecycle,
+            credentials,
+            max_budget_usd=await user_spend_cap_usd(session, source.submitted_by),
         )
     )
     attempt_number = current.attempt_number + 1
