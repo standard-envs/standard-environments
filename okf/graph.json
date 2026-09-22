@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T22:13:36.724683+00:00",
+    "extracted_at": "2026-09-22T22:43:30.658188+00:00",
     "root_path": ".",
     "node_count": 373,
     "edge_count": 906,
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-20T20:19:38Z",
+      "timestamp": "2026-09-22T22:43:15Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e43f3d979904efc0480ec2c3b2443da5e8cc7117827eae897e881254bc49b14c",
+        "sha256": "7675e736a6e194bdf59111c55787a41143e89a95d5b5a7d1ec1ff4ec443040af",
         "word_count": 773,
         "verified_count": 1
       }
