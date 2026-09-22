@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.services.cli_evidence_policy import PROJECTION_KEY
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_core.config import Settings
 from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
@@ -31,6 +32,10 @@ _BARE_DIGEST = re.compile(PG_DIGEST_REGEX)
 _DIGEST_BODY = PG_DIGEST_REGEX.strip("^$")
 #: `cas:<digest>:<job_id>` (182): a retained digest and whose CAS layout it uses.
 _WRAPPED_DIGEST = re.compile(rf"^cas:({_DIGEST_BODY}):")
+#: A CLI import's `output_dir` ends in the retained bundle's digest as a path part.
+_PATH_DIGEST = re.compile(r"(?:^|/)sha256-([0-9a-f]{64})/?$")
+#: CLI-import projection keys whose values are snapshot roots (`cli_evidence_policy`).
+_PROJECTION_DIGEST_KEYS = ("private_snapshot_digest", "public_snapshot_digest")
 #: A layer manifest is small JSON; anything larger is an archive, not a tree.
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 #: How many unreferenced digests a report keeps as examples, per class.
@@ -43,6 +48,13 @@ _JOB_SCOPED_COLUMNS: tuple[sa.ColumnElement[Any], ...] = (
     JobProviderPhase.__table__.c.output_digest,
     JobSubmission.__table__.c.retained_output_ref,
     JobSubmission.__table__.c.source_evidence_digest,
+    JobSubmission.__table__.c.output_dir,
+    *(
+        JobSubmission.__table__.c.harbor_job_config[PROJECTION_KEY][key].astext.label(
+            key
+        )
+        for key in _PROJECTION_DIGEST_KEYS
+    ),
 )
 
 
@@ -51,11 +63,17 @@ def _purged_job_ids() -> sa.Select[tuple[UUID]]:
 
 
 def _extract_digest(value: str) -> str | None:
-    """The digest *value* names, bare or wrapped (182); None for neither."""
+    """The digest *value* names: bare, wrapped (182) or a path part; else None."""
     if _BARE_DIGEST.fullmatch(value):
         return value
-    match = _WRAPPED_DIGEST.match(value)
-    return match.group(1) if match else None
+    match = _WRAPPED_DIGEST.match(value) or _PATH_DIGEST.search(value)
+    return (
+        match.group(1)
+        if match and match.group(1).startswith("sha256:")
+        else f"sha256:{match.group(1)}"
+        if match
+        else None
+    )
 
 
 def digest_check_columns() -> list[sa.ColumnElement[Any]]:
@@ -77,7 +95,7 @@ async def _column_digests(
     session: AsyncSession, column: sa.ColumnElement[Any], *, exclude_purged: bool
 ) -> set[str]:
     stmt = sa.select(column).where(column.is_not(None)).distinct()
-    table = column.table
+    table = next(iter(sa.select(column).get_final_froms()))
     if exclude_purged and "job_id" in table.columns:
         stmt = stmt.where(table.c.job_id.notin_(_purged_job_ids()))
     values = await session.scalars(stmt)

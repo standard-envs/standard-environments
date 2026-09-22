@@ -375,3 +375,57 @@ async def test_the_report_keeps_samples_not_the_inventory(
 
     assert report.unknown == 5
     assert len(report.samples) == 2
+
+
+async def test_a_cli_imports_path_and_projection_roots_protect_their_leaves(
+    session, users, tmp_path
+) -> None:
+    """A CLI import names its tree by `output_dir` path and by projection
+    digests in `harbor_job_config`, not a digest column (Codex security)."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    shared = b"a file a purged run and a CLI import both retained"
+    purged = await storage.put_dir_layered(
+        _tree(tmp_path / "purged", ("jobs/j/shared.txt", shared))
+    )
+    retained = await storage.put_dir_layered(
+        _tree(tmp_path / "retained", ("t1/shared.txt", shared))
+    )
+    private = await storage.put_dir_layered(
+        _tree(tmp_path / "private", ("t1/secret.txt", b"private evidence"))
+    )
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    shared_leaf = next(
+        e.digest
+        for e in decode_layer_manifest(await storage.get_bytes(purged.digest))
+        if e.path == "jobs/j/shared.txt"
+    )
+    await _purged_job(session, uuid4(), output_digest=purged.digest)
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            env=[],
+            credentials=[],
+            submitted_by=RUNNER,
+            kind="harbor_run",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            output_dir="/srv/trial-artifacts/" + retained.digest.replace(":", "-"),
+            harbor_job_config={
+                "_cli_evidence_projection": {
+                    "private_snapshot_digest": private.digest,
+                    "public_snapshot_digest": retained.digest,
+                }
+            },
+        )
+    )
+    await session.flush()
+
+    report = await sweep_content_store(session, storage, delete=True)
+
+    assert shared_leaf not in report.deleted
+    assert await storage.exists(shared_leaf)
+    assert (
+        private.digest not in report.deleted and retained.digest not in report.deleted
+    )
+    assert purged.digest in report.deleted
