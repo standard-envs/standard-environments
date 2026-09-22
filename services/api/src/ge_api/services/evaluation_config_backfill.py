@@ -8,7 +8,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobEnv, JobSubmission, Trial
+from ge_api.db.tables import JobEnv, JobGatewayRoute, JobSubmission, Trial
 from ge_api.services.evaluation_config import JUDGE_ENV_NAMES, evaluation_config
 
 
@@ -52,6 +52,7 @@ async def backfill_evaluation_configs(
 
     job_ids = {trial.job_id for trial in trials if trial.job_id is not None}
     env_by_job: dict[UUID, dict[str, str]] = {}
+    quantizations_by_job: dict[UUID, tuple[str | None, str | None]] = {}
     if job_ids and not dry_run:
         list(
             await session.scalars(
@@ -70,12 +71,28 @@ async def backfill_evaluation_configs(
         )
         for env_job_id, name, value in env_rows.all():
             env_by_job.setdefault(env_job_id, {})[name] = value
+        route_rows = await session.execute(
+            sa.select(
+                JobGatewayRoute.job_id,
+                JobGatewayRoute.model_quantization,
+                JobGatewayRoute.judge_model_quantization,
+            ).where(JobGatewayRoute.job_id.in_(job_ids))
+        )
+        quantizations_by_job = {
+            route_job_id: (model_quantization, judge_model_quantization)
+            for route_job_id, model_quantization, judge_model_quantization in route_rows
+        }
 
     projected: list[UUID] = []
     unresolved: list[UUID] = []
     raced: list[UUID] = []
     for trial in trials:
         payload = trial.harbor_payload or {}
+        model_quantization, judge_model_quantization = (
+            quantizations_by_job.get(trial.job_id, (None, None))
+            if trial.job_id is not None
+            else (None, None)
+        )
         try:
             document = evaluation_config(
                 payload,
@@ -84,6 +101,8 @@ async def backfill_evaluation_configs(
                 ),
                 credential_source=trial.credential_source,
                 resolved_model_name=trial.resolved_model_name,
+                model_quantization=model_quantization,
+                judge_model_quantization=judge_model_quantization,
             )
         except (TypeError, ValueError, OverflowError):
             document = None

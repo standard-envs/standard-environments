@@ -69,6 +69,7 @@ from ge_api.db.tables import (
     DraftQualityCheckRun,
     Job,
     JobEnv,
+    JobGatewayRoute,
     JobSubmission,
     Model,
     Trial,
@@ -945,6 +946,22 @@ async def ingest_job_result(
             )
         ).tuples()
     }
+    gateway_quantizations_row = (
+        await session.execute(
+            sa.select(
+                JobGatewayRoute.model_quantization,
+                JobGatewayRoute.judge_model_quantization,
+            ).where(JobGatewayRoute.job_id == job_id)
+        )
+    ).one_or_none()
+    gateway_quantizations = (
+        (
+            gateway_quantizations_row.model_quantization,
+            gateway_quantizations_row.judge_model_quantization,
+        )
+        if gateway_quantizations_row is not None
+        else (None, None)
+    )
     if gateway_usage is not None and len(trial_candidates) != 1:
         logger.info(
             "job %s has %s trials; gateway cost stays at the job level",
@@ -982,6 +999,7 @@ async def ingest_job_result(
                     _canonical_model_name=canonical_model_name,
                     _canonical_model_provider=canonical_model_provider,
                     _judge_env=judge_env,
+                    _gateway_quantizations=gateway_quantizations,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -1057,6 +1075,7 @@ async def ingest_trial_result(
     _canonical_model_name: str | None = None,
     _canonical_model_provider: str | None = None,
     _judge_env: Mapping[str, str] | None = None,
+    _gateway_quantizations: tuple[str | None, str | None] | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -1252,6 +1271,13 @@ async def ingest_trial_result(
             harbor_payload[SCORE_REASON_KEY] = score_reason
 
     judge_env = dict(_judge_env or {})
+    gateway_quantizations = _gateway_quantizations
+    if job_id is not None and (_judge_env is None or _gateway_quantizations is None):
+        await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .where(JobSubmission.job_id == job_id)
+            .with_for_update()
+        )
     if _judge_env is None and job_id is not None:
         judge_env = {
             name: value
@@ -1264,6 +1290,27 @@ async def ingest_trial_result(
                 )
             ).tuples()
         }
+    if gateway_quantizations is None and job_id is not None:
+        gateway_quantizations_row = (
+            await session.execute(
+                sa.select(
+                    JobGatewayRoute.model_quantization,
+                    JobGatewayRoute.judge_model_quantization,
+                ).where(JobGatewayRoute.job_id == job_id)
+            )
+        ).one_or_none()
+        gateway_quantizations = (
+            (
+                gateway_quantizations_row.model_quantization,
+                gateway_quantizations_row.judge_model_quantization,
+            )
+            if gateway_quantizations_row is not None
+            else (None, None)
+        )
+    model_quantization, judge_model_quantization = gateway_quantizations or (
+        None,
+        None,
+    )
     resolved_model_name = _canonical_model_name or _credential_free(
         evidence.resolved_model_name, scrub
     )
@@ -1278,6 +1325,8 @@ async def ingest_trial_result(
         judge_env=judge_env,
         credential_source=configuration_source,
         resolved_model_name=resolved_model_name,
+        model_quantization=model_quantization,
+        judge_model_quantization=judge_model_quantization,
     )
 
     values: dict[str, Any] = {

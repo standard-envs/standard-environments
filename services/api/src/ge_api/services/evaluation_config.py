@@ -19,7 +19,7 @@ from ge_core.models.job_env import (
     safe_job_env_selectors,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
 from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
     is_platform_gateway_model,
@@ -56,6 +56,23 @@ def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] 
         return None
 
 
+def _provider_model_name(
+    provider_name: str,
+    resolved_model_name: str | None,
+    fallback: str,
+) -> str | None:
+    """Return a model name only when an explicit provider prefix agrees."""
+    if resolved_model_name is None:
+        return fallback.removeprefix(f"{provider_name}/")
+    candidate = resolved_model_name
+    candidate_provider, separator, model_name = candidate.partition("/")
+    if not separator:
+        return candidate
+    if candidate_provider != provider_name or not model_name:
+        return None
+    return model_name
+
+
 def _model_identity(
     harness: str,
     config: Mapping[str, Any],
@@ -70,8 +87,10 @@ def _model_identity(
     if requested is None:
         if observed_name is None or observed_provider is None:
             return None
-        model_name = resolved_model_name or observed_name
-        return observed_provider, model_name.removeprefix(f"{observed_provider}/")
+        model_name = _provider_model_name(
+            observed_provider, resolved_model_name, observed_name
+        )
+        return (observed_provider, model_name) if model_name is not None else None
     if resolved_model_name is not None and resolved_model_name == observed_name:
         provider_name, separator, model_name = resolved_model_name.partition("/")
         if separator and observed_provider == provider_name:
@@ -93,7 +112,12 @@ def _model_identity(
             or observed_provider != provider.harbor_model_prefix
         ):
             return None
-        return provider.harbor_model_prefix, resolved_model_name or model_name
+        resolved = _provider_model_name(
+            provider.harbor_model_prefix, resolved_model_name, model_name
+        )
+        return (
+            (provider.harbor_model_prefix, resolved) if resolved is not None else None
+        )
     gateway_model = requested
     prefix = channel.harbor_model_prefix
     if prefix is not None:
@@ -110,16 +134,19 @@ def _model_identity(
         return "self-hosted", gateway_model
     if is_platform_gateway_model(gateway_model):
         gateway_provider = gateway_provider_for_model(gateway_model)
-        model_name = resolved_model_name or gateway_model.partition("/")[2]
-        prefix = f"{gateway_provider.id}/"
-        return gateway_provider.id, model_name.removeprefix(prefix)
+        model_name = _provider_model_name(
+            gateway_provider.id,
+            resolved_model_name,
+            gateway_model.partition("/")[2],
+        )
+        return (gateway_provider.id, model_name) if model_name is not None else None
     provider_name, separator, model_name = gateway_model.partition("/")
     if separator:
-        resolved = resolved_model_name or model_name
-        return provider_name, resolved.removeprefix(f"{provider_name}/")
+        resolved = _provider_model_name(provider_name, resolved_model_name, model_name)
+        return (provider_name, resolved) if resolved is not None else None
     provider_name = observed_provider or channel.harbor_provider
-    resolved = resolved_model_name or gateway_model
-    return provider_name, resolved.removeprefix(f"{provider_name}/")
+    resolved = _provider_model_name(provider_name, resolved_model_name, gateway_model)
+    return (provider_name, resolved) if resolved is not None else None
 
 
 def evaluation_config(
@@ -128,6 +155,8 @@ def evaluation_config(
     judge_env: Mapping[str, str] | None = None,
     credential_source: CredentialSource = CredentialSource.UNKNOWN,
     resolved_model_name: str | None = None,
+    model_quantization: str | None = None,
+    judge_model_quantization: str | None = None,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None."""
     if not isinstance(trial_payload, Mapping):
@@ -166,12 +195,26 @@ def evaluation_config(
     if requested_env.keys() - env.keys():
         return None
     judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
+    judge_model = env.get("REWARDKIT_MODEL", TASK_DEFAULT)
     judge_provider = judge_provider_for_selector(judge_backend)
     judge_effort = (
         env.get(judge_provider.effort_env, PROVIDER_DEFAULT)
         if judge_provider is not None and judge_provider.effort_env is not None
         else PROVIDER_DEFAULT
     )
+    model_quantization = _text(model_quantization)
+    judge_model_quantization = _text(judge_model_quantization)
+    if model_provider == "self-hosted" and model_quantization is None:
+        return None
+    if is_self_hosted_judge_route(judge_backend) and judge_model_quantization is None:
+        return None
+    judge: dict[str, object] = {
+        "backend": judge_backend,
+        "model": judge_model,
+        "effort": judge_effort,
+    }
+    if judge_model_quantization is not None:
+        judge["model_quantization"] = judge_model_quantization
     document: dict[str, object] = {
         "model_provider": model_provider,
         "model_name": model_name,
@@ -180,12 +223,10 @@ def evaluation_config(
         "credential_source": credential_source.value,
         "reasoning_effort": effort,
         "agent_options": options,
-        "judge": {
-            "backend": judge_backend,
-            "model": env.get("REWARDKIT_MODEL", TASK_DEFAULT),
-            "effort": judge_effort,
-        },
+        "judge": judge,
     }
+    if model_quantization is not None:
+        document["model_quantization"] = model_quantization
     try:
         encoded = json.dumps(
             document,

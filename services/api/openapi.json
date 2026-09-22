@@ -5598,6 +5598,9 @@
             "title": "Agent Options",
             "type": "object"
           },
+          "credential_source": {
+            "$ref": "#/components/schemas/CredentialSource"
+          },
           "digest": {
             "pattern": "^sha256:[0-9a-f]{64}$",
             "title": "Digest",
@@ -5622,6 +5625,17 @@
             "title": "Model Provider",
             "type": "string"
           },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
           "reasoning_effort": {
             "title": "Reasoning Effort",
             "type": "string"
@@ -5634,6 +5648,7 @@
           "harness",
           "harness_version",
           "reasoning_effort",
+          "credential_source",
           "judge"
         ],
         "title": "EvaluationConfigurationRead",
@@ -5654,6 +5669,17 @@
           "model": {
             "title": "Model",
             "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
           }
         },
         "required": [

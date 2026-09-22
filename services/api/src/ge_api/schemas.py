@@ -2446,6 +2446,7 @@ class EvaluationJudgeConfigurationRead(BaseModel):
     backend: str
     model: str
     effort: str
+    model_quantization: str | None = None
 
 
 class EvaluationConfigurationRead(BaseModel):
@@ -2456,10 +2457,12 @@ class EvaluationConfigurationRead(BaseModel):
     digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     model_provider: str
     model_name: str
+    model_quantization: str | None = None
     harness: str
     harness_version: str
     reasoning_effort: str
     agent_options: dict[str, Any] = Field(default_factory=dict)
+    credential_source: CredentialSource
     judge: EvaluationJudgeConfigurationRead
 
 

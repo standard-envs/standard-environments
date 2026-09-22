@@ -153,11 +153,12 @@ def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None
     trial["config"]["agent"]["model_name"] = alias
     trial["config"]["agent"]["kwargs"] = {}
 
-    projected = evaluation_config(trial)
+    projected = evaluation_config(trial, model_quantization="Q4_K_M")
 
     assert projected is not None
     assert projected[0]["model_provider"] == "self-hosted"
     assert projected[0]["model_name"] == alias
+    assert projected[0]["model_quantization"] == "Q4_K_M"
 
 
 def test_requested_route_must_match_observed_model_evidence() -> None:
@@ -212,3 +213,46 @@ def test_resolved_model_identity_replaces_a_moving_alias() -> None:
 
     assert projected is not None
     assert projected[0]["model_name"] == "claude-sonnet-5"
+
+
+def test_resolved_model_identity_rejects_a_different_provider_prefix() -> None:
+    assert (
+        evaluation_config(payload(), resolved_model_name="openai/claude-sonnet-5")
+        is None
+    )
+
+
+def test_self_hosted_quantization_changes_configuration_identity() -> None:
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    trial = payload()
+    trial["agent_info"] = {
+        "name": "kimi-code",
+        "version": "0.43.1",
+        "model_info": {"name": alias, "provider": None},
+    }
+    trial["config"]["agent"]["model_name"] = alias
+    trial["config"]["agent"]["kwargs"] = {}
+
+    assert evaluation_config(trial) is None
+    q4 = evaluation_config(trial, model_quantization="Q4_K_M")
+    bf16 = evaluation_config(trial, model_quantization="BF16")
+
+    assert q4 is not None and bf16 is not None
+    assert q4[0]["model_quantization"] == "Q4_K_M"
+    assert q4[1] != bf16[1]
+
+
+def test_self_hosted_judge_quantization_changes_configuration_identity() -> None:
+    judge_env = {"REWARDKIT_JUDGE": "openai/sh-a08ef901-judge-model"}
+
+    assert evaluation_config(payload(), judge_env=judge_env) is None
+    q4 = evaluation_config(
+        payload(), judge_env=judge_env, judge_model_quantization="Q4_K_M"
+    )
+    bf16 = evaluation_config(
+        payload(), judge_env=judge_env, judge_model_quantization="BF16"
+    )
+
+    assert q4 is not None and bf16 is not None
+    assert q4[0]["judge"]["model_quantization"] == "Q4_K_M"
+    assert q4[1] != bf16[1]
