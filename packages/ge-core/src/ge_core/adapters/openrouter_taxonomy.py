@@ -156,11 +156,14 @@ class _OpenRouterTaxonomyClassifier:
         except _SchemaFailure:
             return ClassifierResponse(error=ClassificationError.SCHEMA)
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 429:
+            status_code = exc.response.status_code
+            if status_code == 429:
                 return ClassifierResponse(
                     error=ClassificationError.RATE_LIMIT,
                     retry_after_seconds=_retry_after_seconds(exc.response),
                 )
+            if 400 <= status_code < 500 and status_code != 408:
+                return ClassifierResponse(error=ClassificationError.PERMANENT)
             return ClassifierResponse(error=ClassificationError.TRANSPORT)
         except (TimeoutError, httpx.HTTPError):
             return ClassifierResponse(error=ClassificationError.TRANSPORT)

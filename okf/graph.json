@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T01:22:35.806341+00:00",
+    "extracted_at": "2026-09-23T01:22:48.473233+00:00",
     "root_path": ".",
     "node_count": 381,
     "edge_count": 918,
@@ -978,13 +978,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-22T22:32:21Z",
+      "timestamp": "2026-09-22T23:38:16Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3d656ef2016db2806225c9728fe82b324a5cd5d3d77aa69b26ee1714fb0d09b7",
-        "word_count": 1087,
+        "sha256": "a110e2362008ffc90dfd361c7504ebf44acf384516b07ee57aff1bfa895430c4",
+        "word_count": 1152,
         "verified_count": 1
       }
     },
@@ -15225,7 +15225,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 193,
+        "line_number": 199,
         "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }

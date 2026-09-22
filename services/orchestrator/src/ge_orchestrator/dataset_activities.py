@@ -9,7 +9,7 @@ import os
 import shutil
 import stat
 import tomllib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -79,12 +79,15 @@ from .dataset_workflow import (
     PublishResult,
 )
 from .taxonomy_classification import (
+    PROGRESS_NAME,
     REPORT_NAME,
     TaxonomyClassificationRefused,
     TaxonomyClassificationRetryable,
+    TaxonomyReport,
     build_report,
     read_report,
     require_report_matches_manifest,
+    write_progress,
     write_report,
 )
 
@@ -726,10 +729,21 @@ class DatasetActivities:
                 non_retryable=True,
             )
         report_path = context.envelope_root / REPORT_NAME
+        progress_path = context.envelope_root / PROGRESS_NAME
         try:
             try:
                 report = await asyncio.to_thread(read_report, report_path)
             except FileNotFoundError:
+                try:
+                    resume = await asyncio.to_thread(read_report, progress_path)
+                except FileNotFoundError:
+                    resume = None
+
+                def checkpoint(partial_report: TaxonomyReport) -> Awaitable[None]:
+                    return asyncio.to_thread(
+                        write_progress, progress_path, partial_report
+                    )
+
                 if self._taxonomy_primary is not None:
                     assert self._taxonomy_fallback is not None
                     report = await build_report(
@@ -737,6 +751,8 @@ class DatasetActivities:
                         manifest,
                         self._taxonomy_primary,
                         self._taxonomy_fallback,
+                        resume=resume,
+                        checkpoint=checkpoint,
                     )
                 else:
                     key = self._settings.taxonomy_openrouter_api_key
@@ -753,12 +769,16 @@ class DatasetActivities:
                             OpenRouterStructuredTaxonomyClassifier(
                                 client, api_key=secret
                             ),
+                            resume=resume,
+                            checkpoint=checkpoint,
                         )
                 await asyncio.to_thread(write_report, report_path, report)
             require_report_matches_manifest(report, manifest)
+            await asyncio.to_thread(progress_path.unlink, missing_ok=True)
         except FileExistsError:
             report = await asyncio.to_thread(read_report, report_path)
             require_report_matches_manifest(report, manifest)
+            await asyncio.to_thread(progress_path.unlink, missing_ok=True)
         except TaxonomyClassificationRetryable as exc:
             raise ApplicationError(
                 str(exc),

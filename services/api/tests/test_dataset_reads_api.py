@@ -2024,6 +2024,32 @@ async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
     ]
 
 
+async def test_controlled_facet_values_round_trip_through_compatibility_filters(
+    client, filter_corpus
+) -> None:
+    _, beta = filter_corpus
+    facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    domain = next(
+        item["value"] for item in facets["domains"] if item["key"] == "health_medicine"
+    )
+    category = next(
+        item["value"]
+        for item in facets["categories"]
+        if item["key"] == "research_information_retrieval"
+    )
+
+    page = (
+        await client.get(
+            "/datasets",
+            params={"domain": domain, "category": category},
+            headers=as_user(READER),
+        )
+    ).json()
+
+    assert page["total"] == 1
+    assert page["items"][0]["dataset_id"] == str(beta)
+
+
 async def test_benchmark_taxonomy_filters_repeat_with_or_inside_each_axis(
     client, filter_corpus
 ):

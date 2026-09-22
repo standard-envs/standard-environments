@@ -7,7 +7,7 @@ import json
 import os
 import stat
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
@@ -36,6 +36,7 @@ from ge_core.taxonomy_report import (
 )
 
 REPORT_NAME = "taxonomy-classification.v1.json"
+PROGRESS_NAME = ".taxonomy-classification.v1.progress.json"
 CLASSIFIER_VERSION = TAXONOMY_CLASSIFIER_VERSION
 JEV_MODEL = OPENROUTER_JEV_MODEL
 FALLBACK_MODEL = OPENROUTER_FALLBACK_MODEL
@@ -161,6 +162,8 @@ async def classify_evidence(
             "taxonomy_provider_rate_limited",
             retry_after_seconds=primary_response.retry_after_seconds,
         )
+    if primary_response.error is ClassificationError.PERMANENT:
+        raise TaxonomyClassificationRefused("taxonomy_provider_rejected")
     first = resolve_classification(primary_response)
     if not first.requires_fallback:
         return first.assignments, None, JEV_MODEL
@@ -170,6 +173,8 @@ async def classify_evidence(
             "taxonomy_provider_rate_limited",
             retry_after_seconds=fallback_response.retry_after_seconds,
         )
+    if fallback_response.error is ClassificationError.PERMANENT:
+        raise TaxonomyClassificationRefused("taxonomy_provider_rejected")
     second = resolve_classification(fallback_response)
     if second.requires_fallback:
         if second.fallback_reason is FallbackReason.TRANSPORT_ERROR:
@@ -222,6 +227,9 @@ async def build_report(
     manifest: Mapping[str, object],
     primary: TaxonomyClassifier,
     fallback: TaxonomyClassifier,
+    *,
+    resume: TaxonomyReport | None = None,
+    checkpoint: Callable[[TaxonomyReport], Awaitable[None]] | None = None,
 ) -> TaxonomyReport:
     dataset = manifest.get("dataset")
     tasks = manifest.get("tasks")
@@ -233,7 +241,44 @@ async def build_report(
         str, tuple[tuple[TaxonomyAssignment, ...], FallbackReason | None, str]
     ] = {}
     results: list[TaskTaxonomyResult] = []
-    for offset in range(0, len(tasks), _CLASSIFICATION_CONCURRENCY):
+    if resume is not None:
+        try:
+            resume = taxonomy_report_from_document(resume.document)
+        except TaxonomyReportInvalid as exc:
+            raise TaxonomyClassificationRefused("taxonomy_progress_invalid") from exc
+        if len(resume.tasks) > len(tasks):
+            raise TaxonomyClassificationRefused("taxonomy_progress_invalid")
+        for offset in range(0, len(resume.tasks), _CLASSIFICATION_CONCURRENCY):
+            stored_batch = resume.tasks[offset : offset + _CLASSIFICATION_CONCURRENCY]
+            raw_batch = tasks[offset : offset + len(stored_batch)]
+            evidence_batch = await asyncio.gather(
+                *(
+                    asyncio.to_thread(
+                        evidence_from_task, envelope_root, dataset, raw_task
+                    )
+                    for raw_task in raw_batch
+                )
+            )
+            for evidence, stored in zip(evidence_batch, stored_batch, strict=True):
+                digest = evidence_digest(evidence)
+                if (
+                    evidence.title != stored.harbor_name
+                    or evidence.task_id != stored.source_task_id
+                    or digest != stored.evidence_digest
+                ):
+                    raise TaxonomyClassificationRefused("taxonomy_progress_invalid")
+                fallback_reason = (
+                    None
+                    if stored.fallback_reason is None
+                    else FallbackReason(stored.fallback_reason)
+                )
+                cache.setdefault(
+                    digest,
+                    (stored.assignments, fallback_reason, stored.resolved_model),
+                )
+                results.append(stored)
+            del evidence_batch
+    for offset in range(len(results), len(tasks), _CLASSIFICATION_CONCURRENCY):
         batch = tasks[offset : offset + _CLASSIFICATION_CONCURRENCY]
         evidence_batch = await asyncio.gather(
             *(
@@ -263,6 +308,14 @@ async def build_report(
                         None if fallback_reason is None else fallback_reason.value
                     ),
                     assignments=assignments,
+                )
+            )
+        if checkpoint is not None:
+            await checkpoint(
+                TaxonomyReport(
+                    taxonomy_version=TAXONOMY_REGISTRY.version,
+                    classifier_version=CLASSIFIER_VERSION,
+                    tasks=tuple(results),
                 )
             )
         del evidence_batch, unique, evidence
@@ -325,6 +378,34 @@ def write_report(path: Path, report: TaxonomyReport) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def write_progress(path: Path, report: TaxonomyReport) -> None:
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+    )
+    temporary = Path(temporary_name)
+    try:
+        try:
+            view = memoryview(report.report_bytes)
+            while view:
+                written = os.write(descriptor, view)
+                if written <= 0:
+                    raise OSError("incomplete taxonomy progress write")
+                view = view[written:]
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def require_report_matches_manifest(
     report: TaxonomyReport, manifest: Mapping[str, object]
 ) -> None:
@@ -340,6 +421,7 @@ def require_report_matches_manifest(
 
 __all__ = [
     "REPORT_NAME",
+    "PROGRESS_NAME",
     "TaxonomyClassificationRefused",
     "TaxonomyClassificationRetryable",
     "TaxonomyReport",
@@ -347,4 +429,5 @@ __all__ = [
     "read_report",
     "require_report_matches_manifest",
     "write_report",
+    "write_progress",
 ]

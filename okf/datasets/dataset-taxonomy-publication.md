@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-22T22:32:21Z"
+timestamp: "2026-09-22T23:38:16Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -24,8 +24,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-22T22:32:21Z"
-  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, preserve Retry-After without fallback, enforce assignment-to-run task identity, and select indexed backfill candidates before membership ranking. Validation evidence is recorded in the PR."
+  at: "2026-09-22T23:38:16Z"
+  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate completed batches, preserve Retry-After without fallback, stop permanent provider rejections, round-trip facet labels, enforce assignment-to-run task identity, and select indexed backfill candidates before membership ranking. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -77,7 +77,8 @@ classification memory is bounded by the concurrency window. OpenRouter's Jev
 decisions endpoint (`typesafe/jev-1.13`) is
 the primary classifier. The structured `openai/gpt-5.4-mini` fallback runs only
 for transport, schema, confidence, ambiguity, or capacity failures. An
-unresolved task stops publication. The envelope retains the canonical report.
+unresolved task stops publication. Permanent provider rejections stop without
+fallback or outage retries. The envelope retains the canonical report.
 Publication reconstructs the same evidence from the validated task snapshots and
 requires each report row's task identity and evidence digest to match before any
 object upload. It then writes the classifier run and assignments atomically.
@@ -91,13 +92,18 @@ worker crash cannot leave a partial document at the authoritative path. When
 both OpenRouter routes fail in transport, Temporal retries the classify activity.
 Rate limits do not invoke the fallback; the activity preserves `Retry-After`
 seconds or HTTP dates as the next retry delay. Schema, confidence, capacity, and
-unresolved decisions remain terminal.
+unresolved decisions remain terminal. Each completed batch atomically replaces a
+separate progress report. A retry re-extracts and validates its task prefix and
+evidence digests before resuming, so only the current batch can be replayed. The
+final report removes that progress file.
 
 Task reads expose canonical assignment arrays while preserving scalar `domain`
 and `category` as primary-label compatibility projections. Dataset filters accept
 repeated `domain` and `capability` keys, with OR inside an axis and AND across
 axes. `category` remains a deprecated capability alias. Environment assignments
 are stored and displayed by task reads but are not a benchmark filter in v1.
+Filters accept stable keys and exact controlled labels so the compatibility
+`value` returned by facets round-trips for existing clients.
 During rollout, dataset filters also match the legacy scalar values so existing
 benchmarks remain discoverable before the controlled backfill reaches them.
 The backfill records unresolved attempts and orders never-attempted tasks first,

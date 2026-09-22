@@ -265,6 +265,14 @@ async def backfill_controlled_taxonomy(
                     None,
                     OPENROUTER_JEV_MODEL,
                 )
+            if primary_response.error is ClassificationError.PERMANENT:
+                return (
+                    ClassificationResolution(
+                        fallback_reason=FallbackReason.PROVIDER_REJECTED
+                    ),
+                    None,
+                    OPENROUTER_JEV_MODEL,
+                )
             first = resolve_classification(primary_response)
             if not first.requires_fallback:
                 return first, None, OPENROUTER_JEV_MODEL
@@ -273,6 +281,14 @@ async def backfill_controlled_taxonomy(
                 return (
                     ClassificationResolution(
                         fallback_reason=FallbackReason.TRANSPORT_ERROR
+                    ),
+                    first.fallback_reason,
+                    OPENROUTER_FALLBACK_MODEL,
+                )
+            if fallback_response.error is ClassificationError.PERMANENT:
+                return (
+                    ClassificationResolution(
+                        fallback_reason=FallbackReason.PROVIDER_REJECTED
                     ),
                     first.fallback_reason,
                     OPENROUTER_FALLBACK_MODEL,

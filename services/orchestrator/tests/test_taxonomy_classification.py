@@ -24,6 +24,7 @@ from ge_orchestrator.dataset_workflow import DatasetWorkflowInput
 from ge_orchestrator.taxonomy_classification import (
     FALLBACK_MODEL,
     JEV_MODEL,
+    PROGRESS_NAME,
     TaxonomyClassificationRefused,
     TaxonomyClassificationRetryable,
     build_report,
@@ -46,8 +47,10 @@ class FakeClassifier:
 class RoutingClassifier:
     def __init__(self, responses: dict[str, ClassifierResponse]) -> None:
         self.responses = responses
+        self.calls: list[str] = []
 
     async def classify(self, request):
+        self.calls.append(request.task_id)
         return self.responses[request.task_id]
 
 
@@ -237,6 +240,21 @@ async def test_report_rate_limit_does_not_call_fallback(tmp_path: Path) -> None:
 
     assert caught.value.code == "taxonomy_provider_rate_limited"
     assert caught.value.retry_after_seconds == 37
+    assert fallback.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_report_refuses_permanent_provider_error_without_fallback(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(ClassifierResponse(error=ClassificationError.PERMANENT))
+    fallback = FakeClassifier(_accepted_response())
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(tmp_path, _manifest(), primary, fallback)
+
+    assert caught.value.code == "taxonomy_provider_rejected"
     assert fallback.calls == 0
 
 
@@ -495,6 +513,55 @@ async def test_activity_honors_provider_retry_after(
     assert caught.value.type == "taxonomy_provider_rate_limited"
     assert caught.value.next_retry_delay is not None
     assert caught.value.next_retry_delay.total_seconds() == 37
+
+
+@pytest.mark.asyncio
+async def test_activity_resumes_completed_batches_after_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    monkeypatch.setattr(taxonomy_module, "_CLASSIFICATION_CONCURRENCY", 1)
+    primary = RoutingClassifier(
+        {
+            "incident-1": _accepted_response(),
+            "incident-2": ClassifierResponse(
+                error=ClassificationError.RATE_LIMIT,
+                retry_after_seconds=1,
+            ),
+        }
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+    )
+
+    with pytest.raises(ApplicationError):
+        await activities.classify(request)
+
+    progress_path = tmp_path / PROGRESS_NAME
+    assert read_report(progress_path).tasks[0].source_task_id == "incident-1"
+    primary.responses["incident-2"] = _accepted_response()
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+    assert primary.calls == ["incident-1", "incident-2", "incident-2"]
+    assert not progress_path.exists()
 
 
 @pytest.mark.asyncio

@@ -44,6 +44,11 @@ def _assignment_match(axis: str, keys: tuple[str, ...]) -> sa.ColumnElement[bool
     )
 
 
+def _controlled_keys(axis: TaxonomyAxis, values: tuple[str, ...]) -> tuple[str, ...]:
+    label_keys = {term.label: term.key for term in TAXONOMY_REGISTRY.terms_for(axis)}
+    return tuple(dict.fromkeys(label_keys.get(value, value) for value in values))
+
+
 def _legacy_values(axis: TaxonomyAxis, keys: tuple[str, ...]) -> tuple[str, ...]:
     values = set(keys)
     values.update(
@@ -83,14 +88,20 @@ def matching_members(
     if filters.domains:
         conditions.append(
             sa.or_(
-                _assignment_match(TaxonomyAxis.DOMAIN.value, filters.domains),
+                _assignment_match(
+                    TaxonomyAxis.DOMAIN.value,
+                    _controlled_keys(TaxonomyAxis.DOMAIN, filters.domains),
+                ),
                 Task.domain.in_(_legacy_values(TaxonomyAxis.DOMAIN, filters.domains)),
             )
         )
     if filters.capabilities:
         conditions.append(
             sa.or_(
-                _assignment_match(TaxonomyAxis.CAPABILITY.value, filters.capabilities),
+                _assignment_match(
+                    TaxonomyAxis.CAPABILITY.value,
+                    _controlled_keys(TaxonomyAxis.CAPABILITY, filters.capabilities),
+                ),
                 Task.category.in_(
                     _legacy_values(TaxonomyAxis.CAPABILITY, filters.capabilities)
                 ),

@@ -350,6 +350,25 @@ async def test_controlled_backfill_moves_past_unresolved_tasks(session, users) -
     assert len(unresolved_task_ids) == 2
 
 
+async def test_controlled_backfill_does_not_fallback_on_permanent_provider_error(
+    session, users
+) -> None:
+    await _publish_task(
+        session,
+        users["admin"],
+        dataset_name=f"example/permanent-{uuid4().hex}",
+    )
+    primary = _Classifier(ClassifierResponse(error=ClassificationError.PERMANENT))
+    fallback = _Classifier(_controlled_response())
+
+    report = await backfill_controlled_taxonomy(
+        session, primary=primary, fallback=fallback, apply=True, limit=1
+    )
+
+    assert report.unresolved == 1
+    assert fallback.calls == 0
+
+
 async def test_controlled_backfill_classifies_a_shared_task_once(
     session, users
 ) -> None:

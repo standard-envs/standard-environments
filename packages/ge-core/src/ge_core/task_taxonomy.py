@@ -338,6 +338,7 @@ class AxisDecision:
 
 class ClassificationError(StrEnum):
     RATE_LIMIT = "rate_limit"
+    PERMANENT = "permanent"
     TRANSPORT = "transport"
     SCHEMA = "schema"
 
@@ -350,6 +351,7 @@ class ClassifierResponse:
 
 
 class FallbackReason(StrEnum):
+    PROVIDER_REJECTED = "provider_rejected"
     TRANSPORT_ERROR = "transport_error"
     SCHEMA_ERROR = "schema_error"
     LOW_PRIMARY_CONFIDENCE = "low_primary_confidence"
@@ -429,6 +431,8 @@ def resolve_classification(
     secondary_threshold = max(secondary_threshold, 0.90)
     if response.error is ClassificationError.TRANSPORT:
         return _fallback(FallbackReason.TRANSPORT_ERROR)
+    if response.error is ClassificationError.PERMANENT:
+        return _fallback(FallbackReason.PROVIDER_REJECTED)
     if response.error is not None:
         return _fallback(FallbackReason.SCHEMA_ERROR)
 

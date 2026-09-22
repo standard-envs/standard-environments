@@ -62,13 +62,17 @@ task identity, and reuses identical decisions within a report. It retains full e
 one concurrency window and replaces invalid UTF-8 deterministically. It calls OpenRouter Jev
 `typesafe/jev-1.13` first. Transport, schema, low-confidence, near-threshold, and over-capacity
 outcomes invoke the structured `openai/gpt-5.4-mini` fallback. An unresolved fallback stops
-publication.
+publication. Permanent provider rejections such as invalid credentials stop without invoking the
+fallback or consuming the activity's outage retries.
 
 The activity writes canonical `taxonomy-classification.v1.json` bytes once inside the retained
-envelope. Retries validate and reuse those exact bytes. Publication reconstructs evidence from the
-validated task snapshots and checks every task identity and digest before object upload. It then
-writes the immutable classifier run and current assignments in the same transaction as the dataset
-membership. The database seeds
+envelope. After each completed classifier batch it atomically replaces a separate partial progress
+report. A retry re-extracts and validates that report's task prefix and evidence digests before it
+resumes, bounding replay after a later transport or rate-limit failure to the current batch. The
+final report supersedes and removes the progress file; retries validate and reuse those exact final
+bytes. Publication reconstructs evidence from the validated task snapshots and checks every task
+identity and digest before object upload. It then writes the immutable classifier run and current
+assignments in the same transaction as the dataset membership. The database seeds
 the v1 registry, enforces its foreign keys, permits one primary per task/axis, and rejects updates
 or deletes to classifier runs.
 
@@ -78,6 +82,8 @@ Task reads expose `domains`, `capabilities`, and `environments` as key/label/pri
 objects while retaining nullable scalar `domain` and `category`. Dataset filtering accepts repeated
 `domain` and `capability` keys, applies OR within an axis and AND between axes, and keeps `category`
 as a deprecated capability alias. Facets return stable keys, labels, and distinct benchmark counts.
+Filters accept both a facet's stable key and its compatibility `value` label, so older clients can
+round-trip the value returned by the server.
 Until a task has a v1 assignment, its legacy scalar remains a temporary facet key and label.
 
 The benchmark UI uses multi-select **Domain** and **Capability** controls. It writes repeated stable

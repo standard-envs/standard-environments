@@ -283,6 +283,41 @@ async def test_rate_limit_preserves_retry_after_without_reading_as_transport() -
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [400, 401, 403, 404])
+@pytest.mark.parametrize(
+    "classifier_type",
+    [OpenRouterJevTaxonomyClassifier, OpenRouterStructuredTaxonomyClassifier],
+)
+async def test_permanent_provider_rejections_are_not_transport_failures(
+    classifier_type: type[
+        OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
+    ],
+    status_code: int,
+) -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, text=f"rejected {API_KEY}")
+
+    async with _client(respond) as http:
+        result = await classifier_type(http, api_key=API_KEY).classify(_evidence())
+
+    assert result.error is ClassificationError.PERMANENT
+    assert API_KEY not in repr(result)
+
+
+@pytest.mark.asyncio
+async def test_request_timeout_status_remains_retryable_transport() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(408)
+
+    async with _client(respond) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence()
+        )
+
+    assert result.error is ClassificationError.TRANSPORT
+
+
+@pytest.mark.asyncio
 async def test_evidence_fields_are_sorted_and_bounded() -> None:
     seen: list[dict[str, object]] = []
 
