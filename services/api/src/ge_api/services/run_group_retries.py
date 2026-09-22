@@ -869,7 +869,6 @@ def _clone_gateway_route(
     source: JobGatewayRoute | None,
     lifecycle: GatewayRouteLifecycle | None,
     replacement_job_id: UUID,
-    slot_estimate: Decimal | None,
 ) -> JobGatewayRoute | None:
     if source is None:
         return None
@@ -888,7 +887,7 @@ def _clone_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         protocol=source.protocol,
-        max_budget_usd=slot_estimate or source.max_budget_usd,
+        max_budget_usd=source.max_budget_usd,
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
         funding_route=source.funding_route,
@@ -969,7 +968,6 @@ def _build_frozen_replacement(
             source.gateway_route,
             gateway_route_lifecycle,
             replacement_job_id,
-            slot_estimate,
         ),
         sandbox_images=[
             JobSandboxImage(

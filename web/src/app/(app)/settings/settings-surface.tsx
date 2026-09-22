@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
+import { SpendLimit } from "./spend-limit";
 import {
   SETTINGS_SECTIONS,
   settingsSectionHref,
@@ -36,6 +37,7 @@ export type { SettingsSection };
 
 const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   credentials: () => <CredentialsSettingsSection />,
+  "spend-limit": () => <SpendLimit />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,
 };
