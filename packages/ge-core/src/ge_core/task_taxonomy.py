@@ -372,6 +372,42 @@ def _valid_probability(value: float) -> bool:
     return math.isfinite(value) and 0 <= value <= 1
 
 
+def assignments_are_valid(
+    assignments: tuple[TaxonomyAssignment, ...],
+    *,
+    registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
+    minimum_confidence: float = 0.90,
+) -> bool:
+    """Check a materialized assignment set against one registry version."""
+    if not _valid_probability(minimum_confidence):
+        raise ValueError("minimum confidence must be a probability")
+    minimum_confidence = max(minimum_confidence, 0.90)
+    seen: set[tuple[TaxonomyAxis, str]] = set()
+    primary_axes: set[TaxonomyAxis] = set()
+    counts: dict[TaxonomyAxis, int] = {axis: 0 for axis in registry.axes}
+    for assignment in assignments:
+        identity = (assignment.axis, assignment.key)
+        if (
+            assignment.axis not in counts
+            or registry.term(*identity) is None
+            or identity in seen
+            or not _valid_probability(assignment.confidence)
+            or assignment.confidence < minimum_confidence
+            or (assignment.primary and assignment.axis in primary_axes)
+        ):
+            return False
+        seen.add(identity)
+        counts[assignment.axis] += 1
+        if assignment.primary:
+            primary_axes.add(assignment.axis)
+    for policy in registry.policies:
+        if counts[policy.axis] > policy.max_selections:
+            return False
+        if policy.requires_primary != (policy.axis in primary_axes):
+            return False
+    return True
+
+
 def resolve_classification(
     response: ClassifierResponse,
     *,
@@ -463,5 +499,6 @@ __all__ = [
     "TaxonomyEvidence",
     "TaxonomyRegistry",
     "TaxonomyTerm",
+    "assignments_are_valid",
     "resolve_classification",
 ]

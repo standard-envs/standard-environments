@@ -44,6 +44,16 @@ def _assignment_match(axis: str, keys: tuple[str, ...]) -> sa.ColumnElement[bool
     )
 
 
+def _legacy_values(axis: TaxonomyAxis, keys: tuple[str, ...]) -> tuple[str, ...]:
+    values = set(keys)
+    values.update(
+        term.label
+        for key in keys
+        if (term := TAXONOMY_REGISTRY.term(axis, key)) is not None
+    )
+    return tuple(values)
+
+
 def current_publication_ids() -> sa.Select[tuple[UUID]]:
     ranked = sa.select(
         Publication.dataset_id,
@@ -71,10 +81,20 @@ def matching_members(
 ) -> sa.Select[tuple[UUID, UUID]]:
     conditions = [visible_to(principal)]
     if filters.domains:
-        conditions.append(_assignment_match(TaxonomyAxis.DOMAIN.value, filters.domains))
+        conditions.append(
+            sa.or_(
+                _assignment_match(TaxonomyAxis.DOMAIN.value, filters.domains),
+                Task.domain.in_(_legacy_values(TaxonomyAxis.DOMAIN, filters.domains)),
+            )
+        )
     if filters.capabilities:
         conditions.append(
-            _assignment_match(TaxonomyAxis.CAPABILITY.value, filters.capabilities)
+            sa.or_(
+                _assignment_match(TaxonomyAxis.CAPABILITY.value, filters.capabilities),
+                Task.category.in_(
+                    _legacy_values(TaxonomyAxis.CAPABILITY, filters.capabilities)
+                ),
+            )
         )
     if filters.q and filters.search_tasks:
         taxonomy_match = (

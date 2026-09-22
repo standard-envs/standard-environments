@@ -21,6 +21,7 @@ DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
 MANIFEST_DIGEST = (
     "sha256:5cd193eafbf36d23af685f5730e05860a2bca27ea1bb23e094ad3569d2a2bc4c"
 )
+TAXONOMY_REPORT = Path(__file__).parent / "data/taxonomy-classification.v1.json"
 
 
 def harbor_dataset_module() -> ModuleType:
@@ -349,10 +350,14 @@ def stub_canonical_write(
             principal: Principal,
             storage: object,
             session_scope: object,
+            taxonomy_report: object,
+            taxonomy_report_digest: str,
         ) -> None:
             reached["principal"] = principal
             reached["storage"] = storage
             reached["publisher_session_scope"] = session_scope
+            reached["taxonomy_report"] = taxonomy_report
+            reached["taxonomy_report_digest"] = taxonomy_report_digest
             self.publish_reached = False
 
         async def record_terminal(self, report: Any, dataset_id: object = None) -> Any:
@@ -404,6 +409,8 @@ def canonical_write_args(user_id: str = "dev-admin") -> Any:
             str(DATASET_ROOT),
             "--expected-digest",
             MANIFEST_DIGEST,
+            "--taxonomy-report",
+            str(TAXONOMY_REPORT),
             "--as-user",
             user_id,
         ]

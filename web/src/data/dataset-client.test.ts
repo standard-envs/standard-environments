@@ -55,22 +55,25 @@ const ARCHIVE = `sha256:${"b".repeat(64)}`;
 describe("benchmark taxonomy filters", () => {
   it("serializes repeated domain and capability values", () => {
     const params = datasetFilterParams({
-      domain: ["health-medicine", "natural-sciences"],
-      capability: ["research", "analysis-reasoning"],
+      domain: ["health_medicine", "natural_sciences"],
+      capability: ["research_information_retrieval", "analysis_reasoning"],
     });
 
-    expect(params.getAll("domain")).toEqual(["health-medicine", "natural-sciences"]);
-    expect(params.getAll("capability")).toEqual(["research", "analysis-reasoning"]);
+    expect(params.getAll("domain")).toEqual(["health_medicine", "natural_sciences"]);
+    expect(params.getAll("capability")).toEqual([
+      "research_information_retrieval",
+      "analysis_reasoning",
+    ]);
   });
 
   it("normalizes keyed facet labels and falls back to legacy categories", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
-      domains: [{ key: "health-medicine", label: "Health & Medicine", benchmark_count: 2 }],
+      domains: [{ key: "health_medicine", label: "Health & Medicine", benchmark_count: 2 }],
       categories: [{ value: "Research", benchmark_count: 1 }],
     })));
 
     await expect(fetchDatasetFacets()).resolves.toEqual({
-      domains: [{ key: "health-medicine", label: "Health & Medicine", value: "health-medicine", benchmark_count: 2 }],
+      domains: [{ key: "health_medicine", label: "Health & Medicine", value: "health_medicine", benchmark_count: 2 }],
       capabilities: [{ key: "Research", label: "Research", value: "Research", benchmark_count: 1 }],
       categories: [{ key: "Research", label: "Research", value: "Research", benchmark_count: 1 }],
     });

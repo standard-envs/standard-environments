@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -21,6 +22,7 @@ from ge_orchestrator.taxonomy_classification import (
     FALLBACK_MODEL,
     JEV_MODEL,
     TaxonomyClassificationRefused,
+    TaxonomyClassificationRetryable,
     build_report,
     read_report,
     require_report_matches_manifest,
@@ -123,6 +125,42 @@ async def test_report_deduplicates_identical_evidence_and_round_trips(
 
 
 @pytest.mark.asyncio
+async def test_report_refuses_a_task_without_instructions(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "tasks" / "incident-1" / "instruction.md").unlink()
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(_accepted_response()),
+            FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+        )
+
+    assert caught.value.code == "taxonomy_evidence_missing"
+
+
+@pytest.mark.asyncio
+async def test_report_classifies_oversized_instructions_from_a_bounded_prefix(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    for task_id in ("incident-1", "incident-2"):
+        (tmp_path / "tasks" / task_id / "instruction.md").write_text("x" * 40_000)
+    primary = FakeClassifier(_accepted_response())
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        primary,
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+
+    assert len(report.tasks) == 2
+    assert primary.calls == 1
+
+
+@pytest.mark.asyncio
 async def test_report_uses_structured_fallback_for_transport_failure(
     tmp_path: Path,
 ) -> None:
@@ -156,6 +194,22 @@ async def test_report_refuses_when_both_classifiers_are_unresolved(
     assert caught.value.code == "taxonomy_classification_unresolved"
 
 
+@pytest.mark.asyncio
+async def test_report_retries_when_both_classifiers_have_transport_failures(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    failed = ClassifierResponse(error=ClassificationError.TRANSPORT)
+
+    with pytest.raises(TaxonomyClassificationRetryable):
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(failed),
+            FakeClassifier(failed),
+        )
+
+
 def test_report_reader_rejects_noncanonical_or_open_vocabulary_data(
     tmp_path: Path,
 ) -> None:
@@ -166,6 +220,74 @@ def test_report_reader_rejects_noncanonical_or_open_vocabulary_data(
         read_report(path)
 
     assert caught.value.code == "taxonomy_report_invalid"
+
+
+@pytest.mark.asyncio
+async def test_report_reader_rejects_assignment_capacity_violation(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+    document = report.document
+    first = document["tasks"][0]
+    first["assignments"].extend(
+        [
+            {
+                "axis": "domain",
+                "key": "engineering",
+                "confidence": 0.99,
+                "primary": False,
+            },
+            {
+                "axis": "domain",
+                "key": "mathematics",
+                "confidence": 0.98,
+                "primary": False,
+            },
+            {
+                "axis": "domain",
+                "key": "health_medicine",
+                "confidence": 0.97,
+                "primary": False,
+            },
+        ]
+    )
+    path = tmp_path / "taxonomy-classification.v1.json"
+    path.write_bytes(
+        json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+    )
+
+    with pytest.raises(TaxonomyClassificationRefused):
+        read_report(path)
+
+
+@pytest.mark.asyncio
+async def test_failed_report_write_leaves_no_authoritative_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+    path = tmp_path / "taxonomy-classification.v1.json"
+
+    def fail_write(descriptor: int, data: object) -> int:
+        raise OSError("injected write failure")
+
+    monkeypatch.setattr(os, "write", fail_write)
+    with pytest.raises(OSError, match="injected"):
+        write_report(path, report)
+
+    assert not path.exists()
+    assert list(tmp_path.glob(".taxonomy-classification.v1.json.*.tmp")) == []
 
 
 @pytest.mark.asyncio

@@ -209,6 +209,23 @@ async def dataset_facets(
                 benchmark_count=total,
             )
         )
+    for axis, selected in (
+        (TaxonomyAxis.DOMAIN, filters.domains),
+        (TaxonomyAxis.CAPABILITY, filters.capabilities),
+    ):
+        present = {item.key for item in values[axis.value]}
+        for key in selected:
+            term = TAXONOMY_REGISTRY.term(axis, key)
+            if term is not None and key not in present:
+                values[axis.value].append(
+                    DatasetFacetValue(
+                        key=key,
+                        label=term.label,
+                        value=term.label,
+                        benchmark_count=0,
+                    )
+                )
+                present.add(key)
     return DatasetFacets(
         domains=values["domain"],
         capabilities=values["capability"],

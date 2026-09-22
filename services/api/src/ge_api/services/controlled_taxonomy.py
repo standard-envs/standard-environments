@@ -13,7 +13,12 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
 )
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+from ge_core.task_taxonomy import (
+    TAXONOMY_REGISTRY,
+    TaxonomyAssignment,
+    TaxonomyAxis,
+    assignments_are_valid,
+)
 
 
 class ControlledTaxonomyReportInvalid(ValueError):
@@ -115,6 +120,7 @@ async def persist_controlled_taxonomy(
         assert isinstance(assignments, list)
         classification = classifications[task.task_id]
         primary_labels: dict[TaxonomyAxis, str] = {}
+        materialized: list[TaxonomyAssignment] = []
         seen: set[tuple[TaxonomyAxis, str]] = set()
         for assignment in assignments:
             if not isinstance(assignment, Mapping):
@@ -143,6 +149,9 @@ async def persist_controlled_taxonomy(
             seen.add((axis, term.key))
             if primary:
                 primary_labels[axis] = term.label
+            materialized.append(
+                TaxonomyAssignment(axis, term.key, float(confidence), primary)
+            )
             session.add(
                 TaskTaxonomyAssignment(
                     task_id=task.task_id,
@@ -154,7 +163,9 @@ async def persist_controlled_taxonomy(
                     is_primary=primary,
                 )
             )
-        if set(primary_labels) != required_primaries:
+        if set(primary_labels) != required_primaries or not assignments_are_valid(
+            tuple(materialized)
+        ):
             raise ControlledTaxonomyReportInvalid
         task.domain = primary_labels[TaxonomyAxis.DOMAIN]
         task.category = primary_labels[TaxonomyAxis.CAPABILITY]

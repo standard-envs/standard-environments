@@ -1869,6 +1869,38 @@ async def test_benchmark_filters_require_same_member_and_count_without_duplicate
     assert narrowed["items"][0]["matching_task_count"] == 1
 
 
+async def test_benchmark_filters_preserve_legacy_scalar_values(
+    client, session, filter_corpus
+) -> None:
+    alpha, _ = filter_corpus
+    task = await session.scalar(sa.select(Task).where(Task.summary == "annual outlook"))
+    assert task is not None
+    task.domain = "Finance & Accounting"
+    task.category = "Research & Information Retrieval"
+    await session.execute(
+        sa.delete(TaskTaxonomyAssignment).where(
+            TaskTaxonomyAssignment.task_id == task.task_id
+        )
+    )
+    await session.commit()
+
+    for params in (
+        {
+            "domain": "Finance & Accounting",
+            "category": "Research & Information Retrieval",
+        },
+        {
+            "domain": "finance_accounting",
+            "capability": "research_information_retrieval",
+        },
+    ):
+        page = (
+            await client.get("/datasets", params=params, headers=as_user(READER))
+        ).json()
+        assert page["total"] == 1
+        assert page["items"][0]["dataset_id"] == str(alpha)
+
+
 async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
     client, filter_corpus
 ):
@@ -1916,6 +1948,26 @@ async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
         }
     ]
     assert scoped["categories"] == scoped["capabilities"]
+    empty = (
+        await client.get(
+            "/datasets/facets?domain=finance_accounting&capability=coding_software_maintenance",
+            headers=as_user(READER),
+        )
+    ).json()
+    assert (
+        next(item for item in empty["domains"] if item["key"] == "finance_accounting")[
+            "benchmark_count"
+        ]
+        == 0
+    )
+    assert (
+        next(
+            item
+            for item in empty["capabilities"]
+            if item["key"] == "coding_software_maintenance"
+        )["benchmark_count"]
+        == 0
+    )
     searched = (
         await client.get(
             "/datasets/facets?q=clinical&search_tasks=true", headers=as_user(READER)

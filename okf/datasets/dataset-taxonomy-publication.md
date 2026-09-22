@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-22T23:30:00Z"
+timestamp: "2026-09-22T19:03:17Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -22,9 +22,9 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-22T23:30:00Z"
   details: "Ticket 211 adds strictly validated evaluation-configuration fields to run reads and counts malformed historical identities as unresolved; the controlled taxonomy and publication semantics remain as documented below."
-  method: "Implemented and read against the v1 controlled registry, OpenRouter adapters, retained classification report, Temporal classify-before-publish gate, atomic classification persistence, repeated-key API filters/facets, multi-select benchmark UI, and resumable operator backfill. Focused core, API, orchestrator, web, migration, OpenAPI, ruff, and mypy checks recorded in the PR."
+  at: "2026-09-22T19:03:17Z"
+  method: "Implemented and read against the v1 controlled registry, OpenRouter adapters, retained classification report, Temporal classify-before-publish gate, atomic classification persistence, repeated-key API filters/facets, multi-select benchmark UI, and resumable operator backfill. The review pass added destructive-downgrade refusal, canonical-CLI gating, policy validation, atomic report installation, retryable provider outages, legacy rollout filters, zero-count selected facets, rotating unresolved backfill rows, and shared task-identity locks. Core/orchestrator 44, focused API/migration 346, and focused web 64 tests pass; OpenAPI, ruff, mypy, and OKF checks are recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -73,11 +73,24 @@ unresolved task stops publication. The canonical report is retained in the
 envelope and its classifier run plus assignments are written atomically with the
 publication.
 
+Both the Temporal workflow and direct canonical CLI require that report for a
+new write. The CLI accepts only canonical JSON via `--taxonomy-report`. A report
+is installed through a same-directory temporary file and exclusive link, so a
+worker crash cannot leave a partial document at the authoritative path. When
+both OpenRouter routes fail in transport, Temporal retries the classify activity;
+schema, confidence, capacity, and unresolved decisions remain terminal.
+
 Task reads expose canonical assignment arrays while preserving scalar `domain`
 and `category` as primary-label compatibility projections. Dataset filters accept
 repeated `domain` and `capability` keys, with OR inside an axis and AND across
 axes. `category` remains a deprecated capability alias. Environment assignments
 are stored and displayed by task reads but are not a benchmark filter in v1.
+During rollout, dataset filters also match the legacy scalar values so existing
+benchmarks remain discoverable before the controlled backfill reaches them.
+The backfill records unresolved attempts and orders never-attempted tasks first,
+then the oldest unresolved attempt, preventing a full unresolved batch from
+starving later tasks. It shares publication's task-identity advisory locks and
+rechecks assignments after locking before it spends classifier calls.
 
 ## Benchmark discovery
 

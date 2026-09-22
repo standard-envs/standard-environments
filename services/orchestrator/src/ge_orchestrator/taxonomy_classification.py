@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import stat
+import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -23,6 +24,7 @@ from ge_core.task_taxonomy import (
     TaxonomyAssignment,
     TaxonomyAxis,
     TaxonomyEvidence,
+    assignments_are_valid,
     resolve_classification,
 )
 
@@ -40,6 +42,10 @@ class TaxonomyClassificationRefused(ValueError):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class TaxonomyClassificationRetryable(RuntimeError):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +112,7 @@ def digest_bytes(value: bytes) -> str:
     return layer_digest_bytes(value)
 
 
-def _regular_bytes(path: Path, limit: int) -> bytes:
+def _regular_bytes(path: Path, limit: int) -> tuple[bytes, bool]:
     flags = os.O_RDONLY | os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -114,22 +120,37 @@ def _regular_bytes(path: Path, limit: int) -> bytes:
     try:
         descriptor = os.open(path, flags)
         metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > limit:
+        if not stat.S_ISREG(metadata.st_mode):
             raise OSError("file is not a bounded regular file")
-        raw = os.read(descriptor, limit + 1)
+        chunks: list[bytes] = []
+        remaining = limit + 1
+        while remaining:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        raw = b"".join(chunks)
     finally:
         if descriptor is not None:
             os.close(descriptor)
-    if len(raw) > limit:
-        raise OSError("file exceeds limit")
-    return raw
+    truncated = metadata.st_size > limit or len(raw) > limit
+    return raw[:limit], truncated
 
 
-def _bounded_regular_file(path: Path) -> str:
+def _bounded_regular_file(path: Path, *, required: bool = False) -> str:
     try:
-        return _regular_bytes(path, _MAX_FILE_BYTES).decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        return ""
+        raw, truncated = _regular_bytes(path, _MAX_FILE_BYTES)
+        text = raw.decode("utf-8", errors="strict" if not truncated else "ignore")
+    except FileNotFoundError as exc:
+        if not required:
+            return ""
+        raise TaxonomyClassificationRefused("taxonomy_evidence_missing") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise TaxonomyClassificationRefused("taxonomy_evidence_invalid") from exc
+    if truncated:
+        return f"{text}\n[truncated at {_MAX_FILE_BYTES} bytes]\n"
+    return text
 
 
 def _safe_bundle_path(root: Path, value: object) -> Path:
@@ -153,7 +174,7 @@ def evidence_from_task(
     task: Mapping[str, object],
 ) -> TaxonomyEvidence:
     bundle = _safe_bundle_path(envelope_root, task.get("bundle_path"))
-    task_toml = _bounded_regular_file(bundle / "task.toml")
+    task_toml = _bounded_regular_file(bundle / "task.toml", required=True)
     runtime: list[tuple[str, str]] = []
     if task_toml:
         try:
@@ -193,7 +214,7 @@ def evidence_from_task(
         benchmark_id=str(dataset.get("name", "")),
         title=harbor_name,
         summary=str(dataset.get("description", "")),
-        instructions=_bounded_regular_file(bundle / "instruction.md"),
+        instructions=_bounded_regular_file(bundle / "instruction.md", required=True),
         readme=_bounded_regular_file(bundle / "README.md"),
         source_labels=source_labels,
         declared_tools=_strings(task.get("app_identities")),
@@ -219,6 +240,11 @@ async def classify_evidence(
         return first.assignments, None, JEV_MODEL
     second = resolve_classification(await fallback.classify(evidence))
     if second.requires_fallback:
+        if (
+            first.fallback_reason is FallbackReason.TRANSPORT_ERROR
+            and second.fallback_reason is FallbackReason.TRANSPORT_ERROR
+        ):
+            raise TaxonomyClassificationRetryable("taxonomy_provider_unavailable")
         raise TaxonomyClassificationRefused("taxonomy_classification_unresolved")
     return second.assignments, first.fallback_reason, FALLBACK_MODEL
 
@@ -265,13 +291,20 @@ async def build_report(
                     )
                     for digest, evidence in batch
                 }
+        except* TaxonomyClassificationRetryable as group:
+            retryable = next(
+                exception
+                for exception in group.exceptions
+                if isinstance(exception, TaxonomyClassificationRetryable)
+            )
+            raise TaxonomyClassificationRetryable(str(retryable)) from group
         except* TaxonomyClassificationRefused as group:
-            first = next(
+            refused = next(
                 exception
                 for exception in group.exceptions
                 if isinstance(exception, TaxonomyClassificationRefused)
             )
-            raise TaxonomyClassificationRefused(first.code) from group
+            raise TaxonomyClassificationRefused(refused.code) from group
         cache.update((digest, task.result()) for digest, task in pending.items())
     results: list[TaskTaxonomyResult] = []
     for evidence, digest in evidence_rows:
@@ -384,7 +417,10 @@ def report_from_document(value: object) -> TaxonomyReport:
             for policy in TAXONOMY_REGISTRY.policies
             if policy.requires_primary
         }
-        if primary_axes != required_primaries:
+        materialized = tuple(assignments)
+        if primary_axes != required_primaries or not assignments_are_valid(
+            materialized
+        ):
             raise TaxonomyClassificationRefused("taxonomy_report_invalid")
         fallback_reason = raw_task["fallback_reason"]
         if fallback_reason is not None:
@@ -396,7 +432,7 @@ def report_from_document(value: object) -> TaxonomyReport:
             TaskTaxonomyResult(
                 **strings,
                 fallback_reason=fallback_reason,
-                assignments=tuple(assignments),
+                assignments=materialized,
             )
         )
     return TaxonomyReport(
@@ -408,7 +444,9 @@ def report_from_document(value: object) -> TaxonomyReport:
 
 def read_report(path: Path) -> TaxonomyReport:
     try:
-        raw = _regular_bytes(path, _MAX_REPORT_BYTES)
+        raw, truncated = _regular_bytes(path, _MAX_REPORT_BYTES)
+        if truncated:
+            raise TaxonomyClassificationRefused("taxonomy_report_invalid")
         document = json.loads(raw)
     except FileNotFoundError:
         raise
@@ -421,21 +459,32 @@ def read_report(path: Path) -> TaxonomyReport:
 
 
 def write_report(path: Path, report: TaxonomyReport) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    descriptor = os.open(path, flags, 0o600)
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+    )
+    temporary = Path(temporary_name)
     try:
-        data = report.report_bytes
-        view = memoryview(data)
-        while view:
-            written = os.write(descriptor, view)
-            if written <= 0:
-                raise OSError("incomplete taxonomy report write")
-            view = view[written:]
-        os.fsync(descriptor)
+        try:
+            data = report.report_bytes
+            view = memoryview(data)
+            while view:
+                written = os.write(descriptor, view)
+                if written <= 0:
+                    raise OSError("incomplete taxonomy report write")
+                view = view[written:]
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.link(temporary, path, follow_symlinks=False)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
-        os.close(descriptor)
+        temporary.unlink(missing_ok=True)
 
 
 def require_report_matches_manifest(
@@ -454,6 +503,7 @@ def require_report_matches_manifest(
 __all__ = [
     "REPORT_NAME",
     "TaxonomyClassificationRefused",
+    "TaxonomyClassificationRetryable",
     "TaxonomyReport",
     "build_report",
     "read_report",

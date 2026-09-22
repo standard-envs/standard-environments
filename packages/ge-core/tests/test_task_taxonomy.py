@@ -13,8 +13,10 @@ from ge_core.task_taxonomy import (
     FallbackReason,
     PrimaryChoice,
     SecondaryScore,
+    TaxonomyAssignment,
     TaxonomyAxis,
     TaxonomyEvidence,
+    assignments_are_valid,
     resolve_classification,
 )
 
@@ -249,3 +251,24 @@ def test_invalid_or_incomplete_decisions_are_schema_failures(
 
     assert result.assignments == ()
     assert result.fallback_reason is FallbackReason.SCHEMA_ERROR
+
+
+def test_materialized_assignments_enforce_confidence_and_axis_capacity() -> None:
+    valid = (
+        TaxonomyAssignment(TaxonomyAxis.DOMAIN, "natural_sciences", 0.98, True),
+        TaxonomyAssignment(TaxonomyAxis.CAPABILITY, "analysis_reasoning", 0.97, True),
+        TaxonomyAssignment(TaxonomyAxis.ENVIRONMENT, "text_only", 0.96, False),
+    )
+
+    assert assignments_are_valid(valid)
+    assert not assignments_are_valid(
+        (*valid, TaxonomyAssignment(TaxonomyAxis.DOMAIN, "engineering", 0.89, False))
+    )
+    assert not assignments_are_valid(
+        (
+            *valid,
+            TaxonomyAssignment(TaxonomyAxis.DOMAIN, "engineering", 0.99, False),
+            TaxonomyAssignment(TaxonomyAxis.DOMAIN, "mathematics", 0.98, False),
+            TaxonomyAssignment(TaxonomyAxis.DOMAIN, "health_medicine", 0.97, False),
+        )
+    )

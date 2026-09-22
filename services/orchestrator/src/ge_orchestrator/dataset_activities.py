@@ -81,6 +81,7 @@ from .dataset_workflow import (
 from .taxonomy_classification import (
     REPORT_NAME,
     TaxonomyClassificationRefused,
+    TaxonomyClassificationRetryable,
     build_report,
     read_report,
     require_report_matches_manifest,
@@ -758,6 +759,12 @@ class DatasetActivities:
         except FileExistsError:
             report = await asyncio.to_thread(read_report, report_path)
             require_report_matches_manifest(report, manifest)
+        except TaxonomyClassificationRetryable as exc:
+            raise ApplicationError(
+                str(exc),
+                type="taxonomy_provider_unavailable",
+                non_retryable=False,
+            ) from exc
         except TaxonomyClassificationRefused as exc:
             raise ApplicationError(
                 exc.code,
@@ -839,6 +846,7 @@ class DatasetActivities:
             taxonomy_report_digest=(
                 None if taxonomy_report is None else taxonomy_report.digest
             ),
+            allow_legacy_unclassified=taxonomy_report is None,
         )
         # Snapshot copies go next to the envelopes on the big disk, never the
         # quota'd tmpfs tempfile picks by default (apex-agents-v1.1, 2026-09-10:

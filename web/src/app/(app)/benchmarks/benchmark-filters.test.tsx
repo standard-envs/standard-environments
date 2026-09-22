@@ -26,12 +26,12 @@ beforeEach(() => {
   vi.spyOn(api, "fetchDatasets").mockResolvedValue({ items: [benchmark], total: 1 });
   vi.spyOn(api, "fetchDatasetFacets").mockResolvedValue({
     domains: [
-      { key: "finance-accounting", label: "Finance & Accounting", value: "finance-accounting", benchmark_count: 1 },
-      { key: "health-medicine", label: "Health & Medicine", value: "health-medicine", benchmark_count: 1 },
+      { key: "finance_accounting", label: "Finance & Accounting", value: "finance_accounting", benchmark_count: 1 },
+      { key: "health_medicine", label: "Health & Medicine", value: "health_medicine", benchmark_count: 1 },
     ],
     capabilities: [
-      { key: "research", label: "Research & Information Retrieval", value: "research", benchmark_count: 1 },
-      { key: "analysis", label: "Analysis & Reasoning", value: "analysis", benchmark_count: 1 },
+      { key: "research_information_retrieval", label: "Research & Information Retrieval", value: "research_information_retrieval", benchmark_count: 1 },
+      { key: "analysis_reasoning", label: "Analysis & Reasoning", value: "analysis_reasoning", benchmark_count: 1 },
     ],
     categories: [],
   });
@@ -65,9 +65,9 @@ it("selects multiple searchable facets by key and clears all filters", async () 
   await user.type(domain, "health");
   await user.keyboard("{Enter}");
   await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
-    domain: ["finance-accounting", "health-medicine"],
+    domain: ["finance_accounting", "health_medicine"],
   })));
-  expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual(["finance-accounting", "health-medicine"]);
+  expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual(["finance_accounting", "health_medicine"]);
   expect(screen.getByRole("button", { name: "Remove Domain Finance & Accounting filter" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Remove Domain Health & Medicine filter" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
@@ -86,7 +86,10 @@ it("labels category as Capability and emits repeated capability parameters", asy
   await user.keyboard("{Enter}");
 
   expect(screen.queryByRole("combobox", { name: "Category" })).not.toBeInTheDocument();
-  expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual(["research", "analysis"]);
+  expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual([
+    "research_information_retrieval",
+    "analysis_reasoning",
+  ]);
 });
 
 it("restores URL filters and back navigation while cancelling pending keyword edits", async () => {
@@ -140,8 +143,8 @@ it("labels matching tasks separately and distinguishes no matches from failures"
 });
 
 it.each([
-  ["Domain", "health", "domain", "health-medicine"],
-  ["Capability", "research", "capability", "research"],
+  ["Domain", "health", "domain", "health_medicine"],
+  ["Capability", "research", "capability", "research_information_retrieval"],
   ["Search within tasks", "", "search_tasks", "true"],
 ])("preserves pending keywords when %s changes immediately", async (label, value, key, expected) => {
   mount();

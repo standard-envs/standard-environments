@@ -855,12 +855,15 @@ class PostgresDatasetPublisher:
         session_scope: SessionScope,
         taxonomy_report: Mapping[str, object] | None = None,
         taxonomy_report_digest: str | None = None,
+        allow_legacy_unclassified: bool = False,
     ) -> None:
         self._principal = principal
         self._storage = storage
         self._session_scope = session_scope
         if (taxonomy_report is None) != (taxonomy_report_digest is None):
             raise ValueError("taxonomy report and digest must be provided together")
+        if taxonomy_report is None and not allow_legacy_unclassified:
+            raise ValueError("controlled taxonomy report is required")
         self._taxonomy_report = taxonomy_report
         self._taxonomy_report_digest = taxonomy_report_digest
         #: Whether `publish` was ever entered on this publisher. Every report

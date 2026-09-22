@@ -14,6 +14,7 @@ from ge_api.db.tables import (
     Dataset,
     Task,
     TaskTaxonomyAssignment,
+    TaskTaxonomyClassificationRun,
     TaskTaxonomyTerm,
 )
 from ge_api.services.controlled_taxonomy_backfill import backfill_controlled_taxonomy
@@ -312,6 +313,41 @@ async def test_controlled_backfill_dry_run_apply_and_resume(session, users) -> N
         concurrency=2,
     )
     assert resumed.selected == 0
+
+
+async def test_controlled_backfill_moves_past_unresolved_tasks(session, users) -> None:
+    await _publish_task(
+        session,
+        users["admin"],
+        dataset_name=f"example/unresolved-a-{uuid4().hex}",
+    )
+    await _publish_task(
+        session,
+        users["admin"],
+        dataset_name=f"example/unresolved-b-{uuid4().hex}",
+    )
+    failed = ClassifierResponse(error=ClassificationError.SCHEMA)
+    primary = _Classifier(failed)
+    fallback = _Classifier(failed)
+
+    first = await backfill_controlled_taxonomy(
+        session, primary=primary, fallback=fallback, apply=True, limit=1
+    )
+    await session.flush()
+    second = await backfill_controlled_taxonomy(
+        session, primary=primary, fallback=fallback, apply=True, limit=1
+    )
+    await session.flush()
+
+    unresolved_task_ids = set(
+        await session.scalars(
+            sa.select(TaskTaxonomyClassificationRun.task_id).where(
+                TaskTaxonomyClassificationRun.status == "unresolved"
+            )
+        )
+    )
+    assert first.unresolved == second.unresolved == 1
+    assert len(unresolved_task_ids) == 2
 
 
 async def test_legacy_schema_1_0_missing_receipt_remains_backfill_eligible(

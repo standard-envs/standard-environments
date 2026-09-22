@@ -161,6 +161,7 @@ async def test_publication_lock_timeout_escapes_publish_unconverted(
         session_scope=shortened_lock_timeout(
             committed_session_scope(engine), SHORT_LOCK_TIMEOUT
         ),
+        allow_legacy_unclassified=True,
     )
     holder = async_sessionmaker(engine, expire_on_commit=False)()
     try:

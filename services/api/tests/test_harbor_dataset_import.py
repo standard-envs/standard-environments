@@ -2100,6 +2100,7 @@ class BlockingPublicationPublisher(PostgresDatasetPublisher):
             principal=admin_principal(admin_user_id),
             storage=valid_storage(),
             session_scope=session_scope_for(session),
+            allow_legacy_unclassified=True,
         )
         self._session = session
         self.after_first_flush = asyncio.Event()
@@ -2791,6 +2792,7 @@ class ReattestingPublisher(PostgresDatasetPublisher):
             principal=admin_principal(admin_user_id),
             storage=valid_storage(),
             session_scope=session_scope_for(session),
+            allow_legacy_unclassified=True,
         )
         self._session = session
         self._admin_user_id = admin_user_id

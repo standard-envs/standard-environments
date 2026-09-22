@@ -504,6 +504,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    evidence_exists = op.get_bind().scalar(
+        sa.text(
+            "SELECT EXISTS (SELECT 1 FROM task_taxonomy_assignments) "
+            "OR EXISTS (SELECT 1 FROM task_taxonomy_classification_runs)"
+        )
+    )
+    if evidence_exists:
+        raise RuntimeError("cannot downgrade after taxonomy evidence exists")
     op.drop_index(
         "ix_task_taxonomy_assignment_lookup", table_name="task_taxonomy_assignments"
     )
@@ -543,6 +551,9 @@ def downgrade() -> None:
         op.f("ck_dataset_pipeline_runs_stage_closed"),
         "dataset_pipeline_runs",
         type_="check",
+    )
+    op.execute(
+        "UPDATE dataset_pipeline_runs SET stage = 'curate' WHERE stage = 'classify'"
     )
     op.create_check_constraint(
         "stage_closed",

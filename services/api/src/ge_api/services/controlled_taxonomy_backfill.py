@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
 )
+from ge_api.services.bundles import lock_task_identity
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_core.layer_manifest import digest_bytes
 from ge_core.models.task import TaskProvenance
@@ -63,11 +64,14 @@ def _digest(value: object) -> str:
 def _evidence(
     task: Task, membership: CanonicalDatasetTask, dataset_name: str
 ) -> TaxonomyEvidence:
+    source_labels = [("dataset_name", dataset_name)]
+    source_labels.extend(("legacy_tag", tag) for tag in task.tags)
     return TaxonomyEvidence(
         task_id=str(task.task_id),
         benchmark_id=dataset_name,
         title=task.title,
         summary=task.summary or "",
+        source_labels=tuple(source_labels),
         declared_tools=tuple(membership.app_identities),
         runtime_shape=(
             ("environment_type", membership.environment_type),
@@ -140,6 +144,20 @@ async def backfill_controlled_taxonomy(
 ) -> ControlledBackfillReport:
     if limit < 1 or concurrency < 1:
         raise ValueError("limit and concurrency must be positive")
+    last_unresolved = (
+        sa.select(
+            TaskTaxonomyClassificationRun.task_id,
+            sa.func.max(TaskTaxonomyClassificationRun.created_at).label("attempted_at"),
+        )
+        .where(
+            TaskTaxonomyClassificationRun.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyClassificationRun.classifier_version
+            == TAXONOMY_CLASSIFIER_VERSION,
+            TaskTaxonomyClassificationRun.status == "unresolved",
+        )
+        .group_by(TaskTaxonomyClassificationRun.task_id)
+        .subquery()
+    )
     rows = (
         await session.execute(
             sa.select(Task, CanonicalDatasetTask, CanonicalDatasetPublication.name)
@@ -152,6 +170,7 @@ async def backfill_controlled_taxonomy(
                 CanonicalDatasetPublication.dataset_id
                 == CanonicalDatasetTask.dataset_id,
             )
+            .outerjoin(last_unresolved, last_unresolved.c.task_id == Task.task_id)
             .where(
                 Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
                 ~sa.exists().where(
@@ -160,12 +179,24 @@ async def backfill_controlled_taxonomy(
                     == TAXONOMY_REGISTRY.version,
                 ),
             )
-            .order_by(Task.task_id)
+            .order_by(last_unresolved.c.attempted_at.asc().nulls_first(), Task.task_id)
             .limit(limit)
         )
     ).all()
+    for task, _, _ in sorted(rows, key=lambda row: (row[0].org, row[0].name)):
+        await lock_task_identity(session, task.org, task.name)
+    assigned_task_ids = set(
+        await session.scalars(
+            sa.select(TaskTaxonomyAssignment.task_id).where(
+                TaskTaxonomyAssignment.task_id.in_(task.task_id for task, _, _ in rows),
+                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            )
+        )
+    )
     candidates: list[_Candidate] = []
     for task, membership, dataset_name in rows:
+        if task.task_id in assigned_task_ids:
+            continue
         evidence = _evidence(task, membership, dataset_name)
         candidates.append(
             _Candidate(
@@ -253,6 +284,37 @@ async def backfill_controlled_taxonomy(
         resolution, fallback_reason, resolved_model = decision
         if resolution.requires_fallback:
             unresolved += 1
+            if apply:
+                unresolved_reason = resolution.fallback_reason
+                assert unresolved_reason is not None
+                unresolved_document: dict[str, object] = {
+                    "harbor_name": candidate.membership.harbor_name,
+                    "source_task_id": candidate.membership.source_task_id,
+                    "evidence_digest": digest,
+                    "provider": OPENROUTER_TAXONOMY_PROVIDER,
+                    "requested_model": OPENROUTER_JEV_MODEL,
+                    "resolved_model": resolved_model,
+                    "fallback_reason": unresolved_reason.value,
+                    "assignments": [],
+                }
+                session.add(
+                    TaskTaxonomyClassificationRun(
+                        task_id=candidate.task.task_id,
+                        evidence_digest=digest,
+                        taxonomy_version=TAXONOMY_REGISTRY.version,
+                        classifier_version=TAXONOMY_CLASSIFIER_VERSION,
+                        provider=OPENROUTER_TAXONOMY_PROVIDER,
+                        requested_model=OPENROUTER_JEV_MODEL,
+                        resolved_model=resolved_model,
+                        status="unresolved",
+                        fallback_reason=unresolved_reason.value,
+                        decision=json.dumps(
+                            unresolved_document, separators=(",", ":"), sort_keys=True
+                        ),
+                        cost_usd=None,
+                        report_digest=_digest(unresolved_document),
+                    )
+                )
             continue
         classified += 1
         if fallback_reason is not None:
