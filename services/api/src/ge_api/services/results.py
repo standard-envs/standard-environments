@@ -68,11 +68,16 @@ from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
     Job,
+    JobEnv,
     JobSubmission,
     Model,
     Trial,
     TrialCriterionResult,
     TrialReward,
+)
+from ge_api.services.evaluation_config import (
+    JUDGE_ENV_NAMES,
+    evaluation_config,
 )
 from ge_core.config import get_settings
 from ge_core.harbor.attempt_outcome import (
@@ -1219,6 +1224,20 @@ async def ingest_trial_result(
         if score_reason is not None:
             harbor_payload[SCORE_REASON_KEY] = score_reason
 
+    judge_env: dict[str, str] = {}
+    if job_id is not None:
+        judge_env = dict(
+            (
+                await session.execute(
+                    sa.select(JobEnv.name, JobEnv.value).where(
+                        JobEnv.job_id == job_id,
+                        JobEnv.name.in_(JUDGE_ENV_NAMES),
+                    )
+                )
+            ).all()
+        )
+    evaluated = evaluation_config(scrubbed_trial, judge_env=judge_env)
+
     values: dict[str, Any] = {
         "trial_id": trial_id,
         "job_id": job_id,
@@ -1237,6 +1256,8 @@ async def ingest_trial_result(
         "model_provider": model_info.get("provider"),
         "resolved_model_name": _canonical_model_name
         or _credential_free(evidence.resolved_model_name, scrub),
+        "evaluation_config": evaluated[0] if evaluated is not None else None,
+        "evaluation_config_digest": evaluated[1] if evaluated is not None else None,
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
         "exception_type": exception_info.get("exception_type"),
         "started_at": _timestamp(scrubbed_trial.get("started_at")),

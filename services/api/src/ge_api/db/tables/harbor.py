@@ -156,10 +156,25 @@ class Trial(Base):
         digest_check("artifacts_digest"),
         sa.Index("ix_trials_task_id_started_at", "task_id", "started_at"),
         sa.Index("ix_trials_agent_model", "agent_name", "model_name"),
+        sa.Index(
+            "ix_trials_evaluation_config_task",
+            "evaluation_config_digest",
+            "task_id",
+            "finished_at",
+        ),
         sa.UniqueConstraint("trial_id", "job_id", name="uq_trials_trial_id_job_id"),
         sa.CheckConstraint(
             "(cost_usd IS NULL) = (cost_measurement_source IS NULL)",
             name="cost_measurement_source_shape",
+        ),
+        sa.CheckConstraint(
+            "(evaluation_config IS NULL) = (evaluation_config_digest IS NULL)",
+            name="evaluation_config_complete",
+        ),
+        sa.CheckConstraint(
+            "evaluation_config_digest IS NULL OR "
+            "evaluation_config_digest ~ '^sha256:[0-9a-f]{64}$'",
+            name="evaluation_config_digest",
         ),
         # Partial index: "which trials blew up" is a page in the workbench, and
         # the successful trials are the overwhelming majority of the table.
@@ -213,6 +228,12 @@ class Trial(Base):
     #: The CLI's own `agent.model_name` from `trajectory.json` -- the model it
     #: actually ran, distinct from `model_name`'s requested alias (191).
     resolved_model_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: Public-safe evaluated settings used to decide whether community trials
+    #: are comparable. Null means the retained evidence could not prove them.
+    evaluation_config: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    evaluation_config_digest: Mapped[str | None] = mapped_column(sa.Text)
 
     #: "shared" | "separate" (D9). Promoted because the two-container topology
     #: is a claim we make about a task, and checking it is a query.

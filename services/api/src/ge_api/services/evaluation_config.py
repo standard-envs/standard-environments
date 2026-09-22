@@ -1,0 +1,107 @@
+"""Stable, public-safe configuration identity for one evaluated trial."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from typing import Any
+
+from ge_core.harbor.launch_options import (
+    provider_row_for_harness,
+    user_facing_launch_options,
+)
+
+PROVIDER_DEFAULT = "provider_default"
+TASK_DEFAULT = "task_default"
+JUDGE_ENV_NAMES = frozenset(
+    {"REWARDKIT_JUDGE", "REWARDKIT_MODEL", "AGY_MODEL_EFFORT"}
+)
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object]:
+    agent = config.get("agent")
+    if not isinstance(agent, Mapping):
+        return {}
+    kwargs = agent.get("kwargs")
+    if not isinstance(kwargs, Mapping):
+        return {}
+    try:
+        admitted = {option.name for option in user_facing_launch_options(harness)}
+    except (ImportError, ValueError):
+        admitted = set()
+    return {
+        name: value
+        for name, value in kwargs.items()
+        if isinstance(name, str) and name in admitted
+    }
+
+
+def evaluation_config(
+    trial_payload: Mapping[str, Any],
+    *,
+    judge_env: Mapping[str, str] | None = None,
+) -> tuple[dict[str, object], str] | None:
+    """Return the comparable configuration and its sha256 identity.
+
+    Missing identity fields cannot prove compatibility. An omitted effort is
+    different: it means the provider-selected default and is retained as such.
+    """
+    agent_info = trial_payload.get("agent_info")
+    if not isinstance(agent_info, Mapping):
+        return None
+    model_info = agent_info.get("model_info")
+    if not isinstance(model_info, Mapping):
+        return None
+    harness = _text(agent_info.get("name"))
+    harness_version = _text(agent_info.get("version"))
+    model_name = _text(model_info.get("name"))
+    model_provider = _text(model_info.get("provider"))
+    if (
+        harness is None
+        or harness_version is None
+        or model_name is None
+        or model_provider is None
+    ):
+        return None
+
+    config = trial_payload.get("config")
+    config = config if isinstance(config, Mapping) else {}
+    options = _safe_options(harness, config)
+    provider = provider_row_for_harness(harness)
+    effort_key = (
+        provider.effort_agent_kwarg if provider is not None else None
+    ) or "reasoning_effort"
+    effort = _text(options.get(effort_key)) or PROVIDER_DEFAULT
+    env = {
+        name: value
+        for name, value in (judge_env or {}).items()
+        if name in JUDGE_ENV_NAMES
+    }
+    document: dict[str, object] = {
+        "model_provider": model_provider,
+        "model_name": model_name,
+        "harness": harness,
+        "harness_version": harness_version,
+        "reasoning_effort": effort,
+        "agent_options": options,
+        "judge": {
+            "backend": env.get("REWARDKIT_JUDGE", TASK_DEFAULT),
+            "model": env.get("REWARDKIT_MODEL", TASK_DEFAULT),
+            "effort": env.get("AGY_MODEL_EFFORT", PROVIDER_DEFAULT),
+        },
+    }
+    try:
+        encoded = json.dumps(
+            document,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode()
+    except (TypeError, ValueError):
+        return None
+    return document, f"sha256:{hashlib.sha256(encoded).hexdigest()}"

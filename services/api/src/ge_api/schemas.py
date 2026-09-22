@@ -2438,6 +2438,27 @@ class HealthRead(BaseModel):
 # --------------------------------------------------------------------------
 
 
+class EvaluationJudgeConfigurationRead(BaseModel):
+    """Public selectors that determine how the result was judged."""
+
+    backend: str
+    model: str
+    effort: str
+
+
+class EvaluationConfigurationRead(BaseModel):
+    """One strict compatibility class for evaluated benchmark trials."""
+
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    model_provider: str
+    model_name: str
+    harness: str
+    harness_version: str
+    reasoning_effort: str
+    agent_options: dict[str, Any] = Field(default_factory=dict)
+    judge: EvaluationJudgeConfigurationRead
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 
@@ -2532,6 +2553,12 @@ class RunRead(BaseModel):
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
+    #: Distinct strict compatibility classes observed across this run's
+    #: authoritative trials. Usually one; plural keeps mixed historical jobs
+    #: honest instead of presenting a guessed shared configuration.
+    evaluation_configurations: list[EvaluationConfigurationRead] = Field(
+        default_factory=list
+    )
 
     #: Withheld from non-owners: a pid locally, a GKE job name in cloud.
     external_ref: str | None = None

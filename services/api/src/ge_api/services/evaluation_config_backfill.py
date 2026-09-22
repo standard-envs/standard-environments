@@ -1,0 +1,87 @@
+"""Project comparable evaluation settings from retained trial evidence."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobEnv, Trial
+from ge_api.services.evaluation_config import JUDGE_ENV_NAMES, evaluation_config
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluationConfigBackfillReport:
+    considered: int = 0
+    projected: int = 0
+    unresolved: int = 0
+    projected_trial_ids: list[UUID] = field(default_factory=list)
+    unresolved_trial_ids: list[UUID] = field(default_factory=list)
+    last_trial_id: UUID | None = None
+    page_exhausted: bool = True
+
+
+async def backfill_evaluation_configs(
+    session: AsyncSession,
+    *,
+    limit: int | None = None,
+    job_id: UUID | None = None,
+    dry_run: bool = False,
+    after: UUID | None = None,
+) -> EvaluationConfigBackfillReport:
+    """Populate only missing trial configuration identities, in stable pages."""
+    query = (
+        sa.select(Trial)
+        .where(
+            Trial.evaluation_config.is_(None),
+            Trial.evaluation_config_digest.is_(None),
+        )
+        .order_by(Trial.trial_id)
+    )
+    if job_id is not None:
+        query = query.where(Trial.job_id == job_id)
+    if after is not None:
+        query = query.where(Trial.trial_id > after)
+    if limit is not None:
+        query = query.limit(limit)
+    trials = list(await session.scalars(query))
+
+    job_ids = {trial.job_id for trial in trials if trial.job_id is not None}
+    env_by_job: dict[UUID, dict[str, str]] = {}
+    if job_ids:
+        env_rows = await session.execute(
+            sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
+                JobEnv.job_id.in_(job_ids),
+                JobEnv.name.in_(JUDGE_ENV_NAMES),
+            )
+        )
+        for env_job_id, name, value in env_rows.all():
+            env_by_job.setdefault(env_job_id, {})[name] = value
+
+    projected: list[UUID] = []
+    unresolved: list[UUID] = []
+    for trial in trials:
+        document = evaluation_config(
+            trial.harbor_payload or {},
+            judge_env=env_by_job.get(trial.job_id, {}),
+        )
+        if document is None:
+            unresolved.append(trial.trial_id)
+            continue
+        projected.append(trial.trial_id)
+        if not dry_run:
+            trial.evaluation_config, trial.evaluation_config_digest = document
+
+    if not dry_run:
+        await session.flush()
+    return EvaluationConfigBackfillReport(
+        considered=len(trials),
+        projected=len(projected),
+        unresolved=len(unresolved),
+        projected_trial_ids=projected,
+        unresolved_trial_ids=unresolved,
+        last_trial_id=trials[-1].trial_id if trials else None,
+        page_exhausted=limit is None or len(trials) < limit,
+    )

@@ -53,7 +53,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
-from ge_api.schemas import JobEnvSelectors, RunRead
+from ge_api.schemas import EvaluationConfigurationRead, JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
@@ -110,6 +110,7 @@ class RunRow:
     dataset: Dataset | None
     best_reward: float | None
     trial_ids: tuple[UUID, ...]
+    evaluation_configurations: tuple[EvaluationConfigurationRead, ...]
     replaced_by_job_id: UUID | None
     replaced_by_job_status: str | None
 
@@ -331,6 +332,7 @@ def run_read(row: RunRow, principal: Principal) -> RunRead:
         n_cancelled_trials=row.stats.n_cancelled_trials if row.stats else None,
         best_reward=row.best_reward,
         trial_ids=list(row.trial_ids),
+        evaluation_configurations=list(row.evaluation_configurations),
         external_ref=job.external_ref,
         env=JobEnvSelectors.from_mapping(safe_job_env_selectors(raw_env)),
         refused_env_names=refused,
@@ -534,6 +536,7 @@ async def list_runs(
 
     job_ids = [job.job_id for job, *_ in fetched]
     trials = await _trial_ids_by_job(session, job_ids)
+    evaluation_configs = await _evaluation_configs_by_job(session, job_ids)
     replacements = await _replacements_by_job(session, job_ids)
     return (
         [
@@ -544,6 +547,7 @@ async def list_runs(
                 dataset=dataset,
                 best_reward=reward,
                 trial_ids=trials.get(job.job_id, ()),
+                evaluation_configurations=evaluation_configs.get(job.job_id, ()),
                 replaced_by_job_id=(
                     replacements[job.job_id][0] if job.job_id in replacements else None
                 ),
@@ -583,6 +587,43 @@ async def _trial_ids_by_job(
         if job_id is not None:
             grouped.setdefault(job_id, []).append(trial_id)
     return {job_id: tuple(ids) for job_id, ids in grouped.items()}
+
+
+async def _evaluation_configs_by_job(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> dict[UUID, tuple[EvaluationConfigurationRead, ...]]:
+    """Distinct public configuration identities for authoritative page trials."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id,
+            Trial.evaluation_config_digest,
+            Trial.evaluation_config,
+        )
+        .where(
+            Trial.job_id.in_(list(job_ids)),
+            Trial.evaluation_config_digest.is_not(None),
+            Trial.evaluation_config.is_not(None),
+            authoritative_trial(Trial),
+        )
+        .order_by(Trial.job_id, Trial.evaluation_config_digest)
+    )
+    grouped: dict[UUID, list[EvaluationConfigurationRead]] = {}
+    seen: set[tuple[UUID, str]] = set()
+    for job_id, digest, document in rows.all():
+        if job_id is None or digest is None or not isinstance(document, dict):
+            continue
+        identity = (job_id, digest)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        grouped.setdefault(job_id, []).append(
+            EvaluationConfigurationRead.model_validate(
+                {"digest": digest, **document}
+            )
+        )
+    return {job_id: tuple(configs) for job_id, configs in grouped.items()}
 
 
 async def _replacements_by_job(

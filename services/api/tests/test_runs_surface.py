@@ -198,6 +198,21 @@ async def _trial(
         credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
+    if rewards:
+        trial.evaluation_config = {
+            "model_provider": "anthropic",
+            "model_name": "claude-sonnet-5",
+            "harness": "claude-code",
+            "harness_version": "1.2.3",
+            "reasoning_effort": "high",
+            "agent_options": {"reasoning_effort": "high"},
+            "judge": {
+                "backend": "codex",
+                "model": "gpt-5.2",
+                "effort": "provider_default",
+            },
+        }
+        trial.evaluation_config_digest = _digest("evaluation-config")
     session.add(trial)
     await session.flush()
     for dimension, value in (rewards or {}).items():
@@ -685,6 +700,26 @@ async def test_ingested_trials_are_listed_as_ids(client, corpus) -> None:
     """
     row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
     assert row["trial_ids"] == [str(corpus["succeeded_trial"].trial_id)]
+
+
+async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> None:
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    assert row["evaluation_configurations"] == [
+        {
+            "digest": _digest("evaluation-config"),
+            "model_provider": "anthropic",
+            "model_name": "claude-sonnet-5",
+            "harness": "claude-code",
+            "harness_version": "1.2.3",
+            "reasoning_effort": "high",
+            "agent_options": {"reasoning_effort": "high"},
+            "judge": {
+                "backend": "codex",
+                "model": "gpt-5.2",
+                "effort": "provider_default",
+            },
+        }
+    ]
 
 
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:
