@@ -575,8 +575,8 @@ export function useAgentRoster(devUserId: string) {
   });
 }
 
-/** Judge model catalogs — codex enumerated live from the account, agy/claude
-    served from the reviewed registry. The server caches the live query. */
+/** Judge model catalogs — codex, agy and claude all enumerated live from the
+    account. The server caches the live query. */
 export function useJudgeCatalog(devUserId: string) {
   return useQuery({
     queryKey: queryKeys.judgeCatalog(devUserId),

@@ -2268,8 +2268,60 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
     assert codex["model_catalog"]["reason"] == "provider_unavailable"
 
 
+#: The real `agy models` output, measured against the principal's account on
+#: 2026-09-22 (ticket 462) -- 14 rows, `slug<TAB>display name`.
+_AGY_MODELS_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "packages/ge-core/tests/fixtures/agy-models-2026-09-22.tsv"
+)
+
+
+def _service_with_fake_agy(rows: list[tuple[str, str]]):
+    """The catalog service with agy served by a hermetic fake, not the CLI --
+    fed the real recorded rows, so the assertions stay tied to a measurement."""
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.models.model_shapes import agy_model_efforts
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+    )
+
+    row = MODEL_PROVIDERS["agy"]
+
+    class _FakeAgy:
+        def __init__(self, provider) -> None:
+            del provider
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del credential, freshness
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="fake agy",
+                freshness=CatalogFreshness.FRESH,
+                models=tuple(
+                    CatalogModel(
+                        provider_model_id=slug,
+                        harbor_model_name=row.harbor_model_name(slug),
+                        display_name=display_name,
+                        efforts=tuple(sorted(agy_model_efforts(slug))),
+                    )
+                    for slug, display_name in rows
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=len(rows),
+            )
+
+    return build_model_catalog_service(
+        _NoOpenRouterGateway(), cli_adapters={"agy": _FakeAgy}
+    )
+
+
 async def test_an_antigravity_token_makes_the_agy_harness_selectable(
-    client: httpx.AsyncClient, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
     """The whole point of the agy wiring, asserted end to end at the roster.
 
@@ -2279,6 +2331,8 @@ async def test_an_antigravity_token_makes_the_agy_harness_selectable(
     not a Google API credential -- and offered only under the one credential
     kind `agy` actually has a path for.
     """
+    from ge_api.deps import get_model_catalogs
+
     credential_id = await _register(
         client,
         users,
@@ -2288,33 +2342,38 @@ async def test_an_antigravity_token_makes_the_agy_harness_selectable(
         secret="ya29." + "Xk3Pq7w" * 9,
     )
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
+    # Against the measured fixture, not a restated list. The first version of
+    # this assertion carried two invented slugs and passed, while a live trial
+    # died on `invalid model selection`; 462 replaced the frozen list this
+    # test read with a live catalog, so the fixture is what stands in for it.
+    fixture_rows = [
+        (row[0], row[1])
+        for row in (
+            line.split("\t")
+            for line in _AGY_MODELS_FIXTURE.read_text().splitlines()
+            if line.strip()
+        )
+    ]
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _service_with_fake_agy(
+        fixture_rows
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 200, response.text
     by_name = {entry["name"]: entry for entry in response.json()["items"]}
     agy = by_name["antigravity-cli"]
     assert agy["state"] == "available"
     assert agy["satisfying_credential_id"] == credential_id
-    # Against the configured catalog, not a restated list. The first version of
-    # this assertion carried two invented slugs and passed, while a live trial
-    # died on `invalid model selection`; the slugs are now measured from
-    # `agy models` and this test's job is that the roster publishes what is
-    # configured, not that anybody typed the list twice consistently.
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-
-    agy_row = MODEL_PROVIDERS["agy"]
-    configured = [
-        agy_row.harbor_model_name(model.slug) for model in agy_row.frozen_models
-    ]
+    configured = [f"antigravity/{slug}" for slug, _ in fixture_rows]
     assert agy["model_catalog"]["state"] == "credential_derived"
     assert agy["model_catalog"]["choices"] == configured
-    # Every offered route is the measured enumeration, prefixed for Harbor's
-    # `provider/model` split. Not "every route names an effort" -- that was
-    # true only while the catalog was Gemini-only, and the two Claude slugs
-    # accept no effort at all (measured; see test_agy_models).
-    from ge_core.harbor.agy_models import agy_route_names
-
-    assert configured == list(agy_route_names())
+    # The whole point of ticket 462: 3.8 is now offered, and the retired 3.5
+    # tier this roster used to serve from the frozen list is gone.
+    assert "antigravity/gemini-3.8-flash-high" in configured
+    assert "antigravity/gemini-3.5-flash-high" not in configured
     assert all(choice.startswith("antigravity/") for choice in configured)
     # An Antigravity token drives `agy` and nothing else -- it must not make
     # Google's or anybody else's harness look launchable.

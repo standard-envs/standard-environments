@@ -12,9 +12,12 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 
-from ge_core.harbor.agy_models import AGY_MODELS, ANTIGRAVITY_ROUTE_PREFIX
+from ge_core.harbor.agy_models import ANTIGRAVITY_ROUTE_PREFIX
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
+    AGY_EFFORT_VALUES,
+    agy_model_efforts,
+    is_agy_model_id,
     is_cheaperinference_judge_route,
     is_cheaperinference_model_id,
     is_claude_judge_model,
@@ -121,6 +124,11 @@ class ModelProvider:
     effort_values: frozenset[str] = frozenset()
     #: Whether a catalog model that names an effort tier requires the selector.
     effort_required: bool = False
+    #: The effort ONE slug requires, derived by shape rather than a frozen
+    #: per-model table (agy: baked into the slug's suffix).
+    effort_for_slug: Callable[[str], frozenset[str]] | None = field(
+        default=None, compare=False
+    )
     #: Harbor ``agents[].kwargs`` name that carries the run's reasoning effort.
     effort_agent_kwarg: str | None = None
     #: Launch options whose choices come from a catalog field, as (option, field).
@@ -156,6 +164,10 @@ class ModelProvider:
         if self.effort_agent_kwarg is not None and self.effort_env is None:
             raise ValueError(
                 "an agent effort kwarg needs the provider's effort selector"
+            )
+        if self.effort_for_slug is not None and self.effort_env is None:
+            raise ValueError(
+                "a per-slug effort rule needs the provider's effort selector"
             )
         bindings = dict(self.catalog_option_bindings)
         if any(field != "efforts" for field in bindings.values()):
@@ -195,6 +207,13 @@ class ModelProvider:
         return MappingProxyType(
             {model.slug: model.efforts for model in self.frozen_models}
         )
+
+    def efforts_for_slug(self, slug: str) -> frozenset[str]:
+        """The slug's required efforts: by shape when the row has no frozen
+        table to look one up in (agy), by the measured table otherwise."""
+        if self.effort_for_slug is not None:
+            return self.effort_for_slug(slug)
+        return self.efforts_by_slug.get(slug, frozenset())
 
     def harbor_model_name(self, slug: str) -> str:
         return f"{self.harbor_model_prefix}/{slug}"
@@ -287,20 +306,18 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 access_mode=AccessMode.SUBSCRIPTION_CLI,
                 credential_provider=CredentialProvider.ANTIGRAVITY,
                 credential_kinds=(CredentialKind.OAUTH_SUBSCRIPTION,),
-                catalog_source=CatalogSource.FROZEN_PROBED,
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=ANTIGRAVITY_ROUTE_PREFIX,
                 harness="antigravity-cli",
-                frozen_models=tuple(
-                    ProviderModel(model.slug, model.display_name, model.efforts)
-                    for model in AGY_MODELS
-                ),
+                admits=is_agy_model_id,
                 effort_env="AGY_MODEL_EFFORT",
-                effort_values=frozenset(
-                    effort for model in AGY_MODELS for effort in model.efforts
-                ),
+                #: The three tiers `--effort` parses at all (agy_models.py's
+                #: measured rule); nothing is enumerable at import time (462).
+                effort_values=AGY_EFFORT_VALUES,
                 effort_required=True,
+                effort_for_slug=agy_model_efforts,
             ),
             ModelProvider(
                 id="self-hosted",

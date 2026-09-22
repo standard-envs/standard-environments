@@ -837,7 +837,7 @@
       },
       "AgyModelJobEnvSelectors": {
         "additionalProperties": false,
-        "description": "agy with a pinned judge model from the measured `agy models` catalog.\n\n`AGY_MODEL_EFFORT` pairs per slug: required and exact for effort-tiered\nslugs (agy hard-rejects them without `--effort`), refused for slugs\nmeasured to reject the flag.",
+        "description": "agy with a pinned judge model, shape-validated (462: a frozen list went\nstale); `AGY_MODEL_EFFORT` is required for a tier-suffixed slug, else refused.",
         "properties": {
           "AGY_MODEL_EFFORT": {
             "anyOf": [

@@ -96,10 +96,24 @@ def test_claude_live_catalog_aliases_and_full_ids_are_admitted() -> None:
     assert not claude.admits_model("../../secret")
 
 
-def test_agy_efforts_derive_from_the_agy_row() -> None:
+def test_agy_admits_by_shape_not_a_frozen_list() -> None:
     agy = MODEL_PROVIDERS["agy"]
-    assert dict(job_env.AGY_JUDGE_MODEL_EFFORTS) == dict(agy.efforts_by_slug)
+
+    assert agy.catalog_source is CatalogSource.LIVE_ENUMERATED
+    assert agy.admits_model("gemini-3.8-flash-high")
+    assert agy.admits_model("claude-sonnet-4-6")
+    assert not agy.admits_model("../../secret")
+    assert not agy.admits_model("Not_A_Slug")
+
+
+def test_agy_efforts_derive_from_the_slugs_shape_not_a_table() -> None:
+    """462: agy is no longer frozen, so its per-slug effort is a row-level
+    rule (``effort_for_slug``), not a table looked up by ``efforts_by_slug``."""
+    agy = MODEL_PROVIDERS["agy"]
     assert agy.effort_env == "AGY_MODEL_EFFORT"
+    assert agy.efforts_by_slug == {}
+    assert agy.efforts_for_slug("gemini-3.8-flash-high") == {"high"}
+    assert agy.efforts_for_slug("claude-sonnet-4-6") == frozenset()
 
 
 # -- table invariants --------------------------------------------------------
@@ -144,6 +158,11 @@ def test_an_agent_effort_kwarg_needs_the_effort_selector() -> None:
     assert codex.effort_env == "CODEX_MODEL_EFFORT"
     assert codex.catalog_option_bindings == (("reasoning_effort", "efforts"),)
     assert MODEL_PROVIDERS["claude-code"].effort_agent_kwarg is None
+
+
+def test_a_per_slug_effort_rule_needs_the_effort_selector() -> None:
+    with pytest.raises(ValueError, match="per-slug effort rule"):
+        _row(effort_for_slug=lambda slug: frozenset())
 
 
 def test_catalog_option_bindings_are_one_fact_with_the_effort_kwarg() -> None:
@@ -249,3 +268,10 @@ def test_self_hosted_and_cheaperinference_judges_ride_the_platform_gateway() -> 
 def test_a_platform_gateway_judge_needs_a_provider_route_judge() -> None:
     with pytest.raises(ValueError, match="provider-route judge"):
         _row(judge_via_platform_gateway=True)
+
+
+def test_a_tier_suffixed_codex_slug_owes_no_agy_effort() -> None:
+    # Codex, PR 470: the agy suffix rule must not reach another judge's model.
+    env = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.2-high"}
+
+    assert "AGY_MODEL_EFFORT" not in job_env.refused_job_env_selector_names(env)
