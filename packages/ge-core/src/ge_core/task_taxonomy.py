@@ -6,6 +6,11 @@ import math
 from dataclasses import dataclass
 from enum import StrEnum
 
+OPENROUTER_TAXONOMY_PROVIDER = "openrouter"
+OPENROUTER_JEV_MODEL = "typesafe/jev-1.13"
+OPENROUTER_FALLBACK_MODEL = "openai/gpt-5.4-mini"
+TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
+
 
 class TaxonomyAxis(StrEnum):
     DOMAIN = "domain"
@@ -446,9 +451,13 @@ __all__ = [
     "ClassificationResolution",
     "ClassifierResponse",
     "FallbackReason",
+    "OPENROUTER_FALLBACK_MODEL",
+    "OPENROUTER_JEV_MODEL",
+    "OPENROUTER_TAXONOMY_PROVIDER",
     "PrimaryChoice",
     "SecondaryScore",
     "TAXONOMY_REGISTRY",
+    "TAXONOMY_CLASSIFIER_VERSION",
     "TaxonomyAssignment",
     "TaxonomyAxis",
     "TaxonomyEvidence",

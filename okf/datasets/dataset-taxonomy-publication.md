@@ -66,8 +66,9 @@ environments with stable keys, definitions, display order, selection caps, and
 required primary assignments for domain and capability.
 
 New dataset publications classify the retained task evidence after curation and
-before publication. Jev is the primary classifier and a structured model is used
-only for transport, schema, confidence, ambiguity, or capacity failures. An
+before publication. OpenRouter's Jev decisions endpoint (`typesafe/jev-1.13`) is
+the primary classifier; the structured `openai/gpt-5.4-mini` fallback runs only
+for transport, schema, confidence, ambiguity, or capacity failures. An
 unresolved task stops publication. The canonical report is retained in the
 envelope and its classifier run plus assignments are written atomically with the
 publication.

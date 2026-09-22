@@ -53,6 +53,18 @@ async def persist_controlled_taxonomy(
     documents = _task_documents(report)
     if set(documents) != {name for name, _ in tasks}:
         raise ControlledTaxonomyReportInvalid
+    task_ids = [task.task_id for _, task in tasks]
+    classifications = {
+        row.task_id: row
+        for row in (
+            await session.scalars(
+                sa.select(TaskTaxonomyClassificationRun).where(
+                    TaskTaxonomyClassificationRun.task_id.in_(task_ids),
+                    TaskTaxonomyClassificationRun.report_digest == report_digest,
+                )
+            )
+        ).all()
+    }
     for harbor_name, task in tasks:
         document = documents[harbor_name]
         assignments = document.get("assignments")
@@ -69,12 +81,7 @@ async def persist_controlled_taxonomy(
             isinstance(value, str) and value for value in strings.values()
         ):
             raise ControlledTaxonomyReportInvalid
-        classification = await session.scalar(
-            sa.select(TaskTaxonomyClassificationRun).where(
-                TaskTaxonomyClassificationRun.task_id == task.task_id,
-                TaskTaxonomyClassificationRun.report_digest == report_digest,
-            )
-        )
+        classification = classifications.get(task.task_id)
         if classification is None:
             classification = TaskTaxonomyClassificationRun(
                 task_id=task.task_id,
@@ -91,13 +98,22 @@ async def persist_controlled_taxonomy(
                 report_digest=report_digest,
             )
             session.add(classification)
-            await session.flush()
-        await session.execute(
-            sa.delete(TaskTaxonomyAssignment).where(
-                TaskTaxonomyAssignment.task_id == task.task_id,
-                TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
-            )
+            classifications[task.task_id] = classification
+    await session.flush()
+    await session.execute(
+        sa.delete(TaskTaxonomyAssignment).where(
+            TaskTaxonomyAssignment.task_id.in_(task_ids),
+            TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
         )
+    )
+    required_primaries = {
+        policy.axis for policy in TAXONOMY_REGISTRY.policies if policy.requires_primary
+    }
+    for harbor_name, task in tasks:
+        document = documents[harbor_name]
+        assignments = document["assignments"]
+        assert isinstance(assignments, list)
+        classification = classifications[task.task_id]
         primary_labels: dict[TaxonomyAxis, str] = {}
         seen: set[tuple[TaxonomyAxis, str]] = set()
         for assignment in assignments:
@@ -138,7 +154,7 @@ async def persist_controlled_taxonomy(
                     is_primary=primary,
                 )
             )
-        if set(primary_labels) != {TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY}:
+        if set(primary_labels) != required_primaries:
             raise ControlledTaxonomyReportInvalid
         task.domain = primary_labels[TaxonomyAxis.DOMAIN]
         task.category = primary_labels[TaxonomyAxis.CAPABILITY]

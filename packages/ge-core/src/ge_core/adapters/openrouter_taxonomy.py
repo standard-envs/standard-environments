@@ -10,6 +10,8 @@ from collections.abc import Mapping
 import httpx
 
 from ge_core.task_taxonomy import (
+    OPENROUTER_FALLBACK_MODEL,
+    OPENROUTER_JEV_MODEL,
     TAXONOMY_REGISTRY,
     AxisDecision,
     ClassificationError,
@@ -24,8 +26,6 @@ from ge_core.task_taxonomy import (
 _DEFAULT_BASE_URL = "https://openrouter.ai"
 _JEV_PATH = "/api/alpha/decisions"
 _CHAT_PATH = "/api/v1/chat/completions"
-_JEV_MODEL = "typesafe/jev-1.13"
-_FALLBACK_MODEL = "openai/gpt-5.4-mini"
 _HTTP_TIMEOUT_SECONDS = 15.0
 _DEADLINE_SECONDS = 30.0
 _MAX_REQUEST_BODY = 131_072
@@ -83,9 +83,15 @@ def _probability(value: object) -> float:
 
 
 def _mapping(value: object) -> Mapping[str, object]:
-    if not isinstance(value, Mapping) or not all(isinstance(key, str) for key in value):
+    if not isinstance(value, Mapping):
         raise _SchemaFailure
     return value
+
+
+def _primary_axes(registry: TaxonomyRegistry) -> tuple[TaxonomyAxis, ...]:
+    return tuple(
+        axis for axis in registry.axes if registry.policy_for(axis).requires_primary
+    )
 
 
 def _exact_keys(value: Mapping[str, object], expected: set[str]) -> None:
@@ -133,19 +139,22 @@ class _OpenRouterTaxonomyClassifier:
             "Content-Type": "application/json",
         }
         async with asyncio.timeout(_DEADLINE_SECONDS):
-            response = await self._http.post(
+            async with self._http.stream(
+                "POST",
                 f"{self._base_url}{self._path}",
                 headers=headers,
                 content=encoded,
                 timeout=_HTTP_TIMEOUT_SECONDS,
-            )
-        if not 200 <= response.status_code < 300:
-            raise httpx.HTTPStatusError(
-                "taxonomy provider rejected request",
-                request=response.request,
-                response=response,
-            )
-        return _json_object(response.content)
+            ) as response:
+                response.raise_for_status()
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > _MAX_RESPONSE_BODY:
+                        raise _SchemaFailure
+                    chunks.append(chunk)
+        return _json_object(b"".join(chunks))
 
     async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
         try:
@@ -175,7 +184,7 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         *,
         api_key: str,
         base_url: str = _DEFAULT_BASE_URL,
-        model: str = _JEV_MODEL,
+        model: str = OPENROUTER_JEV_MODEL,
         registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
     ) -> None:
         super().__init__(
@@ -188,7 +197,7 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
 
     def _body(self, evidence: TaxonomyEvidence) -> dict[str, object]:
         questions: dict[str, object] = {}
-        for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY):
+        for axis in _primary_axes(self._registry):
             questions[f"primary_{axis.value}"] = {
                 "type": "choice",
                 "instructions": (
@@ -245,14 +254,13 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
     def _parse(self, payload: Mapping[str, object]) -> tuple[AxisDecision, ...]:
         answers = _mapping(payload.get("answers"))
         expected = {
-            "primary_domain",
-            "primary_capability",
+            *(f"primary_{axis.value}" for axis in _primary_axes(self._registry)),
             *(f"{term.axis.value}__{term.key}" for term in self._registry.terms),
         }
         _exact_keys(answers, expected)
         primaries = {
             axis: self._parse_choice(answers[f"primary_{axis.value}"], axis)
-            for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY)
+            for axis in _primary_axes(self._registry)
         }
         decisions: list[AxisDecision] = []
         for axis in self._registry.axes:
@@ -320,7 +328,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         *,
         api_key: str,
         base_url: str = _DEFAULT_BASE_URL,
-        model: str = _FALLBACK_MODEL,
+        model: str = OPENROUTER_FALLBACK_MODEL,
         registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
     ) -> None:
         super().__init__(
@@ -344,6 +352,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             separators=(",", ":"),
             ensure_ascii=False,
         )
+        primary_axes = ", ".join(axis.value for axis in _primary_axes(self._registry))
         return {
             "model": self._model,
             "messages": [
@@ -352,7 +361,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
                     "content": (
                         "Classify the benchmark task using only the supplied closed "
                         "taxonomy. Return every label's probability, plus one primary "
-                        "domain and capability. Environment has no primary."
+                        f"for each required axis: {primary_axes}."
                     ),
                 },
                 {"role": "user", "content": user_content},

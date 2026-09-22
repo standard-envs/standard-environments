@@ -1,4 +1,4 @@
-"""Dynamic domain and category vocabulary for task projections."""
+"""Legacy task labels and controlled taxonomy classification records."""
 
 from __future__ import annotations
 

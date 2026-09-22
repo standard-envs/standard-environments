@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 from dataclasses import asdict, dataclass
 
@@ -18,9 +17,14 @@ from ge_api.db.tables import (
     TaskTaxonomyClassificationRun,
 )
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_core.layer_manifest import digest_bytes
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 from ge_core.task_taxonomy import (
+    OPENROUTER_FALLBACK_MODEL,
+    OPENROUTER_JEV_MODEL,
+    OPENROUTER_TAXONOMY_PROVIDER,
+    TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
     ClassificationResolution,
     FallbackReason,
@@ -29,8 +33,6 @@ from ge_core.task_taxonomy import (
     TaxonomyEvidence,
     resolve_classification,
 )
-
-CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +57,7 @@ class _Candidate:
 
 def _digest(value: object) -> str:
     raw = json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
-    return f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    return digest_bytes(raw)
 
 
 def _evidence(
@@ -127,12 +129,6 @@ def _cached_resolution(
     return ClassificationResolution(tuple(assignments)), reason, model
 
 
-async def _ready(
-    value: tuple[ClassificationResolution, FallbackReason | None, str],
-) -> tuple[ClassificationResolution, FallbackReason | None, str]:
-    return value
-
-
 async def backfill_controlled_taxonomy(
     session: AsyncSession,
     *,
@@ -181,9 +177,12 @@ async def backfill_controlled_taxonomy(
             )
         )
     semaphore = asyncio.Semaphore(concurrency)
-    cache: dict[
+    pending: dict[
         str,
         asyncio.Task[tuple[ClassificationResolution, FallbackReason | None, str]],
+    ] = {}
+    resolved: dict[
+        str, tuple[ClassificationResolution, FallbackReason | None, str]
     ] = {}
     reused_digests: set[str] = set()
 
@@ -193,45 +192,65 @@ async def backfill_controlled_taxonomy(
         async with semaphore:
             first = resolve_classification(await primary.classify(candidate.evidence))
             if not first.requires_fallback:
-                return first, None, "typesafe/jev-1.13"
+                return first, None, OPENROUTER_JEV_MODEL
             second = resolve_classification(await fallback.classify(candidate.evidence))
-            return second, first.fallback_reason, "openai/gpt-5.4-mini"
+            return second, first.fallback_reason, OPENROUTER_FALLBACK_MODEL
+
+    digests = {candidate.evidence_digest for candidate in candidates}
+    ranked = (
+        sa.select(
+            TaskTaxonomyClassificationRun.classification_id,
+            sa.func.row_number()
+            .over(
+                partition_by=TaskTaxonomyClassificationRun.evidence_digest,
+                order_by=TaskTaxonomyClassificationRun.created_at.desc(),
+            )
+            .label("position"),
+        )
+        .where(
+            TaskTaxonomyClassificationRun.evidence_digest.in_(digests),
+            TaskTaxonomyClassificationRun.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyClassificationRun.classifier_version
+            == TAXONOMY_CLASSIFIER_VERSION,
+            TaskTaxonomyClassificationRun.status == "accepted",
+        )
+        .subquery()
+    )
+    previous_rows = (
+        await session.scalars(
+            sa.select(TaskTaxonomyClassificationRun)
+            .join(
+                ranked,
+                ranked.c.classification_id
+                == TaskTaxonomyClassificationRun.classification_id,
+            )
+            .where(ranked.c.position == 1)
+        )
+    ).all()
+    for previous in previous_rows:
+        try:
+            cached = _cached_resolution(json.loads(previous.decision))
+        except (json.JSONDecodeError, TypeError):
+            cached = None
+        if cached is not None:
+            reused_digests.add(previous.evidence_digest)
+            resolved[previous.evidence_digest] = cached
 
     for candidate in candidates:
-        if candidate.evidence_digest in cache:
+        digest = candidate.evidence_digest
+        if digest in resolved or digest in pending:
             continue
-        previous = await session.scalar(
-            sa.select(TaskTaxonomyClassificationRun)
-            .where(
-                TaskTaxonomyClassificationRun.evidence_digest
-                == candidate.evidence_digest,
-                TaskTaxonomyClassificationRun.taxonomy_version
-                == TAXONOMY_REGISTRY.version,
-                TaskTaxonomyClassificationRun.classifier_version == CLASSIFIER_VERSION,
-                TaskTaxonomyClassificationRun.status == "accepted",
-            )
-            .order_by(TaskTaxonomyClassificationRun.created_at.desc())
-            .limit(1)
-        )
-        if previous is None:
-            cached = None
-        else:
-            try:
-                cached = _cached_resolution(json.loads(previous.decision))
-            except (json.JSONDecodeError, TypeError):
-                cached = None
-        if cached is not None:
-            reused_digests.add(candidate.evidence_digest)
-            cache[candidate.evidence_digest] = asyncio.create_task(_ready(cached))
-        else:
-            cache[candidate.evidence_digest] = asyncio.create_task(classify(candidate))
+        pending[digest] = asyncio.create_task(classify(candidate))
     classified = 0
     fallback_total = 0
     unresolved = 0
     for candidate in candidates:
-        resolution, fallback_reason, resolved_model = await cache[
-            candidate.evidence_digest
-        ]
+        digest = candidate.evidence_digest
+        decision = resolved.get(digest)
+        if decision is None:
+            decision = await pending[digest]
+            resolved[digest] = decision
+        resolution, fallback_reason, resolved_model = decision
         if resolution.requires_fallback:
             unresolved += 1
             continue
@@ -242,8 +261,8 @@ async def backfill_controlled_taxonomy(
             "harbor_name": candidate.membership.harbor_name,
             "source_task_id": candidate.membership.source_task_id,
             "evidence_digest": candidate.evidence_digest,
-            "provider": "openrouter",
-            "requested_model": "typesafe/jev-1.13",
+            "provider": OPENROUTER_TAXONOMY_PROVIDER,
+            "requested_model": OPENROUTER_JEV_MODEL,
             "resolved_model": resolved_model,
             "fallback_reason": (
                 None if fallback_reason is None else fallback_reason.value
@@ -260,7 +279,7 @@ async def backfill_controlled_taxonomy(
         }
         report = {
             "taxonomy_version": TAXONOMY_REGISTRY.version,
-            "classifier_version": CLASSIFIER_VERSION,
+            "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
             "tasks": [task_document],
         }
         if apply:

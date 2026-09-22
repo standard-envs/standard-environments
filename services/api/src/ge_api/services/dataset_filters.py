@@ -15,7 +15,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
 @dataclass(frozen=True)
@@ -71,9 +71,11 @@ def matching_members(
 ) -> sa.Select[tuple[UUID, UUID]]:
     conditions = [visible_to(principal)]
     if filters.domains:
-        conditions.append(_assignment_match("domain", filters.domains))
+        conditions.append(_assignment_match(TaxonomyAxis.DOMAIN.value, filters.domains))
     if filters.capabilities:
-        conditions.append(_assignment_match("capability", filters.capabilities))
+        conditions.append(
+            _assignment_match(TaxonomyAxis.CAPABILITY.value, filters.capabilities)
+        )
     if filters.q and filters.search_tasks:
         taxonomy_match = (
             sa.select(TaskTaxonomyAssignment.task_id)

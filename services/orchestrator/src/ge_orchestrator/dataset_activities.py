@@ -726,31 +726,33 @@ class DatasetActivities:
             )
         report_path = context.envelope_root / REPORT_NAME
         try:
-            if report_path.is_file():
+            try:
                 report = await asyncio.to_thread(read_report, report_path)
-            elif self._taxonomy_primary is not None:
-                assert self._taxonomy_fallback is not None
-                report = await build_report(
-                    context.envelope_root,
-                    manifest,
-                    self._taxonomy_primary,
-                    self._taxonomy_fallback,
-                )
-                await asyncio.to_thread(write_report, report_path, report)
-            else:
-                key = self._settings.taxonomy_openrouter_api_key
-                if key is None:
-                    raise TaxonomyClassificationRefused(
-                        "taxonomy_classifier_not_configured"
-                    )
-                async with httpx.AsyncClient() as client:
-                    secret = key.get_secret_value()
+            except FileNotFoundError:
+                if self._taxonomy_primary is not None:
+                    assert self._taxonomy_fallback is not None
                     report = await build_report(
                         context.envelope_root,
                         manifest,
-                        OpenRouterJevTaxonomyClassifier(client, api_key=secret),
-                        OpenRouterStructuredTaxonomyClassifier(client, api_key=secret),
+                        self._taxonomy_primary,
+                        self._taxonomy_fallback,
                     )
+                else:
+                    key = self._settings.taxonomy_openrouter_api_key
+                    if key is None:
+                        raise TaxonomyClassificationRefused(
+                            "taxonomy_classifier_not_configured"
+                        ) from None
+                    async with httpx.AsyncClient() as client:
+                        secret = key.get_secret_value()
+                        report = await build_report(
+                            context.envelope_root,
+                            manifest,
+                            OpenRouterJevTaxonomyClassifier(client, api_key=secret),
+                            OpenRouterStructuredTaxonomyClassifier(
+                                client, api_key=secret
+                            ),
+                        )
                 await asyncio.to_thread(write_report, report_path, report)
             require_report_matches_manifest(report, manifest)
         except FileExistsError:

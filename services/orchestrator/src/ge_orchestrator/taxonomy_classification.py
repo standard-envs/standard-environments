@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import stat
@@ -12,8 +11,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
+from ge_core.layer_manifest import digest_bytes as layer_digest_bytes
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 from ge_core.task_taxonomy import (
+    OPENROUTER_FALLBACK_MODEL,
+    OPENROUTER_JEV_MODEL,
+    OPENROUTER_TAXONOMY_PROVIDER,
+    TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
     FallbackReason,
     TaxonomyAssignment,
@@ -24,9 +28,9 @@ from ge_core.task_taxonomy import (
 
 REPORT_NAME = "taxonomy-classification.v1.json"
 REPORT_FORMAT = "ge.task-taxonomy-classification/v1"
-CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
-JEV_MODEL = "typesafe/jev-1.13"
-FALLBACK_MODEL = "openai/gpt-5.4-mini"
+CLASSIFIER_VERSION = TAXONOMY_CLASSIFIER_VERSION
+JEV_MODEL = OPENROUTER_JEV_MODEL
+FALLBACK_MODEL = OPENROUTER_FALLBACK_MODEL
 _MAX_FILE_BYTES = 32_768
 _MAX_REPORT_BYTES = 128 * 1024 * 1024
 _CLASSIFICATION_CONCURRENCY = 8
@@ -99,7 +103,7 @@ def canonical_json(value: object) -> bytes:
 
 
 def digest_bytes(value: bytes) -> str:
-    return f"sha256:{hashlib.sha256(value).hexdigest()}"
+    return layer_digest_bytes(value)
 
 
 def _regular_bytes(path: Path, limit: int) -> bytes:
@@ -231,34 +235,44 @@ async def build_report(
         raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
     evidence_rows: list[tuple[TaxonomyEvidence, str]] = []
     unique: dict[str, TaxonomyEvidence] = {}
-    for raw_task in tasks:
-        if not isinstance(raw_task, Mapping):
-            raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
-        evidence = evidence_from_task(envelope_root, dataset, raw_task)
-        digest = evidence_digest(evidence)
-        evidence_rows.append((evidence, digest))
-        unique.setdefault(digest, evidence)
-    semaphore = asyncio.Semaphore(_CLASSIFICATION_CONCURRENCY)
-
-    async def classify_one(evidence: TaxonomyEvidence):
-        async with semaphore:
-            return await classify_evidence(evidence, primary, fallback)
-
-    pending: dict[str, asyncio.Task] = {}
-    try:
-        async with asyncio.TaskGroup() as group:
-            pending = {
-                digest: group.create_task(classify_one(evidence))
-                for digest, evidence in unique.items()
-            }
-    except* TaxonomyClassificationRefused as group:
-        first = next(
-            exception
-            for exception in group.exceptions
-            if isinstance(exception, TaxonomyClassificationRefused)
+    if not all(isinstance(raw_task, Mapping) for raw_task in tasks):
+        raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
+    for offset in range(0, len(tasks), _CLASSIFICATION_CONCURRENCY):
+        batch = tasks[offset : offset + _CLASSIFICATION_CONCURRENCY]
+        evidence_batch = await asyncio.gather(
+            *(
+                asyncio.to_thread(evidence_from_task, envelope_root, dataset, raw_task)
+                for raw_task in batch
+            )
         )
-        raise TaxonomyClassificationRefused(first.code) from group
-    cache = {digest: task.result() for digest, task in pending.items()}
+        for evidence in evidence_batch:
+            digest = evidence_digest(evidence)
+            evidence_rows.append((evidence, digest))
+            unique.setdefault(digest, evidence)
+
+    cache: dict[
+        str, tuple[tuple[TaxonomyAssignment, ...], FallbackReason | None, str]
+    ] = {}
+    unique_rows = list(unique.items())
+    for offset in range(0, len(unique_rows), _CLASSIFICATION_CONCURRENCY):
+        batch = unique_rows[offset : offset + _CLASSIFICATION_CONCURRENCY]
+        pending: dict[str, asyncio.Task] = {}
+        try:
+            async with asyncio.TaskGroup() as group:
+                pending = {
+                    digest: group.create_task(
+                        classify_evidence(evidence, primary, fallback)
+                    )
+                    for digest, evidence in batch
+                }
+        except* TaxonomyClassificationRefused as group:
+            first = next(
+                exception
+                for exception in group.exceptions
+                if isinstance(exception, TaxonomyClassificationRefused)
+            )
+            raise TaxonomyClassificationRefused(first.code) from group
+        cache.update((digest, task.result()) for digest, task in pending.items())
     results: list[TaskTaxonomyResult] = []
     for evidence, digest in evidence_rows:
         decision = cache[digest]
@@ -268,7 +282,7 @@ async def build_report(
                 harbor_name=evidence.title,
                 source_task_id=evidence.task_id,
                 evidence_digest=digest,
-                provider="openrouter",
+                provider=OPENROUTER_TAXONOMY_PROVIDER,
                 requested_model=JEV_MODEL,
                 resolved_model=model,
                 fallback_reason=(
@@ -365,7 +379,12 @@ def report_from_document(value: object) -> TaxonomyReport:
             assignments.append(
                 TaxonomyAssignment(axis, key, float(confidence), primary_flag)
             )
-        if primary_axes != {TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY}:
+        required_primaries = {
+            policy.axis
+            for policy in TAXONOMY_REGISTRY.policies
+            if policy.requires_primary
+        }
+        if primary_axes != required_primaries:
             raise TaxonomyClassificationRefused("taxonomy_report_invalid")
         fallback_reason = raw_task["fallback_reason"]
         if fallback_reason is not None:
@@ -391,6 +410,8 @@ def read_report(path: Path) -> TaxonomyReport:
     try:
         raw = _regular_bytes(path, _MAX_REPORT_BYTES)
         document = json.loads(raw)
+    except FileNotFoundError:
+        raise
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise TaxonomyClassificationRefused("taxonomy_report_invalid") from exc
     report = report_from_document(document)
