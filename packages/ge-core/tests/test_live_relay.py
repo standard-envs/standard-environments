@@ -15,7 +15,6 @@ from ge_core.live_relay import (
     LOG_TAIL_BYTES,
     LOG_TAIL_NAME,
     MAX_BATCHES_PER_READ,
-    MAX_DISCOVERY_NAMES,
     MAX_READ_BYTES,
     TRIAL_INDEX_NAME,
     LiveRelayPush,
@@ -48,6 +47,26 @@ def _cursor(offset: int) -> LiveTailCursor:
         checkpoint_sha256=f"sha256:{'a' * 64}",
         event_count=offset,
     )
+
+
+def _batch_bytes(step_id: int) -> bytes:
+    """One batch as `append_step_batch` writes it: the bytes the push copies."""
+    return (
+        LiveStepBatch(
+            stream_ref=make_stream_ref(JOB_ID, "task__trial"),
+            cursor=_cursor(step_id * 100),
+            steps=[
+                {
+                    "step_id": step_id,
+                    "timestamp": None,
+                    "source": "agent",
+                    "message": f"step {step_id}",
+                }
+            ],
+            last_step_id=step_id,
+        ).model_dump_json()
+        + "\n"
+    ).encode()
 
 
 def _publish_step(
@@ -507,9 +526,8 @@ async def test_a_new_viewer_of_a_dead_retry_gets_no_old_steps(tmp_path: Path) ->
 async def test_a_boundary_past_the_first_page_still_hides_the_dead_steps(
     tmp_path: Path,
 ) -> None:
-    """PR 464 review P1: a read lists at most MAX_BATCHES_PER_READ objects, so a
-    boundary after a long dead execution sat on a later page and stale steps
-    were served first. The boundary is found by name before any page is read."""
+    """PR 464 review r1: a boundary after a long dead execution sat past the
+    first page, and that page's stale steps were served before the reset."""
     first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
     trial = _trial(first_out)
     dead = MAX_BATCHES_PER_READ + 6
@@ -534,8 +552,7 @@ async def test_a_reconnecting_viewer_past_a_full_page_still_gets_reset(
     tmp_path: Path,
 ) -> None:
     """PR 464 review r2: a reconnect carries its step cursor with sequence 0; the
-    full-page skip lost the fact that steps were seen, so no reset went out and
-    the retry's low-numbered steps were filtered as already seen."""
+    skip past a full page lost that steps were seen, so no reset went out."""
     first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
     trial = _trial(first_out)
     dead = MAX_BATCHES_PER_READ + 16
@@ -575,6 +592,47 @@ async def test_a_full_page_that_starts_unreadable_stalls_instead_of_raising(
 
     assert (steps, reached) == ([], 0)
     assert reader.stalled_at == "00000001.jsonl"
+
+
+async def test_a_boundary_past_the_name_listing_cap_is_still_found(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r3: discovery listed at most MAX_DISCOVERY_NAMES names, so a
+    boundary after 4,096 dead batches was missed. The push now records it."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    prefix = live_prefix(JOB_ID, PHASE)
+    dead = 4_200
+    for step in range(1, dead + 1):  # the bytes the push copies from steps.jsonl
+        await store.write(
+            f"{prefix}task__trial/batches/{step:08d}.jsonl",
+            _batch_bytes(step),
+        )
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_meta_only(_trial(retry_out))
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    fresh, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert (fresh, reached) == ([], dead + 1)
+
+
+async def test_a_stray_object_named_like_a_boundary_is_ignored(tmp_path: Path) -> None:
+    """PR 464 review r3: `batches/junk.restart.jsonl` made discovery raise."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    for step in range(1, MAX_BATCHES_PER_READ + 2):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    await store.write(f"{prefix}task__trial/batches/junk.restart.jsonl", b"{}")
+    await store.write(f"{prefix}task__trial/restart.json", b"not a pointer")
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert len(steps) == MAX_BATCHES_PER_READ and reached == MAX_BATCHES_PER_READ
 
 
 def test_a_boundary_object_is_invisible_to_a_reader_one_release_behind() -> None:
@@ -652,11 +710,7 @@ async def test_reader_takes_a_capped_page_of_unseen_batches_and_keeps_its_place(
     first, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
 
     assert len(first) == MAX_BATCHES_PER_READ and reached == MAX_BATCHES_PER_READ
-    # A full page adds one name-only listing past it, for a 450 boundary.
-    assert [limit for _, _, limit in store.listings] == [
-        MAX_BATCHES_PER_READ,
-        MAX_DISCOVERY_NAMES,
-    ]
+    assert all(limit == MAX_BATCHES_PER_READ for _, _, limit in store.listings)
 
     second, reached = await reader.steps(
         "task__trial", after_sequence=reached, after_step=first[-1]["step_id"]

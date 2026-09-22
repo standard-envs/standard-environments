@@ -32,6 +32,9 @@ _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 #: matches plain names only, so it skips the boundary instead of stalling on it.
 _BATCH_NAME = re.compile(r"batches/(\d{8})(\.restart)?\.jsonl$")
 _BOUNDARY_SUFFIX = ".restart.jsonl"
+#: 450: one object per trial naming the newest boundary's sequence, so a reader
+#: finds a boundary past a full page with one read, whatever the listing caps.
+RESTART_POINTER_NAME = "restart.json"
 _MAX_BATCH_OBJECT_BYTES = 8 * 1024 * 1024
 _MAX_META_OBJECT_BYTES = 64 * 1024
 _MAX_INDEX_OBJECT_BYTES = 64 * 1024
@@ -133,6 +136,10 @@ class LiveRelayPush:
                 await self._store.write(
                     f"{self._prefix}{name}/{boundary_object_name(state.sequence)}",
                     _BOUNDARY_BATCH,
+                )
+                await self._store.write(
+                    f"{self._prefix}{name}/{RESTART_POINTER_NAME}",
+                    json.dumps({"sequence": state.sequence}).encode(),
                 )
                 written += 1
             state.resumed = True
@@ -295,20 +302,16 @@ class LiveRelayReader:
         return read
 
     async def _latest_boundary(self, trial: str, after_sequence: int) -> int:
-        """The newest boundary object past *after_sequence*, by name; 0 if none."""
-        latest = 0
-        batch_prefix = f"{self._prefix}{trial}/batches/"
-        async for name in self._store.names(
-            batch_prefix,
-            after=f"{batch_prefix}{after_sequence:08d}{_BOUNDARY_SUFFIX}",
-            limit=MAX_DISCOVERY_NAMES,
-        ):
-            if name.endswith(_BOUNDARY_SUFFIX):
-                latest = max(
-                    latest,
-                    int(name[-len(_BOUNDARY_SUFFIX) - 8 : -len(_BOUNDARY_SUFFIX)]),
-                )
-        return latest
+        """The newest boundary past *after_sequence* from the trial's pointer
+        object; 0 when there is none or it cannot be read."""
+        try:
+            raw = await self._store.read_prefix(
+                f"{self._prefix}{trial}/{RESTART_POINTER_NAME}", 256
+            )
+            sequence = json.loads(raw)["sequence"]
+        except (NamedObjectMissing, ValueError, KeyError, TypeError):
+            return 0
+        return sequence if type(sequence) is int and sequence > after_sequence else 0
 
     async def steps(
         self, trial: str, *, after_sequence: int, after_step: int
