@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+from dataclasses import FrozenInstanceError
+
+import pytest
+
+from ge_core.ports import TaxonomyClassifier
+from ge_core.task_taxonomy import (
+    TAXONOMY_REGISTRY,
+    AxisDecision,
+    ClassificationError,
+    ClassifierResponse,
+    FallbackReason,
+    PrimaryChoice,
+    SecondaryScore,
+    TaxonomyAxis,
+    TaxonomyEvidence,
+    resolve_classification,
+)
+
+EXPECTED_LABELS = {
+    TaxonomyAxis.DOMAIN: (
+        "General & Cross-domain",
+        "Software & Computing",
+        "Mathematics",
+        "Natural Sciences",
+        "Engineering",
+        "Health & Medicine",
+        "Business & Operations",
+        "Finance & Accounting",
+        "Law & Public Policy",
+        "Social Sciences",
+        "Humanities & Creative Arts",
+        "Cybersecurity",
+    ),
+    TaxonomyAxis.CAPABILITY: (
+        "Knowledge & Question Answering",
+        "Research & Information Retrieval",
+        "Analysis & Reasoning",
+        "Planning & Optimization",
+        "Data Analysis & Modeling",
+        "Coding & Software Maintenance",
+        "Scientific Experimentation",
+        "Perception & Multimodal Understanding",
+        "Memory & Context Management",
+        "Tool & API Use",
+        "Computer & GUI Use",
+        "Workflow Execution",
+        "Content Transformation",
+        "Communication & Support",
+        "Games & Simulation",
+        "Safety & Robustness",
+    ),
+    TaxonomyAxis.ENVIRONMENT: (
+        "Text-only",
+        "Terminal/Shell",
+        "Code Repository",
+        "Web Browser",
+        "Desktop GUI",
+        "API/Service",
+        "Database",
+        "Game/Simulator",
+        "Physical/Robotic",
+    ),
+}
+
+
+def _successful_response(
+    *,
+    domain_confidence: float = 0.98,
+    domain_secondaries: tuple[SecondaryScore, ...] = (),
+) -> ClassifierResponse:
+    return ClassifierResponse(
+        decisions=(
+            AxisDecision(
+                axis=TaxonomyAxis.DOMAIN,
+                primary=PrimaryChoice("natural_sciences", domain_confidence),
+                secondary=domain_secondaries,
+            ),
+            AxisDecision(
+                axis=TaxonomyAxis.CAPABILITY,
+                primary=PrimaryChoice("scientific_experimentation", 0.97),
+                secondary=(SecondaryScore("analysis_reasoning", 0.96),),
+            ),
+            AxisDecision(
+                axis=TaxonomyAxis.ENVIRONMENT,
+                secondary=(SecondaryScore("text_only", 0.99),),
+            ),
+        )
+    )
+
+
+def test_v1_registry_is_closed_ordered_and_uses_expected_limits() -> None:
+    assert TAXONOMY_REGISTRY.version == "v1"
+    assert TAXONOMY_REGISTRY.axes == tuple(TaxonomyAxis)
+    assert {
+        axis: tuple(term.label for term in TAXONOMY_REGISTRY.terms_for(axis))
+        for axis in TaxonomyAxis
+    } == EXPECTED_LABELS
+    assert [
+        term.sort_order
+        for axis in TaxonomyAxis
+        for term in TAXONOMY_REGISTRY.terms_for(axis)
+    ] == [order for axis in TaxonomyAxis for order in range(len(EXPECTED_LABELS[axis]))]
+    assert TAXONOMY_REGISTRY.policy_for(TaxonomyAxis.DOMAIN).max_selections == 3
+    assert TAXONOMY_REGISTRY.policy_for(TaxonomyAxis.CAPABILITY).max_selections == 5
+    assert TAXONOMY_REGISTRY.policy_for(TaxonomyAxis.ENVIRONMENT).max_selections == 3
+    assert TAXONOMY_REGISTRY.policy_for(TaxonomyAxis.DOMAIN).requires_primary
+    assert TAXONOMY_REGISTRY.policy_for(TaxonomyAxis.CAPABILITY).requires_primary
+    assert not TAXONOMY_REGISTRY.policy_for(TaxonomyAxis.ENVIRONMENT).requires_primary
+    assert all(term.definition for term in TAXONOMY_REGISTRY.terms)
+    assert len({term.key for term in TAXONOMY_REGISTRY.terms}) == len(
+        TAXONOMY_REGISTRY.terms
+    )
+
+
+def test_contracts_are_immutable_and_classifier_port_is_structural() -> None:
+    evidence = TaxonomyEvidence(
+        task_id="task-1",
+        benchmark_id="chemistry",
+        title="Plan a synthesis",
+        instructions="Propose a route for the target compound.",
+        source_labels=(("domain", "organic synthesis"),),
+    )
+    with pytest.raises(FrozenInstanceError):
+        evidence.title = "changed"  # type: ignore[misc]
+
+    class Classifier:
+        async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
+            del request
+            return _successful_response()
+
+    assert isinstance(Classifier(), TaxonomyClassifier)
+
+
+def test_resolve_classification_selects_primary_and_thresholded_secondaries() -> None:
+    result = resolve_classification(
+        _successful_response(
+            domain_secondaries=(
+                SecondaryScore("engineering", 0.94),
+                SecondaryScore("mathematics", 0.84),
+            )
+        )
+    )
+
+    assert result.fallback_reason is None
+    assert [assignment.key for assignment in result.assignments] == [
+        "natural_sciences",
+        "engineering",
+        "scientific_experimentation",
+        "analysis_reasoning",
+        "text_only",
+    ]
+    assert [
+        assignment.key for assignment in result.assignments if assignment.primary
+    ] == ["natural_sciences", "scientific_experimentation"]
+
+
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (
+            ClassifierResponse(error=ClassificationError.TRANSPORT),
+            FallbackReason.TRANSPORT_ERROR,
+        ),
+        (
+            ClassifierResponse(error=ClassificationError.SCHEMA),
+            FallbackReason.SCHEMA_ERROR,
+        ),
+        (
+            _successful_response(domain_confidence=0.89),
+            FallbackReason.LOW_PRIMARY_CONFIDENCE,
+        ),
+        (
+            _successful_response(
+                domain_secondaries=(SecondaryScore("engineering", 0.87),)
+            ),
+            FallbackReason.SECONDARY_NEAR_THRESHOLD,
+        ),
+        (
+            _successful_response(
+                domain_secondaries=(
+                    SecondaryScore("engineering", 0.99),
+                    SecondaryScore("mathematics", 0.98),
+                    SecondaryScore("health_medicine", 0.97),
+                )
+            ),
+            FallbackReason.CAPACITY_EXCEEDED,
+        ),
+    ],
+)
+def test_resolve_classification_requires_fallback(
+    response: ClassifierResponse, reason: FallbackReason
+) -> None:
+    result = resolve_classification(response)
+
+    assert result.assignments == ()
+    assert result.fallback_reason is reason
+
+
+def test_threshold_has_a_point_nine_floor() -> None:
+    result = resolve_classification(
+        _successful_response(domain_secondaries=(SecondaryScore("engineering", 0.86),)),
+        secondary_threshold=0.80,
+    )
+
+    assert result.fallback_reason is FallbackReason.SECONDARY_NEAR_THRESHOLD
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        ClassifierResponse(
+            decisions=(
+                AxisDecision(
+                    axis=TaxonomyAxis.DOMAIN,
+                    primary=PrimaryChoice("unknown", 0.99),
+                ),
+            )
+        ),
+        ClassifierResponse(
+            decisions=(
+                AxisDecision(
+                    axis=TaxonomyAxis.DOMAIN,
+                    primary=PrimaryChoice("natural_sciences", 0.99),
+                ),
+                AxisDecision(
+                    axis=TaxonomyAxis.DOMAIN,
+                    primary=PrimaryChoice("mathematics", 0.99),
+                ),
+            )
+        ),
+        ClassifierResponse(
+            decisions=(
+                AxisDecision(axis=TaxonomyAxis.DOMAIN, primary=None),
+                AxisDecision(
+                    axis=TaxonomyAxis.CAPABILITY,
+                    primary=PrimaryChoice("analysis_reasoning", 0.99),
+                ),
+                AxisDecision(axis=TaxonomyAxis.ENVIRONMENT),
+            )
+        ),
+    ],
+)
+def test_invalid_or_incomplete_decisions_are_schema_failures(
+    response: ClassifierResponse,
+) -> None:
+    result = resolve_classification(response)
+
+    assert result.assignments == ()
+    assert result.fallback_reason is FallbackReason.SCHEMA_ERROR
