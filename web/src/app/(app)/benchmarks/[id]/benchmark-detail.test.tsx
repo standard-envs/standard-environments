@@ -919,6 +919,8 @@ describe("BenchmarkDetail", () => {
                 status: "succeeded",
                 reward: 0,
                 costUsd: 0,
+                startedAt: null,
+                finishedAt: null,
                 trialIds: ["a9e0665a-8b89-48f0-9d46-15ae31c9f440"],
               }),
             ],
@@ -945,8 +947,12 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByRole("columnheader", { name: "Model" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Harness" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Reasoning" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Runtime" })).toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3")).toBeInTheDocument();
     expect(within(table).getByText("xhigh")).toBeInTheDocument();
+    const rows = within(table).getAllByRole("row");
+    expect(within(rows[1]).getByText("2m 37s")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("—")).toBeInTheDocument();
     expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next graded runs" })).toBeDisabled();

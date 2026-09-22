@@ -27,7 +27,7 @@ import type {
   TaskRunBatchPage,
 } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
-import { cn } from "@/lib/utils";
+import { cn, formatDuration } from "@/lib/utils";
 
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
 import {
@@ -825,7 +825,7 @@ function TaskRunExpansion({
           <table aria-label="Completed graded runs" className="w-full text-left">
             <thead>
               <tr className="border-b border-border-soft text-faint">
-                {["Date ran (UTC)", "Model", "Harness", "Reasoning", "Best grade", "Trials", "Cost", "Details"].map((heading) => (
+                {["Date ran (UTC)", "Runtime", "Model", "Harness", "Reasoning", "Best grade", "Trials", "Cost", "Details"].map((heading) => (
                   <th key={heading} scope="col" className="px-3 py-2 font-normal">{heading}</th>
                 ))}
               </tr>
@@ -833,6 +833,9 @@ function TaskRunExpansion({
             <tbody>
               {page.items.map((run) => {
                 const date = run.startedAt ?? run.submittedAt;
+                const runtime = run.startedAt && run.finishedAt
+                  ? formatDuration(Math.max(0, Date.parse(run.finishedAt) - Date.parse(run.startedAt)))
+                  : "—";
                 const configurations = run.evaluationConfigurations ?? [];
                 const unresolved = run.evaluationConfigurationUnresolvedCount ?? 0;
                 const model = configurationLabel(
@@ -857,6 +860,7 @@ function TaskRunExpansion({
                     <td className="whitespace-nowrap px-3 py-2">
                       <time dateTime={date}>{new Date(date).toISOString().slice(0, 16).replace("T", " ")}</time>
                     </td>
+                    <td className="whitespace-nowrap px-3 py-2">{runtime}</td>
                     <td className="px-3 py-2 text-muted">
                       {model}
                     </td>
