@@ -1,0 +1,45 @@
+"""SQL for the gateway route funding CHECK, rendered from the provider table.
+
+The ORM CHECK reads :func:`render_funding_route_check`; a migration pastes its
+output as a frozen literal, and ``test_migrations.py`` goes red on drift (460).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from ge_core.models.model_providers import (
+    ModelProvider,
+    gateway_only_credential_providers,
+)
+
+__all__ = ["render_funding_route_check"]
+
+
+def render_funding_route_check(providers: Iterable[ModelProvider] | None = None) -> str:
+    """The ``job_gateway_routes`` funding CHECK: a platform route names no
+    user facts; a user-funded one names every fact of a ``LITELLM_BYOK`` row."""
+    names = ", ".join(
+        f"'{provider.value}'"
+        for provider in sorted(gateway_only_credential_providers(providers))
+    )
+    return (
+        "(funding_route = 'platform' AND credential_id IS NULL AND "
+        "provider IS NULL AND upstream_model IS NULL AND "
+        "deployment_alias IS NULL AND input_cost_per_token IS NULL AND "
+        "output_cost_per_token IS NULL AND cache_read_input_token_cost IS NULL "
+        "AND cache_creation_input_token_cost IS NULL "
+        "AND catalog_endpoint IS NULL AND "
+        "catalog_observed_at IS NULL) OR "
+        "(funding_route = 'byo_api_key' AND credential_id IS NOT NULL AND "
+        f"provider::text IN ({names}) AND upstream_model IS NOT NULL "
+        "AND deployment_alias IS NOT NULL AND input_cost_per_token IS NOT NULL "
+        "AND input_cost_per_token >= 0 AND output_cost_per_token IS NOT NULL "
+        "AND output_cost_per_token >= 0 "
+        "AND (cache_read_input_token_cost IS NULL "
+        "OR cache_read_input_token_cost >= 0) "
+        "AND (cache_creation_input_token_cost IS NULL "
+        "OR cache_creation_input_token_cost >= 0) "
+        "AND catalog_endpoint IS NOT NULL AND "
+        "catalog_observed_at IS NOT NULL)"
+    )

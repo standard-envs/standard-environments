@@ -839,6 +839,130 @@ def test_job_env_surface_derives_from_the_provider_table(
     assert check == render_exact_selector_check()
 
 
+def test_gateway_funding_route_check_derives_from_the_provider_table(
+    migrated_database: str,
+) -> None:
+    """ORM and migrated funding-route CHECKs are the renderer's text (460);
+    drift goes red here, and the fix is a migration pasting renderer output."""
+    from ge_api.db import tables  # noqa: F401  (populates Base.metadata)
+    from ge_api.db.base import Base
+    from ge_api.db.gateway_routes_sql import render_funding_route_check
+
+    rendered = render_funding_route_check()
+    orm_check = next(
+        str(constraint.sqltext)
+        for constraint in Base.metadata.tables["job_gateway_routes"].constraints
+        if isinstance(constraint, sa.CheckConstraint)
+        and "funding_route_coherent" in str(constraint.name)
+    )
+    assert orm_check == rendered
+
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    try:
+        with engine.connect() as connection:
+            installed = connection.scalar(
+                sa.text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE "
+                    "conname = 'ck_job_gateway_routes_funding_route_coherent'"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "CREATE TEMP TABLE parity_routes "
+                    "(LIKE job_gateway_routes INCLUDING DEFAULTS)"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE parity_routes ADD CONSTRAINT parity_check "
+                    f"CHECK ({rendered})"
+                )
+            )
+            expected = connection.scalar(
+                sa.text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conname = 'parity_check'"
+                )
+            )
+            connection.rollback()
+    finally:
+        engine.dispose()
+    assert installed == expected
+    assert "'deepseek'" in installed
+
+
+def test_a_deepseek_byok_route_passes_the_funding_route_check(
+    migrated_database: str,
+) -> None:
+    """460: the byo_api_key branch admits a DeepSeek key's route; a provider with
+    no LITELLM_BYOK row (openai) is still refused by the same CHECK."""
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"deepseek-route-{uuid4()}"
+    credential_id, job_id = uuid4(), uuid4()
+    insert_route = sa.text(
+        "INSERT INTO job_gateway_routes "
+        "(job_id,gateway_id,key_alias,model,protocol,secret_ref,funding_route,"
+        "credential_id,provider,upstream_model,deployment_alias,"
+        "input_cost_per_token,output_cost_per_token,catalog_endpoint,"
+        "catalog_observed_at) "
+        "VALUES (:j,'litellm-primary','ge-job-' || :j,'ge-ci-x','openai_compatible',"
+        "'file:opaque','byo_api_key',:c,CAST(:p AS credential_provider),"
+        "'deepseek/deepseek-flash','ge-ci-' || :j,3e-7,1.2e-6,"
+        "'https://api.deepseek.com/models',now())"
+    )
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"),
+                {"u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO user_credentials "
+                    "(credential_id,user_id,provider,kind,label,secret_ref,"
+                    "fingerprint,hint) "
+                    "VALUES (:c,:u,'deepseek','api_key','ds','opaque','fp','hint')"
+                ),
+                {"c": credential_id, "u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id,submitted_by,status,harbor_job_config) "
+                    "VALUES (:j,:u,'pending','{}'::jsonb)"
+                ),
+                {"j": job_id, "u": user_id},
+            )
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="funding_route_coherent"),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                insert_route, {"j": job_id, "c": credential_id, "p": "openai"}
+            )
+        with engine.begin() as connection:
+            connection.execute(
+                insert_route, {"j": job_id, "c": credential_id, "p": "deepseek"}
+            )
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_gateway_routes WHERE job_id=:j"),
+                {"j": job_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM user_credentials WHERE credential_id=:c"),
+                {"c": credential_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:u"), {"u": user_id}
+            )
+        engine.dispose()
+
+
 def test_live_claude_model_shape_reaches_the_database(migrated_database: str) -> None:
     """A current OAuth alias is accepted without admitting another CLI's model."""
     sync_url = migrated_database.replace("+asyncpg", "+psycopg")

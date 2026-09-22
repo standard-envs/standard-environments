@@ -48,7 +48,7 @@ from ge_api.db.tables import (
     ModelEndpoint,
     UserCredential,
 )
-from ge_core.adapters.provider_http_catalogs import CheaperInferenceModelsCatalog
+from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
 from ge_core.config import DEFAULT_MAX_CREDENTIALS_PER_USER
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
@@ -73,7 +73,10 @@ from ge_core.models.credential import (
     reject_kind_without_a_path,
     reject_wrong_antigravity_token,
 )
-from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.models.model_providers import (
+    gateway_only_credential_providers,
+    litellm_byok_provider,
+)
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -148,24 +151,24 @@ async def validate_credential_material(
     *,
     http: httpx.AsyncClient | None = None,
 ) -> None:
-    """Require a positive live verdict where registration mandates a probe."""
-    if provider is not CredentialProvider.CHEAPERINFERENCE:
+    """Require a positive live verdict where registration mandates a probe:
+    every gateway-only key lists its row's live catalog first (460)."""
+    row = litellm_byok_provider(provider)
+    if row is None or kind is not CredentialKind.API_KEY:
         return
-    catalog = await CheaperInferenceModelsCatalog(
-        MODEL_PROVIDERS["cheaperinference"],
-        store,
-        transport=http,
-        platform_key=secret,
+    catalog = await HTTP_CATALOG_ADAPTERS[row.id](
+        row, store, transport=http, platform_key=secret
     ).list_models(None, FreshnessRequirement.ADMISSION_FRESH)
     if catalog.freshness is CatalogFreshness.FRESH and catalog.models:
         return
+    name = provider_display_name(provider)
     if catalog.reason in {
         CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
         CatalogUnavailableReason.PLATFORM_KEY_UNUSABLE,
     }:
-        raise CredentialUnusable("CheaperInference rejected this API key")
+        raise CredentialUnusable(f"{name} rejected this API key")
     raise CredentialValidationUnavailable(
-        "CheaperInference validation is temporarily unavailable"
+        f"{name} validation is temporarily unavailable"
     )
 
 
@@ -1503,14 +1506,15 @@ async def resolve_gateway_api_key(
     user_id: str,
     now: datetime | None = None,
 ) -> SecretStr:
-    """Resolve a CheaperInference key for LiteLLM without materializing Harbor env."""
+    """Resolve a gateway-only key (CheaperInference, DeepSeek, 460) for LiteLLM
+    without materializing Harbor env."""
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
     )
     moment = now or datetime.now(UTC)
     health = credential_health(credential, now=moment)
     if (
-        credential.provider is not CredentialProvider.CHEAPERINFERENCE
+        credential.provider not in gateway_only_credential_providers()
         or credential.kind is not CredentialKind.API_KEY
         or health not in RUNNABLE_HEALTH
     ):

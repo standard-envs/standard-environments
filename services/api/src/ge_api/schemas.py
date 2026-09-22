@@ -67,7 +67,10 @@ from ge_core.models.job_env import (
     is_openrouter_judge_route,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import CODEX_MODEL_EFFORTS
+from ge_core.models.model_providers import (
+    CODEX_MODEL_EFFORTS,
+    gateway_only_credential_providers,
+)
 from ge_core.models.model_shapes import (
     is_cheaperinference_judge_route,
     is_self_hosted_judge_route,
@@ -2154,10 +2157,7 @@ class UserCredentialCreate(BaseModel):
     def api_key_only_providers(self) -> UserCredentialCreate:
         if (
             self.provider
-            in {
-                CredentialProvider.OPENROUTER,
-                CredentialProvider.CHEAPERINFERENCE,
-            }
+            in {CredentialProvider.OPENROUTER, *gateway_only_credential_providers()}
             and self.kind is not CredentialKind.API_KEY
         ):
             raise ValueError(f"{self.provider.value} supports API-key credentials only")
