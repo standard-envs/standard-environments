@@ -17,6 +17,8 @@ from ge_core.models.model_providers import (
     ModelSurface,
 )
 from ge_core.models.model_shapes import (
+    AGY_EFFORT_SUFFIX_PATTERN,
+    AGY_MODEL_ID_PATTERN,
     CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN,
     CLAUDE_JUDGE_MODEL_PATTERN,
     CODEX_JUDGE_MODEL_PATTERN,
@@ -29,6 +31,7 @@ __all__ = ["render_exact_selector_check", "render_mapping_function_body"]
 #: SQL shape per shaped judge row. Patterns live in ``model_shapes`` (one
 #: source for Python and SQL); this maps provider id -> its SQL pattern.
 _SQL_SHAPES: dict[str, str] = {
+    "agy": AGY_MODEL_ID_PATTERN,
     "claude-code": CLAUDE_JUDGE_MODEL_PATTERN,
     "codex": CODEX_JUDGE_MODEL_PATTERN,
 }
@@ -51,13 +54,15 @@ def _cli_judges() -> list:
 
 
 def render_exact_selector_check() -> str:
-    """The ``job_env`` row CHECK: exact registry pairs plus reviewed shapes."""
+    """The ``job_env`` row CHECK: exact registry pairs plus reviewed shapes; an
+    empty registry adds no clause (462), since ``value IN ()`` is a syntax error."""
     clauses = [
         "(name = '{name}' AND value IN ({values}))".format(
             name=name,
             values=", ".join(f"'{value}'" for value in sorted(values)),
         )
         for name, values in sorted(JOB_ENV_SELECTOR_VALUES.items())
+        if values
     ]
     routed = {
         provider.id
@@ -102,30 +107,23 @@ def _pairing_branches() -> str:
     return "\n                OR ".join(branches)
 
 
-def _effort_values() -> str:
+def _agy_required_effort_expression() -> str:
+    """The one row whose per-slug effort is enforced structurally: a regex
+    over the slug's suffix (462), not a pasted per-model table."""
     required_effort_judges = [p.id for p in _cli_judges() if p.effort_required]
     if required_effort_judges != ["agy"]:
         raise ValueError(
-            "trigger renders agy's required per-model effort table only, "
+            "trigger renders agy's required per-slug effort rule only, "
             f"provider table has {required_effort_judges}"
         )
-    agy = MODEL_PROVIDERS["agy"]
-    rows = []
-    for model in agy.frozen_models:
-        if len(model.efforts) > 1:
-            # The trigger pairs each slug with ONE required effort; a
-            # multi-effort slug needs a trigger redesign first (Devin, PR 103).
-            raise ValueError(f"agy slug {model.slug!r} has multiple efforts")
-        effort = f"'{next(iter(model.efforts))}'" if model.efforts else "NULL"
-        rows.append(f"    ({model.slug!r}, {effort})".replace('"', "'"))
-    return ",\n".join(rows)
+    return f"substring(model_value from '{AGY_EFFORT_SUFFIX_PATTERN}')"
 
 
 def render_mapping_function_body() -> str:
     """The plpgsql body of ``enforce_job_env_complete_mapping``, table-derived.
 
     Shaped judges validate by pattern; frozen judges by their enumeration;
-    agy pairs each slug with its measured effort (NULL = flag refused).
+    agy's required effort is a regex over the slug's suffix, not a lookup.
     """
     return f"""
 DECLARE
@@ -170,11 +168,7 @@ BEGIN
         END IF;
 
         IF judge_value = 'agy' AND model_value IS NOT NULL THEN
-            SELECT effort INTO required_effort
-                FROM (VALUES
-{_effort_values()}
-) AS agy(slug, effort)
-                WHERE slug = model_value;
+            required_effort := {_agy_required_effort_expression()};
             IF required_effort IS DISTINCT FROM effort_value THEN
                 RAISE EXCEPTION
                     'job environment mapping refused; selector name(s): '

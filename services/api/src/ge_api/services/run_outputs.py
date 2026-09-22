@@ -192,25 +192,43 @@ def _slice_key(
     return f"sha256:{hashlib.sha256(material.encode()).hexdigest()}"
 
 
+def handle_output_digests(external_ref: str | None) -> dict[str, str | None]:
+    """The agent/grader `output_digest` a serialized runner handle carries, by
+    phase: the one parser readers and the sweep (471) share."""
+    digests: dict[str, str | None] = {}
+    try:
+        reference = json.loads(external_ref or "{}")
+        for name in ("agent", "grader"):
+            record = reference.get(name)
+            if isinstance(record, dict):
+                digests[name] = record.get("output_digest")
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return digests
+
+
 def phase_output_digests(
     job: JobSubmission, phases: Iterable[JobProviderPhase | tuple[str, str | None]]
 ) -> dict[str, str | None]:
     """Each phase's shipped-tree digest: the ingested row, else the runner's own
-    handle, which carries it before (or without) an ingest."""
+    handle, which carries it before (or without) an ingest. 459: a purged job
+    never resolves one -- the one rule every reader of a job's tree shares,
+    since `job_output_reference` and `read_job_logs` both call this first."""
+    # `getattr`, not `job.purged_at`: `read_job_logs`' callers pass a
+    # `SimpleNamespace` in tests, and a job with no such column is never purged.
+    if getattr(job, "purged_at", None) is not None:
+        return {}
     digests: dict[str, str | None] = {}
     for phase in phases:
         name, digest = (
             phase if isinstance(phase, tuple) else (phase.phase, phase.output_digest)
         )
         digests[name] = digest
-    try:
-        reference = json.loads(job.external_ref or "{}")
-        for name in ("agent", "grader"):
-            record = reference.get(name)
-            if isinstance(record, dict) and not digests.get(name):
-                digests[name] = record.get("output_digest")
-    except (ValueError, TypeError, AttributeError):
-        pass
+    for name, digest in handle_output_digests(
+        getattr(job, "external_ref", None)
+    ).items():
+        if not digests.get(name):
+            digests[name] = digest
     return digests
 
 

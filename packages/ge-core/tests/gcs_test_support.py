@@ -205,6 +205,19 @@ class FakeBlob:
         finally:
             bucket._leave_remote()
 
+    def delete(self, **kwargs: Any) -> None:
+        bucket = self._bucket
+        bucket._enter_remote("delete", kwargs)
+        try:
+            failure = bucket._next_failure("delete")
+            if failure is not None:
+                raise failure
+            if self.name not in bucket.objects:
+                raise FileNotFoundError(self.name)
+            del bucket.objects[self.name]
+        finally:
+            bucket._leave_remote()
+
     def generate_signed_url(self, **kwargs: Any) -> str:
         self._bucket.signed_thread_ids.append(threading.get_ident())
         self._bucket.signed_calls.append({"key": self.name, **kwargs})

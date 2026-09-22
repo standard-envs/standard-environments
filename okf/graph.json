@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T20:03:51.516839+00:00",
+    "extracted_at": "2026-09-22T23:11:26.469615+00:00",
     "root_path": ".",
     "node_count": 377,
     "edge_count": 914,
@@ -220,7 +220,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ca6d9264becaf6c637f0d0a40de2ed3db5c461b05f316568dc495f60fdac3155",
+        "sha256": "cec309840a08ee3b86b07aa520863b07fdc8e559c73dc1cd781e37c288a334d4",
         "word_count": 1001,
         "verified_count": 1
       }
@@ -244,12 +244,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-18T18:15:56Z",
+      "timestamp": "2026-09-22T21:13:27Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "efa83c231edc95a80e94c284c26897f462e37ceb0c82e9aa4484d19db13c955f",
+        "sha256": "a87dbb2368095780f1f6e1e2dabc823f3681fac423f5066394b935ab9a58efd3",
         "word_count": 1285,
         "verified_count": 1
       }
@@ -278,7 +278,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0551aec4cd7e1e6fabe4065151ae6b2c467652dd2fc9757fee0db07d13b5b318",
+        "sha256": "656ac353206821cf9d39471d85af433e2e51265ce756acdbb5d14c4e0ee92c76",
         "word_count": 884,
         "verified_count": 1
       }
@@ -304,7 +304,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bdfb7d81083031c7bbd07823471b616e37d412641b4f9727eb4575ba6db63492",
+        "sha256": "7f3b2dfb3a163c9d44b918a6c07317abbff728072dea62fd56b0d6a0af09da8a",
         "word_count": 1047,
         "verified_count": 1
       }
@@ -389,12 +389,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-18T18:15:56Z",
+      "timestamp": "2026-09-22T21:13:27Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b09f24369a5a3be8d708a1ea03c25de9fa322e566c07b1bffccba9cb591798bd",
+        "sha256": "bcdc56157fa1b6cc0f6ebad87c1c8ecfafc221aaa9c7408d056964312e64054c",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -415,12 +415,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-18T18:15:56Z",
+      "timestamp": "2026-09-22T21:14:04Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c3f745f8f52cf6f645fc117e7689ff3ee350f204a519ad4876d4ece4c3d5f4ce",
+        "sha256": "5509382fde065567d529396f39350576b5f711d6e32b6a64af96513988a00eb8",
         "word_count": 762,
         "verified_count": 1
       }
@@ -441,12 +441,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-18T18:15:56Z",
+      "timestamp": "2026-09-22T21:14:04Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1fb4513d58a60767c53f7d70175c1cbb2c1c84080e95667aca9c67b966c8d7d1",
+        "sha256": "9ea888b8e3c95f939205723f761b24ca8428d486bc21c9dff594e0019d3b7b92",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -468,12 +468,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-22T14:15:38Z",
+      "timestamp": "2026-09-22T18:40:00Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1c77430de21b811a79254b7ea1b7425d03e5767be7f24686343315078a44c31b",
+        "sha256": "94ecbba5ea74b12689e90619f7ec4372ca1b417ff0ac0b49fca97cac8873f078",
         "word_count": 2948,
         "verified_count": 1
       }
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-21T04:03:05Z",
+      "timestamp": "2026-09-22T21:13:27Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "34cbbca4e3c9ce79675972a0cd7739cc720fc93060c6b05bc3160417a826181f",
-        "word_count": 8365,
+        "sha256": "87d1b4db58206932b73aff846acccc927f89ef08cf3ee2152c30b4bc601e07b2",
+        "word_count": 8516,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-21T04:03:05Z",
+          "at": "2026-09-22T21:13:27Z",
           "tool": null,
           "metadata": {}
         }
@@ -620,7 +620,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ee117c2251713edf1a000dd692005fcbdd833222483641d868525955ed53f905",
+        "sha256": "97b5d279a8b3ec817e634ef5834a74e790a3df2debb2ed8e2aa76a4be332da31",
         "word_count": 2786,
         "verified_count": 1
       }
@@ -702,7 +702,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1060bb75f677820ee0247b040e359c7ff700745bd3c35a6c0bbdcd22000ffa8b",
+        "sha256": "491a1c871c016828e8fabb22b4dfc6348e11ea71b719159854b32142ab66cf18",
         "word_count": 2741,
         "verified_count": 1
       }
@@ -729,7 +729,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "655fdc76b333774c5308fdaf26f5573e34c43c9f7829f525d463294f296a3a37",
+        "sha256": "9167e454a3177a3e12e7ce8b4ed69fdb6c9ca37deec51349e6e3a292f5961d07",
         "word_count": 4672,
         "verified_count": 1
       }
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "47d1204fa52dedab16cef97eb6bc6406bd75d7e5666d7818253a1dfcfa64bec4",
-        "word_count": 6171,
+        "sha256": "00d85bdf5fdd406db38712192fdd518e852a28200e3b9c08b810a684dcc4764c",
+        "word_count": 6583,
         "verified_count": 1
       }
     },
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1f343d3971056f543ea4af87204858217425d76ea53758abb4e367760fa7fd0b",
+        "sha256": "84622ebf48655f5cc43918ff8397e446718f17b30161125e42caa07eaf379e21",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1560,13 +1560,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-21T06:32:33Z",
+      "timestamp": "2026-09-22T21:13:27Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e68149e0fed0606aff2dbf7c131f10cfd492e6d79cffa1b3086ccb2c96806896",
-        "word_count": 2142,
+        "sha256": "efe3bfe64c473d5c6f84e26988d1bcbde41a25736fc6d1367e54ac8c8f378f73",
+        "word_count": 2177,
         "verified_count": 1
       }
     },
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-22T14:50:08Z",
+      "timestamp": "2026-09-22T21:13:27Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a0faf9d9c5d70de651f96354baa45d53aebc198baad829131ec9c018ed35e173",
-        "word_count": 3625,
+        "sha256": "6d7691df9d9f9886f85ffe931962042e5d4093682d5d901a449da7a4289c4097",
+        "word_count": 3747,
         "verified_count": 1
       }
     },
@@ -1730,7 +1730,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ad0878f206aea3b91f4073a23690481cfc89b6a3bd474eae4f77b499f465577b",
+        "sha256": "c5fd902623e649262ad13efd7a6cf57b269491b0a4686323e8b99bbc43928415",
         "word_count": 921,
         "verified_count": 1
       }
@@ -12110,7 +12110,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 622,
+        "line_number": 637,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -13245,7 +13245,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 426,
+        "line_number": 467,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13259,7 +13259,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 427,
+        "line_number": 468,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13274,7 +13274,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 428,
+        "line_number": 469,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13288,7 +13288,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 428,
+        "line_number": 469,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13302,7 +13302,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 438,
+        "line_number": 479,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13316,7 +13316,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 537,
+        "line_number": 578,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17702,7 +17702,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 190,
+        "line_number": 193,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17716,7 +17716,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 214,
+        "line_number": 217,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -18194,7 +18194,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 192,
+        "line_number": 201,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -18208,7 +18208,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 300,
+        "line_number": 312,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -18222,7 +18222,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 363,
+        "line_number": 375,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

@@ -35,7 +35,6 @@ from ge_core.models.model_shapes import (
 )
 
 __all__ = [
-    "AGY_JUDGE_MODEL_EFFORTS",
     "CLAUDE_JUDGE_MODEL_PATTERN",
     "CODEX_JUDGE_MODEL_PATTERN",
     "JOB_ENV_SELECTOR_HELP",
@@ -99,17 +98,6 @@ _EFFORT_JUDGES: Mapping[str, ModelProvider] = MappingProxyType(
     }
 )
 
-#: ``--effort`` values the pinned rewardkit backend accepts per slug, from the
-#: measured catalog. Empty means the slug rejects the flag; non-empty means the
-#: CLI REQUIRES it.
-AGY_JUDGE_MODEL_EFFORTS: Mapping[str, frozenset[str]] = MappingProxyType(
-    {
-        slug: efforts
-        for provider in _EFFORT_JUDGES.values()
-        for slug, efforts in provider.efforts_by_slug.items()
-    }
-)
-
 #: Exact judge-model values reviewed per backend (principal ruling,
 #: 2026-08-27: "all judges need to be chooseable"), for the frozen-probed
 #: providers. Queryable catalogs admit by shape instead -- see
@@ -153,8 +141,8 @@ JOB_ENV_SELECTOR_HELP = (
     "codex|claude-code|agy for a CLI judge, or openrouter/<vendor>/<model> "
     "for a provider LLM judge; REWARDKIT_MODEL must name a value reviewed for "
     "that CLI judge (codex: the account catalog, query with `codex debug "
-    "models`; claude-code: claude CLI ids/aliases; agy: measured agy slugs) "
-    "and never accompanies a provider judge; "
+    "models`; claude-code: claude CLI ids/aliases; agy: the live `agy "
+    "models` catalog) and never accompanies a provider judge; "
     "CODEX_MODEL_EFFORT=low|medium|high|xhigh|max|ultra optionally overrides "
     "a selected codex model; AGY_MODEL_EFFORT=low|medium|high pairs only with "
     "REWARDKIT_JUDGE=agy "
@@ -214,7 +202,11 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
         # Name the ABSENT selector, not the model (Devin, PR 101): the
         # actionable fix is adding the effort, and a refusal naming
         # REWARDKIT_MODEL sent the caller to change the wrong field.
-        model_efforts = provider.efforts_by_slug.get(model or "", frozenset())
+        model_efforts = (
+            provider.efforts_for_slug(model or "")
+            if judge == provider.id
+            else frozenset()
+        )
         allowed = (
             (model_efforts if provider.effort_required else provider.effort_values)
             if judge == provider.id and model

@@ -104,6 +104,7 @@ from ge_api.services.run_group_retries import schedule_automatic_run_group_retri
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
+    local_run_folder,
     record_shipped,
     ship_run_folder,
 )
@@ -1897,22 +1898,6 @@ class JobService:
         workflow_id = job.pending_image_publish_workflow_id
         assert workflow_id is not None
         dataset = job.pending_image_publish_dataset or "the dataset"
-        now = datetime.now(UTC)
-        if (
-            job.pending_image_publish_deadline_at is not None
-            and now >= job.pending_image_publish_deadline_at
-        ):
-            await store.fail_unstarted_launch(
-                session,
-                job,
-                error=(
-                    f"publishing {dataset!r} images did not finish in time; "
-                    f"run `ge-ingest dataset-images publish {dataset}`"
-                ),
-                failure_reason="image_publish_timeout",
-                failure_retryable=False,
-            )
-            return True
         if self._image_publish_client is None:
             self._image_publish_client = TemporalDatasetWorkflowClient(
                 self._services.settings.temporal
@@ -1934,6 +1919,35 @@ class JobService:
                 retry_in_seconds=self._settings.retry_backoff_seconds,
             )
             return True
+        # 472: the ceiling bounds a publish still in flight (or one being restarted),
+        # never a completed one; a job queued behind quota past it still launches.
+        past_deadline = (
+            job.pending_image_publish_deadline_at is not None
+            and datetime.now(UTC) >= job.pending_image_publish_deadline_at
+        )
+        # A held run that failed for an outage may already be superseded by another
+        # job's successful restart of the same workflow id (PR 453 review).
+        superseded = (
+            publish_status.done
+            and publish_status.failed
+            and publish_status.retryable
+            and await self._newer_publish_succeeded(workflow_id)
+        )
+        if past_deadline and (
+            not publish_status.done
+            or (publish_status.failed and publish_status.retryable and not superseded)
+        ):
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=(
+                    f"publishing {dataset!r} images did not finish in time; "
+                    f"run `ge-ingest dataset-images publish {dataset}`"
+                ),
+                failure_reason="image_publish_timeout",
+                failure_retryable=False,
+            )
+            return True
         if not publish_status.done:
             await store.defer_unstarted_launch(
                 session,
@@ -1944,8 +1958,7 @@ class JobService:
             return True
         cause = shape_scrub(publish_status.error or "")[:1000]
         if publish_status.failed and publish_status.retryable:
-            # 458: a build host that is down is a wait, bounded by the deadline above.
-            if not await self._newer_publish_succeeded(workflow_id):
+            if not superseded:
                 return await self._restart_image_publish(
                     session, job, workflow_id, cause
                 )
@@ -3303,9 +3316,10 @@ class JobService:
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
         """445: a batch job's local trees were ingest scratch and go; 457: a local
-        lane's run folder is uploaded and kept. The bucket holds the record."""
+        lane's run folder ships to the bucket, then goes too. The bucket holds
+        the record."""
         if job.environment in LOCAL_SHIP_LANES:
-            await self._ship_local_output(job)
+            await self._ship_local_output(session, job)
             return
         if job.environment not in REMOTE_PHASE_LANES:
             return
@@ -3324,13 +3338,20 @@ class JobService:
         if removed:
             logger.info("job %s discarded local scratch: %s", job.job_id, removed)
 
-    async def _ship_local_output(self, job: JobSubmission) -> None:
-        """457: a local lane's finished tree ships to the CAS bucket, recorded by a
-        `job_provider_phases` row. The folder stays: a local regrade still reads it."""
+    async def _ship_local_output(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
+        """457: a local lane's finished tree ships to the CAS bucket, recorded by
+        a `job_provider_phases` row; once that row is durable, the folder goes."""
         rows = {row.phase: row for row in job.provider_phases}
         row = rows.get(LOCAL_SHIP_PHASE)
         if row is not None and row.output_digest:
-            return  # a retried cleanup pass already shipped this tree
+            # Already shipped (a cancel or a second discard on one pass); only
+            # remove is owed. A removal that fails here is not retried by the
+            # worker, since the job is already acked: `docker-output-backfill
+            # --remove-shipped` is the retry.
+            await self._remove_shipped_local_output(job, row, row.output_digest)
+            return
         try:
             shipped = await asyncio.wait_for(
                 ship_run_folder(job, self._services.storage), _SHIP_DEADLINE_SECONDS
@@ -3343,8 +3364,36 @@ class JobService:
                 exc,
             )
             return
-        if shipped is not None:
-            record_shipped(job, shipped)
+        if shipped is None:
+            return
+        digest = shipped.output_digest
+        assert digest is not None  # `ship_run_folder` always sets one
+        record_shipped(job, shipped)
+        await session.commit()
+        row = next(r for r in job.provider_phases if r.phase == LOCAL_SHIP_PHASE)
+        await self._remove_shipped_local_output(job, row, digest)
+
+    async def _remove_shipped_local_output(
+        self, job: JobSubmission, row: JobProviderPhase, digest: str
+    ) -> None:
+        """The folder goes only while the durable row still names this exact
+        upload; a row a later ship overwrote with another digest keeps it."""
+        if row.output_digest != digest:
+            logger.warning(
+                "run folder kept for %s: row digest no longer matches the "
+                "verified upload",
+                job.job_id,
+            )
+            return
+        job_dir = local_run_folder(job)
+        if job_dir is None or not job_dir.is_dir():
+            return
+        try:
+            await asyncio.to_thread(shutil.rmtree, job_dir)
+        except OSError as exc:
+            logger.warning(
+                "run folder removal failed for %s (%s)", job.job_id, type(exc).__name__
+            )
 
     # -- poll ------------------------------------------------------------
 

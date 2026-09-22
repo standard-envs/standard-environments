@@ -30,6 +30,10 @@ class S3:
     def download_file(self, bucket, key, path):
         Path(path).write_bytes(self.objects[key])
 
+    def delete_object(self, *, Bucket, Key):
+        self.objects.pop(Key, None)
+        return {}
+
 
 async def test_roundtrip_and_dependency_copy_preserve_digest(tmp_path):
     source = tmp_path / "source"
@@ -63,6 +67,20 @@ async def test_corrupt_existing_object_is_not_acknowledged():
 def test_key_rejects_invalid_addresses(digest):
     with pytest.raises(ValueError):
         key_for(digest)
+
+
+async def test_stat_and_delete_roundtrip():
+    client = S3()
+    storage = S3Storage("bucket", client=client)
+    stored = await storage.put_bytes(b"459 s3 delete-by-digest payload")
+
+    assert await storage.stat(stored.digest) == stored.size_bytes
+    assert await storage.delete(stored.digest) is True
+
+    assert not await storage.exists(stored.digest)
+    with pytest.raises(FileNotFoundError):
+        await storage.stat(stored.digest)
+    assert await storage.delete(stored.digest) is False
 
 
 async def test_digest_validation_precedes_file_upload(tmp_path):
