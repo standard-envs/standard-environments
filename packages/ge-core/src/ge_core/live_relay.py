@@ -28,7 +28,10 @@ logger = logging.getLogger(__name__)
 LOG_TAIL_BYTES = 256 * 1024
 LOG_TAIL_NAME = "harbor.log.tail"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
-_BATCH_NAME = re.compile(r"batches/(\d{8})\.jsonl$")
+#: A boundary object (450) is `NNNNNNNN.restart.jsonl`: a reader from before 450
+#: matches plain names only, so it skips the boundary instead of stalling on it.
+_BATCH_NAME = re.compile(r"batches/(\d{8})(\.restart)?\.jsonl$")
+_BOUNDARY_SUFFIX = ".restart.jsonl"
 _MAX_BATCH_OBJECT_BYTES = 8 * 1024 * 1024
 _MAX_META_OBJECT_BYTES = 64 * 1024
 _MAX_INDEX_OBJECT_BYTES = 64 * 1024
@@ -57,6 +60,10 @@ _BOUNDARY_BATCH = (
     .model_dump_json()
     .encode()
 )
+
+
+def boundary_object_name(sequence: int) -> str:
+    return f"batches/{sequence:08d}{_BOUNDARY_SUFFIX}"
 
 
 def live_prefix(job_id: UUID | str, phase: str) -> str:
@@ -124,7 +131,7 @@ class LiveRelayPush:
                 # batches for -- mark the boundary before this execution's own.
                 state.sequence += 1
                 await self._store.write(
-                    f"{self._prefix}{name}/batches/{state.sequence:08d}.jsonl",
+                    f"{self._prefix}{name}/{boundary_object_name(state.sequence)}",
                     _BOUNDARY_BATCH,
                 )
                 written += 1
@@ -193,6 +200,8 @@ class LiveRelayReader:
         self.stalled_at: str | None = None
         #: 448: the last `steps` read crossed a retried VM's first batch.
         self.restarted = False
+        #: The last listing hit MAX_BATCHES_PER_READ, so more objects may lie beyond.
+        self.page_full = False
 
     async def trials(self) -> list[str]:
         """Trial names from the push's index; a full listing only before an
@@ -266,6 +275,7 @@ class LiveRelayReader:
         read: list[tuple[int, LiveStepBatch]] = []
         budget = MAX_READ_BYTES
         self.stalled_at = None
+        self.page_full = len(ordered) >= limit
         for sequence, name in sorted(ordered):
             try:
                 raw = await self._store.read_prefix(name, _MAX_BATCH_OBJECT_BYTES + 1)
@@ -284,6 +294,22 @@ class LiveRelayReader:
                 break
         return read
 
+    async def _latest_boundary(self, trial: str, after_sequence: int) -> int:
+        """The newest boundary object past *after_sequence*, by name; 0 if none."""
+        latest = 0
+        batch_prefix = f"{self._prefix}{trial}/batches/"
+        async for name in self._store.names(
+            batch_prefix,
+            after=f"{batch_prefix}{after_sequence:08d}{_BOUNDARY_SUFFIX}",
+            limit=MAX_DISCOVERY_NAMES,
+        ):
+            if name.endswith(_BOUNDARY_SUFFIX):
+                latest = max(
+                    latest,
+                    int(name[-len(_BOUNDARY_SUFFIX) - 8 : -len(_BOUNDARY_SUFFIX)]),
+                )
+        return latest
+
     async def steps(
         self, trial: str, *, after_sequence: int, after_step: int
     ) -> tuple[list[dict[str, Any]], int]:
@@ -293,7 +319,14 @@ class LiveRelayReader:
         reached = after_sequence
         self.restarted = False
         seen_steps = after_sequence > 0
-        for sequence, batch in await self.batches(trial, after_sequence=after_sequence):
+        read = await self.batches(trial, after_sequence=after_sequence)
+        if self.page_full:
+            # A boundary past a full page is found by name, so the dead
+            # execution's earlier pages are never served first.
+            boundary = await self._latest_boundary(trial, read[-1][0])
+            if boundary:
+                read = await self.batches(trial, after_sequence=boundary - 1)
+        for sequence, batch in read:
             reached = sequence
             if batch.restart or (batch.steps and batch.steps[0].get("step_id") == 1):
                 steps = []

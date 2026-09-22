@@ -4,12 +4,14 @@ and a reader streams them from there (445); no worker mirror sits between."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import uuid4
 
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import (
+    _BATCH_NAME,
     LOG_TAIL_BYTES,
     LOG_TAIL_NAME,
     MAX_BATCHES_PER_READ,
@@ -18,6 +20,7 @@ from ge_core.live_relay import (
     TRIAL_INDEX_NAME,
     LiveRelayPush,
     LiveRelayReader,
+    boundary_object_name,
     live_prefix,
 )
 from ge_core.live_trajectory import (
@@ -265,7 +268,7 @@ async def test_push_resumes_the_sequence_a_previous_process_left_in_the_store(
     assert await store.read(f"{prefix}task__trial/batches/00000001.jsonl") == first
     assert await store.read(f"{prefix}task__trial/batches/00000002.jsonl") == second
     boundary = LiveStepBatch.model_validate_json(
-        await store.read(f"{prefix}task__trial/batches/00000003.jsonl")
+        await store.read(f"{prefix}task__trial/batches/00000003.restart.jsonl")
     )
     assert boundary.restart is True and boundary.steps == []
 
@@ -501,6 +504,42 @@ async def test_a_new_viewer_of_a_dead_retry_gets_no_old_steps(tmp_path: Path) ->
     assert steps == []
 
 
+async def test_a_boundary_past_the_first_page_still_hides_the_dead_steps(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review P1: a read lists at most MAX_BATCHES_PER_READ objects, so a
+    boundary after a long dead execution sat on a later page and stale steps
+    were served first. The boundary is found by name before any page is read."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    dead = MAX_BATCHES_PER_READ + 6
+    for step in range(1, dead + 1):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_meta_only(_trial(retry_out))
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    fresh, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    returning, _ = await reader.steps("task__trial", after_sequence=3, after_step=3)
+
+    assert fresh == []
+    assert reached == dead + 1  # the boundary itself
+    assert (returning, reader.restarted) == ([], True)
+
+
+def test_a_boundary_object_is_invisible_to_a_reader_one_release_behind() -> None:
+    """PR 464 review P1: the pre-450 reader matched `batches/NNNNNNNN.jsonl` only
+    and forbade unknown keys, so a boundary it could see would stall it for good."""
+    before_450 = re.compile(r"batches/(\d{8})\.jsonl$")
+
+    assert before_450.search(boundary_object_name(7)) is None
+    assert before_450.search("batches/00000007.jsonl") is not None
+    assert _BATCH_NAME.search(boundary_object_name(7)).group(1) == "00000007"
+
+
 async def test_a_healthy_stream_never_resets_though_meta_lags_its_batch(
     tmp_path: Path,
 ) -> None:
@@ -566,7 +605,11 @@ async def test_reader_takes_a_capped_page_of_unseen_batches_and_keeps_its_place(
     first, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
 
     assert len(first) == MAX_BATCHES_PER_READ and reached == MAX_BATCHES_PER_READ
-    assert all(limit == MAX_BATCHES_PER_READ for _, _, limit in store.listings)
+    # A full page adds one name-only listing past it, for a 450 boundary.
+    assert [limit for _, _, limit in store.listings] == [
+        MAX_BATCHES_PER_READ,
+        MAX_DISCOVERY_NAMES,
+    ]
 
     second, reached = await reader.steps(
         "task__trial", after_sequence=reached, after_step=first[-1]["step_id"]

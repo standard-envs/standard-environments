@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T14:34:37.202627+00:00",
+    "extracted_at": "2026-09-22T14:46:45.984959+00:00",
     "root_path": ".",
     "node_count": 371,
     "edge_count": 904,
@@ -868,13 +868,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-22T14:34:36Z",
+      "timestamp": "2026-09-22T14:46:45Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6fed97b340b3fa02964676b009aa554293d8dbf203a21f90cfecfd6584e02a2a",
-        "word_count": 3685,
+        "sha256": "ccfce5bbdc6e44e7aa706b9f09e74b3894ba3961e6681dfa5facd1eb94db851d",
+        "word_count": 3728,
         "verified_count": 1
       }
     },
