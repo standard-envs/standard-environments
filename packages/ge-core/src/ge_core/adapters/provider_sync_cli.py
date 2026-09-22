@@ -1,5 +1,5 @@
 """CLI for any provider row's LiteLLM sync (460): `GE_PROVIDER_SYNC_ID` picks the
-row and defaults to `cheaperinference`, whose own entrypoint still runs in production."""
+row, defaulting to `cheaperinference`, whose own entrypoint runs in production."""
 
 from __future__ import annotations
 
