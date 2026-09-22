@@ -8,6 +8,9 @@ from __future__ import annotations
 import re
 
 __all__ = [
+    "AGY_EFFORT_SUFFIX_PATTERN",
+    "AGY_EFFORT_VALUES",
+    "AGY_MODEL_ID_PATTERN",
     "CLAUDE_JUDGE_MODEL_PATTERN",
     "CODEX_JUDGE_MODEL_PATTERN",
     "GOOGLE_MODEL_ID_PATTERN",
@@ -17,6 +20,8 @@ __all__ = [
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "SELF_HOSTED_ALIAS_PATTERN",
     "SELF_HOSTED_JUDGE_ROUTE_PATTERN",
+    "agy_model_efforts",
+    "is_agy_model_id",
     "is_claude_judge_model",
     "is_codex_judge_model",
     "is_google_model_id",
@@ -56,6 +61,19 @@ SELF_HOSTED_JUDGE_ROUTE_PATTERN = r"^openai/sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,
 #: (``gpt-5.4``). Reaches Harbor as a single argv element, never a shell.
 OPENAI_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
+#: One of the three families the account owner decided to offer through agy
+#: (agy_models.py), bounded the same as OPENAI_MODEL_ID_PATTERN otherwise. A
+#: bare bounded slug would also admit codex's own reviewed values (both are
+#: unprefixed model ids) and let one backend's value travel to the other's.
+AGY_MODEL_ID_PATTERN = r"^(gemini|claude|gpt-oss)-[a-z0-9][a-z0-9.-]{0,60}$"
+#: Reasoning tiers `agy --effort` parses at all (agy_models.py's measured
+#: probe). Kept literal rather than derived, so the SQL trigger's identical
+#: pattern (job_env_sql.py) is deterministic.
+AGY_EFFORT_VALUES: frozenset[str] = frozenset({"high", "medium", "low"})
+#: A slug's suffix names the one tier above it accepts; no suffix means
+#: `--effort` is refused outright (agy_models.py).
+AGY_EFFORT_SUFFIX_PATTERN = r"-(high|medium|low)$"
+
 #: One bounded lowercase slug after Google strips its ``models/`` prefix
 #: (``gemini-3.1-pro``).
 GOOGLE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
@@ -67,6 +85,8 @@ CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN = (
     r"^openai/cheaperinference/[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 )
 
+_AGY_MODEL_ID = re.compile(AGY_MODEL_ID_PATTERN)
+_AGY_EFFORT_SUFFIX = re.compile(AGY_EFFORT_SUFFIX_PATTERN)
 _CODEX_JUDGE_MODEL = re.compile(CODEX_JUDGE_MODEL_PATTERN)
 _CLAUDE_JUDGE_MODEL = re.compile(CLAUDE_JUDGE_MODEL_PATTERN)
 _OPENROUTER_JUDGE_ROUTE = re.compile(OPENROUTER_JUDGE_ROUTE_PATTERN)
@@ -76,6 +96,17 @@ _OPENAI_MODEL_ID = re.compile(OPENAI_MODEL_ID_PATTERN)
 _GOOGLE_MODEL_ID = re.compile(GOOGLE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_JUDGE_ROUTE = re.compile(CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN)
+
+
+def is_agy_model_id(value: str) -> bool:
+    """Admissible agy model id from its live `agy models` catalog."""
+    return bool(_AGY_MODEL_ID.fullmatch(value)) and "sk-" not in value
+
+
+def agy_model_efforts(slug: str) -> frozenset[str]:
+    """The one effort a slug's suffix requires, or empty when it takes none."""
+    match = _AGY_EFFORT_SUFFIX.search(slug)
+    return frozenset({match.group(1)}) if match else frozenset()
 
 
 def is_codex_judge_model(value: str) -> bool:
