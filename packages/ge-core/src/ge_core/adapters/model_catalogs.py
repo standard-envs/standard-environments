@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
+    _SAFETY_CEILING,
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
     OpenAIModelsCatalog,
@@ -371,13 +372,17 @@ class AgyCliCatalog(_CachedCliCatalog):
             )
             if not models:
                 raise ValueError("agy models returned no admissible model")
-        except FileNotFoundError:
+        except TimeoutError:  # before OSError, its base class
+            return unavailable_catalog(
+                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_TIMEOUT
+            )
+        except OSError:  # absent, unexecutable or otherwise unspawnable binary
             return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
             )
-        except TimeoutError:
+        except OverflowError:
             return unavailable_catalog(
-                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_TIMEOUT
+                provider, self.ENDPOINT, CatalogUnavailableReason.RESPONSE_TOO_LARGE
             )
         except (RuntimeError, ValueError):
             return unavailable_catalog(
@@ -396,13 +401,21 @@ class AgyCliCatalog(_CachedCliCatalog):
         )
 
     def _parse(self, stdout: bytes) -> list[tuple[str, str]]:
-        rows = []
+        """Rows in CLI order; a repeated slug or a count past the shared
+        catalog ceiling is a relayed catalog no account has (Codex, PR 470)."""
+        rows: list[tuple[str, str]] = []
+        seen: set[str] = set()
         for line in stdout.decode().splitlines():
             if not line.strip():
                 continue
             match = self._LINE.match(line)
             if match is None:
                 raise ValueError("agy models returned an unparseable line")
+            if match.group(1) in seen:
+                raise ValueError("agy models repeated a slug")
+            if len(rows) >= _SAFETY_CEILING:
+                raise OverflowError("agy models exceeded the catalog ceiling")
+            seen.add(match.group(1))
             rows.append((match.group(1), match.group(2)))
         return rows
 

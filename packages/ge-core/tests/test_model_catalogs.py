@@ -236,6 +236,59 @@ async def test_agy_catalog_reports_a_missing_binary_as_unavailable(monkeypatch) 
     assert catalog.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
 
 
+async def test_agy_catalog_reports_an_unspawnable_binary_as_unavailable(
+    monkeypatch,
+) -> None:
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        raise PermissionError("agy")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+
+
+async def test_agy_catalog_refuses_a_catalog_past_the_row_ceiling(
+    monkeypatch,
+) -> None:
+    flood = b"".join(
+        f"claude-a{index}\tflood {index}\n".encode() for index in range(4097)
+    )
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return _CompletedProcess(flood, stderr=b"")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+
+
+async def test_agy_catalog_refuses_a_duplicate_slug(monkeypatch) -> None:
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return _CompletedProcess(b"claude-a\tone\nclaude-a\ttwo\n", stderr=b"")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
 async def test_agy_catalog_reports_a_timeout_as_unavailable(monkeypatch) -> None:
     spawned = asyncio.Event()
 

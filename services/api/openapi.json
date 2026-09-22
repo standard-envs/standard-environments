@@ -837,7 +837,7 @@
       },
       "AgyModelJobEnvSelectors": {
         "additionalProperties": false,
-        "description": "agy with a pinned judge model from the live `agy models` catalog.\n\nShape-validated, not a frozen list (462: a hand-typed one went stale).\n`AGY_MODEL_EFFORT` pairs per slug: required and exact for a slug whose\nsuffix names a tier (agy hard-rejects them without `--effort`), refused\nfor a slug with no such suffix.",
+        "description": "agy with a pinned judge model, shape-validated (462: a frozen list went\nstale); `AGY_MODEL_EFFORT` is required for a tier-suffixed slug, else refused.",
         "properties": {
           "AGY_MODEL_EFFORT": {
             "anyOf": [

@@ -396,13 +396,8 @@ class AgyJobEnvSelectors(BaseModel):
 
 
 class AgyModelJobEnvSelectors(BaseModel):
-    """agy with a pinned judge model from the live `agy models` catalog.
-
-    Shape-validated, not a frozen list (462: a hand-typed one went stale).
-    `AGY_MODEL_EFFORT` pairs per slug: required and exact for a slug whose
-    suffix names a tier (agy hard-rejects them without `--effort`), refused
-    for a slug with no such suffix.
-    """
+    """agy with a pinned judge model, shape-validated (462: a frozen list went
+    stale); `AGY_MODEL_EFFORT` is required for a tier-suffixed slug, else refused."""
 
     model_config = ConfigDict(extra="forbid")
 

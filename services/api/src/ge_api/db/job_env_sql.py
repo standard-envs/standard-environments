@@ -54,12 +54,8 @@ def _cli_judges() -> list:
 
 
 def render_exact_selector_check() -> str:
-    """The ``job_env`` row CHECK: exact registry pairs plus reviewed shapes.
-
-    A name whose registry is empty (462: every CLI judge is shape-admitted
-    now, so ``REWARDKIT_MODEL`` has no exact values left) contributes no
-    clause -- ``value IN ()`` is a Postgres syntax error, not a vacuous truth.
-    """
+    """The ``job_env`` row CHECK: exact registry pairs plus reviewed shapes; an
+    empty registry adds no clause (462), since ``value IN ()`` is a syntax error."""
     clauses = [
         "(name = '{name}' AND value IN ({values}))".format(
             name=name,
