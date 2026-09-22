@@ -67,18 +67,17 @@ required primary assignments for domain and capability.
 
 New dataset publications classify the retained task evidence after curation and
 before publication. OpenRouter's Jev decisions endpoint (`typesafe/jev-1.13`) is
-the primary classifier; the structured `openai/gpt-5.4-mini` fallback runs only
+the primary classifier. The structured `openai/gpt-5.4-mini` fallback runs only
 for transport, schema, confidence, ambiguity, or capacity failures. An
-unresolved task stops publication. The canonical report is retained in the
-envelope and its classifier run plus assignments are written atomically with the
-publication.
+unresolved task stops publication. The envelope retains the canonical report.
+Publication writes its classifier run and assignments atomically.
 
 Both the Temporal workflow and direct canonical CLI require that report for a
 new write. The CLI accepts only canonical JSON via `--taxonomy-report`. A report
 is installed through a same-directory temporary file and exclusive link, so a
 worker crash cannot leave a partial document at the authoritative path. When
-both OpenRouter routes fail in transport, Temporal retries the classify activity;
-schema, confidence, capacity, and unresolved decisions remain terminal.
+both OpenRouter routes fail in transport, Temporal retries the classify activity.
+Schema, confidence, capacity, and unresolved decisions remain terminal.
 
 Task reads expose canonical assignment arrays while preserving scalar `domain`
 and `category` as primary-label compatibility projections. Dataset filters accept
@@ -88,17 +87,18 @@ are stored and displayed by task reads but are not a benchmark filter in v1.
 During rollout, dataset filters also match the legacy scalar values so existing
 benchmarks remain discoverable before the controlled backfill reaches them.
 The backfill records unresolved attempts and orders never-attempted tasks first,
-then the oldest unresolved attempt, preventing a full unresolved batch from
-starving later tasks. It shares publication's task-identity advisory locks and
-rechecks assignments after locking before it spends classifier calls.
+then the oldest unresolved attempt. This order prevents a full unresolved batch
+from starving later tasks. The backfill shares publication's task-identity
+advisory locks and rechecks assignments after locking before calling a classifier.
 
 ## Benchmark discovery
 
 The Benchmarks screen filters current publications (one newest publication per
-name) with searchable multi-select Domain and Capability selectors populated from the controlled registry.
-Stable keys are stored in URLs while human labels are rendered in the controls.
+name) with searchable multi-select Domain and Capability selectors populated from
+the controlled registry. URLs store stable keys, and the controls display labels.
 
-`GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the deprecated `category` alias, and `search_tasks=false`.
+`GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
+deprecated `category` alias, and `search_tasks=false`.
 Keyword search is a case-insensitive literal substring of benchmark name,
 organization, or description. Opting into task search additionally examines
 member-task name, title, summary, domain, category, and tags. It never fetches
@@ -117,10 +117,12 @@ counts retain their existing visibility and grade eligibility rules. The respons
 adds nullable `matching_task_count`: populated for taxonomy or opted-in task
 search, otherwise null. `task_count` remains the full publication inventory.
 
-`GET /datasets/facets` takes the same filters and returns `domains`, `capabilities`, and a compatibility `categories` alias, each containing stable keys, labels, values, and distinct benchmark counts. Counts represent
-distinct current benchmarks with matching visible members, not task totals. Each
-facet applies the other filters while omitting its own selection. Blank labels
-are omitted; options sort by count descending, then label.
+`GET /datasets/facets` takes the same filters and returns `domains`,
+`capabilities`, and a compatibility `categories` alias. Each contains stable
+keys, labels, values, and distinct benchmark counts. Counts represent distinct
+current benchmarks with matching visible members, not task totals. Each facet
+applies the other filters while omitting its own selection. Blank labels are
+omitted; options sort by count descending, then label.
 
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.

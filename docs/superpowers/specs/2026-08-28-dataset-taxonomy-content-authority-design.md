@@ -24,10 +24,10 @@ industries such as Private Equity with work types such as Research and Code.
 
 ## 2026-09-22 controlled-taxonomy amendment
 
-This amendment supersedes the earlier decisions that domain/category remain open vocabularies,
-that missing values remain publishable, and that classification never calls a model. Those rules
-produced hundreds of spelling, granularity, subject, capability, and environment variants in the
-same selectors.
+This amendment supersedes three earlier decisions: domain/category remain open vocabularies,
+missing values remain publishable, and classification never calls a model. Those rules produced
+hundreds of variants in the same selectors. The variants differ in spelling, granularity, subject,
+capability, and environment.
 
 The canonical taxonomy is now versioned and closed across three independent axes:
 
@@ -35,23 +35,23 @@ The canonical taxonomy is now versioned and closed across three independent axes
   required primary term.
 - **Capability** replaces the product word Category, has 16 terms, at most five assignments, and
   one required primary term.
-- **Environment** describes the interaction surface and has nine terms with at most three
+- **Environment** describes the interaction interface and has nine terms with at most three
   assignments. It is stored for inspection but is not a benchmark filter in this release.
 
 The exact keys, labels, definitions, order, and selection policies live in
-`packages/ge-core/src/ge_core/task_taxonomy.py`. Stable keys travel in URLs and storage; labels are
+`packages/ge-core/src/ge_core/task_taxonomy.py`. URLs and storage use stable keys. Labels are
 display text. `tasks.domain` and `tasks.category` remain compatibility projections of the primary
 domain and capability labels.
 
-The taxonomy shape follows recurring divisions in public benchmark catalogs and papers: subject
-or scenario, capability or task type, and interaction environment. The implementation was checked
-against [HELM](https://arxiv.org/abs/2211.09110),
+Public benchmark catalogs and papers commonly divide taxonomies by subject or scenario, capability
+or task type, and interaction environment. The design was compared with
+[HELM](https://arxiv.org/abs/2211.09110),
 [BIG-bench](https://arxiv.org/abs/2206.04615),
 [Hugging Face Tasks](https://huggingface.co/tasks),
 [AgentBench](https://arxiv.org/abs/2308.03688),
 [GAIA](https://arxiv.org/abs/2311.12983),
 [WorkArena](https://arxiv.org/abs/2403.07718), and
-[OSWorld](https://arxiv.org/abs/2404.07972). These sources informed the axes and coverage; the GE
+[OSWorld](https://arxiv.org/abs/2404.07972). These sources informed the axes and coverage. The GE
 registry remains a product-owned versioned contract.
 
 ### Classification and publication
