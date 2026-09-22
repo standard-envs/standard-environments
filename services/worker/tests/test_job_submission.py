@@ -2101,7 +2101,7 @@ async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrappe
         / str(job.job_id)
     )
 
-    async def exposed_source(_session, _job, *, bundle_root) -> None:
+    async def exposed_source(_session, _job, *, bundle_root, storage=None) -> None:
         wrapper.mkdir(parents=True, exist_ok=True)  # what the real one leaves behind
 
     monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)
@@ -4762,7 +4762,7 @@ async def test_a_regrade_whose_image_cannot_be_staged_fails_at_the_grader_stage(
         / str(job.job_id)
     )
 
-    async def exposed_source(_session, _job, *, bundle_root) -> None:
+    async def exposed_source(_session, _job, *, bundle_root, storage=None) -> None:
         wrapper.mkdir(parents=True, exist_ok=True)  # what the real one leaves behind
 
     monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)

@@ -98,6 +98,7 @@ from ge_api.services.jobs import (
     bounded_tree_digest,
     prepare_grading_retry,
     prepare_task_job,
+    shipped_regrade_root,
 )
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
@@ -1482,6 +1483,7 @@ class JobService:
                     session,
                     job,
                     bundle_root=self._services.settings.bundle_root,
+                    storage=self._services.storage,
                 )
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
             logger.exception("failed to materialise bundle for %s", job.job_id)
@@ -2244,12 +2246,15 @@ class JobService:
             / "regrade-sources"
             / str(job.job_id)
         )
-        try:
-            await asyncio.to_thread(_remove_grading_retry_wrapper, wrapper)
-        except FileNotFoundError:
-            return
-        except OSError:
-            logger.warning("could not discard grading retry wrapper for %s", job.job_id)
+        # 457: the trial `_shipped_trial_dir` rebuilt from the bucket sits beside it.
+        rebuilt = shipped_regrade_root(self._services.settings.bundle_root, job.job_id)
+        for tree in (wrapper, rebuilt):
+            try:
+                await asyncio.to_thread(_remove_grading_retry_wrapper, tree)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                logger.warning("could not discard grading retry wrapper for %s", tree)
 
     async def _ack_terminal(
         self,

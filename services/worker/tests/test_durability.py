@@ -3739,6 +3739,35 @@ async def test_grading_retry_terminal_removes_only_its_source_wrapper(
     assert (retained / "result.json").read_text() == "retained"
 
 
+@pytest.mark.parametrize(
+    "terminal", [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
+)
+async def test_grading_retry_terminal_removes_the_tree_rebuilt_from_the_bucket(
+    session, users, worker_settings, tmp_path, terminal
+) -> None:
+    """457: `_shipped_trial_dir` rebuilds a trial at `<wrapper>-shipped`; the
+    wrapper's removal left that tree behind on every regrade."""
+    runner = FakeRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await service.claim_and_launch(session)
+    wrapper, _retained = await _add_grading_retry_wrapper(
+        session, service, job, tmp_path
+    )
+    rebuilt = wrapper.with_name(f"{wrapper.name}-shipped")
+    (rebuilt / "jobs").mkdir(parents=True)
+    (rebuilt / "jobs" / "result.json").write_text("from the bucket")
+
+    runner.status_value = terminal
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is terminal
+    assert not wrapper.exists()
+    assert not rebuilt.exists()
+
+
 async def test_exhausted_terminalization_removes_only_grading_retry_wrapper(
     session, users, worker_settings, tmp_path
 ) -> None:

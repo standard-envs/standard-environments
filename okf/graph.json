@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T15:27:24.045985+00:00",
+    "extracted_at": "2026-09-22T15:52:57.362612+00:00",
     "root_path": ".",
     "node_count": 371,
     "edge_count": 904,
@@ -558,8 +558,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b44c99e193c01aab921facd15063962b797fe21a31b65060c45b9cc1b773b35d",
-        "word_count": 8317,
+        "sha256": "34cbbca4e3c9ce79675972a0cd7739cc720fc93060c6b05bc3160417a826181f",
+        "word_count": 8365,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-21T19:57:19Z",
+      "timestamp": "2026-09-22T14:17:03Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c05f4862cfbb398352f7fb4685ad90d46d43b0b95c34ceaf32a4da5689af20f1",
-        "word_count": 5988,
+        "sha256": "3bced72be4e1437cdd2048ce76ebfa198c54e73a58dfa90d756c54b897a5ffdb",
+        "word_count": 6019,
         "verified_count": 1
       }
     },
@@ -1673,13 +1673,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-22T14:15:38Z",
+      "timestamp": "2026-09-22T14:50:08Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f59a9ce7f6c2e5eea09c340388eb194b3c13a244b7ab83cdb2a0c7fb9abb3a6b",
-        "word_count": 3548,
+        "sha256": "a0faf9d9c5d70de651f96354baa45d53aebc198baad829131ec9c018ed35e173",
+        "word_count": 3625,
         "verified_count": 1
       }
     },
@@ -11996,7 +11996,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 618,
+        "line_number": 622,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -13023,7 +13023,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 421,
+        "line_number": 424,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13037,7 +13037,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 422,
+        "line_number": 425,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13052,7 +13052,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 423,
+        "line_number": 426,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13066,7 +13066,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 423,
+        "line_number": 426,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13080,7 +13080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 433,
+        "line_number": 436,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13094,7 +13094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 532,
+        "line_number": 535,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17972,7 +17972,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 184,
+        "line_number": 192,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -17986,7 +17986,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 292,
+        "line_number": 300,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -18000,7 +18000,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 355,
+        "line_number": 363,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
