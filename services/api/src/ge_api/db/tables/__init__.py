@@ -146,6 +146,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupTarget,
     RunGroupTask,
 )
+from ge_api.db.tables.run_purges import RunPurge, RunPurgeJobOutcome
 from ge_api.db.tables.runner_image_builds import RunnerImageBuild
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
@@ -260,6 +261,8 @@ __all__ = [
     "RunGroupSampleOrdinal",
     "RunGroupTarget",
     "RunGroupTask",
+    "RunPurge",
+    "RunPurgeJobOutcome",
     "Rfq",
     "RfqDomainTag",
     "RfqRequiredApp",

@@ -87,6 +87,9 @@ async def list_runs_route(
     since: Annotated[
         datetime | None, Query(description="Submitted at or after this instant")
     ] = None,
+    include_purged: Annotated[
+        bool, Query(description="Also list runs whose files an admin purged")
+    ] = False,
     sort: Annotated[RunSort, Query()] = RunSort.SUBMITTED_AT,
     order: Annotated[SortOrder, Query()] = SortOrder.DESC,
     limit: Annotated[int, Query(ge=1)] = 50,
@@ -139,6 +142,7 @@ async def list_runs_route(
         submitted_by=submitted_by,
         q=q,
         since=since,
+        include_purged=include_purged,
         sort=sort,
         order=order,
         limit=limit,

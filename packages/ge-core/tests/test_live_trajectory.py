@@ -154,6 +154,20 @@ def test_batch_append_repairs_a_partial_crash_tail(tmp_path: Path) -> None:
     assert steps.read_bytes().endswith(b"\n")
 
 
+def test_an_ordinary_batch_carries_no_restart_key_for_a_reader_one_release_behind(
+    tmp_path: Path,
+) -> None:
+    """450 review P1: `LiveStepBatch` forbids extra keys, so a VM writing
+    `"restart": false` on every batch would wedge an API without the field."""
+    trial = _trial(tmp_path)
+    append_step_batch(trial, _batch(1))
+
+    record = (trial / ".ge-live" / "steps.jsonl").read_text().splitlines()[0]
+
+    assert '"restart"' not in record
+    assert read_latest_step_batch(trial) == _batch(1)
+
+
 def test_concurrent_batch_writers_are_serialized(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

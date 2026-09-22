@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * User settings — credentials plus admin-only dataset publication controls.
+ * User settings — credentials plus the admin-only sections in `settings-sections.ts`.
  *
  * Thin, like every other host in this app: it fetches, it decides what the
  * viewer may do, and it hands a layout config to `ModuleHost`. Nothing inside
@@ -25,12 +25,25 @@ import { cn } from "@/lib/utils";
 
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
+import { FailedRuns } from "./failed-runs";
+import {
+  SETTINGS_SECTIONS,
+  settingsSectionHref,
+  type SettingsSection,
+} from "./settings-sections";
 
-export type SettingsSection = "credentials" | "dataset-imports";
+export type { SettingsSection };
+
+const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
+  credentials: () => <CredentialsSettingsSection />,
+  "dataset-imports": () => <DatasetImports />,
+  "failed-runs": () => <FailedRuns />,
+};
 
 export function SettingsSurface({ section }: { section: SettingsSection }) {
   const { identity, capabilities } = useIdentity();
-  const canViewImports = capabilities.isAdmin;
+  const current = SETTINGS_SECTIONS.find((each) => each.id === section)!;
+  const allowed = !current.adminOnly || capabilities.isAdmin;
 
   return (
     <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-hidden">
@@ -54,46 +67,32 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
         aria-label="Settings sections"
         className="flex gap-1 border-b border-border bg-panel/75 px-4 py-2 backdrop-blur"
       >
-        <Link
-          href="/settings"
-          aria-current={section === "credentials" ? "page" : undefined}
-          className={cn(
-            buttonVariants({
-              variant: section === "credentials" ? "default" : "ghost",
-              size: "sm",
-            }),
-          )}
-        >
-          Credentials
-        </Link>
-        {canViewImports ? (
+        {SETTINGS_SECTIONS.filter(
+          (each) => !each.adminOnly || capabilities.isAdmin,
+        ).map((each) => (
           <Link
-            href="/settings?section=dataset-imports"
-            aria-current={section === "dataset-imports" ? "page" : undefined}
+            key={each.id}
+            href={settingsSectionHref(each.id)}
+            aria-current={section === each.id ? "page" : undefined}
             className={cn(
               buttonVariants({
-                variant:
-                  section === "dataset-imports" ? "default" : "ghost",
+                variant: section === each.id ? "default" : "ghost",
                 size: "sm",
               }),
             )}
           >
-            Dataset imports
+            {each.label}
           </Link>
-        ) : null}
+        ))}
       </nav>
 
       <div className="min-h-0 overflow-y-auto">
-        {section === "dataset-imports" ? (
-          canViewImports ? (
-            <DatasetImports />
-          ) : (
-            <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
-              Dataset imports are not available for this identity.
-            </p>
-          )
+        {allowed ? (
+          SECTION_BODY[section]()
         ) : (
-          <CredentialsSettingsSection />
+          <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
+            {current.label} are not available for this identity.
+          </p>
         )}
       </div>
     </div>
