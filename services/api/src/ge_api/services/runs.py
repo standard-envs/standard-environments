@@ -620,10 +620,7 @@ async def _trial_evidence_by_job(
         configurations.setdefault(job_id, {}).setdefault(digest, configuration)
     return (
         {job_id: tuple(ids) for job_id, ids in trials.items()},
-        {
-            job_id: tuple(configs.values())
-            for job_id, configs in configurations.items()
-        },
+        {job_id: tuple(configs.values()) for job_id, configs in configurations.items()},
         unresolved,
     )
 

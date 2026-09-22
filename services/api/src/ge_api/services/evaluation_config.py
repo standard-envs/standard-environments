@@ -81,10 +81,9 @@ def _model_identity(
         if not requested.startswith(expected_prefix):
             return None
         gateway_model = requested.removeprefix(expected_prefix)
-    if (
-        observed_name != channel.reported_model(gateway_model)
-        or model_info.get("provider") not in channel.reported_providers(gateway_model)
-    ):
+    if observed_name != channel.reported_model(gateway_model) or model_info.get(
+        "provider"
+    ) not in channel.reported_providers(gateway_model):
         return None
 
     if is_self_hosted_alias(gateway_model):

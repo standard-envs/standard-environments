@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T21:17:41.842673+00:00",
+    "extracted_at": "2026-09-22T22:10:38.341885+00:00",
     "root_path": ".",
-    "node_count": 371,
-    "edge_count": 904,
-    "density": 0.006586,
+    "node_count": 373,
+    "edge_count": 906,
+    "density": 0.006529,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -729,8 +729,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b838cf89442fdd6381b0c18fcdabacfb876eea0d0e2c487ffaa402956448796d",
-        "word_count": 4672,
+        "sha256": "258ea67cd8323973633aaedc6f1ba73fcfeb5d897c0bb51c033c4e05772bbe95",
+        "word_count": 4984,
         "verified_count": 1
       }
     },
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "af986d1d3e0f0bd44cfdfb6b70a15803abbac9326d166248dc095a94182ba8fa",
+        "sha256": "79d8a7651ad6315e0c4364d83cf07e7448849956cad1e6d1683b1f587a4709d2",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1730,7 +1730,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c5fd902623e649262ad13efd7a6cf57b269491b0a4686323e8b99bbc43928415",
+        "sha256": "904cb273417c9d56e423aeced344e5b314d0671acb8a0086bf4d5ed33e5014af",
         "word_count": 921,
         "verified_count": 1
       }
@@ -4202,6 +4202,44 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/manifest.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/evaluation_config.py",
+      "label": "Evaluation Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/evaluation_config.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/evaluation_config.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/evaluation_config_backfill.py",
+      "label": "Evaluation Config Backfill",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/evaluation_config_backfill.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/evaluation_config_backfill.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -12919,6 +12957,30 @@
     },
     {
       "source": "okf/architectures/run-outcome-classification.md",
+      "target": "services/api/src/ge_api/services/evaluation_config.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/evaluation_config.py"
+      }
+    },
+    {
+      "source": "okf/architectures/run-outcome-classification.md",
+      "target": "services/api/src/ge_api/services/evaluation_config_backfill.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/evaluation_config_backfill.py"
+      }
+    },
+    {
+      "source": "okf/architectures/run-outcome-classification.md",
       "target": "services/api/src/ge_api/services/run_groups.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -14879,7 +14941,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 138,
+        "line_number": 139,
         "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
