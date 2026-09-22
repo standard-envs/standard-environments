@@ -109,9 +109,9 @@ function BenchmarkDetailForDataset({
     selectedTaskIds: new Set<string>(),
     wholeBenchmarkSelected: false,
   }));
-  /* Which task's runs are unfolded inline (principal, 2026-08-26: the runs
-     click shows THAT task's runs, not the whole Results tab). */
-  const [expandedRuns, setExpandedRuns] = useState<string | null>(null);
+  /* Independently expanded task results. Bulk expansion is page-scoped and
+     never changes task selection. */
+  const [expandedRuns, setExpandedRuns] = useState<Set<string>>(() => new Set());
 
   /** Return to page one so a narrower filter cannot strand the offset. */
   function filter(next: { search?: string; domain?: string; category?: string }) {
@@ -171,6 +171,27 @@ function BenchmarkDetailForDataset({
     : ({ mode: "subset", taskIds: [...selectedTaskIds] } as const);
 
   const pageTaskIds = page?.items.map((task) => task.id) ?? [];
+  const pageGradedTaskIds = page?.items
+    .filter((task) => (runCounts.get(qualifiedTaskName(task)) ?? 0) > 0)
+    .map((task) => task.id) ?? [];
+  const allPageRunsExpanded =
+    pageGradedTaskIds.length > 0 &&
+    pageGradedTaskIds.every((taskId) => expandedRuns.has(taskId));
+
+  function toggleAllPageRuns() {
+    setExpandedRuns(
+      allPageRunsExpanded ? new Set() : new Set(pageGradedTaskIds),
+    );
+  }
+
+  function toggleTaskRuns(taskId: string) {
+    setExpandedRuns((current) => {
+      const next = new Set(current);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  }
   const pageUnselectedIds = pageTaskIds.filter((id) => !selectedTaskIds.has(id));
   const pageSelectedCount = pageTaskIds.length - pageUnselectedIds.length;
   const pageFullySelected =
@@ -441,6 +462,11 @@ function BenchmarkDetailForDataset({
               Select entire benchmark ({totalTaskCount} tasks)
             </Button>
           ) : null}
+          {pageGradedTaskIds.length > 0 ? (
+            <Button size="sm" variant="ghost" onClick={toggleAllPageRuns}>
+              {allPageRunsExpanded ? "Hide all graded runs" : "Show all graded runs"}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -570,12 +596,8 @@ function BenchmarkDetailForDataset({
                         <button
                           type="button"
                           className="text-left underline decoration-dotted"
-                          aria-expanded={expandedRuns === task.id}
-                          onClick={() =>
-                            setExpandedRuns(
-                              expandedRuns === task.id ? null : task.id,
-                            )
-                          }
+                          aria-expanded={expandedRuns.has(task.id)}
+                          onClick={() => toggleTaskRuns(task.id)}
                         >
                           {count} graded {count === 1 ? "run" : "runs"}
                         </button>
@@ -613,7 +635,7 @@ function BenchmarkDetailForDataset({
                     </span>
                   </td>
                 </tr>
-                {expandedRuns === task.id ? (
+                {expandedRuns.has(task.id) ? (
                   <tr className="border-b border-border-soft bg-elev/50">
                     <td colSpan={8} className="px-3.5 py-2">
                       <TaskRunExpansion
@@ -718,7 +740,7 @@ function TaskRunExpansion({ taskId, devUserId }: { taskId: string; devUserId: st
           <table aria-label="Completed graded runs" className="w-full text-left">
             <thead>
               <tr className="border-b border-border-soft text-faint">
-                {["Date ran (UTC)", "Model", "Harness", "Best grade", "Trials", "Cost", "Details"].map((heading) => (
+                {["Date ran (UTC)", "Model", "Harness", "Reasoning", "Best grade", "Trials", "Cost", "Details"].map((heading) => (
                   <th key={heading} scope="col" className="px-3 py-2 font-normal">{heading}</th>
                 ))}
               </tr>
@@ -726,13 +748,23 @@ function TaskRunExpansion({ taskId, devUserId }: { taskId: string; devUserId: st
             <tbody>
               {page.items.map((run) => {
                 const date = run.startedAt ?? run.submittedAt;
+                const configurations = run.evaluationConfigurations ?? [];
+                const configuration = configurations.length === 1 ? configurations[0] : null;
+                const reasoning = configurations.length === 0
+                  ? "unspecified"
+                  : [...new Set(configurations.map((item) => item.reasoningEffort))].join(" + ");
                 return (
                   <tr key={run.jobId} className="border-b border-border-soft align-top">
                     <td className="whitespace-nowrap px-3 py-2">
                       <time dateTime={date}>{new Date(date).toISOString().slice(0, 16).replace("T", " ")}</time>
                     </td>
-                    <td className="px-3 py-2 text-muted">{run.model ?? "runtime default"}</td>
-                    <td className="px-3 py-2 text-muted">{run.agent ?? "—"}</td>
+                    <td className="px-3 py-2 text-muted">
+                      {configuration ? `${configuration.modelProvider}/${configuration.modelName}` : run.model ?? "runtime default"}
+                    </td>
+                    <td className="px-3 py-2 text-muted">
+                      {configuration ? `${configuration.harness} ${configuration.harnessVersion}` : run.agent ?? "—"}
+                    </td>
+                    <td className="px-3 py-2 text-muted">{reasoning.replace("provider_default", "provider default")}</td>
                     <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                     <td className="px-3 py-2">{run.trialIds.length}</td>
                     <td className="px-3 py-2">{run.costUsd === null ? "—" : `$${run.costUsd.toFixed(2)}`}</td>

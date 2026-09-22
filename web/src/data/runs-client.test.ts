@@ -147,7 +147,29 @@ describe("fetchRuns", () => {
       finishedAt: "2026-08-27T02:17:41Z",
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
+      evaluationConfigurations: [],
     });
+  });
+
+  it("maps strict evaluation configuration including reasoning effort", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({
+      evaluation_configurations: [{
+        digest: `sha256:${"a".repeat(64)}`,
+        model_provider: "openai",
+        model_name: "gpt-5.5",
+        harness: "codex",
+        harness_version: "1.2.3",
+        reasoning_effort: "xhigh",
+        agent_options: { reasoning_effort: "xhigh" },
+        judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+      }],
+    })])));
+
+    const result = await fetchRuns();
+
+    expect(result?.items[0]?.evaluationConfigurations).toEqual([
+      expect.objectContaining({ harnessVersion: "1.2.3", reasoningEffort: "xhigh" }),
+    ]);
   });
 
   it("accepts a job held on its image pre-flight stages (427 Codex)", async () => {

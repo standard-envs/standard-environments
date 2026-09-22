@@ -899,7 +899,19 @@ describe("BenchmarkDetail", () => {
       query?.taskId
         ? {
             items: [
-              run({ taskName: "world131-ib-05" }),
+              run({
+                taskName: "world131-ib-05",
+                evaluationConfigurations: [{
+                  digest: `sha256:${"a".repeat(64)}`,
+                  modelProvider: "openai",
+                  modelName: "gpt-5.5",
+                  harness: "codex",
+                  harnessVersion: "1.2.3",
+                  reasoningEffort: "xhigh",
+                  agentOptions: { reasoning_effort: "xhigh" },
+                  judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+                }],
+              }),
               run({
                 jobId: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c11",
                 taskName: "world131-ib-05",
@@ -931,6 +943,9 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("$0.00")).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Model" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Harness" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Reasoning" })).toBeInTheDocument();
+    expect(within(table).getByText("codex 1.2.3")).toBeInTheDocument();
+    expect(within(table).getByText("xhigh")).toBeInTheDocument();
     expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next graded runs" })).toBeDisabled();
@@ -943,6 +958,36 @@ describe("BenchmarkDetail", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("shows every graded run on the visible page without selecting tasks", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const tasks = [task(1), task(2)];
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: tasks, total: 2, limit: 50, offset: 0,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set<string>(),
+      names: new Set(tasks.map(qualifiedTaskName)),
+      runCounts: new Map(tasks.map((item) => [qualifiedTaskName(item), 1])),
+      truncated: false,
+    });
+    const results = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
+      items: [run({ taskId: query?.taskId ?? null })],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    }));
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+
+    expect(await screen.findAllByRole("table", { name: "Completed graded runs" })).toHaveLength(2);
+    expect(results).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeInTheDocument();
   });
 
   it("refreshes zero grade counts and open results without refreshing static queries", async () => {

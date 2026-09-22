@@ -137,6 +137,16 @@ const runWireSchema = z.object({
   finished_at: z.string().datetime({ offset: true }).nullable().default(null),
   submitted_by: z.string().nullable().default(null),
   trial_ids: z.array(z.string().uuid()).default([]),
+  evaluation_configurations: z.array(z.object({
+    digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    model_provider: z.string(),
+    model_name: z.string(),
+    harness: z.string(),
+    harness_version: z.string(),
+    reasoning_effort: z.string(),
+    agent_options: z.record(z.string(), z.unknown()),
+    judge: z.object({ backend: z.string(), model: z.string(), effort: z.string() }),
+  })).default([]),
 });
 
 const runPageWireSchema = z.object({
@@ -184,6 +194,18 @@ export interface Run {
   /** Who submitted it. Compared against the viewer to decide "own run". */
   readonly submittedBy: string | null;
   readonly trialIds: readonly string[];
+  readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
+}
+
+export interface EvaluationConfiguration {
+  readonly digest: string;
+  readonly modelProvider: string;
+  readonly modelName: string;
+  readonly harness: string;
+  readonly harnessVersion: string;
+  readonly reasoningEffort: string;
+  readonly agentOptions: Readonly<Record<string, unknown>>;
+  readonly judge: { readonly backend: string; readonly model: string; readonly effort: string };
 }
 
 export interface RunPage {
@@ -307,6 +329,16 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     finishedAt: wire.finished_at,
     submittedBy: wire.submitted_by,
     trialIds: wire.trial_ids,
+    evaluationConfigurations: wire.evaluation_configurations.map((configuration) => ({
+      digest: configuration.digest,
+      modelProvider: configuration.model_provider,
+      modelName: configuration.model_name,
+      harness: configuration.harness,
+      harnessVersion: configuration.harness_version,
+      reasoningEffort: configuration.reasoning_effort,
+      agentOptions: configuration.agent_options,
+      judge: configuration.judge,
+    })),
   };
 }
 
