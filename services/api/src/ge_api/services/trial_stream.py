@@ -1,5 +1,6 @@
 """Resolve an authorized live-trial reference: a batch lane streams straight from
-its bucket and the database (445); the docker lane reads its own files."""
+its bucket and the database (445); a local lane reads its own files while it
+holds them and, once shipped (457), the database the same way a batch lane does."""
 
 from __future__ import annotations
 
@@ -32,9 +33,11 @@ from ge_api.services.job_logs import (
 from ge_api.services.results import AGENT_TRIAL_NAME_KEY
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
+    LOCAL_SHIP_LANES,
     LaneOutputStorage,
     LaneOutputUnavailable,
     LiveRelayStore,
+    local_run_folder,
 )
 from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
@@ -295,6 +298,12 @@ async def may_continue_trial_stream(
     return True
 
 
+def _local_output_present(job: JobSubmission) -> bool:
+    """457: whether this host still holds the local lane's run folder."""
+    folder = local_run_folder(job)
+    return folder is not None and folder.is_dir()
+
+
 async def _open_relay(
     live_relay_store: LiveRelayStore | None, job: JobSubmission, trial_name: str
 ) -> tuple[RelayTrialStream, LiveStreamMeta] | None:
@@ -449,14 +458,23 @@ async def resolve_trial_stream(
             relay=relay,
             trial_name=trial_name,
         )
-    if (
-        trial is not None
-        and live_relay_store is not None
-        and job.environment in REMOTE_PHASE_LANES
-        and job.status in _TERMINAL_STATE
-    ):
-        # 445: ingested, but nothing pushed under a name we know (pre-link, or aged
-        # out): the database is the state and the shipped tree is the document.
+    nothing_live = job.status in _TERMINAL_STATE and (
+        (live_relay_store is not None and job.environment in REMOTE_PHASE_LANES)
+        or (job.environment in LOCAL_SHIP_LANES and not _local_output_present(job))
+    )
+    if nothing_live and trial is None:
+        # A stream-ref reference never looks up the trial row above; an
+        # ingested trial has one by job id and name regardless.
+        trial = await session.scalar(
+            sa.select(Trial).where(
+                Trial.job_id == job_id, Trial.trial_name == trial_name
+            )
+        )
+    if nothing_live and trial is not None:
+        # 445/457: nothing live left to read -- a batch bucket with nothing pushed
+        # under this name, or a local lane whose folder is already shipped and
+        # gone (`read_meta` only trusts a live writer's own files, never a
+        # materialised copy). The database is the state.
         return ResolvedTrialStream(
             trial_dir=None,
             meta=LiveStreamMeta(

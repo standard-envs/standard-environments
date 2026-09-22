@@ -725,6 +725,62 @@ async def test_a_shipped_docker_job_serves_its_log_from_the_bucket(tmp_path) -> 
 
 
 @pytest.mark.anyio
+async def test_log_route_serves_a_shipped_docker_job_once_the_folder_is_gone(
+    tmp_path,
+) -> None:
+    """457: `GET /jobs/{id}/logs` still works once `_ship_local_output` removes
+    the folder -- the same tree `test_a_shipped_docker_job_serves_its_log_from_
+    the_bucket` proves at the service layer, exercised through the route."""
+    import shutil
+
+    from ge_core.config import Settings, StorageSettings
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    job_dir = tmp_path / "runs" / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    output_dir.mkdir(parents=True)
+    (job_dir / "harbor.log").write_text("harbor: shipped and gone\n")
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(job_dir)
+    shutil.rmtree(job_dir)
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=None,
+        status=RunStatus.SUCCEEDED,
+        terminal_status=RunStatus.SUCCEEDED,
+        credential_for=lambda role: None,
+        environment="docker",
+        output_dir=str(output_dir),
+        external_ref=None,
+    )
+    phase = SimpleNamespace(phase="grader", output_digest=stored.digest)
+
+    async def scalars(stmt):  # noqa: ANN001 -- only the phases query names a job
+        return [phase] if "job_provider_phases" in str(stmt).lower() else []
+
+    session = SimpleNamespace(get=AsyncMock(return_value=job), scalars=scalars)
+    settings = Settings(storage=StorageSettings(root=tmp_path / "cas"))
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        user_id="owner", is_admin=False
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=settings, secrets=None, storage=storage
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/jobs/{job_id}/logs")
+
+    assert response.status_code == 200, response.text
+    assert response.json()[0]["content"] == "harbor: shipped and gone\n"
+
+
+@pytest.mark.anyio
 async def test_a_local_lane_read_borrows_the_applications_storage(tmp_path) -> None:
     """PR 451 Codex P1: every read built a `GcsStorage`, whose constructor validates
     the bucket with blocking retries; the resolver then closed it."""
