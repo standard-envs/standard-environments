@@ -1687,6 +1687,12 @@ def grading_replacement_is_active(job: JobSubmission) -> bool:
     return job.status in (RunStatus.PENDING, RunStatus.RUNNING)
 
 
+def shipped_regrade_root(bundle_root: Path, job_id: UUID) -> Path:
+    """Where a regrade's trial is rebuilt from the bucket; the worker removes it
+    with the wrapper at the terminal ack."""
+    return bundle_root.parent / "regrade-sources" / f"{job_id}-shipped"
+
+
 async def _shipped_trial_dir(
     job: JobSubmission,
     source: JobSubmission,
@@ -1707,12 +1713,11 @@ async def _shipped_trial_dir(
     )
     if storage is None or ship_digest is None:
         raise JobSubmissionRefused("grading retry source outputs are unavailable")
-    root = bundle_root.parent / "regrade-sources" / f"{job.job_id}-shipped"
+    root = shipped_regrade_root(bundle_root, job.job_id)
     trial_dir = root / LOCAL_JOBS_SUBDIR / str(source.job_id) / trial.trial_name
-    if trial_dir.is_dir() and any(trial_dir.iterdir()):
-        return trial_dir
+    # Always rebuilt: a tree left by a claim killed mid-materialise is half built.
     if root.exists():
-        shutil.rmtree(root)
+        await asyncio.to_thread(shutil.rmtree, root)
     root.mkdir(parents=True)
     try:
         await storage.materialise_dir(

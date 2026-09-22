@@ -98,6 +98,7 @@ from ge_api.services.jobs import (
     bounded_tree_digest,
     prepare_grading_retry,
     prepare_task_job,
+    shipped_regrade_root,
 )
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
@@ -2246,7 +2247,8 @@ class JobService:
             / str(job.job_id)
         )
         # 457: the trial `_shipped_trial_dir` rebuilt from the bucket sits beside it.
-        for tree in (wrapper, wrapper.with_name(f"{wrapper.name}-shipped")):
+        rebuilt = shipped_regrade_root(self._services.settings.bundle_root, job.job_id)
+        for tree in (wrapper, rebuilt):
             try:
                 await asyncio.to_thread(_remove_grading_retry_wrapper, tree)
             except FileNotFoundError:
