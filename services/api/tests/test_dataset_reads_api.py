@@ -527,6 +527,9 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         cost_usd=1.0,
         include_runtime=True,
     )
+    failed_regrade = await _run(session, tasks[0], status=RunStatus.FAILED)
+    failed_regrade.retry_of_trial_id = first_trial.trial_id
+    await session.flush()
     second_time = first_time + timedelta(days=1)
     for index, task in enumerate(tasks):
         job = await _run(session, task, status=RunStatus.SUCCEEDED)
@@ -566,7 +569,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         120.0,
         2,
     )
-    assert (first["attempt_count"], first["imported_task_count"]) == (5, 1)
+    assert (first["attempt_count"], first["imported_task_count"]) == (6, 1)
     assert second["round_number"] == 2
     assert second["score"] == pytest.approx(0.2)
     assert (second["cost_usd"], second["cost_covered_tasks"]) == (None, 0)

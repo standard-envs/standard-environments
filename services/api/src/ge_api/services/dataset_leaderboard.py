@@ -132,10 +132,16 @@ async def dataset_leaderboard(
         .where(lineage.c.parent_trial_id.is_(None))
         .cte("regrade_roots")
     )
+    regrade_job = sa.orm.aliased(JobSubmission, name="regrade_job")
     attempt_counts = (
         sa.select(
             roots.c.root_trial_id,
-            sa.func.count().label("attempt_count"),
+            (sa.func.count(sa.distinct(regrade_job.job_id)) + 1).label("attempt_count"),
+        )
+        .select_from(roots)
+        .outerjoin(
+            regrade_job,
+            regrade_job.retry_of_trial_id == roots.c.leaf_trial_id,
         )
         .group_by(roots.c.root_trial_id)
         .cte("regrade_attempt_counts")
