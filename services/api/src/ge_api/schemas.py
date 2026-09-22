@@ -61,7 +61,6 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.job_env import (
-    AGY_JUDGE_MODEL_EFFORTS,
     is_claude_judge_model,
     is_codex_judge_model,
     is_openrouter_judge_route,
@@ -69,6 +68,8 @@ from ge_core.models.job_env import (
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import CODEX_MODEL_EFFORTS
 from ge_core.models.model_shapes import (
+    agy_model_efforts,
+    is_agy_model_id,
     is_cheaperinference_judge_route,
     is_self_hosted_judge_route,
 )
@@ -395,11 +396,12 @@ class AgyJobEnvSelectors(BaseModel):
 
 
 class AgyModelJobEnvSelectors(BaseModel):
-    """agy with a pinned judge model from the measured `agy models` catalog.
+    """agy with a pinned judge model from the live `agy models` catalog.
 
-    `AGY_MODEL_EFFORT` pairs per slug: required and exact for effort-tiered
-    slugs (agy hard-rejects them without `--effort`), refused for slugs
-    measured to reject the flag.
+    Shape-validated, not a frozen list (462: a hand-typed one went stale).
+    `AGY_MODEL_EFFORT` pairs per slug: required and exact for a slug whose
+    suffix names a tier (agy hard-rejects them without `--effort`), refused
+    for a slug with no such suffix.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -412,14 +414,15 @@ class AgyModelJobEnvSelectors(BaseModel):
     def _measured_pairing(self) -> AgyModelJobEnvSelectors:
         # Messages must not restate any supplied value (the judge name
         # included) -- `_validation_error_without_echo` keeps `msg` verbatim.
-        efforts = AGY_JUDGE_MODEL_EFFORTS.get(self.REWARDKIT_MODEL)
-        if efforts is None:
+        if not is_agy_model_id(self.REWARDKIT_MODEL):
             raise ValueError(
-                "REWARDKIT_MODEL is not a measured slug for the named judge backend"
+                "REWARDKIT_MODEL is not an admissible model slug for the "
+                "named judge backend"
             )
-        if efforts and self.AGY_MODEL_EFFORT not in efforts:
+        required = agy_model_efforts(self.REWARDKIT_MODEL)
+        if required and self.AGY_MODEL_EFFORT not in required:
             raise ValueError("AGY_MODEL_EFFORT must be the slug's measured effort")
-        if not efforts and self.AGY_MODEL_EFFORT is not None:
+        if not required and self.AGY_MODEL_EFFORT is not None:
             raise ValueError("this slug rejects an effort argument")
         return self
 
