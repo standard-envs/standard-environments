@@ -17,6 +17,7 @@ from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveStreamMeta,
+    LiveTailCursor,
     read_meta,
     read_step_records,
     safe_trial_directory,
@@ -37,6 +38,25 @@ MAX_BATCHES_PER_READ = 64
 MAX_READ_BYTES = 32 * 1024 * 1024
 MAX_DISCOVERY_NAMES = 4096
 TRIAL_INDEX_NAME = "trials.json"
+#: 450: a fresh push finding the store already past sequence 0 writes this
+#: before its own batches -- no local steps.jsonl record ever holds it.
+_BOUNDARY_BATCH = (
+    LiveStepBatch(
+        cursor=LiveTailCursor(
+            source="",
+            device=0,
+            inode=0,
+            offset=0,
+            checkpoint_sha256=f"sha256:{'0' * 64}",
+            event_count=0,
+        ),
+        steps=[],
+        last_step_id=0,
+        restart=True,
+    )
+    .model_dump_json()
+    .encode()
+)
 
 
 def live_prefix(job_id: UUID | str, phase: str) -> str:
@@ -94,12 +114,21 @@ class LiveRelayPush:
 
     async def _sync_trial(self, name: str, trial: Path) -> int:
         state = self._trials.setdefault(name, _TrialPushState())
+        written = 0
         if not state.resumed:
             # A retried VM pushes over what the first one left: continue, never
             # overwrite (a spot preemption retries the same task, gcp_batch/client).
             state.sequence = await self._highest_sequence(name)
+            if state.sequence > 0:
+                # 450: no local offset for a trial the store already holds
+                # batches for -- mark the boundary before this execution's own.
+                state.sequence += 1
+                await self._store.write(
+                    f"{self._prefix}{name}/batches/{state.sequence:08d}.jsonl",
+                    _BOUNDARY_BATCH,
+                )
+                written += 1
             state.resumed = True
-        written = 0
         records, offset = read_step_records(trial, after_offset=state.offset)
         for record in records:  # the sequence never restarts, even on a rewrite
             state.sequence += 1
@@ -259,17 +288,19 @@ class LiveRelayReader:
         self, trial: str, *, after_sequence: int, after_step: int
     ) -> tuple[list[dict[str, Any]], int]:
         """(steps with an id past *after_step*, the sequence now reached). A Spot
-        retry pushes from step 1 again: `restarted` says so and its steps start over."""
+        retry pushes from step 1 again: `restarted` says so and its steps start
+        over. 450: a retry that dies before a step still marks this with a
+        boundary object, handled exactly like that first batch."""
         steps: list[dict[str, Any]] = []
         reached = after_sequence
         self.restarted = False
         seen_steps = after_sequence > 0
         for sequence, batch in await self.batches(trial, after_sequence=after_sequence):
             reached = sequence
-            if batch.steps and batch.steps[0].get("step_id") == 1:
+            if batch.restart or (batch.steps and batch.steps[0].get("step_id") == 1):
                 steps = []
                 if seen_steps:
-                    # 448: the viewer's cursor belongs to the execution that died.
+                    # 448/450: the viewer's cursor belongs to the execution that died.
                     self.restarted, after_step = True, 0
             seen_steps = seen_steps or bool(batch.steps)
             steps.extend(

@@ -124,6 +124,22 @@ class _Vm:
         shutil.rmtree(self.trial / ".ge-live")
         self._push = LiveRelayPush(self.store, job_id=self.job_id, phase="agent")
 
+    async def die_before_a_step(self) -> None:
+        """450: the replacement VM publishes fresh meta then dies -- no step
+        batch of its own ever reaches the bucket."""
+        write_meta(
+            self.trial,
+            LiveStreamMeta(
+                stream_ref=make_stream_ref(self.job_id, TRIAL_NAME),
+                trial_name=TRIAL_NAME,
+                agent_name="codex",
+                model_name="gpt-5.2",
+                state=LiveStreamState.RUNNING,
+                last_step_id=0,
+            ),
+        )
+        await self._push.sync(self.output)
+
     async def ship(self, job: JobSubmission, steps: list[dict]) -> None:
         """Harbor's own trajectory, unscrubbed, then the phase upload's handle."""
         (self.trial / "agent" / "trajectory.json").write_text(
@@ -259,6 +275,33 @@ async def test_a_viewer_past_a_retried_vms_steps_is_reset_and_shown_the_retry(
     assert events.index("event: reset\n") < events.index('"message":"retry 1"')
     assert events.index('"message":"retry 1"') < events.index('"message":"retry 2"')
     assert events.count("id: 1\n") == 1 and events.count("id: 2\n") == 1
+    assert "event: complete" in events
+
+
+async def test_a_dead_retry_resets_a_viewer_to_an_empty_preview_not_the_first_run(
+    client, session, api_app, users, stream_task, tmp_path
+) -> None:
+    """450: the replacement VM publishes meta and dies before a step, so the
+    bucket never gets a step-1 batch of its own. The viewer at step 3 still
+    gets `reset` and nothing after it -- not the dead execution's steps."""
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    for step_id in (1, 2, 3):
+        await vm.step(step_id, f"first execution {step_id}")
+    vm.retry()
+    await vm.die_before_a_step()
+    await vm.ship(job, [])
+    await _finish(session, job, stream_task)
+
+    response = await client.get(
+        f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+        headers={**as_user("dev-contributor"), "Last-Event-ID": "3"},
+    )
+
+    assert response.status_code == 200, response.text
+    events = response.text
+    assert "first execution" not in events
+    assert events.count("event: reset\n") == 1
+    assert "event: step\n" not in events
     assert "event: complete" in events
 
 

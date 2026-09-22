@@ -99,6 +99,9 @@ class LiveStepBatch(BaseModel):
     estimated_cost_usd: float | None = None
     total_tokens: int | None = None
     evidence_digests: dict[str, str] = Field(default_factory=dict)
+    #: 450: a relay-only boundary marker, never written locally -- no steps of
+    #: its own, standing in for a retry that pushed no first batch.
+    restart: bool = False
 
 
 def make_stream_ref(job_id: UUID | str, trial_name: str) -> str:
