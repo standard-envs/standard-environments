@@ -122,6 +122,57 @@ async def test_live_root_digests_keeps_a_regrades_retained_reference(
     assert digest in live
 
 
+async def test_live_root_digests_keeps_a_live_jobs_handle_only_root(
+    session, users
+) -> None:
+    """471: a live batch job that failed before ingest has no phase row; its
+    handle still names the tree readers serve, so the sweep must keep it."""
+    root = "sha256:" + "d" * 64
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            env=[],
+            credentials=[],
+            submitted_by=RUNNER,
+            kind="harbor_run",
+            status=RunStatus.FAILED,
+            environment="gcpbatch",
+            harbor_job_config={},
+            external_ref=json.dumps({"agent": {"output_digest": root}}),
+        )
+    )
+    await session.flush()
+
+    assert root in await live_root_digests(session, exclude_purged=True)
+
+
+async def test_sweep_delete_keeps_a_purged_root_a_live_handle_still_names(
+    session, users, tmp_path
+) -> None:
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(_tree(tmp_path / "tree", ("a.txt", b"a")))
+    await _purged_job(session, uuid4(), output_digest=stored.digest)
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            env=[],
+            credentials=[],
+            submitted_by=RUNNER,
+            kind="harbor_run",
+            status=RunStatus.FAILED,
+            environment="gcpbatch",
+            harbor_job_config={},
+            external_ref=json.dumps({"grader": {"output_digest": stored.digest}}),
+        )
+    )
+    await session.flush()
+
+    report = await sweep_content_store(session, storage, delete=True)
+
+    assert report.deleted == []
+    assert await storage.exists(stored.digest)
+
+
 async def test_sweep_keeps_a_purged_root_another_live_row_still_names(
     session, users, tmp_path
 ) -> None:

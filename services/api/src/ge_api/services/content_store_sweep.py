@@ -107,6 +107,36 @@ async def _column_digests(
     return digests
 
 
+def _handle_digests(external_ref: str | None) -> dict[str, str | None]:
+    """The agent/grader `output_digest` a runner handle carries, by phase."""
+    digests: dict[str, str | None] = {}
+    try:
+        reference = json.loads(external_ref or "{}")
+        for name in ("agent", "grader"):
+            record = reference.get(name)
+            if isinstance(record, dict):
+                digests[name] = record.get("output_digest")
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return digests
+
+
+async def _live_handle_digests(session: AsyncSession) -> set[str]:
+    """Unpurged jobs' handle roots (471): a job whose ingest never ran has no
+    phase row, and `run_outputs` still serves the tree the handle names."""
+    handles = await session.scalars(
+        sa.select(JobSubmission.external_ref).where(
+            JobSubmission.purged_at.is_(None), JobSubmission.external_ref.is_not(None)
+        )
+    )
+    return {
+        digest
+        for handle in handles
+        for digest in _handle_digests(handle).values()
+        if digest and _BARE_DIGEST.fullmatch(digest)
+    }
+
+
 async def live_root_digests(
     session: AsyncSession, *, exclude_purged: bool = False
 ) -> set[str]:
@@ -117,7 +147,7 @@ async def live_root_digests(
         roots |= await _column_digests(session, column, exclude_purged=False)
     for column in _JOB_SCOPED_COLUMNS:
         roots |= await _column_digests(session, column, exclude_purged=exclude_purged)
-    return roots
+    return roots | await _live_handle_digests(session)
 
 
 async def expand_manifest_leaves(storage: ObjectStorage, digest: str) -> frozenset[str]:
@@ -157,14 +187,9 @@ async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> li
     external_ref = await session.scalar(
         sa.select(JobSubmission.external_ref).where(JobSubmission.job_id == job_id)
     )
-    try:
-        reference = json.loads(external_ref or "{}")
-        for name in ("agent", "grader"):
-            record = reference.get(name)
-            if isinstance(record, dict) and not digests.get(name):
-                digests[name] = record.get("output_digest")
-    except (ValueError, TypeError, AttributeError):
-        pass
+    for name, digest in _handle_digests(external_ref).items():
+        if not digests.get(name):
+            digests[name] = digest
     seen: list[str] = []
     for digest in digests.values():
         if digest and _BARE_DIGEST.fullmatch(digest) and digest not in seen:
