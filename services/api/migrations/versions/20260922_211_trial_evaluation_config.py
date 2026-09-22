@@ -35,22 +35,18 @@ def upgrade() -> None:
         "evaluation_config_digest IS NULL OR "
         "evaluation_config_digest ~ '^sha256:[0-9a-f]{64}$'",
     )
-    with op.get_context().autocommit_block():
-        op.create_index(
-            "ix_trials_evaluation_config_task",
-            "trials",
-            ["evaluation_config_digest", "task_id", "finished_at"],
-            postgresql_concurrently=True,
-        )
+    op.create_index(
+        "ix_trials_evaluation_config_task",
+        "trials",
+        ["evaluation_config_digest", "task_id", "finished_at"],
+    )
 
 
 def downgrade() -> None:
-    with op.get_context().autocommit_block():
-        op.drop_index(
-            "ix_trials_evaluation_config_task",
-            table_name="trials",
-            postgresql_concurrently=True,
-        )
+    op.drop_index(
+        "ix_trials_evaluation_config_task",
+        table_name="trials",
+    )
     op.drop_constraint(
         op.f("ck_trials_evaluation_config_digest"), "trials", type_="check"
     )

@@ -1165,6 +1165,13 @@ def test_draft_gate_migration_refuses_lossy_downgrade(
             command.downgrade(config, "108b1c2d3e4f")
     finally:
         command.upgrade(config, "head")
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text("SELECT to_regclass('ix_trials_evaluation_config_task')")
+                )
+                == "ix_trials_evaluation_config_task"
+            )
         with engine.begin() as connection:
             connection.execute(
                 sa.text(
