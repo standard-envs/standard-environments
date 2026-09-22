@@ -11,16 +11,16 @@ tags:
   - openrouter
   - cheaperinference
   - oidc
-timestamp: "2026-09-10T22:15:02Z"
+timestamp: "2026-09-22T20:03:44Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/model_gateway.py"
   - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "controller"
-  at: "2026-09-22T17:05:11Z"
-  method: "ticket 460: deepseek added as a third PLATFORM_GATEWAY_PROVIDERS row (native litellm provider prefix, no openai wrapping); ge-core platform-gateway-providers and model-providers suites green, ruff and mypy clean. Earlier: Added a registry-driven platform provider boundary and verified OpenRouter and CheaperInference admission, live catalog registration, and a paid Cloud Run LiteLLM canary."
+  by: "lane-460"
+  at: "2026-09-22T20:03:44Z"
+  method: "ticket 460 lane: decision 4's DeepSeek note now says a user's own DeepSeek key funds a run; only the judge route remains unbuilt. Read against model_providers.py and platform_gateway_providers.py. Earlier: ticket 460: deepseek added as a third PLATFORM_GATEWAY_PROVIDERS row (native litellm provider prefix, no openai wrapping); ge-core platform-gateway-providers and model-providers suites green, ruff and mypy clean. Earlier: Added a registry-driven platform provider boundary and verified OpenRouter and CheaperInference admission, live catalog registration, and a paid Cloud Run LiteLLM canary."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -66,8 +66,8 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
      names remain OpenRouter; `cheaperinference/<model>` never aliases to it.
      460 added `deepseek/<model>` as a second row in the same registry
      (`PLATFORM_GATEWAY_PROVIDERS`), proving a third row is a row, not new
-     code -- see `okf/architectures/platform-gateway.md` for the full account
-     and what remains unfinished (no stored credential, no JUDGE route).
+     code; a user's own DeepSeek key funds a run the same way (see
+     `okf/architectures/platform-gateway.md`). DeepSeek has no judge route yet.
    - Dynamic provider catalogs are stored as provider-tagged LiteLLM database
      rows. Rows reference a process environment variable and never contain the
      upstream API key value.
