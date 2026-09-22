@@ -188,7 +188,8 @@ class GatewayRouteRequest:
     job_id: UUID
     user_id: str
     model: str
-    max_budget_usd: float
+    #: 461: the submitter's per-run cap, or None for a key with no spend limit.
+    max_budget_usd: float | None
     #: Further gateway models the same key may reach (a self-hosted judge).
     extra_models: tuple[str, ...] = ()
     deployment_alias: str | None = None
@@ -206,7 +207,9 @@ class GatewayRouteRequest:
             raise ValueError("gateway route user and model must be nonempty")
         if any(not model for model in self.extra_models):
             raise ValueError("gateway route extra models must be nonempty")
-        if not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0:
+        if self.max_budget_usd is not None and (
+            not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0
+        ):
             raise ValueError("gateway route budget must be finite and positive")
         byok = self.deployment_alias is not None
         fields = (
