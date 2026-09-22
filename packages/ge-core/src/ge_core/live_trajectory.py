@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
@@ -99,6 +99,18 @@ class LiveStepBatch(BaseModel):
     estimated_cost_usd: float | None = None
     total_tokens: int | None = None
     evidence_digests: dict[str, str] = Field(default_factory=dict)
+    #: 450: a relay-only boundary marker, never written locally -- no steps of
+    #: its own, standing in for a retry that pushed no first batch.
+    restart: bool = False
+
+    @model_serializer(mode="wrap")
+    def _without_a_false_restart(self, handler: Any) -> Any:
+        """Only the boundary carries the key: a reader one release behind
+        forbids extra keys and must still stream every ordinary batch (414)."""
+        data = handler(self)
+        if isinstance(data, dict) and not data.get("restart"):
+            data.pop("restart", None)
+        return data
 
 
 def make_stream_ref(job_id: UUID | str, trial_name: str) -> str:
