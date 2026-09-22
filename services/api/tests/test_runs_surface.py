@@ -836,15 +836,11 @@ async def test_batch_lists_one_graded_run_page_per_task(
     ]
     assert benchmark_page["has_more"] is True
     assert [row["job_id"] for row in benchmark_page["items"]] == [str(third.job_id)]
-    assert benchmark_page["items"][0]["evaluation_configurations"][0][
-        "reasoning_effort"
-    ] == "high"
     assert (
-        benchmark_page["items"][0][
-            "evaluation_configuration_unresolved_count"
-        ]
-        == 0
+        benchmark_page["items"][0]["evaluation_configurations"][0]["reasoning_effort"]
+        == "high"
     )
+    assert benchmark_page["items"][0]["evaluation_configuration_unresolved_count"] == 0
 
     hidden = await client.post(
         "/runs/by-tasks",

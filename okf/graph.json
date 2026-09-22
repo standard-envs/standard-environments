@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T22:10:38.341885+00:00",
+    "extracted_at": "2026-09-22T22:15:38.312541+00:00",
     "root_path": ".",
     "node_count": 373,
     "edge_count": 906,
@@ -394,8 +394,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bcdc56157fa1b6cc0f6ebad87c1c8ecfafc221aaa9c7408d056964312e64054c",
-        "word_count": 4890,
+        "sha256": "08835ea5ccbbe34df71e29e4f78c9b221fb161d5f0a4a264b2e9a77786c9068f",
+        "word_count": 4935,
         "verified_count": 1
       }
     },
@@ -420,8 +420,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5509382fde065567d529396f39350576b5f711d6e32b6a64af96513988a00eb8",
-        "word_count": 762,
+        "sha256": "54c523425b4845c22e97fa2159dd5a9a583867f9e6203cf24d978d1921136670",
+        "word_count": 794,
         "verified_count": 1
       }
     },
@@ -446,8 +446,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9ea888b8e3c95f939205723f761b24ca8428d486bc21c9dff594e0019d3b7b92",
-        "word_count": 1851,
+        "sha256": "1561cafa3096a381e4efff432b44e85278f4a7f17369e02a0a433a0d3190c893",
+        "word_count": 1888,
         "verified_count": 1
       }
     },
@@ -729,8 +729,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "258ea67cd8323973633aaedc6f1ba73fcfeb5d897c0bb51c033c4e05772bbe95",
-        "word_count": 4984,
+        "sha256": "c2a7857924687c27f9395a2dd75c49fae767bf49a54029197c20a5c58f47905f",
+        "word_count": 5173,
         "verified_count": 1
       }
     },
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3d10058d4d9c24f6529548b027c77ecee3d3f2c157d36876b608fb82a8481624",
-        "word_count": 6463,
+        "sha256": "23a143c90aad7d782e0b5d7261213d8a39fa945d534938d9737edd0d0ff4da8b",
+        "word_count": 6584,
         "verified_count": 1
       }
     },
@@ -983,8 +983,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "79d8a7651ad6315e0c4364d83cf07e7448849956cad1e6d1683b1f587a4709d2",
-        "word_count": 697,
+        "sha256": "cf651851719ccf77230a75fae1818e532c5b8497040b47c13587089ba6da7598",
+        "word_count": 779,
         "verified_count": 1
       }
     },
@@ -1730,8 +1730,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "904cb273417c9d56e423aeced344e5b314d0671acb8a0086bf4d5ed33e5014af",
-        "word_count": 921,
+        "sha256": "89bfe7c0dd6e56ac1271003502d8d03f46589b2e2790b6b6e5d6d6252f599dc2",
+        "word_count": 951,
         "verified_count": 1
       }
     },
@@ -10609,7 +10609,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "review ledger",
-        "line_number": 72,
+        "line_number": 77,
         "raw_target": "auth-byok-spec-review.md"
       }
     },
@@ -10623,7 +10623,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Key context",
-        "line_number": 555,
+        "line_number": 560,
         "raw_target": "https://workos.com/docs/vault/key-context"
       }
     },
@@ -10637,7 +10637,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "API-key providers",
-        "line_number": 558,
+        "line_number": 563,
         "raw_target": "https://workos.com/docs/pipes/api-keys"
       }
     },
@@ -10651,7 +10651,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Relay",
-        "line_number": 558,
+        "line_number": 563,
         "raw_target": "https://workos.com/docs/pipes/relay"
       }
     },
@@ -10665,7 +10665,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pricing",
-        "line_number": 561,
+        "line_number": 566,
         "raw_target": "https://cloud.google.com/secret-manager/pricing"
       }
     },
@@ -10679,7 +10679,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Virtual keys",
-        "line_number": 564,
+        "line_number": 569,
         "raw_target": "https://docs.litellm.ai/docs/proxy/virtual_keys"
       }
     },
@@ -10693,7 +10693,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "encryption",
-        "line_number": 564,
+        "line_number": 569,
         "raw_target": "https://docs.litellm.ai/docs/proxy/security_encryption_faq"
       }
     },
@@ -10707,7 +10707,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "WorkOS sessions",
-        "line_number": 567,
+        "line_number": 572,
         "raw_target": "https://workos.com/docs/authkit/sessions"
       }
     },
@@ -10721,7 +10721,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "reauthentication",
-        "line_number": 567,
+        "line_number": 572,
         "raw_target": "https://workos.com/docs/authkit/reauthentication"
       }
     },
@@ -10735,7 +10735,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Vault",
-        "line_number": 567,
+        "line_number": 572,
         "raw_target": "https://workos.com/docs/vault"
       }
     },
@@ -10749,7 +10749,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pipes",
-        "line_number": 567,
+        "line_number": 572,
         "raw_target": "https://workos.com/docs/pipes"
       }
     },
@@ -10763,7 +10763,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP sessions",
-        "line_number": 567,
+        "line_number": 572,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
       }
     },
@@ -10777,7 +10777,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Anthropic credential conditions",
-        "line_number": 567,
+        "line_number": 572,
         "raw_target": "https://code.claude.com/docs/en/legal-and-compliance"
       }
     },
@@ -10791,7 +10791,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Codex authentication",
-        "line_number": 567,
+        "line_number": 572,
         "raw_target": "https://developers.openai.com/codex/auth"
       }
     },
@@ -13085,7 +13085,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 467,
+        "line_number": 479,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13099,7 +13099,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 468,
+        "line_number": 480,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13114,7 +13114,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 469,
+        "line_number": 481,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13128,7 +13128,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 469,
+        "line_number": 481,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13142,7 +13142,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 479,
+        "line_number": 491,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13156,7 +13156,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 578,
+        "line_number": 590,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14941,7 +14941,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 139,
+        "line_number": 147,
         "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
