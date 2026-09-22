@@ -530,6 +530,53 @@ async def test_a_boundary_past_the_first_page_still_hides_the_dead_steps(
     assert (returning, reader.restarted) == ([], True)
 
 
+async def test_a_reconnecting_viewer_past_a_full_page_still_gets_reset(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r2: a reconnect carries its step cursor with sequence 0; the
+    full-page skip lost the fact that steps were seen, so no reset went out and
+    the retry's low-numbered steps were filtered as already seen."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    dead = MAX_BATCHES_PER_READ + 16
+    for step in range(1, dead + 1):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    retried = _trial(retry_out)
+    _publish_step(retried, 1)
+    _publish_step(retried, 2)
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, _ = await reader.steps("task__trial", after_sequence=0, after_step=dead)
+
+    assert reader.restarted is True
+    assert [s["step_id"] for s in steps] == [1, 2]
+
+
+async def test_a_full_page_that_starts_unreadable_stalls_instead_of_raising(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r2: `batches` stops at the first unreadable object and can
+    return nothing from a full listing; the boundary lookup indexed that."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    for step in range(1, MAX_BATCHES_PER_READ + 2):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    await store.write(f"{prefix}task__trial/batches/00000001.jsonl", b"{not json")
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert (steps, reached) == ([], 0)
+    assert reader.stalled_at == "00000001.jsonl"
+
+
 def test_a_boundary_object_is_invisible_to_a_reader_one_release_behind() -> None:
     """PR 464 review P1: the pre-450 reader matched `batches/NNNNNNNN.jsonl` only
     and forbade unknown keys, so a boundary it could see would stall it for good."""

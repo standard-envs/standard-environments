@@ -320,12 +320,13 @@ class LiveRelayReader:
         self.restarted = False
         seen_steps = after_sequence > 0
         read = await self.batches(trial, after_sequence=after_sequence)
-        if self.page_full:
+        if self.page_full and read:
             # A boundary past a full page is found by name, so the dead
             # execution's earlier pages are never served first.
             boundary = await self._latest_boundary(trial, read[-1][0])
             if boundary:
                 read = await self.batches(trial, after_sequence=boundary - 1)
+                seen_steps = True  # the skipped pages held the dead steps
         for sequence, batch in read:
             reached = sequence
             if batch.restart or (batch.steps and batch.steps[0].get("step_id") == 1):
