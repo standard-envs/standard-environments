@@ -1,4 +1,4 @@
-"""Live provider-key model catalogs: Anthropic, OpenAI, Google (ticket 191).
+"""Live provider-key model catalogs (191; OpenAI-compatible rows, 460).
 Each fetches the provider's listing endpoint, platform key first, TTL-cached."""
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 from uuid import UUID
 from weakref import WeakValueDictionary
@@ -20,7 +21,11 @@ from ge_core.adapters.cheaperinference_catalog import (
     normalize_cheaperinference_catalog,
 )
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import ModelProvider
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    DeliveryMode,
+    ModelProvider,
+)
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -28,6 +33,7 @@ from ge_core.ports.model_gateway import (
     FreshnessRequirement,
     ModelCatalog,
     ModelCredentialRef,
+    ModelPrice,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -35,9 +41,9 @@ __all__ = [
     "AnthropicModelsCatalog",
     "CheaperInferenceModelsCatalog",
     "DEFAULT_REFRESH_SECONDS",
-    "DeepSeekModelsCatalog",
     "GoogleModelsCatalog",
     "HTTP_CATALOG_ADAPTERS",
+    "OpenAICompatibleModelsCatalog",
     "OpenAIModelsCatalog",
     "openai_shaped_model_ids",
 ]
@@ -243,6 +249,7 @@ class _CachedHttpCatalog:
                 CatalogUnavailableReason.PROVIDER_UNAVAILABLE, credential_id
             )
         now = datetime.now(UTC)
+        models = tuple(self._with_row_price(model, now) for model in models)
         return ModelCatalog(
             provider=self._provider.credential_provider,
             credential_id=credential_id,
@@ -291,6 +298,21 @@ class _CachedHttpCatalog:
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
         raise NotImplementedError
+
+    def _with_row_price(self, model: CatalogModel, now: datetime) -> CatalogModel:
+        """A listed model priced from the row's ``static_prices`` (460), observed
+        with the listing that proves it is still served."""
+        price = self._provider.price_for_model(model.provider_model_id)
+        if model.price is not None or price is None:
+            return model
+        return replace(
+            model,
+            price=ModelPrice(
+                input_usd_per_token=price[0],
+                output_usd_per_token=price[1],
+                observed_at=now,
+            ),
+        )
 
     def _model(self, model_id: str, display_name: str) -> CatalogModel | None:
         if not self._provider.admits_model(model_id):
@@ -374,9 +396,8 @@ class AnthropicModelsCatalog(_CachedHttpCatalog):
 
 
 def openai_shaped_model_ids(document: object) -> list[str]:
-    """The ``id`` of every entry in an OpenAI ``/v1/models``-shaped listing
-    (460: shared by `OpenAIModelsCatalog` and any row whose vendor mirrors it,
-    e.g. DeepSeek's `/models`)."""
+    """The ``id`` of every entry in an OpenAI ``/v1/models``-shaped listing,
+    raising on any other shape (460: shared with OpenAI-compatible rows)."""
     if not isinstance(document, dict):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     data = document.get("data")
@@ -438,18 +459,42 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
         return tuple(models)
 
 
-class DeepSeekModelsCatalog(_CachedHttpCatalog):
-    """`GET <row.api_base><row.catalog_path>`, in OpenAI's list shape (460):
-    UNVERIFIED live -- no recorded DeepSeek response exists in this repo, and
-    the fixture in ``test_provider_http_catalogs.py`` says so. Admission is by
-    `self._provider.admits_model` alone; DeepSeek's ids do not share OpenAI's
-    ``gpt-``-family prefixes, so no prefix pre-filter applies here."""
+def _entry_efforts(value: object) -> tuple[tuple[str, ...], str | None]:
+    """An entry's ``effort`` object as (supported levels, default level)."""
+    if not isinstance(value, dict):
+        return (), None
+    levels = value.get("supported_levels")
+    if not isinstance(levels, list) or not all(isinstance(v, str) for v in levels):
+        return (), None
+    efforts = tuple(dict.fromkeys(levels))
+    default = value.get("default_level")
+    return efforts, default if isinstance(default, str) and default in efforts else None
+
+
+def _entry_strings(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, str))
+
+
+class OpenAICompatibleModelsCatalog(_CachedHttpCatalog):
+    """`GET <row.api_base><row.catalog_path>` in OpenAI's list shape (460),
+    reading DeepSeek's recorded extras when present; the row prices each model."""
+
+    _PREFER_SUPPLIED_CREDENTIAL = True
 
     @property
     def ENDPOINT(self) -> str:  # type: ignore[override]
         assert self._provider.api_base is not None
         assert self._provider.catalog_path is not None
         return f"{self._provider.api_base}{self._provider.catalog_path}"
+
+    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
+        return all(
+            model.price is None
+            or cheaperinference_price_is_fresh(model.price.observed_at)
+            for model in catalog.models
+        )
 
     async def _fetch(
         self, secret: str, kind: CredentialKind
@@ -459,11 +504,32 @@ class DeepSeekModelsCatalog(_CachedHttpCatalog):
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
         document = _parse_json(body)
+        openai_shaped_model_ids(document)
         models: list[CatalogModel] = []
-        for model_id in openai_shaped_model_ids(document):
-            model = self._model(model_id, model_id)
-            if model is not None:
-                models.append(model)
+        for item in document["data"]:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            model = self._model(item["id"], str(item.get("name") or item["id"]))
+            if model is None:
+                continue
+            efforts, default_effort = _entry_efforts(item.get("effort"))
+            context = item.get("context_window")
+            models.append(
+                replace(
+                    model,
+                    context_length=(
+                        context
+                        if isinstance(context, int)
+                        and not isinstance(context, bool)
+                        and context > 0
+                        else None
+                    ),
+                    input_modalities=_entry_strings(item.get("input_modalities")),
+                    output_modalities=_entry_strings(item.get("output_modalities")),
+                    efforts=efforts,
+                    default_effort=default_effort,
+                )
+            )
             if len(models) > _SAFETY_CEILING:
                 raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         return tuple(models)
@@ -545,12 +611,19 @@ class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
             raise _Failure(reason) from None
 
 
-#: Provider id -> HTTP catalog class; a new direct-key provider is one row
-#: plus one entry here (191, mirrors `CLI_CATALOG_ADAPTERS`).
-HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = {
-    "claude-code": AnthropicModelsCatalog,
-    "openai": OpenAIModelsCatalog,
-    "google": GoogleModelsCatalog,
-    "cheaperinference": CheaperInferenceModelsCatalog,
-    "deepseek": DeepSeekModelsCatalog,
-}
+#: Provider id -> HTTP catalog class (191); a ``LITELLM_BYOK`` row with an
+#: ``api_base`` and no own adapter lists through the OpenAI-compatible one (460).
+HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
+    {
+        **{
+            provider.id: OpenAICompatibleModelsCatalog
+            for provider in MODEL_PROVIDERS.values()
+            if provider.delivery is DeliveryMode.LITELLM_BYOK
+            and provider.api_base is not None
+        },
+        "claude-code": AnthropicModelsCatalog,
+        "openai": OpenAIModelsCatalog,
+        "google": GoogleModelsCatalog,
+        "cheaperinference": CheaperInferenceModelsCatalog,
+    }
+)

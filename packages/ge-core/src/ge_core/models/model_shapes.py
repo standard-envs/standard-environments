@@ -63,9 +63,7 @@ OPENAI_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 GOOGLE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 
-#: One bounded lowercase slug (460). Shape matches OpenAI's own catalog since
-#: DeepSeek's `/models` returns the same list shape (documented, unverified
-#: live -- ticket 460's Q2).
+#: One bounded lowercase slug (460), as DeepSeek's live `/models` lists them.
 DEEPSEEK_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
 #: CheaperInference has no litellm-native provider prefix (425, proved live):

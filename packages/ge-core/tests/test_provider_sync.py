@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -96,29 +97,18 @@ async def test_generalized_sync_matches_cheaperinference_byte_for_byte() -> None
     ]
 
 
-async def test_deepseek_sync_skips_unpriced_models() -> None:
-    """Only `deepseek-chat` has a price on the row today (static, placeholder
-    `None` for the rest); `deepseek-reasoner` is admitted by shape but skipped
-    here because it is unpriced -- 460's acceptance (e)."""
+DEEPSEEK_MODELS = json.loads(
+    (Path(__file__).parent / "fixtures" / "deepseek-models-2026-09-22.json").read_text()
+)
+
+
+async def _run_deepseek_sync(document: dict) -> tuple[object, list[httpx.Request]]:
     provider_requests: list[httpx.Request] = []
     proxy_requests: list[httpx.Request] = []
 
     def provider_response(request: httpx.Request) -> httpx.Response:
         provider_requests.append(request)
-        return httpx.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [
-                    {"id": "deepseek-chat", "object": "model", "owned_by": "deepseek"},
-                    {
-                        "id": "deepseek-reasoner",
-                        "object": "model",
-                        "owned_by": "deepseek",
-                    },
-                ],
-            },
-        )
+        return httpx.Response(200, json=document)
 
     def proxy_response(request: httpx.Request) -> httpx.Response:
         proxy_requests.append(request)
@@ -133,81 +123,43 @@ async def test_deepseek_sync_skips_unpriced_models() -> None:
         proxy = LiteLlmProxyClient(
             base_url="https://gateway.test", master_key="sk-master", http=proxy_http
         )
-        # A `ModelProvider.price_for_model` monkeypatch would be more direct,
-        # but the row is frozen data; test the shipped placeholder state
-        # instead, which is honest about what the row carries today.
         result = await sync_provider_catalog(
             "deepseek", proxy=proxy, api_key="deepseek-secret", http=provider_http
         )
-
-    assert provider_requests[0].url == "https://api.deepseek.com/models"
+    assert str(provider_requests[0].url) == "https://api.deepseek.com/models"
     assert provider_requests[0].headers["authorization"] == "Bearer deepseek-secret"
-    # Both models are unpriced on the shipped row (placeholders, 460's report):
-    # zero registrations is the correct, honest outcome until the principal
-    # fills prices in.
-    assert result.provider_models == 0
-    writes = [r for r in proxy_requests if r.method == "POST"]
-    assert writes == []
+    return result, [r for r in proxy_requests if r.method == "POST"]
 
 
-async def test_deepseek_sync_registers_a_priced_model_with_the_rows_facts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With a price present (simulating the principal having filled one in),
-    the registration names the row's `api_base` and native litellm provider."""
-    from decimal import Decimal
+async def test_deepseek_sync_registers_the_recorded_models_at_the_rows_prices() -> None:
+    result, writes = await _run_deepseek_sync(DEEPSEEK_MODELS)
 
-    import ge_core.models.model_providers as model_providers_module
-    from ge_core.models.model_providers import ProviderPrice
-
-    priced_row = dataclasses.replace(
-        model_providers_module.MODEL_PROVIDERS["deepseek"],
-        static_prices=(ProviderPrice("deepseek-chat", Decimal("1"), Decimal("2")),),
-    )
-    # `MODEL_PROVIDERS` is a `MappingProxyType` (no public mutation); patch
-    # the name `provider_sync.py` actually reads it through instead.
-    overlay = {**model_providers_module.MODEL_PROVIDERS, "deepseek": priced_row}
-    import ge_core.adapters.provider_sync as provider_sync_module
-
-    monkeypatch.setattr(provider_sync_module, "MODEL_PROVIDERS", overlay)
-
-    def provider_response(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "object": "list",
-                "data": [{"id": "deepseek-chat", "object": "model"}],
-            },
-        )
-
-    proxy_requests: list[httpx.Request] = []
-
-    def proxy_response(request: httpx.Request) -> httpx.Response:
-        proxy_requests.append(request)
-        return _proxy_response(request)
-
-    async with (
-        httpx.AsyncClient(
-            transport=httpx.MockTransport(provider_response)
-        ) as provider_http,
-        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
-    ):
-        proxy = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
-        )
-        result = await provider_sync_module.sync_provider_catalog(
-            "deepseek", proxy=proxy, api_key="deepseek-secret", http=provider_http
-        )
-
-    assert result.provider_models == 1
-    writes = [r for r in proxy_requests if r.method == "POST"]
-    registration = json.loads(writes[0].read())
-    assert registration["model_name"] == "deepseek/deepseek-chat"
-    assert registration["litellm_params"] == {
-        "model": "deepseek/deepseek-chat",
+    assert result.provider_models == 2
+    registrations = {
+        body["model_name"]: body for body in (json.loads(w.read()) for w in writes)
+    }
+    assert set(registrations) == {"deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"}
+    flash = registrations["deepseek/deepseek-flash"]
+    assert flash["litellm_params"] == {
+        "model": "deepseek/deepseek-flash",
         "api_base": "https://api.deepseek.com",
         "api_key": "os.environ/DEEPSEEK_API_KEY",
     }
-    assert registration["model_info"]["input_cost_per_token"] == 0.000001
-    assert registration["model_info"]["output_cost_per_token"] == 0.000002
-    assert "deepseek-secret" not in json.dumps(registration)
+    assert flash["model_info"]["input_cost_per_token"] == pytest.approx(0.30e-6)
+    assert flash["model_info"]["output_cost_per_token"] == pytest.approx(1.20e-6)
+    pro = registrations["deepseek/deepseek-v4-pro"]["model_info"]
+    assert pro["input_cost_per_token"] == pytest.approx(1.32e-6)
+    assert pro["output_cost_per_token"] == pytest.approx(3.96e-6)
+    assert all("deepseek-secret" not in w.content.decode() for w in writes)
+
+
+async def test_deepseek_sync_skips_a_listed_model_the_row_does_not_price() -> None:
+    document = json.loads(json.dumps(DEEPSEEK_MODELS))
+    document["data"].append({**document["data"][0], "id": "deepseek-v5-next"})
+
+    result, writes = await _run_deepseek_sync(document)
+
+    assert result.provider_models == 2
+    assert "deepseek/deepseek-v5-next" not in {
+        json.loads(w.read())["model_name"] for w in writes
+    }

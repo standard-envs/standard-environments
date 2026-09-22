@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
+    HTTP_CATALOG_ADAPTERS,
     AnthropicModelsCatalog,
     CheaperInferenceModelsCatalog,
-    DeepSeekModelsCatalog,
     GoogleModelsCatalog,
+    OpenAICompatibleModelsCatalog,
     OpenAIModelsCatalog,
 )
 from ge_core.models.credential import (
@@ -27,7 +29,7 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -336,33 +338,24 @@ async def test_openai_catalog_filters_to_chat_capable_ids() -> None:
     assert result.models[0].harbor_model_name == "openai/gpt-5.4"
 
 
-# --- DeepSeek (460): the fixture below is DeepSeek's *documented* list
-# shape (https://api-docs.deepseek.com/api/list-models), not a response this
-# repo has recorded live -- ticket 460's Q2 is still open. -------------------
+# --- DeepSeek (460): the recorded live `GET /models` body, 2026-09-22. ------
+
+DEEPSEEK_MODELS_BODY = (
+    Path(__file__).parent / "fixtures" / "deepseek-models-2026-09-22.json"
+).read_bytes()
 
 
-async def test_deepseek_catalog_fetches_the_rows_api_base_and_admits_by_shape() -> None:
-    """No chat-prefix pre-filter (unlike OpenAI's row): DeepSeek's own ids
-    (`deepseek-chat`) don't share the `gpt-` family, so admission is entirely
-    `is_deepseek_model_id` via `self._provider.admits_model`."""
-    body = json.dumps(
-        {
-            "object": "list",
-            "data": [
-                {"id": "deepseek-chat", "object": "model", "owned_by": "deepseek"},
-                {"id": "deepseek-reasoner", "object": "model", "owned_by": "deepseek"},
-            ],
-        }
-    ).encode()
+async def test_deepseek_catalog_reads_the_recorded_models_body() -> None:
     seen_requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen_requests.append(request)
-        return httpx.Response(200, content=body)
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
 
-    provider = MODEL_PROVIDERS["deepseek"]
-    catalog = DeepSeekModelsCatalog(
-        provider, _SecretStore("sk-deepseek-live"), transport=_client(handler)
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"],
+        _SecretStore("sk-deepseek-live"),
+        transport=_client(handler),
     )
     result = await catalog.list_models(
         _credential(CredentialProvider.DEEPSEEK),
@@ -371,31 +364,100 @@ async def test_deepseek_catalog_fetches_the_rows_api_base_and_admits_by_shape() 
 
     assert str(seen_requests[0].url) == "https://api.deepseek.com/models"
     assert seen_requests[0].headers["authorization"] == "Bearer sk-deepseek-live"
-    assert [m.provider_model_id for m in result.models] == [
-        "deepseek-chat",
-        "deepseek-reasoner",
+    assert result.freshness is CatalogFreshness.FRESH
+    assert [
+        (m.provider_model_id, m.harbor_model_name, m.display_name)
+        for m in result.models
+    ] == [
+        ("deepseek-flash", "deepseek/deepseek-flash", "DeepSeek-V4.1-Flash"),
+        ("deepseek-v4-pro", "deepseek/deepseek-v4-pro", "DeepSeek-V4-Pro"),
     ]
-    assert result.models[0].harbor_model_name == "deepseek/deepseek-chat"
+    assert all(m.efforts == ("low", "high", "max") for m in result.models)
+    assert all(m.default_effort == "high" for m in result.models)
 
 
-async def test_deepseek_catalog_refuses_a_shape_the_row_does_not_admit() -> None:
-    body = json.dumps(
-        {"object": "list", "data": [{"id": "DeepSeek-Chat", "object": "model"}]}
-    ).encode()
+async def test_deepseek_catalog_prices_each_model_from_the_row() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"], _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.ADMISSION_FRESH,
+    )
+
+    prices = {
+        m.provider_model_id: (
+            m.price.input_usd_per_token,
+            m.price.output_usd_per_token,
+            m.price.observed_at,
+        )
+        for m in result.models
+        if m.price is not None
+    }
+    assert prices == {
+        "deepseek-flash": (
+            Decimal("0.30") / 1_000_000,
+            Decimal("1.20") / 1_000_000,
+            result.observed_at,
+        ),
+        "deepseek-v4-pro": (
+            Decimal("1.32") / 1_000_000,
+            Decimal("3.96") / 1_000_000,
+            result.observed_at,
+        ),
+    }
+
+
+async def test_a_listed_model_the_row_does_not_price_carries_no_price() -> None:
+    document = json.loads(DEEPSEEK_MODELS_BODY)
+    document["data"].append({**document["data"][0], "id": "deepseek-v5-next"})
+    body = json.dumps(document).encode()
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=body)
 
-    provider = MODEL_PROVIDERS["deepseek"]
-    catalog = DeepSeekModelsCatalog(
-        provider, _SecretStore(), transport=_client(handler)
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"], _SecretStore(), transport=_client(handler)
     )
     result = await catalog.list_models(
         _credential(CredentialProvider.DEEPSEEK),
         FreshnessRequirement.DISPLAY_ALLOW_STALE,
     )
 
-    assert result.models == ()
+    unpriced = [m.provider_model_id for m in result.models if m.price is None]
+    assert unpriced == ["deepseek-v5-next"]
+
+
+async def test_deepseek_catalog_refuses_a_shape_the_row_does_not_admit() -> None:
+    document = json.loads(DEEPSEEK_MODELS_BODY)
+    document["data"][0]["id"] = "DeepSeek-Flash"
+    body = json.dumps(document).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"], _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert [m.provider_model_id for m in result.models] == ["deepseek-v4-pro"]
+
+
+def test_every_litellm_byok_row_has_an_http_catalog_adapter() -> None:
+    byok = {
+        provider.id
+        for provider in MODEL_PROVIDERS.values()
+        if provider.delivery is DeliveryMode.LITELLM_BYOK
+    }
+    assert byok <= set(HTTP_CATALOG_ADAPTERS)
+    assert HTTP_CATALOG_ADAPTERS["deepseek"] is OpenAICompatibleModelsCatalog
 
 
 # --- Google: fixture shape cited from the lane-191 brief. --------------------

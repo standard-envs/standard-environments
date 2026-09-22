@@ -81,16 +81,29 @@ def test_deepseek_has_a_human_display_name() -> None:
     assert provider_display_name(CredentialProvider.DEEPSEEK) == "DeepSeek"
 
 
-def test_the_gateway_only_refusal_is_one_set_not_one_case_per_provider() -> None:
-    """460's acceptance (f): adding the next OpenAI-compatible provider here
-    is a one-line set membership, not a new `match` `case`. DeepSeek did not
-    add a `case`; it joined CheaperInference's existing one."""
-    import ge_core.models.credential as credential_module
+def test_gateway_only_providers_derive_from_the_litellm_byok_rows() -> None:
+    """A provider whose every keyed row is ``LITELLM_BYOK`` is gateway-only;
+    one that also has a direct row (OpenRouter) is not swept in."""
+    import dataclasses
 
-    assert (
-        frozenset({CredentialProvider.CHEAPERINFERENCE, CredentialProvider.DEEPSEEK})
-        == credential_module._LITELLM_BYOK_ONLY_PROVIDERS
+    from ge_core.models.model_providers import (
+        MODEL_PROVIDERS,
+        DeliveryMode,
+        gateway_only_credential_providers,
     )
+
+    assert gateway_only_credential_providers() == frozenset(
+        {CredentialProvider.CHEAPERINFERENCE, CredentialProvider.DEEPSEEK}
+    )
+    byok_openrouter = dataclasses.replace(
+        MODEL_PROVIDERS["openrouter"],
+        id="byok-openrouter",
+        delivery=DeliveryMode.LITELLM_BYOK,
+    )
+    rows = (*MODEL_PROVIDERS.values(), byok_openrouter)
+    assert CredentialProvider.OPENROUTER not in gateway_only_credential_providers(rows)
+    alone = (byok_openrouter,)
+    assert gateway_only_credential_providers(alone) == {CredentialProvider.OPENROUTER}
 
 
 def test_providers_with_their_own_materializing_case_are_not_swept_in() -> None:

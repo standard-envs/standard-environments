@@ -226,19 +226,27 @@ def test_deepseek_is_a_litellm_byok_row_with_a_native_provider_prefix() -> None:
     assert row.judge_route_wrapper is None
     assert row.api_base == "https://api.deepseek.com"
     assert row.catalog_path == "/models"
-    assert row.admits_model("deepseek-chat")
-    assert not row.admits_model("DeepSeek-Chat")
+    assert row.admits_model("deepseek-flash")
+    assert row.admits_model("deepseek-v4-pro")
+    assert not row.admits_model("DeepSeek-Flash")
 
 
-def test_deepseek_prices_are_placeholders_pending_the_principal() -> None:
-    """460: no invented numbers -- every slug on the row is unpriced until the
-    principal copies DeepSeek's page, and `price_for_model` says so plainly."""
+def test_deepseek_row_carries_the_published_peak_prices() -> None:
+    """The live `/models` ids, priced at peak (the ceiling a spend cap needs)."""
     row = MODEL_PROVIDERS["deepseek"]
+    million = Decimal(1_000_000)
     assert {price.slug for price in row.static_prices} == {
-        "deepseek-chat",
-        "deepseek-reasoner",
+        "deepseek-flash",
+        "deepseek-v4-pro",
     }
-    assert row.price_for_model("deepseek-chat") is None
+    assert row.price_for_model("deepseek-flash") == (
+        Decimal("0.30") / million,
+        Decimal("1.20") / million,
+    )
+    assert row.price_for_model("deepseek-v4-pro") == (
+        Decimal("1.32") / million,
+        Decimal("3.96") / million,
+    )
     assert row.price_for_model("a-model-not-on-the-row") is None
 
 
