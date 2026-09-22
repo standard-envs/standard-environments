@@ -35,9 +35,11 @@ __all__ = [
     "AnthropicModelsCatalog",
     "CheaperInferenceModelsCatalog",
     "DEFAULT_REFRESH_SECONDS",
+    "DeepSeekModelsCatalog",
     "GoogleModelsCatalog",
     "HTTP_CATALOG_ADAPTERS",
     "OpenAIModelsCatalog",
+    "openai_shaped_model_ids",
 ]
 
 #: Ticket 191: `GE_API_CATALOG_REFRESH_DAYS`, default 7 -- the API layer may
@@ -371,6 +373,25 @@ class AnthropicModelsCatalog(_CachedHttpCatalog):
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
 
 
+def openai_shaped_model_ids(document: object) -> list[str]:
+    """The ``id`` of every entry in an OpenAI ``/v1/models``-shaped listing
+    (460: shared by `OpenAIModelsCatalog` and any row whose vendor mirrors it,
+    e.g. DeepSeek's `/models`)."""
+    if not isinstance(document, dict):
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    data = document.get("data")
+    if not isinstance(data, list):
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    ids: list[str] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        model_id = item.get("id")
+        if isinstance(model_id, str):
+            ids.append(model_id)
+    return ids
+
+
 class OpenAIModelsCatalog(_CachedHttpCatalog):
     """`GET /v1/models` carries no capability field: chat families are admitted by
     prefix, and the non-chat products that share those prefixes by marker."""
@@ -403,22 +424,43 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
         document = _parse_json(body)
-        if not isinstance(document, dict):
-            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
-        data = document.get("data")
-        if not isinstance(data, list):
-            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
         models: list[CatalogModel] = []
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            model_id = item.get("id")
-            if not isinstance(model_id, str):
-                continue
+        for model_id in openai_shaped_model_ids(document):
             if not model_id.startswith(self._CHAT_PREFIXES) or any(
                 marker in model_id for marker in self._NON_CHAT_MARKERS
             ):
                 continue
+            model = self._model(model_id, model_id)
+            if model is not None:
+                models.append(model)
+            if len(models) > _SAFETY_CEILING:
+                raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+        return tuple(models)
+
+
+class DeepSeekModelsCatalog(_CachedHttpCatalog):
+    """`GET <row.api_base><row.catalog_path>`, in OpenAI's list shape (460):
+    UNVERIFIED live -- no recorded DeepSeek response exists in this repo, and
+    the fixture in ``test_provider_http_catalogs.py`` says so. Admission is by
+    `self._provider.admits_model` alone; DeepSeek's ids do not share OpenAI's
+    ``gpt-``-family prefixes, so no prefix pre-filter applies here."""
+
+    @property
+    def ENDPOINT(self) -> str:  # type: ignore[override]
+        assert self._provider.api_base is not None
+        assert self._provider.catalog_path is not None
+        return f"{self._provider.api_base}{self._provider.catalog_path}"
+
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
+        del kind  # this row admits API keys only, so no OAuth reaches here
+        body = await self._get(
+            self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
+        )
+        document = _parse_json(body)
+        models: list[CatalogModel] = []
+        for model_id in openai_shaped_model_ids(document):
             model = self._model(model_id, model_id)
             if model is not None:
                 models.append(model)
@@ -510,4 +552,5 @@ HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = {
     "openai": OpenAIModelsCatalog,
     "google": GoogleModelsCatalog,
     "cheaperinference": CheaperInferenceModelsCatalog,
+    "deepseek": DeepSeekModelsCatalog,
 }

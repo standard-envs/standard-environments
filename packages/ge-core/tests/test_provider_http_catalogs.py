@@ -17,6 +17,7 @@ import httpx
 from ge_core.adapters.provider_http_catalogs import (
     AnthropicModelsCatalog,
     CheaperInferenceModelsCatalog,
+    DeepSeekModelsCatalog,
     GoogleModelsCatalog,
     OpenAIModelsCatalog,
 )
@@ -333,6 +334,68 @@ async def test_openai_catalog_filters_to_chat_capable_ids() -> None:
     assert seen_auth["authorization"] == "Bearer sk-oai-live"
     assert [m.provider_model_id for m in result.models] == ["gpt-5.4"]
     assert result.models[0].harbor_model_name == "openai/gpt-5.4"
+
+
+# --- DeepSeek (460): the fixture below is DeepSeek's *documented* list
+# shape (https://api-docs.deepseek.com/api/list-models), not a response this
+# repo has recorded live -- ticket 460's Q2 is still open. -------------------
+
+
+async def test_deepseek_catalog_fetches_the_rows_api_base_and_admits_by_shape() -> None:
+    """No chat-prefix pre-filter (unlike OpenAI's row): DeepSeek's own ids
+    (`deepseek-chat`) don't share the `gpt-` family, so admission is entirely
+    `is_deepseek_model_id` via `self._provider.admits_model`."""
+    body = json.dumps(
+        {
+            "object": "list",
+            "data": [
+                {"id": "deepseek-chat", "object": "model", "owned_by": "deepseek"},
+                {"id": "deepseek-reasoner", "object": "model", "owned_by": "deepseek"},
+            ],
+        }
+    ).encode()
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(200, content=body)
+
+    provider = MODEL_PROVIDERS["deepseek"]
+    catalog = DeepSeekModelsCatalog(
+        provider, _SecretStore("sk-deepseek-live"), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert str(seen_requests[0].url) == "https://api.deepseek.com/models"
+    assert seen_requests[0].headers["authorization"] == "Bearer sk-deepseek-live"
+    assert [m.provider_model_id for m in result.models] == [
+        "deepseek-chat",
+        "deepseek-reasoner",
+    ]
+    assert result.models[0].harbor_model_name == "deepseek/deepseek-chat"
+
+
+async def test_deepseek_catalog_refuses_a_shape_the_row_does_not_admit() -> None:
+    body = json.dumps(
+        {"object": "list", "data": [{"id": "DeepSeek-Chat", "object": "model"}]}
+    ).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    provider = MODEL_PROVIDERS["deepseek"]
+    catalog = DeepSeekModelsCatalog(
+        provider, _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert result.models == ()
 
 
 # --- Google: fixture shape cited from the lane-191 brief. --------------------

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
 
@@ -19,11 +20,13 @@ from ge_core.models.model_shapes import (
     is_cheaperinference_model_id,
     is_claude_judge_model,
     is_codex_judge_model,
+    is_deepseek_model_id,
     is_google_model_id,
     is_openai_model_id,
     is_openrouter_judge_route,
     is_self_hosted_judge_route,
 )
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 
 __all__ = [
     "MODEL_PROVIDERS",
@@ -35,6 +38,7 @@ __all__ = [
     "ModelProvider",
     "ModelSurface",
     "ProviderModel",
+    "ProviderPrice",
     "provider_for_harness",
     "providers_for_surface",
 ]
@@ -90,6 +94,21 @@ class ProviderModel:
 
 
 @dataclass(frozen=True)
+class ProviderPrice:
+    """A provider row's own per-model price (460), for a catalog with none.
+
+    Per-million, matching the units DeepSeek and CheaperInference publish;
+    ``price_for_model`` converts to per-token. ``None`` prices are a real
+    state -- a model the principal has not yet priced from the vendor's page
+    -- and admission refuses it exactly like a stale CheaperInference price.
+    """
+
+    slug: str
+    input_usd_per_million: Decimal | None
+    output_usd_per_million: Decimal | None
+
+
+@dataclass(frozen=True)
 class ModelProvider:
     """One provider, on every axis the platform asks about it."""
 
@@ -136,6 +155,18 @@ class ModelProvider:
     #: This row's judge rides the job's platform gateway route and takes no
     #: separate credential (425): self-hosted's prior behavior, generalized.
     judge_via_platform_gateway: bool = False
+    #: The live catalog's host, for a ``LITELLM_BYOK`` row (460). ``None`` for
+    #: every row whose catalog adapter names its own endpoint directly.
+    api_base: str | None = None
+    #: Appended to ``api_base`` for the catalog request (460).
+    catalog_path: str | None = None
+    #: litellm's native provider prefix for this row's ``litellm_params.model``
+    #: (460: ``"deepseek"``). ``None`` means litellm has no native provider for
+    #: it and the sync wraps ``openai``, as CheaperInference's row does today.
+    litellm_provider: str | None = None
+    #: Per-model prices (460), for a catalog whose live listing carries none.
+    #: Empty for a provider whose catalog prices itself (CheaperInference).
+    static_prices: tuple[ProviderPrice, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.isascii():
@@ -184,6 +215,9 @@ class ModelProvider:
             and self.judge_selector is not JudgeSelector.PROVIDER_ROUTE
         ):
             raise ValueError("a platform-gateway judge needs a provider-route judge")
+        slugs = [price.slug for price in self.static_prices]
+        if len(slugs) != len(set(slugs)):
+            raise ValueError("static prices must name each model at most once")
 
     @property
     def model_values(self) -> frozenset[str]:
@@ -194,6 +228,27 @@ class ModelProvider:
     def efforts_by_slug(self) -> Mapping[str, frozenset[str]]:
         return MappingProxyType(
             {model.slug: model.efforts for model in self.frozen_models}
+        )
+
+    @property
+    def static_prices_by_slug(self) -> Mapping[str, ProviderPrice]:
+        return MappingProxyType({price.slug: price for price in self.static_prices})
+
+    def price_for_model(self, slug: str) -> tuple[Decimal, Decimal] | None:
+        """This model's (input, output) per-token price, or ``None`` when
+        unpriced -- either it is not on the row at all, or the principal has
+        not yet filled its price in from the vendor's page (460)."""
+        price = self.static_prices_by_slug.get(slug)
+        if (
+            price is None
+            or price.input_usd_per_million is None
+            or price.output_usd_per_million is None
+        ):
+            return None
+        million = Decimal(1_000_000)
+        return (
+            price.input_usd_per_million / million,
+            price.output_usd_per_million / million,
         )
 
     def harbor_model_name(self, slug: str) -> str:
@@ -339,6 +394,49 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: Own-key judging is a later layer (425): for now the judge
                 #: always rides the job's platform gateway route.
                 judge_via_platform_gateway=True,
+                #: 460: same values the sync already reads off the gateway
+                #: registry (`PLATFORM_GATEWAY_PROVIDERS`), stated once here.
+                #: `litellm_provider=None` because it wraps ``openai`` above,
+                #: same as the judge route.
+                api_base=PLATFORM_GATEWAY_PROVIDERS["cheaperinference"].api_base,
+                catalog_path=PLATFORM_GATEWAY_PROVIDERS[
+                    "cheaperinference"
+                ].catalog_path,
+            ),
+            #: 460: DeepSeek -- the first OpenAI-compatible row after
+            #: CheaperInference. `api_base`/`catalog_path` and the two known
+            #: model slugs are DeepSeek's published values; UNVERIFIED live
+            #: (no recorded response exists in this repo -- ticket 460's Q2).
+            #: Prices are `None` on purpose: nobody has copied them from
+            #: DeepSeek's pricing page yet, so admission refuses every model
+            #: here exactly like a stale CheaperInference price, until the
+            #: principal fills them in.
+            ModelProvider(
+                id="deepseek",
+                label="deepseek — provider model",
+                access_mode=AccessMode.API_KEY,
+                credential_provider=CredentialProvider.DEEPSEEK,
+                credential_kinds=(CredentialKind.API_KEY,),
+                catalog_credential_kinds=(CredentialKind.API_KEY,),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                #: Run only for now: a JUDGE-surface row also needs a SQL
+                #: shape in `db/job_env_sql.py`'s `_ROUTED_SQL_SHAPES`, which
+                #: changes the `job_env` CHECK and needs its own migration --
+                #: out of scope here (460's report: "No table, no migration").
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.PROVIDER_ROUTE,
+                harbor_model_prefix=CredentialProvider.DEEPSEEK.value,
+                admits=is_deepseek_model_id,
+                delivery=DeliveryMode.LITELLM_BYOK,
+                api_base=PLATFORM_GATEWAY_PROVIDERS["deepseek"].api_base,
+                catalog_path=PLATFORM_GATEWAY_PROVIDERS["deepseek"].catalog_path,
+                litellm_provider=PLATFORM_GATEWAY_PROVIDERS[
+                    "deepseek"
+                ].upstream_model_prefix,
+                static_prices=(
+                    ProviderPrice("deepseek-chat", None, None),
+                    ProviderPrice("deepseek-reasoner", None, None),
+                ),
             ),
             ModelProvider(
                 id="openai",

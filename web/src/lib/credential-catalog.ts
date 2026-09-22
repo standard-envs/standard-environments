@@ -116,6 +116,11 @@ export const PROVIDER_DESCRIPTORS: Record<
     glyph: "CI",
     secrets: { api_key: { hint: "Paste your CheaperInference API key", entry: "paste" } },
   },
+  deepseek: {
+    label: "DeepSeek",
+    glyph: "DS",
+    secrets: { api_key: { hint: "sk-…", entry: "paste" } },
+  },
 };
 
 export const KIND_LABEL: Record<CredentialKind, string> = {

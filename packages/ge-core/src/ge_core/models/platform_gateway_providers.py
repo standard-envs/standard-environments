@@ -80,6 +80,18 @@ PLATFORM_GATEWAY_PROVIDERS: Mapping[str, PlatformGatewayProvider] = MappingProxy
                     r"(?:/[a-z0-9][a-z0-9._:-]{0,63})?"
                 ),
             ),
+            #: 460: the first row with a litellm-native upstream provider --
+            #: no ``openai``-wrapping judge route is needed for it. `api_base`
+            #: and `catalog_path` are DeepSeek's documented values (unverified
+            #: live; ticket 460's Q2).
+            PlatformGatewayProvider(
+                id="deepseek",
+                api_base="https://api.deepseek.com",
+                api_key_env="DEEPSEEK_API_KEY",
+                upstream_model_prefix="deepseek",
+                catalog_path="/models",
+                model_id_pattern=r"[a-z0-9][a-z0-9.-]{0,64}",
+            ),
         )
     }
 )

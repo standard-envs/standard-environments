@@ -18,9 +18,9 @@ sources:
   - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "codex/cheaperinference-provider"
-  at: "2026-09-10T22:15:02Z"
-  method: "Added a registry-driven platform provider boundary and verified OpenRouter and CheaperInference admission, live catalog registration, and a paid Cloud Run LiteLLM canary."
+  by: "controller"
+  at: "2026-09-22T17:05:11Z"
+  method: "ticket 460: deepseek added as a third PLATFORM_GATEWAY_PROVIDERS row (native litellm provider prefix, no openai wrapping); ge-core platform-gateway-providers and model-providers suites green, ruff and mypy clean. Earlier: Added a registry-driven platform provider boundary and verified OpenRouter and CheaperInference admission, live catalog registration, and a paid Cloud Run LiteLLM canary."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -64,6 +64,10 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
 4. **Operator Provider Registry and Dynamic Rows**:
    - Platform-funded providers use a provider-qualified name. Unqualified legacy
      names remain OpenRouter; `cheaperinference/<model>` never aliases to it.
+     460 added `deepseek/<model>` as a second row in the same registry
+     (`PLATFORM_GATEWAY_PROVIDERS`), proving a third row is a row, not new
+     code -- see `okf/architectures/platform-gateway.md` for the full account
+     and what remains unfinished (no stored credential, no JUDGE route).
    - Dynamic provider catalogs are stored as provider-tagged LiteLLM database
      rows. Rows reference a process environment variable and never contain the
      upstream API key value.

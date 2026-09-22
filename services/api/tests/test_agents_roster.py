@@ -722,7 +722,10 @@ async def test_agents_endpoint_surfaces_registered_platform_provider_models(
     response = await client.get("/agents", headers=as_user(users["contributor"]))
 
     assert response.status_code == 200, response.text
-    assert catalog.providers == ["cheaperinference"]
+    # 460: every non-openrouter `PLATFORM_GATEWAY_PROVIDERS` row is probed
+    # here, generically -- adding the `deepseek` row is why it now appears
+    # alongside `cheaperinference` with no code change to this endpoint.
+    assert catalog.providers == ["cheaperinference", "deepseek"]
     goose = next(row for row in response.json()["items"] if row["name"] == "goose")
     assert "openai/cheaperinference/gpt-4.1-nano" in goose["model_catalog"]["choices"]
 

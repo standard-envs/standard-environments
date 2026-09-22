@@ -11,14 +11,18 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-18T18:15:56Z"
+timestamp: "2026-09-22T17:05:11Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - resource: "packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py"
   - resource: "packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/provider_sync.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py"
   - resource: "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
+  - resource: "packages/ge-core/src/ge_core/models/model_providers.py"
+  - resource: "packages/ge-core/src/ge_core/models/credential.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/api/src/ge_api/services/sandbox.py"
@@ -26,8 +30,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-18T18:15:56Z"
-  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: 423: service.py's only change here is a new pre-claim Studio-load-failure handler in the tick loop; 420: the worker now resyncs the CheaperInference platform catalog every GE_WORKER_CHEAPERINFERENCE_SYNC_INTERVAL_SECONDS (default 6h) via the existing tick loop, syncing immediately at startup only when recorded prices already outrun that cadence, giving the 24h admission freshness window several refresh attempts before it lapses; failures log and back off without raising, a lock keeps two syncs from ever overlapping (ge_worker/service.py, ge_worker/settings.py); five new red-then-green worker tests green, ge-core cheaperinference-sync and litellm-proxy suites green, ruff and mypy clean.; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR 422 r2 (head e63d658d, 2026-09-17T00:30:25Z): stale launch retry counters are kept for jobs still pending or running and only dropped for ended jobs; a non-429 client error from the gateway keeps the plain nack instead of the transport budget (Codex P2 x2, two red-then-green worker tests; worker suite green); then as before: PR 422 r1 (head 76d33804, 2026-09-17T00:19:05Z): an exhausted gateway_transport retry fails a regrade at the grader stage and discards its regrade-sources wrapper, and launch retry counters older than the budget are pruned in the gateway sweep (Codex P2 x3, two red-then-green worker tests; worker suite green); then as before: ticket 418 finding 3 (head fbd9f424, 2026-09-17T00:04:28Z): a transient gateway_transport launch failure now retries up to five times with 60/120/240/300 s backoff via defer_unstarted_launch (no charge to the job's attempt budget), one ERROR when the budget is exhausted, the cause kept in last_error; 429 and contract refusals unchanged (three red-then-green worker tests, worker suite 769 green, ruff and mypy clean); then as before: PR 412 r1: CatalogModel gained an additive provider field (registry id) stamped by the LiteLLM platform catalog (provider.id), the OpenRouter public catalog ('openrouter') and the CheaperInference BYOK catalog ('cheaperinference'); the launcher labels and groups by it instead of parsing harbor_model_name; routing, admission and key handling unchanged (core adapter suites 126 green, roster suite 70 green); then as before: PR 398 r3: GatewayChannel.reported_providers admits a null provider for a verbatim slash-free self-hosted alias (kimi-code live smoke, test red then green); then as before: PR 391 r2: codex catalog composite rules; CLI readers share a bounded reaper; then as before: PR 391 r1: codex catalog composite filter + CLI reader cancellation cleanup; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: agent reasoning effort: selector effort control and launch plumbing; governed paths otherwise unchanged, web suites 1030 green; then as before: PR361 live verification: disabling the Cloud Run invoker IAM check made the runtime facade publicly reachable while its route allowlist continued to reject management paths."
+  at: "2026-09-22T17:05:11Z"
+  method: "ticket 460: added a `deepseek` ModelProvider/PlatformGatewayProvider row beside CheaperInference, generalized env_for's LITELLM_BYOK refusal to a frozenset membership test, and generalized the sync into provider_sync.py's sync_provider_catalog (CheaperInference's own path byte-for-byte unchanged, proved by a snapshot test); DeepSeek's catalog reuses OpenAIModelsCatalog's list-shape parser (provider_http_catalogs.py); DeepSeek is run-surface only (a JUDGE row needs a job_env CHECK migration, out of scope) and not yet DB-registrable (user_credentials.provider is a native Postgres enum needing an ALTER TYPE migration this ticket did not write, per its own STOP instruction); api_base/catalog_path/list shape and prices are UNVERIFIED live/placeholder. ge-core model-providers/credential/platform-gateway-providers/provider-http-catalogs/provider-sync/cheaperinference-sync suites (132) and services/api credentials/credential-models/agents-roster/judges/jobs/run-groups/harness-route-matrix/roster-payload/enumeration-credential/openrouter-models/cli-credentials/settings/job-env/job-result-model-identity/attempt-outcome-ingest/migrations suites green, ruff and mypy clean, OpenAPI regenerated (new deepseek enum value). Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: 423: service.py's only change here is a new pre-claim Studio-load-failure handler in the tick loop; 420: the worker now resyncs the CheaperInference platform catalog every GE_WORKER_CHEAPERINFERENCE_SYNC_INTERVAL_SECONDS (default 6h) via the existing tick loop, syncing immediately at startup only when recorded prices already outrun that cadence, giving the 24h admission freshness window several refresh attempts before it lapses; failures log and back off without raising, a lock keeps two syncs from ever overlapping (ge_worker/service.py, ge_worker/settings.py); five new red-then-green worker tests green, ge-core cheaperinference-sync and litellm-proxy suites green, ruff and mypy clean.; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR 422 r2 (head e63d658d, 2026-09-17T00:30:25Z): stale launch retry counters are kept for jobs still pending or running and only dropped for ended jobs; a non-429 client error from the gateway keeps the plain nack instead of the transport budget (Codex P2 x2, two red-then-green worker tests; worker suite green); then as before: PR 422 r1 (head 76d33804, 2026-09-17T00:19:05Z): an exhausted gateway_transport retry fails a regrade at the grader stage and discards its regrade-sources wrapper, and launch retry counters older than the budget are pruned in the gateway sweep (Codex P2 x3, two red-then-green worker tests; worker suite green); then as before: ticket 418 finding 3 (head fbd9f424, 2026-09-17T00:04:28Z): a transient gateway_transport launch failure now retries up to five times with 60/120/240/300 s backoff via defer_unstarted_launch (no charge to the job's attempt budget), one ERROR when the budget is exhausted, the cause kept in last_error; 429 and contract refusals unchanged (three red-then-green worker tests, worker suite 769 green, ruff and mypy clean); then as before: PR 412 r1: CatalogModel gained an additive provider field (registry id) stamped by the LiteLLM platform catalog (provider.id), the OpenRouter public catalog ('openrouter') and the CheaperInference BYOK catalog ('cheaperinference'); the launcher labels and groups by it instead of parsing harbor_model_name; routing, admission and key handling unchanged (core adapter suites 126 green, roster suite 70 green); then as before: PR 398 r3: GatewayChannel.reported_providers admits a null provider for a verbatim slash-free self-hosted alias (kimi-code live smoke, test red then green); then as before: PR 391 r2: codex catalog composite rules; CLI readers share a bounded reaper; then as before: PR 391 r1: codex catalog composite filter + CLI reader cancellation cleanup; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: agent reasoning effort: selector effort control and launch plumbing; governed paths otherwise unchanged, web suites 1030 green; then as before: PR361 live verification: disabling the Cloud Run invoker IAM check made the runtime facade publicly reachable while its route allowlist continued to reject management paths."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -191,6 +195,36 @@ virtual-key and model cleanup independently so one unavailable LiteLLM cleanup
 endpoint cannot suppress the other. Terminal release has the same independence:
 a key-revocation failure still attempts transient model deletion while preserving
 the original error for the durable cleanup retry loop.
+**460: the provider row, not the provider, is what `sync_cheaperinference.py`
+was specific to.** `ModelProvider` (`model_providers.py`) gained `api_base`,
+`catalog_path`, `litellm_provider` and a `static_prices` tuple; the
+CheaperInference row got its existing values restated as fields (its
+behavior is byte-for-byte unchanged, proved by a snapshot test) and a new
+`deepseek` row was added beside it, reusing `is_deepseek_model_id` and
+`OpenAIModelsCatalog`'s OpenAI-list-shape parser (`provider_http_catalogs.py`,
+`openai_shaped_model_ids`) rather than a second HTTP client. `provider_sync.py`
+generalizes the sync: `sync_provider_catalog(provider_id, ...)` dispatches to
+the unchanged CheaperInference path for that id, and to a new static-priced
+path for any row with no live prices of its own -- a model absent from
+`static_prices` is skipped at sync time, unregistered, the same refusal
+admission already applies to a stale CheaperInference price. `credential.py`'s
+CheaperInference-only `env_for` refusal generalized to a
+`_LITELLM_BYOK_ONLY_PROVIDERS` frozenset membership test, so DeepSeek's raw
+key is refused the identical way. **DeepSeek is run-surface only for now**:
+a JUDGE-surface row needs a new SQL shape in `db/job_env_sql.py`'s
+`_ROUTED_SQL_SHAPES`, which changes the `job_env` CHECK constraint and would
+need its own migration. **DeepSeek cannot yet be registered as a stored
+credential**: `user_credentials.provider` is a native Postgres enum
+(`credential_provider`) with entries added only by migration (precedent:
+`20260823_1700_118_openrouter_provider.py`,
+`20260911_cheaperinference_user_byok.py`); `CredentialProvider.DEEPSEEK`
+exists in code and `/settings/credential-options` lists it, but a registration
+attempt 500s at the database until that migration is written -- deliberately
+not built here (ticket 460), pending the principal's decision. DeepSeek's
+prices are `None` placeholders on the shipped row (no invented numbers); the
+`api_base`/`catalog_path` and DeepSeek's `/models` list shape are UNVERIFIED
+live (no recorded response exists in this repo).
+
 Locally invalid short keys are rejected by the scrubber shape rule before any
 provider request. Provider failures retain the bounded failure-cache TTL even for
 paid-admission callers, preventing a serialized retry storm during an outage.

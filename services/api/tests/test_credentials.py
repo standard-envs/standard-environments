@@ -128,6 +128,26 @@ async def test_credential_options_are_server_authored_and_include_cheaperinferen
     }
 
 
+async def test_credential_options_include_deepseek_with_no_kill_switch(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """460's acceptance (a), the listing half: adding `deepseek` as a
+    `MODEL_PROVIDERS` row is the entire change -- this route reads the table
+    generically and needed no edit. Unlike CheaperInference, it carries no
+    kill switch, so it is unconditionally present."""
+    response = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    deepseek = next(item for item in response.json() if item["provider"] == "deepseek")
+    assert deepseek == {
+        "provider": "deepseek",
+        "label": "DeepSeek",
+        "kinds": ["api_key"],
+        "delivery": "litellm_byok",
+    }
+
+
 async def test_cheaperinference_kill_switch_hides_and_refuses_new_custody(
     client: httpx.AsyncClient,
     api_app,
@@ -201,6 +221,38 @@ async def test_cheaperinference_registration_probes_before_storing(
     ]
     assert response.json()["label"] == "CheaperInference"
     assert "ci-private-key-for-test" not in response.text
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "460's report: `user_credentials.provider` is a native Postgres enum "
+        "(services/api/migrations/versions/20260818_0800_101_user_credentials.py) "
+        "with no `ALTER TYPE credential_provider ADD VALUE 'deepseek'` "
+        "migration -- the STOP the ticket's brief calls for. strict=True: the "
+        "day that migration lands (precedent: "
+        "20260911_cheaperinference_user_byok.py) this flips to an unexpected "
+        "pass and fails loudly, which is the signal to delete the marker."
+    ),
+)
+async def test_deepseek_registration_is_blocked_on_the_credential_provider_enum(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """The concrete, reproducible evidence for the STOP: registering a
+    DeepSeek credential 500s at the database, not at any code this ticket
+    wrote -- `provider` and `credential_provider` are correct end to end."""
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="deepseek",
+            kind="api_key",
+            label=None,
+            secret="deepseek-private-key-for-test",
+        ),
+        headers=as_user(users["contributor"]),
+    )
+    assert response.status_code == 201, response.text
 
 
 async def test_cheaperinference_failed_validation_never_stores_material(

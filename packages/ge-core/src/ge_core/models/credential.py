@@ -91,6 +91,14 @@ class CredentialProvider(StrEnum):
     GOOGLE = "google"
     OPENROUTER = "openrouter"
     CHEAPERINFERENCE = "cheaperinference"
+    #: An OpenAI-compatible provider key, gateway-routed like CheaperInference
+    #: (ticket 460). **Not yet storable**: `user_credentials.provider` is a
+    #: native Postgres enum and this member has no `ALTER TYPE ... ADD VALUE`
+    #: migration yet (the pattern CheaperInference and OpenRouter each needed
+    #: -- `services/api/migrations/versions/20260911_cheaperinference_user_byok.py`).
+    #: Registering one 500s at the DB until that migration lands; the
+    #: principal decides when to add it (460's report).
+    DEEPSEEK = "deepseek"
     #: Google's Antigravity CLI (`agy`), which Harbor's `antigravity-cli` agent
     #: and rewardkit's `agy` judge both drive.
     #:
@@ -129,6 +137,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.GOOGLE: "Google",
     CredentialProvider.OPENROUTER: "OpenRouter",
     CredentialProvider.CHEAPERINFERENCE: "CheaperInference",
+    CredentialProvider.DEEPSEEK: "DeepSeek",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
 }
@@ -321,6 +330,13 @@ def credential_source_for(kind: CredentialKind) -> CredentialSource:
     )
 
 
+#: Providers whose key is consumed by the LiteLLM control plane only (460:
+#: DeepSeek joins CheaperInference). One membership test in `env_for` below
+#: replaces one `case` per provider -- adding a row here is the whole change.
+_LITELLM_BYOK_ONLY_PROVIDERS: frozenset[CredentialProvider] = frozenset(
+    {CredentialProvider.CHEAPERINFERENCE, CredentialProvider.DEEPSEEK}
+)
+
 #: Suggested concurrent-trial cap per subscription (provider, kind) (429);
 #: an absent pair uses `DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY`.
 SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS: dict[
@@ -433,7 +449,7 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
     second source of truth.
     """
     usable: set[CredentialKind] = set()
-    if provider is CredentialProvider.CHEAPERINFERENCE:
+    if provider in _LITELLM_BYOK_ONLY_PROVIDERS:
         usable.add(CredentialKind.API_KEY)
     for candidate in CredentialKind:
         try:
@@ -817,8 +833,11 @@ def env_for(
                 source=source,
             )
 
-        case (CredentialProvider.CHEAPERINFERENCE, CredentialKind.API_KEY):
-            # This key is consumed by the LiteLLM control plane only. Refusing
+        case (candidate, CredentialKind.API_KEY) if (
+            candidate in _LITELLM_BYOK_ONLY_PROVIDERS
+        ):
+            # This key is consumed by the LiteLLM control plane only (460
+            # generalizes this from a CheaperInference-only case). Refusing
             # materialization makes raw-key delivery to Harbor impossible.
             raise CredentialNotMaterialisable(provider, kind)
 
