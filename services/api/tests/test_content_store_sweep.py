@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from ge_api.db.tables import JobProviderPhase, JobSubmission, Task
-from ge_api.services.content_store_sweep import live_root_digests, sweep_content_store
+from ge_api.services.content_store_sweep import (
+    SweepRefused,
+    live_root_digests,
+    purged_job_manifest_digests,
+    sweep_content_store,
+)
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance
@@ -75,9 +83,7 @@ def _tree(root: Path, *files: tuple[str, bytes]) -> Path:
 async def test_live_root_digests_excludes_an_excluded_jobs_own_phase(
     session, users, tmp_path
 ) -> None:
-    """`exclude_job_ids` is the caller's "treat this job as purged" rule -- the
-    one `delete_unreferenced_job_manifests` passes for the job it is about to
-    purge, and `sweep_content_store` passes for every already-purged job."""
+    """`exclude_purged` drops a purged job's own digest columns from the live set."""
     job_id = uuid4()
     digest = "sha256:" + "a" * 64
     await _purged_job(session, job_id, output_digest=digest)
@@ -85,7 +91,7 @@ async def test_live_root_digests_excludes_an_excluded_jobs_own_phase(
     with_no_exclusion = await live_root_digests(session)
     assert digest in with_no_exclusion
 
-    excluded = await live_root_digests(session, exclude_job_ids=frozenset({job_id}))
+    excluded = await live_root_digests(session, exclude_purged=True)
     assert digest not in excluded
 
 
@@ -112,7 +118,7 @@ async def test_live_root_digests_keeps_a_regrades_retained_reference(
     )
     await session.flush()
 
-    live = await live_root_digests(session, exclude_job_ids=frozenset({source_id}))
+    live = await live_root_digests(session, exclude_purged=True)
     assert digest in live
 
 
@@ -214,7 +220,7 @@ async def test_sweep_dry_run_classifies_and_deletes_nothing(
 
     report = await sweep_content_store(session, storage, delete=False)
 
-    unreferenced = {item.digest: item for item in report.unreferenced}
+    unreferenced = {item.digest: item for item in report.samples}
     assert purged_only.digest in unreferenced
     assert unreferenced[purged_only.digest].from_purged_run is True
     assert garbage.digest in unreferenced
@@ -222,6 +228,7 @@ async def test_sweep_dry_run_classifies_and_deletes_nothing(
     # Referenced by the kept task's bundle too: never even reported as orphaned.
     assert shared_leaf not in unreferenced
     assert task_bundle.digest not in unreferenced
+    assert report.from_purged_runs == 2 and report.unknown == 1
     assert report.deleted == []
     # Nothing was removed: every object this test stored is still there.
     for digest in (purged_only.digest, task_bundle.digest, garbage.digest):
@@ -281,3 +288,90 @@ async def test_sweep_respects_limit(session, users, tmp_path) -> None:
     report = await sweep_content_store(session, storage, limit=2)
 
     assert report.scanned == 2
+
+
+async def test_a_purged_jobs_roots_come_from_its_handle_when_ingest_never_ran(
+    session, users, tmp_path
+) -> None:
+    """A batch job that failed before ingest has no phase row; its handle
+    still names the trees the VM shipped (Codex)."""
+    job_id = uuid4()
+    root = "sha256:" + "c" * 64
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by=RUNNER,
+            kind="harbor_run",
+            status=RunStatus.FAILED,
+            environment="gcpbatch",
+            harbor_job_config={},
+            purged_at=datetime.now(UTC),
+            external_ref=json.dumps({"agent": {"output_digest": root}}),
+        )
+    )
+    await session.flush()
+
+    assert await purged_job_manifest_digests(session, job_id) == [root]
+
+
+async def test_delete_is_refused_while_a_run_is_live(session, users, tmp_path) -> None:
+    """A live run may publish a tree that reuses a purged digest (Codex)."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            env=[],
+            credentials=[],
+            submitted_by=RUNNER,
+            kind="harbor_run",
+            status=RunStatus.RUNNING,
+            environment="docker",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+
+    with pytest.raises(SweepRefused, match="1 run"):
+        await sweep_content_store(session, storage, delete=True)
+    # A dry run still reports.
+    assert (await sweep_content_store(session, storage)).scanned == 0
+
+
+async def test_an_oversized_live_object_is_never_read_as_a_manifest(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """A live archive is protected by its root alone; it is not downloaded (Codex)."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    archive = await storage.put_bytes(b"x" * 1024)
+    await _task_with_bundle(session, name="big", archive_digest=archive.digest)
+    monkeypatch.setattr("ge_api.services.content_store_sweep.MAX_MANIFEST_BYTES", 512)
+    reads: list[str] = []
+    original = storage.get_bytes
+
+    async def counting(digest: str) -> bytes:
+        reads.append(digest)
+        return await original(digest)
+
+    monkeypatch.setattr(storage, "get_bytes", counting)
+
+    report = await sweep_content_store(session, storage)
+
+    assert report.referenced == 1
+    assert reads == []
+
+
+async def test_the_report_keeps_samples_not_the_inventory(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """Counts cover every orphan; only a bounded sample is retained (Codex)."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    monkeypatch.setattr("ge_api.services.content_store_sweep.REPORT_SAMPLE_SIZE", 2)
+    for i in range(5):
+        await storage.put_bytes(f"orphan {i}".encode())
+
+    report = await sweep_content_store(session, storage)
+
+    assert report.unknown == 5
+    assert len(report.samples) == 2

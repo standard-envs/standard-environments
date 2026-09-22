@@ -1,7 +1,5 @@
-"""455: an admin purges failed and cancelled runs: their files go, their rows stay
-stamped `purged_at`, so spend, retry chains and run-group lineage stay true. 459:
-the run's content-store tree is reclaimed later by `content-store-sweep`, which
-needs the tree's root manifest as its trace, so nothing under `sha256/` goes here."""
+"""455: an admin purges failed and cancelled runs: files go, rows stay stamped
+`purged_at`; 459: the sweep reclaims the tree, nothing under `sha256/` goes here."""
 
 from __future__ import annotations
 

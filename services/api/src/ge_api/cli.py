@@ -81,7 +81,11 @@ from ge_api.services.cli_run_import import (
     apply_cli_run_import,
     plan_cli_run_import,
 )
-from ge_api.services.content_store_sweep import sweep_content_store
+from ge_api.services.content_store_sweep import (
+    SweepRefused,
+    configured_content_stores,
+    sweep_content_store,
+)
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
@@ -2318,34 +2322,42 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
 
 
 async def _run_content_store_sweep(args: argparse.Namespace) -> int:
-    """459: reports every `sha256/` object no live reference reaches; with
-    `--delete`, removes exactly the ones traceable to a purged run's own,
-    now-orphaned tree. Everything else this finds unreferenced is left for a
-    human to judge -- this command never guesses at plain garbage."""
+    """459: report or reclaim purged runs' trees in every configured store."""
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    storage = build_object_storage(get_settings())
-    async with session_scope() as session:
-        report = await sweep_content_store(
-            session, storage, limit=args.limit, delete=args.delete
-        )
-    from_purged = [item for item in report.unreferenced if item.from_purged_run]
-    unknown = [item for item in report.unreferenced if not item.from_purged_run]
-    from_purged_bytes = sum(item.size_bytes for item in from_purged)
-    unknown_bytes = sum(item.size_bytes for item in unknown)
+    settings = get_settings()
+    secrets = build_secret_store(settings)
+    default_storage = build_object_storage(settings)
     verb = "deleted" if args.delete else "would delete"
-    print(
-        f"content store: scanned={report.scanned} ({report.scanned_bytes} bytes) "
-        f"referenced={report.referenced} "
-        f"from_purged_runs={len(from_purged)} ({from_purged_bytes} bytes) "
-        f"unknown={len(unknown)} ({unknown_bytes} bytes) "
-        f"{verb}={len(report.deleted)} ({report.deleted_bytes} bytes)"
-    )
-    for item in from_purged[:50]:
-        print(f"  from a purged run: {item.digest} ({item.size_bytes} bytes)")
-    for item in unknown[:50]:
-        print(f"  unknown: {item.digest} ({item.size_bytes} bytes)")
+    async with session_scope() as session:
+        async for name, storage in configured_content_stores(
+            settings, secrets, default_storage
+        ):
+            try:
+                report = await sweep_content_store(
+                    session, storage, store=name, limit=args.limit, delete=args.delete
+                )
+            except SweepRefused as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            reclaim = (
+                (len(report.deleted), report.deleted_bytes)
+                if args.delete
+                else (report.from_purged_runs, report.from_purged_runs_bytes)
+            )
+            print(
+                f"{name}: scanned={report.scanned} ({report.scanned_bytes} bytes) "
+                f"referenced={report.referenced} "
+                f"from_purged_runs={report.from_purged_runs} "
+                f"({report.from_purged_runs_bytes} bytes) "
+                f"unknown={report.unknown} ({report.unknown_bytes} bytes) "
+                f"{verb}={reclaim[0]} ({reclaim[1]} bytes)"
+                + (" [truncated by --limit; roots kept]" if report.truncated else "")
+            )
+            for item in report.samples:
+                kind = "from a purged run" if item.from_purged_run else "unknown"
+                print(f"  {kind}: {item.digest} ({item.size_bytes} bytes)")
     return 0
 
 

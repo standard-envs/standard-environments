@@ -1,24 +1,13 @@
-"""459: purged means gone -- eventually from the content store itself, not just
-from the routes that serve a run. `default_storage` is one flat `sha256/` CAS
-shared by job outputs, trial artifacts, task bundles and dataset manifests, so
-the reference registry below has to cover all of it: every column the schema
-constrains to `sha256:<hex>` (`digest_check`), read off `Base.metadata` rather
-than hand-listed, so a new digest column needs no edit here (CLAUDE.md rule 4).
-`job_provider_phases.output_digest` predates that constraint, and
-`retained_output_ref`/`source_evidence_digest` wrap their digest inside a
-`cas:<digest>:<job_id>` reference (182) instead of storing one bare -- all
-three are named explicitly because the schema itself does not mark them.
-
-Over-inclusion in the registry is safe: a Harbor identity hash that was never
-actually written to `default_storage` just never matches a real blob. Under-
-inclusion is not, which is why nothing here hand-picks a subset of the
-`digest_check` columns the schema already declares.
-"""
+"""459: reclaim a purged run's tree from every content store this deployment
+writes; the reference registry is read off the schema's own `digest_check`s."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -28,24 +17,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.services.run_outputs import REMOTE_PHASE_LANES
+from ge_core.config import Settings
 from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
+from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
 _BARE_DIGEST = re.compile(PG_DIGEST_REGEX)
-#: `PG_DIGEST_REGEX` is itself anchored (`^...$`); unwrapped so it can sit
-#: inside a larger pattern instead of forcing end-of-string mid-match.
+#: `PG_DIGEST_REGEX` is anchored; unwrapped so it can sit inside a larger pattern.
 _DIGEST_BODY = PG_DIGEST_REGEX.strip("^$")
-#: `cas:<digest>:<job_id>` (182): the digest a job retained, and whose CAS
-#: layout it uses (its own id, or a regrade's foreign source job).
+#: `cas:<digest>:<job_id>` (182): a retained digest and whose CAS layout it uses.
 _WRAPPED_DIGEST = re.compile(rf"^cas:({_DIGEST_BODY}):")
+#: A layer manifest is small JSON; anything larger is an archive, not a tree.
+MAX_MANIFEST_BYTES = 64 * 1024 * 1024
+#: How many unreferenced digests a report keeps as examples, per class.
+REPORT_SAMPLE_SIZE = 50
+_TERMINAL = frozenset({RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED})
 
-#: Columns that name a CAS digest but that the schema does not constrain to
-#: `sha256:<hex>` (so the reflective scan below cannot find them), and whose
-#: owning job matters: excluded from the live set for a job the caller is
-#: treating as purged (`exclude_job_ids`), the same rule `digest_check`
-#: columns never need because nothing else in the schema is purge-scoped.
+#: Digest columns the schema does not `digest_check` (they predate it or wrap the
+#: digest), and whose owning job's purge drops them from the live set.
 _JOB_SCOPED_COLUMNS: tuple[sa.ColumnElement[Any], ...] = (
     JobProviderPhase.__table__.c.output_digest,
     JobSubmission.__table__.c.retained_output_ref,
@@ -53,9 +46,12 @@ _JOB_SCOPED_COLUMNS: tuple[sa.ColumnElement[Any], ...] = (
 )
 
 
+def _purged_job_ids() -> sa.Select[tuple[UUID]]:
+    return sa.select(JobSubmission.job_id).where(JobSubmission.purged_at.is_not(None))
+
+
 def _extract_digest(value: str) -> str | None:
-    """*value* may be a bare `sha256:<hex>` digest or wrap one (182); either
-    way, the digest it names, or None for something that names neither."""
+    """The digest *value* names, bare or wrapped (182); None for neither."""
     if _BARE_DIGEST.fullmatch(value):
         return value
     match = _WRAPPED_DIGEST.match(value)
@@ -63,8 +59,7 @@ def _extract_digest(value: str) -> str | None:
 
 
 def digest_check_columns() -> list[sa.ColumnElement[Any]]:
-    """Every column `digest_check` constrains to `sha256:<hex>` -- the
-    schema's own declaration of what can address a CAS blob."""
+    """Every column `digest_check` constrains to `sha256:<hex>`, off `Base.metadata`."""
     found: list[sa.ColumnElement[Any]] = []
     for table in Base.metadata.tables.values():
         for column in table.columns:
@@ -79,15 +74,12 @@ def digest_check_columns() -> list[sa.ColumnElement[Any]]:
 
 
 async def _column_digests(
-    session: AsyncSession,
-    column: sa.ColumnElement[Any],
-    *,
-    exclude_job_ids: frozenset[UUID],
+    session: AsyncSession, column: sa.ColumnElement[Any], *, exclude_purged: bool
 ) -> set[str]:
     stmt = sa.select(column).where(column.is_not(None)).distinct()
     table = column.table
-    if exclude_job_ids and "job_id" in table.columns:
-        stmt = stmt.where(table.c.job_id.notin_(exclude_job_ids))
+    if exclude_purged and "job_id" in table.columns:
+        stmt = stmt.where(table.c.job_id.notin_(_purged_job_ids()))
     values = await session.scalars(stmt)
     digests: set[str] = set()
     for value in values:
@@ -98,25 +90,25 @@ async def _column_digests(
 
 
 async def live_root_digests(
-    session: AsyncSession, *, exclude_job_ids: frozenset[UUID] = frozenset()
+    session: AsyncSession, *, exclude_purged: bool = False
 ) -> set[str]:
-    """Every digest a still-valid row names as a CAS root. *exclude_job_ids*
-    drops a job's own three digest columns -- "this job no longer counts"."""
+    """Every digest a still-valid row names as a CAS root; *exclude_purged*
+    drops purged jobs' own three digest columns."""
     roots: set[str] = set()
     for column in digest_check_columns():
-        roots |= await _column_digests(session, column, exclude_job_ids=frozenset())
+        roots |= await _column_digests(session, column, exclude_purged=False)
     for column in _JOB_SCOPED_COLUMNS:
-        roots |= await _column_digests(session, column, exclude_job_ids=exclude_job_ids)
+        roots |= await _column_digests(session, column, exclude_purged=exclude_purged)
     return roots
 
 
 async def expand_manifest_leaves(storage: ObjectStorage, digest: str) -> frozenset[str]:
-    """*digest*'s own file blobs if it decodes as a layer manifest (a directory
-    tree); empty otherwise -- a raw archive or bytes object has no leaves to
-    protect beyond itself, which the caller already holds."""
+    """*digest*'s file blobs when it is a layer manifest in *storage*; empty
+    when absent, an archive, or past `MAX_MANIFEST_BYTES`."""
     try:
-        raw = await storage.get_bytes(digest)
-        entries = decode_layer_manifest(raw)
+        if await storage.stat(digest) > MAX_MANIFEST_BYTES:
+            return frozenset()
+        entries = decode_layer_manifest(await storage.get_bytes(digest))
     except (FileNotFoundError, LayerManifestError, UnicodeDecodeError, ValueError):
         return frozenset()
     return frozenset(
@@ -125,14 +117,10 @@ async def expand_manifest_leaves(storage: ObjectStorage, digest: str) -> frozens
 
 
 async def reachable_digests(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    *,
-    exclude_job_ids: frozenset[UUID] = frozenset(),
+    session: AsyncSession, storage: ObjectStorage, *, exclude_purged: bool = False
 ) -> set[str]:
-    """Every digest safe from deletion right now: every live root, plus every
-    leaf a still-decodable live root's manifest names."""
-    roots = await live_root_digests(session, exclude_job_ids=exclude_job_ids)
+    """Every live root, plus every leaf a live root's manifest in *storage* names."""
+    roots = await live_root_digests(session, exclude_purged=exclude_purged)
     reachable = set(roots)
     for root in roots:
         reachable |= await expand_manifest_leaves(storage, root)
@@ -140,19 +128,28 @@ async def reachable_digests(
 
 
 async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> list[str]:
-    """*job_id*'s own tree-root digests (`output_digest` per phase), deduped,
-    in phase order -- the sweep's only trace from a purged run to its leaves."""
-    rows = await session.scalars(
-        sa.select(JobProviderPhase.output_digest)
-        .where(
-            JobProviderPhase.job_id == job_id,
-            JobProviderPhase.output_digest.is_not(None),
-        )
+    """*job_id*'s tree roots: its phase rows, else the runner handle it kept
+    (a job that failed before ingest has the handle only)."""
+    rows = await session.execute(
+        sa.select(JobProviderPhase.phase, JobProviderPhase.output_digest)
+        .where(JobProviderPhase.job_id == job_id)
         .order_by(JobProviderPhase.phase)
     )
+    digests: dict[str, str | None] = {phase: digest for phase, digest in rows}
+    external_ref = await session.scalar(
+        sa.select(JobSubmission.external_ref).where(JobSubmission.job_id == job_id)
+    )
+    try:
+        reference = json.loads(external_ref or "{}")
+        for name in ("agent", "grader"):
+            record = reference.get(name)
+            if isinstance(record, dict) and not digests.get(name):
+                digests[name] = record.get("output_digest")
+    except (ValueError, TypeError, AttributeError):
+        pass
     seen: list[str] = []
-    for digest in rows:
-        if digest is not None and digest not in seen:
+    for digest in digests.values():
+        if digest and _BARE_DIGEST.fullmatch(digest) and digest not in seen:
             seen.append(digest)
     return seen
 
@@ -161,35 +158,49 @@ async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> li
 class UnreferencedDigest:
     digest: str
     size_bytes: int
-    #: True when this digest is a leaf (or root) of a job this deployment has
-    #: recorded as purged and can still trace back; False when nothing in the
-    #: database explains it at all.
+    #: Traceable to a purged job's own manifest; False when nothing explains it.
     from_purged_run: bool
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class SweepReport:
+    store: str = ""
     scanned: int = 0
     scanned_bytes: int = 0
     referenced: int = 0
-    unreferenced: list[UnreferencedDigest] = field(default_factory=list)
+    from_purged_runs: int = 0
+    from_purged_runs_bytes: int = 0
+    unknown: int = 0
+    unknown_bytes: int = 0
+    #: At most `REPORT_SAMPLE_SIZE` examples of each class, not the inventory.
+    samples: list[UnreferencedDigest] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
     deleted_bytes: int = 0
+    truncated: bool = False
+
+
+class SweepRefused(RuntimeError):
+    """`--delete` while a run is live: a concurrent publisher may reuse a digest."""
+
+
+async def active_job_count(session: AsyncSession) -> int:
+    return (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.status.notin_(_TERMINAL))
+        )
+        or 0
+    )
 
 
 async def _purged_run_leaves(
     session: AsyncSession, storage: ObjectStorage
 ) -> tuple[frozenset[str], dict[str, None]]:
-    """A purged job's root manifests, and every digest they name. The root is
-    the only trace to its leaves, so it is reclaimed last (see the sweep)."""
-    purged_job_ids = list(
-        await session.scalars(
-            sa.select(JobSubmission.job_id).where(JobSubmission.purged_at.is_not(None))
-        )
-    )
+    """Purged jobs' root manifests in *storage*, and every digest they name."""
     owned: dict[str, None] = {}
     roots: set[str] = set()
-    for job_id in purged_job_ids:
+    for job_id in list(await session.scalars(_purged_job_ids())):
         for root in await purged_job_manifest_digests(session, job_id):
             if root in owned:
                 continue
@@ -204,63 +215,93 @@ async def sweep_content_store(
     session: AsyncSession,
     storage: ObjectStorage,
     *,
+    store: str = "default",
     limit: int | None = None,
     delete: bool = False,
 ) -> SweepReport:
-    """Dry run by default: report every `sha256/` object no live reference
-    reaches. `delete=True` removes only the ones this pass can trace to a purged
-    run's own tree, leaves first and the root manifests last, and only after a
-    scan `limit` did not cut short; anything else unreferenced is reported."""
-    purged_job_ids = frozenset(
-        await session.scalars(
-            sa.select(JobSubmission.job_id).where(JobSubmission.purged_at.is_not(None))
-        )
-    )
-    reachable = await reachable_digests(
-        session, storage, exclude_job_ids=purged_job_ids
-    )
+    """Report every `sha256/` object in *storage* no live reference reaches;
+    `delete` removes purged runs' leaves, then their roots after a full scan."""
+    if delete and (active := await active_job_count(session)):
+        raise SweepRefused(f"{active} run(s) are not terminal; sweep when idle")
+    reachable = await reachable_digests(session, storage, exclude_purged=True)
     purged_roots, purged_owned = await _purged_run_leaves(session, storage)
-
-    scanned = 0
-    scanned_bytes = 0
-    referenced = 0
-    unreferenced: list[UnreferencedDigest] = []
-    deleted: list[str] = []
-    deleted_bytes = 0
+    report = SweepReport(store=store)
+    samples: dict[bool, int] = {True: 0, False: 0}
     deferred_roots: list[tuple[str, int]] = []
-    truncated = False
     async for digest in storage.iter_digests():
-        if limit is not None and scanned >= limit:
-            truncated = True
+        if limit is not None and report.scanned >= limit:
+            report.truncated = True
             break
-        scanned += 1
+        report.scanned += 1
         try:
             size = await storage.stat(digest)
         except FileNotFoundError:
             continue  # raced with something else's delete between list and stat
-        scanned_bytes += size
+        report.scanned_bytes += size
         if digest in reachable:
-            referenced += 1
+            report.referenced += 1
             continue
         from_purged = digest in purged_owned
-        unreferenced.append(UnreferencedDigest(digest, size, from_purged))
+        if from_purged:
+            report.from_purged_runs += 1
+            report.from_purged_runs_bytes += size
+        else:
+            report.unknown += 1
+            report.unknown_bytes += size
+        if samples[from_purged] < REPORT_SAMPLE_SIZE:
+            samples[from_purged] += 1
+            report.samples.append(UnreferencedDigest(digest, size, from_purged))
         if not delete or not from_purged:
             continue
         if digest in purged_roots:
             deferred_roots.append((digest, size))
         elif await storage.delete(digest):
-            deleted.append(digest)
-            deleted_bytes += size
-    if not truncated:
+            report.deleted.append(digest)
+            report.deleted_bytes += size
+    if not report.truncated:
         for digest, size in deferred_roots:
             if await storage.delete(digest):
-                deleted.append(digest)
-                deleted_bytes += size
-    return SweepReport(
-        scanned=scanned,
-        scanned_bytes=scanned_bytes,
-        referenced=referenced,
-        unreferenced=unreferenced,
-        deleted=deleted,
-        deleted_bytes=deleted_bytes,
-    )
+                report.deleted.append(digest)
+                report.deleted_bytes += size
+    return report
+
+
+async def configured_content_stores(
+    settings: Settings, secrets: SecretStore, default_storage: ObjectStorage
+) -> AsyncIterator[tuple[str, ObjectStorage]]:
+    """Every store a run's tree can land in: the CAS bucket, the gcpbatch
+    bucket, and each awsbatch region's bucket per phase."""
+    yield "default", default_storage
+    estate = settings.gcpbatch
+    if "gcpbatch" in REMOTE_PHASE_LANES and estate.bucket and estate.project:
+        from google.cloud import storage as gcs
+
+        from ge_core.adapters.factory import load_gcp_worker_credentials
+        from ge_core.adapters.gcs_storage import GcsStorage
+
+        _, credentials = await load_gcp_worker_credentials(settings, secrets)
+        client = await asyncio.to_thread(
+            gcs.Client, project=estate.project, credentials=credentials
+        )
+        yield (
+            f"gcpbatch:{estate.bucket}",
+            GcsStorage(
+                estate.bucket,
+                project=estate.project,
+                client=client,
+                credentials=credentials,
+            ),
+        )
+    if "awsbatch" in REMOTE_PHASE_LANES:
+        from ge_core.adapters.s3_storage import S3Storage
+        from ge_core.aws_batch.client import AwsClients
+
+        for region in settings.awsbatch.regions:
+            client = await asyncio.to_thread(
+                AwsClients(settings.awsbatch).get, "s3", region.region
+            )
+            for phase in ("agent", "grader"):
+                yield (
+                    f"awsbatch:{region.bucket}/{phase}",
+                    S3Storage(region.bucket, client=client, prefix=phase),
+                )
