@@ -150,6 +150,9 @@ from ge_api.db.tables.run_purges import RunPurge, RunPurgeJobOutcome
 from ge_api.db.tables.runner_image_builds import RunnerImageBuild
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyClassificationRun,
+    TaskTaxonomyRegistryTerm,
     TaskTaxonomySuggestion,
     TaskTaxonomyTerm,
 )
@@ -274,6 +277,9 @@ __all__ = [
     "TaskEnvironmentImage",
     "TaskShare",
     "TaskTaxonomyAlias",
+    "TaskTaxonomyAssignment",
+    "TaskTaxonomyClassificationRun",
+    "TaskTaxonomyRegistryTerm",
     "TaskTaxonomySuggestion",
     "TaskTaxonomyTerm",
     "Trial",

@@ -7,21 +7,41 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask as Membership
-from ge_api.db.tables import Dataset, Task
+from ge_api.db.tables import (
+    Dataset,
+    Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyRegistryTerm,
+)
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
 
 @dataclass(frozen=True)
 class PublicationFilters:
     q: str = ""
-    domain: str = ""
-    category: str = ""
+    domains: tuple[str, ...] = ()
+    capabilities: tuple[str, ...] = ()
     search_tasks: bool = False
 
     @property
     def filters_tasks(self) -> bool:
-        return bool(self.domain or self.category or (self.q and self.search_tasks))
+        return bool(self.domains or self.capabilities or (self.q and self.search_tasks))
+
+
+def _assignment_match(axis: str, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
+    return (
+        sa.select(TaskTaxonomyAssignment.task_id)
+        .where(
+            TaskTaxonomyAssignment.task_id == Task.task_id,
+            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyAssignment.axis == axis,
+            TaskTaxonomyAssignment.term_key.in_(keys),
+        )
+        .correlate(Task)
+        .exists()
+    )
 
 
 def current_publication_ids() -> sa.Select[tuple[UUID]]:
@@ -48,13 +68,33 @@ def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
 def matching_members(
     principal: Principal,
     filters: PublicationFilters,
-) -> sa.Select[tuple[UUID, UUID, str | None, str | None]]:
+) -> sa.Select[tuple[UUID, UUID]]:
     conditions = [visible_to(principal)]
-    if filters.domain:
-        conditions.append(Task.domain == filters.domain)
-    if filters.category:
-        conditions.append(Task.category == filters.category)
+    if filters.domains:
+        conditions.append(_assignment_match("domain", filters.domains))
+    if filters.capabilities:
+        conditions.append(_assignment_match("capability", filters.capabilities))
     if filters.q and filters.search_tasks:
+        taxonomy_match = (
+            sa.select(TaskTaxonomyAssignment.task_id)
+            .join(
+                TaskTaxonomyRegistryTerm,
+                sa.and_(
+                    TaskTaxonomyRegistryTerm.taxonomy_version
+                    == TaskTaxonomyAssignment.taxonomy_version,
+                    TaskTaxonomyRegistryTerm.axis == TaskTaxonomyAssignment.axis,
+                    TaskTaxonomyRegistryTerm.term_key
+                    == TaskTaxonomyAssignment.term_key,
+                ),
+            )
+            .where(
+                TaskTaxonomyAssignment.task_id == Task.task_id,
+                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+                TaskTaxonomyRegistryTerm.label.icontains(filters.q, autoescape=True),
+            )
+            .correlate(Task)
+            .exists()
+        )
         task_match = sa.or_(
             *(
                 column.icontains(filters.q, autoescape=True)
@@ -66,11 +106,12 @@ def matching_members(
                     Task.category,
                     sa.func.array_to_string(Task.tags, " "),
                 )
-            )
+            ),
+            taxonomy_match,
         )
         conditions.append(sa.or_(metadata_match(filters), task_match))
     return (
-        sa.select(Membership.dataset_id, Task.task_id, Task.domain, Task.category)
+        sa.select(Membership.dataset_id, Task.task_id)
         .join(
             Task,
             sa.and_(
@@ -103,7 +144,7 @@ def publication_conditions(
         if (
             filters.q
             and filters.search_tasks
-            and not (filters.domain or filters.category)
+            and not (filters.domains or filters.capabilities)
         ):
             member_match = sa.or_(metadata_match(filters), member_match)
         conditions.append(member_match)

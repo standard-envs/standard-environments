@@ -24,13 +24,14 @@ from fastapi import APIRouter, File, HTTPException, Response, UploadFile, status
 
 from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.deps import Contributor, DbSession, Storage
-from ge_api.schemas import BundleIngestResponse, TaskRead, ValidityGateRead
+from ge_api.schemas import BundleIngestResponse, ValidityGateRead
 from ge_api.services.bundles import (
     BundleError,
     TaskIdentityInAuthoring,
     extract_upload_file,
     ingest_bundle,
 )
+from ge_api.services.task_reads import task_read
 from ge_api.services.visibility import visible_to
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
@@ -108,7 +109,7 @@ async def ingest(
         response.status_code = status.HTTP_200_OK
 
     return BundleIngestResponse(
-        task=TaskRead.model_validate(result.task),
+        task=await task_read(session, result.task),
         digest=result.digest,
         archive_digest=result.archive_digest,
         size_bytes=result.size_bytes,
@@ -165,7 +166,7 @@ async def get_bundle(
             detail=f"bundle {digest} is indexed but missing from object storage",
         )
     return BundleIngestResponse(
-        task=TaskRead.model_validate(task),
+        task=await task_read(session, task),
         digest=digest,
         archive_digest=task.archive_digest,
         size_bytes=0,

@@ -20,7 +20,13 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from ge_api.db.tables import CanonicalDatasetPublication, CanonicalDatasetTask, Dataset
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyRegistryTerm,
+)
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import (
     DatasetComponentRead,
@@ -31,7 +37,6 @@ from ge_api.schemas import (
     DatasetRead,
     DatasetTaskRead,
     Page,
-    TaskRead,
 )
 from ge_api.services.dataset_filters import (
     PublicationFilters,
@@ -45,6 +50,8 @@ from ge_api.services.dataset_reads import (
     list_publications,
     publication_exists,
 )
+from ge_api.services.task_reads import task_reads
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -76,11 +83,22 @@ def _summary(row: PublicationRow) -> DatasetRead:
 
 def publication_filters(
     q: str = "",
-    domain: str = "",
-    category: str = "",
+    domain: Annotated[list[str] | None, Query()] = None,
+    capability: Annotated[list[str] | None, Query()] = None,
+    category: Annotated[list[str] | None, Query(deprecated=True)] = None,
     search_tasks: bool = False,
 ) -> PublicationFilters:
-    return PublicationFilters(q.strip(), domain.strip(), category.strip(), search_tasks)
+    domains = tuple(
+        dict.fromkeys(value.strip() for value in domain or () if value.strip())
+    )
+    capabilities = tuple(
+        dict.fromkeys(
+            value.strip()
+            for value in (*(capability or ()), *(category or ()))
+            if value.strip()
+        )
+    )
+    return PublicationFilters(q.strip(), domains, capabilities, search_tasks)
 
 
 Filters = Annotated[PublicationFilters, Depends(publication_filters)]
@@ -122,43 +140,80 @@ async def dataset_facets(
     session: DbSession,
     filters: Filters,
 ) -> DatasetFacets:
-    scoped = replace(filters, domain="", category="")
-    members = (
-        matching_members(principal, scoped)
-        .join(
-            CanonicalDatasetPublication,
-            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
-        )
-        .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
-        .where(*publication_conditions(principal, scoped, membership_joined=True))
-        .cte("visible_benchmark_members")
-    )
     queries = []
-    for field, other, selected in (
-        ("domain", "category", filters.category),
-        ("category", "domain", filters.domain),
-    ):
-        column = members.c[field]
+    for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY):
+        scoped = replace(
+            filters,
+            domains=() if axis is TaxonomyAxis.DOMAIN else filters.domains,
+            capabilities=()
+            if axis is TaxonomyAxis.CAPABILITY
+            else filters.capabilities,
+        )
+        members = (
+            matching_members(principal, scoped)
+            .join(
+                CanonicalDatasetPublication,
+                CanonicalDatasetPublication.dataset_id
+                == CanonicalDatasetTask.dataset_id,
+            )
+            .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
+            .where(*publication_conditions(principal, scoped, membership_joined=True))
+            .cte(f"visible_{axis.value}_benchmark_members")
+        )
         count = sa.func.count(sa.distinct(members.c.dataset_id))
         query = sa.select(
-            sa.literal(field).label("field"),
-            column.label("value"),
+            sa.literal(axis.value).label("axis"),
+            TaskTaxonomyRegistryTerm.term_key,
+            TaskTaxonomyRegistryTerm.label,
             count.label("benchmark_count"),
-        ).where(column.is_not(None), sa.func.trim(column) != "")
-        if selected:
-            query = query.where(members.c[other] == selected)
-        queries.append(query.group_by(column))
+        ).select_from(members)
+        query = query.join(
+            TaskTaxonomyAssignment,
+            TaskTaxonomyAssignment.task_id == members.c.task_id,
+        ).join(
+            TaskTaxonomyRegistryTerm,
+            sa.and_(
+                TaskTaxonomyRegistryTerm.taxonomy_version
+                == TaskTaxonomyAssignment.taxonomy_version,
+                TaskTaxonomyRegistryTerm.axis == TaskTaxonomyAssignment.axis,
+                TaskTaxonomyRegistryTerm.term_key == TaskTaxonomyAssignment.term_key,
+            ),
+        )
+        query = query.where(
+            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyAssignment.axis == axis.value,
+        )
+        queries.append(
+            query.group_by(
+                TaskTaxonomyRegistryTerm.term_key,
+                TaskTaxonomyRegistryTerm.label,
+            )
+        )
     rows = await session.execute(
         sa.union_all(*queries).order_by(
-            "field",
+            "axis",
             sa.desc("benchmark_count"),
-            "value",
+            "label",
         )
     )
-    values: dict[str, list[DatasetFacetValue]] = {"domain": [], "category": []}
-    for field, value, total in rows:
-        values[field].append(DatasetFacetValue(value=value, benchmark_count=total))
-    return DatasetFacets(domains=values["domain"], categories=values["category"])
+    values: dict[str, list[DatasetFacetValue]] = {
+        "domain": [],
+        "capability": [],
+    }
+    for axis, key, label, total in rows:
+        values[axis].append(
+            DatasetFacetValue(
+                key=key,
+                label=label,
+                value=label,
+                benchmark_count=total,
+            )
+        )
+    return DatasetFacets(
+        domains=values["domain"],
+        capabilities=values["capability"],
+        categories=values["capability"],
+    )
 
 
 @router.get(
@@ -250,6 +305,7 @@ async def list_dataset_tasks(
     rows, total = await list_publication_tasks(
         session, principal, dataset_id, limit=limit, offset=offset
     )
+    reads = await task_reads(session, (row.task for row in rows))
     return Page(
         items=[
             DatasetTaskRead(
@@ -265,9 +321,9 @@ async def list_dataset_tasks(
                 environment_type=row.membership.environment_type,
                 verifier_environment_mode=row.membership.verifier_environment_mode,
                 run_count=row.run_count,
-                task=TaskRead.model_validate(row.task),
+                task=read,
             )
-            for row in rows
+            for row, read in zip(rows, reads, strict=True)
         ],
         total=total,
         limit=limit,

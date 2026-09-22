@@ -42,6 +42,9 @@ from ge_api.db.tables import (
     Rfq,
     Task,
     TaskTaxonomyAlias,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyClassificationRun,
+    TaskTaxonomyRegistryTerm,
     TaskTaxonomySuggestion,
     TaskTaxonomyTerm,
     Trial,
@@ -51,6 +54,7 @@ from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewSt
 from ge_core.models.market import CredentialSource, LedgerEntryKind, LicenseKind
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Role
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
 @asynccontextmanager
@@ -258,6 +262,100 @@ async def test_task_taxonomy_suggestion_identity_is_unique(session) -> None:
 
     async with rejects(session, match="duplicate key"):
         session.add(TaskTaxonomySuggestion(**suggestion))
+
+
+async def test_controlled_taxonomy_registry_matches_core_v1(session) -> None:
+    rows = (
+        await session.execute(
+            sa.select(TaskTaxonomyRegistryTerm).order_by(
+                TaskTaxonomyRegistryTerm.axis,
+                TaskTaxonomyRegistryTerm.sort_order,
+            )
+        )
+    ).scalars()
+    actual = {
+        (row.taxonomy_version, row.axis, row.term_key, row.label, row.definition)
+        for row in rows
+    }
+    expected = {
+        (
+            TAXONOMY_REGISTRY.version,
+            term.axis.value,
+            term.key,
+            term.label,
+            term.definition,
+        )
+        for term in TAXONOMY_REGISTRY.terms
+    }
+    assert actual == expected
+
+
+async def _classification_run(
+    session, users
+) -> tuple[Task, TaskTaxonomyClassificationRun]:
+    task = Task(
+        org="example",
+        name=f"controlled-taxonomy-{uuid4()}",
+        version=1,
+        digest="sha256:" + "2" * 64,
+        contributor_id=users["admin"],
+        title="Controlled taxonomy",
+    )
+    session.add(task)
+    await session.flush()
+    run = TaskTaxonomyClassificationRun(
+        task_id=task.task_id,
+        evidence_digest="sha256:" + "3" * 64,
+        taxonomy_version=TAXONOMY_REGISTRY.version,
+        classifier_version="test-v1",
+        provider="test",
+        requested_model="test/model",
+        resolved_model="test/model",
+        status="accepted",
+        decision={},
+        cost_usd=0,
+        report_digest="sha256:" + "4" * 64,
+    )
+    session.add(run)
+    await session.flush()
+    return task, run
+
+
+async def test_controlled_taxonomy_assignment_constraints(session, users) -> None:
+    task, run = await _classification_run(session, users)
+    assignment = {
+        "task_id": task.task_id,
+        "taxonomy_version": TAXONOMY_REGISTRY.version,
+        "axis": TaxonomyAxis.DOMAIN.value,
+        "classification_id": run.classification_id,
+        "confidence": 0.99,
+        "is_primary": True,
+    }
+    session.add(TaskTaxonomyAssignment(term_key="mathematics", **assignment))
+    await session.flush()
+
+    async with rejects(session, match="confidence_probability"):
+        session.add(
+            TaskTaxonomyAssignment(
+                term_key="natural_sciences",
+                **(assignment | {"confidence": 1.1, "is_primary": False}),
+            )
+        )
+    async with rejects(session, match="primary_assignment"):
+        session.add(TaskTaxonomyAssignment(term_key="natural_sciences", **assignment))
+
+
+async def test_classification_runs_are_immutable(session, users) -> None:
+    _, run = await _classification_run(session, users)
+
+    async with rejects(session, match="append-only"):
+        await session.execute(
+            sa.update(TaskTaxonomyClassificationRun)
+            .where(
+                TaskTaxonomyClassificationRun.classification_id == run.classification_id
+            )
+            .values(status="unresolved")
+        )
 
 
 async def test_gt_grade_requires_a_real_trial(session, users) -> None:
