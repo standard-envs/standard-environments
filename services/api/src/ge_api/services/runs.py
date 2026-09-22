@@ -35,7 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -117,13 +117,15 @@ class RunRow:
     replaced_by_job_status: str | None
 
 
-RunRowTuple = tuple[
-    JobSubmission,
-    Job | None,
-    Task | None,
-    Dataset | None,
-    float | None,
-]
+@dataclass(frozen=True, slots=True)
+class RunRowSeed:
+    """The joined columns needed before bounded row hydration."""
+
+    job: JobSubmission
+    stats: Job | None
+    task: Task | None
+    dataset: Dataset | None
+    best_reward: float | None
 
 
 # --------------------------------------------------------------------------
@@ -550,7 +552,17 @@ async def list_runs(
 
     return (
         await _hydrate_run_rows(
-            session, [cast(RunRowTuple, tuple(row)) for row in fetched]
+            session,
+            [
+                RunRowSeed(
+                    job=row[0],
+                    stats=row[1],
+                    task=row[2],
+                    dataset=row[3],
+                    best_reward=row[4],
+                )
+                for row in fetched
+            ],
         ),
         total or 0,
     )
@@ -625,9 +637,18 @@ async def list_graded_runs_by_tasks(
         )
     )
     fetched = (await session.execute(statement)).all()
-    grouped: dict[UUID, list[RunRowTuple]] = {task_id: [] for task_id in requested}
+    grouped: dict[UUID, list[RunRowSeed]] = {task_id: [] for task_id in requested}
     for row in fetched:
-        grouped[row[5]].append(cast(RunRowTuple, tuple(row[:5])))
+        job, stats, task, dataset, best_reward, task_id = row
+        grouped[task_id].append(
+            RunRowSeed(
+                job=job,
+                stats=stats,
+                task=task,
+                dataset=dataset,
+                best_reward=best_reward,
+            )
+        )
 
     selected = [row for task_id in requested for row in grouped[task_id][:limit]]
     hydrated = iter(await _hydrate_run_rows(session, selected))
@@ -642,34 +663,38 @@ async def list_graded_runs_by_tasks(
 
 
 async def _hydrate_run_rows(
-    session: AsyncSession, fetched: Sequence[RunRowTuple]
+    session: AsyncSession, fetched: Sequence[RunRowSeed]
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
-    job_ids = [row[0].job_id for row in fetched]
+    job_ids = [row.job.job_id for row in fetched]
     trials, evaluation_configs, unresolved_configs = await _trial_evidence_by_job(
         session, job_ids
     )
     replacements = await _replacements_by_job(session, job_ids)
     return [
         RunRow(
-            job=job,
-            stats=stats,
-            task=task,
-            dataset=dataset,
-            best_reward=reward,
-            trial_ids=trials.get(job.job_id, ()),
-            evaluation_configurations=evaluation_configs.get(job.job_id, ()),
+            job=row.job,
+            stats=row.stats,
+            task=row.task,
+            dataset=row.dataset,
+            best_reward=row.best_reward,
+            trial_ids=trials.get(row.job.job_id, ()),
+            evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
             evaluation_configuration_unresolved_count=unresolved_configs.get(
-                job.job_id, 0
+                row.job.job_id, 0
             ),
             replaced_by_job_id=(
-                replacements[job.job_id][0] if job.job_id in replacements else None
+                replacements[row.job.job_id][0]
+                if row.job.job_id in replacements
+                else None
             ),
             replaced_by_job_status=(
-                replacements[job.job_id][1] if job.job_id in replacements else None
+                replacements[row.job.job_id][1]
+                if row.job.job_id in replacements
+                else None
             ),
         )
-        for job, stats, task, dataset, reward in fetched
+        for row in fetched
     ]
 
 

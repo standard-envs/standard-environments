@@ -854,6 +854,17 @@ async def test_batch_lists_one_graded_run_page_per_task(
     ]
 
 
+async def test_batch_rejects_an_unbounded_hydration_product(client) -> None:
+    response = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(RUNNER),
+        json={"task_ids": [str(uuid4()) for _ in range(126)], "limit": 20},
+    )
+
+    assert response.status_code == 422
+    assert "must not exceed 2500" in response.text
+
+
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:
     """`JobStats` verbatim, and null before ingest rather than zero.
 

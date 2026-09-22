@@ -975,7 +975,7 @@ describe("BenchmarkDetail", () => {
     });
     const pages = new Map(tasks.map((item) => [
       item.id,
-      { items: [run({ taskId: item.id })], hasMore: item.id === tasks[0].id, limit: 20, offset: 0 },
+      { items: [run({ taskId: item.id })], hasMore: item.id === tasks[0].id, limit: 5, offset: 0 },
     ]));
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(pages);
     const individual = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
@@ -991,7 +991,7 @@ describe("BenchmarkDetail", () => {
 
     expect(await screen.findAllByRole("table", { name: "Completed graded runs" })).toHaveLength(2);
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 20, expect.anything());
+    expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 5, expect.anything());
     expect(individual).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
@@ -999,7 +999,7 @@ describe("BenchmarkDetail", () => {
 
     await user.click(screen.getAllByRole("button", { name: "Next graded runs" })[0]);
     await vi.waitFor(() => expect(individual).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: tasks[0].id, offset: 20 }),
+      expect.objectContaining({ taskId: tasks[0].id, offset: 5 }),
       expect.anything(),
     ));
     expect(batch).toHaveBeenCalledTimes(1);
@@ -1023,7 +1023,7 @@ describe("BenchmarkDetail", () => {
     }));
     vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[
       visibleTask.id,
-      { items: [run({ taskId: visibleTask.id })], hasMore: false, limit: 20, offset: 0 },
+      { items: [run({ taskId: visibleTask.id })], hasMore: false, limit: 5, offset: 0 },
     ]]));
     const individual = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
       items: [], total: 0, limit: 20, offset: 0,

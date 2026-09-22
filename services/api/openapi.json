@@ -12372,6 +12372,7 @@
       },
       "TaskRunBatchRequest": {
         "additionalProperties": false,
+        "description": "A bounded first page for several task result groups.\n\nThe product limit caps hydration independently of either input's own limit.",
         "properties": {
           "limit": {
             "default": 20,
@@ -12398,6 +12399,7 @@
         "type": "object"
       },
       "TaskRunPage": {
+        "description": "A bounded look-ahead page, not the exact-count ``Page`` contract.",
         "properties": {
           "has_more": {
             "title": "Has More",

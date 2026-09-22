@@ -111,6 +111,8 @@ task on its current page. This is a bounded read over existing run evidence: it
 does not select tasks, launch the benchmark, change publication membership, or
 alter taxonomy. Each task remains an independent result group and exposes
 reasoning effort only when the persisted evaluation configuration proves it.
+The all-visible-tasks control hydrates five rows per expanded task; the API caps
+one batch at 500 unique tasks and 2,500 requested rows.
 
 ## Beast-Native Publication Pipeline
 

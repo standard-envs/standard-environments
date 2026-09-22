@@ -423,6 +423,11 @@ reasoning effort. Historical rows report the number of unresolved trial identiti
 rather than being grouped under a guessed default; a run with no projected identity
 says `unspecified`, and an observed omitted effort says `provider default`.
 
+The batch request also caps `task_ids * limit` at 2,500. The benchmark screen
+asks for five newest rows per visible task in the shared first-page read, then
+uses the ordinary per-task endpoint for later pages. This keeps a 500-task view
+bounded without hiding its expandable tasks.
+
 ## Legacy no-answer repair
 
 A trial ingested before score-reason classification can retain a scored zero

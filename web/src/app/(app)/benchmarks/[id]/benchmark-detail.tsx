@@ -190,7 +190,7 @@ function BenchmarkDetailForDataset({
   const batchRuns = useTaskRunBatch(
     identity.userId,
     pageBatchTaskIds,
-    GRADED_RUN_PAGE_SIZE,
+    BATCH_GRADED_RUN_PAGE_SIZE,
     { refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS },
   );
 
@@ -759,6 +759,7 @@ function BenchmarkDetailForDataset({
 }
 
 const GRADED_RUN_PAGE_SIZE = 20;
+const BATCH_GRADED_RUN_PAGE_SIZE = 5;
 const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
 
 function configurationLabel(
@@ -849,7 +850,9 @@ function TaskRunExpansion({
                 const reasoning = configurationLabel(
                   configurations,
                   unresolved,
-                  (configuration) => configuration.reasoningEffort,
+                  (configuration) => configuration.reasoningEffort === "provider_default"
+                    ? "provider default"
+                    : configuration.reasoningEffort,
                 );
                 return (
                   <tr key={run.jobId} className="border-b border-border-soft align-top">
@@ -862,7 +865,7 @@ function TaskRunExpansion({
                     <td className="px-3 py-2 text-muted">
                       {harness}
                     </td>
-                    <td className="px-3 py-2 text-muted">{reasoning.replace("provider_default", "provider default")}</td>
+                    <td className="px-3 py-2 text-muted">{reasoning}</td>
                     <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                     <td className="px-3 py-2">{run.trialIds.length}</td>
                     <td className="px-3 py-2">{run.costUsd === null ? "—" : `$${run.costUsd.toFixed(2)}`}</td>
@@ -885,9 +888,9 @@ function TaskRunExpansion({
       <div className="flex items-center gap-3 text-faint">
         <span>{pageSummary}</span>
         <Button size="sm" aria-label="Previous graded runs" disabled={offset === 0 || isFetching}
-          onClick={() => setOffset(Math.max(0, offset - GRADED_RUN_PAGE_SIZE))}>Previous</Button>
+          onClick={() => setOffset(Math.max(0, offset - page.limit))}>Previous</Button>
         <Button size="sm" aria-label="Next graded runs" disabled={!hasNextPage || isFetching}
-          onClick={() => setOffset(offset + GRADED_RUN_PAGE_SIZE)}>Next</Button>
+          onClick={() => setOffset(offset + page.limit)}>Next</Button>
       </div>
     </section>
   );

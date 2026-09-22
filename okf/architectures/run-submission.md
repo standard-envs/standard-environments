@@ -167,7 +167,9 @@ from mutable catalog state. It contains no credential or funding-route identity;
 incomplete retained evidence is reported as unresolved rather than guessed.
 Bulk graded-run expansion is a read-only projection over already submitted
 jobs. It does not select tasks, create work, or change retry lineage; each task
-keeps its own bounded result page and configuration evidence.
+keeps its own bounded result page and configuration evidence. The batch request
+admits at most 500 unique task IDs and 2,500 requested rows, and the benchmark
+page requests five rows per expanded task before ordinary per-task pagination.
 
 ## Launch options (2026-09-14, layer 2)
 
