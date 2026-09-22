@@ -44,6 +44,7 @@ __all__ = [
     "GoogleModelsCatalog",
     "HTTP_CATALOG_ADAPTERS",
     "OpenAICompatibleModelsCatalog",
+    "http_catalog_adapter",
     "OpenAIModelsCatalog",
     "openai_shaped_model_ids",
 ]
@@ -611,19 +612,33 @@ class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
             raise _Failure(reason) from None
 
 
-#: Provider id -> HTTP catalog class (191); a ``LITELLM_BYOK`` row with an
-#: ``api_base`` and no own adapter lists through the OpenAI-compatible one (460).
-HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
+#: Rows with their own listing adapter (191); a new direct-key provider adds one.
+_OWN_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
     {
-        **{
-            provider.id: OpenAICompatibleModelsCatalog
-            for provider in MODEL_PROVIDERS.values()
-            if provider.delivery is DeliveryMode.LITELLM_BYOK
-            and provider.api_base is not None
-        },
         "claude-code": AnthropicModelsCatalog,
         "openai": OpenAIModelsCatalog,
         "google": GoogleModelsCatalog,
         "cheaperinference": CheaperInferenceModelsCatalog,
+    }
+)
+
+
+def http_catalog_adapter(provider: ModelProvider) -> type[_CachedHttpCatalog] | None:
+    """A row's own adapter, else the OpenAI-compatible one for a ``LITELLM_BYOK``
+    row naming its ``api_base`` (460)."""
+    own = _OWN_ADAPTERS.get(provider.id)
+    if own is not None:
+        return own
+    if provider.delivery is DeliveryMode.LITELLM_BYOK and provider.api_base:
+        return OpenAICompatibleModelsCatalog
+    return None
+
+
+#: Provider id -> HTTP catalog class, derived from the provider table.
+HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
+    {
+        provider.id: adapter
+        for provider in MODEL_PROVIDERS.values()
+        if (adapter := http_catalog_adapter(provider)) is not None
     }
 )

@@ -358,6 +358,232 @@ async def _with_cheaperinference_byok(
     return credential
 
 
+DEEPSEEK_MODELS_BODY = (
+    Path(__file__).resolve().parents[3]
+    / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
+).read_bytes()
+
+
+async def _with_deepseek_byok(
+    api_app, session, tmp_path: Path, *, seen: list[httpx.Request] | None = None
+) -> UserCredential:
+    """A DeepSeek key through the real OpenAI-compatible adapter, answering
+    with the recorded live `/models` body (460)."""
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _with_gateway_registry(api_app, smoke_proven=True)
+    credential = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.DEEPSEEK,
+        kind=CredentialKind.API_KEY,
+        label="DeepSeek",
+        secret="sk-deepseek-test-key-A9x_Kd3Qw8Ex2m",
+        salt="jobs-api-deepseek",
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    row = MODEL_PROVIDERS["deepseek"]
+    api_app.state.model_catalogs = ModelCatalogService(
+        {
+            "deepseek": OpenAICompatibleModelsCatalog(
+                row,
+                api_app.state.services.secrets,
+                transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+            )
+        },
+        {"deepseek": row},
+    )
+    return credential
+
+
+async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
+    client, api_app, session, task, tmp_path
+) -> None:
+    seen: list[httpx.Request] = []
+    credential = await _with_deepseek_byok(api_app, session, tmp_path, seen=seen)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "deepseek/deepseek-flash"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert seen[0].headers["authorization"] == (
+        "Bearer sk-deepseek-test-key-A9x_Kd3Qw8Ex2m"
+    )
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.funding_route == "byo_api_key"
+    assert route.provider is CredentialProvider.DEEPSEEK
+    assert route.credential_id == credential.credential_id
+    assert route.upstream_model == "deepseek/deepseek-flash"
+    assert route.deployment_alias == route.model == f"ge-ci-{route.job_id.hex}"
+    assert route.input_cost_per_token == pytest.approx(0.30e-6)
+    assert route.output_cost_per_token == pytest.approx(1.20e-6)
+    assert route.cache_read_input_token_cost is None
+    assert route.catalog_endpoint == "https://api.deepseek.com/models"
+    assert route.catalog_observed_at is not None
+    job = await session.get(JobSubmission, route.job_id)
+    assert job is not None
+    assert "sk-deepseek-test-key" not in json.dumps(job.harbor_job_config)
+
+
+async def test_a_deepseek_model_the_row_does_not_price_is_refused(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    import ge_core.adapters.provider_http_catalogs as catalogs_module
+
+    credential = await _with_deepseek_byok(api_app, session, tmp_path)
+    document = json.loads(DEEPSEEK_MODELS_BODY)
+    document["data"].append({**document["data"][0], "id": "deepseek-v5-next"})
+    monkeypatch.setattr(
+        catalogs_module, "_parse_json", lambda body: json.loads(json.dumps(document))
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "deepseek/deepseek-v5-next"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "DeepSeek model requires a fresh credential-scoped price"
+    )
+
+
+async def test_a_second_openai_compatible_provider_is_one_row_plus_one_enum_member(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    """460's acceptance: a fake row (DeepSeek's enum member standing in for the
+    new one, since an enum cannot grow at runtime) replaces DeepSeek's row, and
+    registration, catalog, route and CHECK render all follow it."""
+    import dataclasses
+    from decimal import Decimal
+    from types import MappingProxyType
+
+    import ge_core.models.model_providers as providers_module
+    from ge_api.db.gateway_routes_sql import render_funding_route_check
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
+    from ge_core.models.model_providers import MODEL_PROVIDERS, ProviderPrice
+
+    fake = dataclasses.replace(
+        MODEL_PROVIDERS["deepseek"],
+        id="fakeai",
+        label="fakeai — provider model",
+        harbor_model_prefix="fakeai",
+        api_base="https://api.fakeai.test/v1",
+        litellm_provider=None,
+        static_prices=(ProviderPrice("fake-model-1", Decimal("2"), Decimal("8")),),
+    )
+    table = {key: row for key, row in MODEL_PROVIDERS.items() if key != "deepseek"}
+    monkeypatch.setattr(
+        providers_module, "MODEL_PROVIDERS", MappingProxyType({**table, "fakeai": fake})
+    )
+    document = json.loads(DEEPSEEK_MODELS_BODY)
+    document["data"] = [{**document["data"][0], "id": "fake-model-1", "name": "Fake"}]
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=document)
+
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _with_gateway_registry(api_app, smoke_proven=True)
+    adapter = http_catalog_adapter(fake)
+    assert adapter is not None
+    transport = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    real_validate = __import__(
+        "ge_api.services.credentials", fromlist=["validate_credential_material"]
+    ).validate_credential_material
+
+    async def validate(provider, kind, secret, store):
+        await real_validate(provider, kind, secret, store, http=transport)
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "deepseek",
+            "kind": "api_key",
+            "label": "Fake",
+            "secret": "sk-fakeai-private-A9x_Kd3Qw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert registered.status_code == 201, registered.text
+    assert str(seen[0].url) == "https://api.fakeai.test/v1/models"
+    api_app.state.model_catalogs = ModelCatalogService(
+        {"fakeai": adapter(fake, api_app.state.services.secrets, transport=transport)},
+        {"fakeai": fake},
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "fakeai/fake-model-1"}
+            ],
+            "credential_id": registered.json()["credential_id"],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.upstream_model == "openai/fake-model-1"
+    assert route.input_cost_per_token == pytest.approx(2e-6)
+    assert route.output_cost_per_token == pytest.approx(8e-6)
+    assert route.catalog_endpoint == "https://api.fakeai.test/v1/models"
+    assert "provider::text IN ('cheaperinference', 'deepseek')" in (
+        render_funding_route_check()
+    )
+
+
 async def test_launch_enqueues_and_returns_job_id(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -3439,9 +3665,15 @@ async def test_a_regrade_judge_route_refuses_a_byok_funded_source(session) -> No
 
     from ge_api.services.jobs import JobSubmissionRefused, _regrade_judge_route
 
-    byok_source = SimpleNamespace(funding_route="byo_api_key", max_budget_usd=5.0)
+    byok_source = SimpleNamespace(
+        funding_route="byo_api_key",
+        max_budget_usd=5.0,
+        provider=CredentialProvider.DEEPSEEK,
+    )
 
-    with pytest.raises(JobSubmissionRefused, match="BYOK retries require a fresh"):
+    with pytest.raises(
+        JobSubmissionRefused, match="DeepSeek BYOK retries require a fresh"
+    ):
         await _regrade_judge_route(
             session,
             byok_source,  # type: ignore[arg-type]

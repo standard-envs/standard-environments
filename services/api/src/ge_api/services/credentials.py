@@ -48,7 +48,7 @@ from ge_api.db.tables import (
     ModelEndpoint,
     UserCredential,
 )
-from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
+from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.config import DEFAULT_MAX_CREDENTIALS_PER_USER
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
@@ -154,9 +154,10 @@ async def validate_credential_material(
     """Require a positive live verdict where registration mandates a probe:
     every gateway-only key lists its row's live catalog first (460)."""
     row = litellm_byok_provider(provider)
-    if row is None or kind is not CredentialKind.API_KEY:
+    adapter = http_catalog_adapter(row) if row is not None else None
+    if row is None or adapter is None or kind is not CredentialKind.API_KEY:
         return
-    catalog = await HTTP_CATALOG_ADAPTERS[row.id](
+    catalog = await adapter(
         row, store, transport=http, platform_key=secret
     ).list_models(None, FreshnessRequirement.ADMISSION_FRESH)
     if catalog.freshness is CatalogFreshness.FRESH and catalog.models:

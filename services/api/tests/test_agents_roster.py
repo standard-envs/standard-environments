@@ -730,6 +730,104 @@ async def test_agents_endpoint_surfaces_registered_platform_provider_models(
     assert "openai/cheaperinference/gpt-4.1-nano" in goose["model_catalog"]["choices"]
 
 
+async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """460: every LITELLM_BYOK row's runnable keys become user-funded routes,
+    listed through the real adapter over the recorded `/models` body."""
+    from ge_api.deps import get_harness_registry, get_model_catalogs
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": "openrouter/openai/gpt-5-mini",
+                    }
+                ],
+            }
+        )
+
+    class _PlatformCatalog:
+        async def platform_models(self, provider):
+            return ()
+
+    async def accept(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+    credential_id = await _register(
+        client,
+        users,
+        provider="deepseek",
+        kind="api_key",
+        label="My DeepSeek",
+        secret="sk-deepseek-private-A9x_Kd3Qw8Ex2m",
+    )
+    body = (
+        Path(__file__).resolve().parents[3]
+        / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
+    ).read_bytes()
+    source = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"],
+        api_app.state.services.secrets,
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))
+        ),
+    )
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
+        {"deepseek": source}, MODEL_PROVIDERS
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        litellm_proxy=_PlatformCatalog(),
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_harness_registry)
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    byok = [r for r in goose["model_routes"] if r["funding_route"] == "byo_api_key"]
+    assert [(r["provider"], r["credential_id"]) for r in byok] == [
+        ("deepseek", credential_id)
+    ]
+    assert byok[0]["catalog"]["choices"] == [
+        "deepseek/deepseek-flash",
+        "deepseek/deepseek-v4-pro",
+    ]
+
+
 async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     client: httpx.AsyncClient,
     api_app,

@@ -1655,6 +1655,134 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
     assert virtual_key not in str(stored_trial.harbor_payload)
 
 
+_FIXTURES = Path(__file__).resolve().parents[3] / "packages/ge-core/tests/fixtures"
+
+
+async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """460: admission through the real adapter over the recorded `/models`
+    body, activation on DeepSeek's host, ingest naming the canonical model."""
+    import json
+
+    import httpx
+
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import ModelTarget
+
+    models_body = (_FIXTURES / "deepseek-models-2026-09-22.json").read_bytes()
+    usage = json.loads(
+        (_FIXTURES / "deepseek-chat-completion-2026-09-22.json").read_text()
+    )["usage"]
+    lifecycle = RecordingGatewayRoutes()
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "deepseek-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    raw_key = "sk-deepseek-private-A9x_Kd3Qw8Ex2m"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.DEEPSEEK,
+        kind=CredentialKind.API_KEY,
+        label="DeepSeek",
+        secret=raw_key,
+        salt="deepseek-admission-test",
+    )
+    row = MODEL_PROVIDERS["deepseek"]
+    catalogs = ModelCatalogService(
+        {
+            "deepseek": OpenAICompatibleModelsCatalog(
+                row,
+                service._services.secrets,
+                transport=httpx.AsyncClient(
+                    transport=httpx.MockTransport(
+                        lambda request: httpx.Response(200, content=models_body)
+                    )
+                ),
+            )
+        },
+        {"deepseek": row},
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "deepseek/deepseek-flash")],
+        submitted_by="dev-contributor",
+        credential_id=credential.credential_id,
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        catalogs=catalogs,
+        cheaperinference_byok_enabled=True,
+    )
+    await session.flush()
+    admitted_job_id = job.job_id
+    route = job.gateway_route
+    assert route is not None and route.deployment_alias is not None
+    deployment_alias = route.deployment_alias
+    assert job.credentials == []
+    runner.result = job_result(
+        [
+            rung_trial(
+                "goose",
+                0.0,
+                task_name=ingested_task.qualified_name,
+                agent_info={
+                    "name": "goose",
+                    "version": "1.0",
+                    "model_info": {"name": deployment_alias, "provider": "openai"},
+                },
+                agent_result={
+                    "n_input_tokens": usage["prompt_tokens"],
+                    "n_cache_tokens": usage["prompt_cache_hit_tokens"],
+                    "n_output_tokens": usage["completion_tokens"],
+                    "cost_usd": 0.0,
+                },
+            )
+        ]
+    )
+    runner.status_value = RunStatus.RUNNING
+
+    await service.tick()
+
+    request = lifecycle.prepared[0]
+    assert request.upstream_api_base == "https://api.deepseek.com"
+    assert request.upstream_model == "deepseek/deepseek-flash"
+    assert request.upstream_api_key is not None
+    assert request.upstream_api_key.get_secret_value() == raw_key
+    assert request.input_cost_per_token == pytest.approx(0.30e-6)
+    assert request.output_cost_per_token == pytest.approx(1.20e-6)
+    spec = runner.submissions[0]
+    assert spec.credential is None
+    assert raw_key not in repr(spec)
+    assert raw_key not in str(spec.harbor_job_config)
+
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+
+    stored_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == admitted_job_id)
+    )
+    assert stored_trial is not None
+    assert stored_trial.model_name == "deepseek/deepseek-flash"
+    assert stored_trial.model_provider == "deepseek"
+    assert deployment_alias not in str(stored_trial.harbor_payload)
+
+
 async def test_cheaperinference_admission_refuses_a_foreign_credential(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

@@ -41,6 +41,7 @@ __all__ = [
     "ProviderPrice",
     "gateway_only_credential_providers",
     "litellm_byok_provider",
+    "litellm_byok_provider_for_model",
     "provider_for_harness",
     "providers_for_surface",
 ]
@@ -500,6 +501,18 @@ def litellm_byok_provider(
             row.delivery is DeliveryMode.LITELLM_BYOK
             and row.credential_provider is credential_provider
             and row.credential_kinds
+        ):
+            return row
+    return None
+
+
+def litellm_byok_provider_for_model(
+    model: str, providers: Iterable[ModelProvider] | None = None
+) -> ModelProvider | None:
+    """The ``LITELLM_BYOK`` row whose harbor prefix names this model (460)."""
+    for row in providers if providers is not None else MODEL_PROVIDERS.values():
+        if row.delivery is DeliveryMode.LITELLM_BYOK and model.startswith(
+            f"{row.harbor_model_prefix}/"
         ):
             return row
     return None

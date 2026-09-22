@@ -151,11 +151,11 @@ from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
-    CredentialProvider,
     CredentialRole,
+    provider_display_name,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_core.models.model_providers import litellm_byok_provider
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
@@ -325,6 +325,18 @@ async def _job_grading_failure_is_retryable(
         )
         for trial in trials
     )
+
+
+def _byok_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | None:
+    """A user-funded route's canonical (model name, provider) from its row (460),
+    never the job's transient deployment alias."""
+    if route is None or route.provider is None or route.upstream_model is None:
+        return None
+    row = litellm_byok_provider(route.provider)
+    if row is None:
+        return None
+    model_id = route.upstream_model.removeprefix(f"{row.litellm_provider or 'openai'}/")
+    return row.harbor_model_name(model_id), route.provider.value
 
 
 def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
@@ -645,17 +657,19 @@ class JobService:
             if current_route is None:
                 raise RuntimeError("gateway route disappeared before activation")
             row = current_route
+        byok_row = (
+            litellm_byok_provider(row.provider) if row.provider is not None else None
+        )
         if row.credential_id is not None:
+            name = provider_display_name(row.provider) if row.provider else "BYOK"
             if not self._services.settings.cheaperinference_byok_enabled:
-                raise CredentialUnusable(
-                    "CheaperInference user-funded routing is not enabled"
-                )
+                raise CredentialUnusable(f"{name} user-funded routing is not enabled")
             if row.catalog_observed_at is None or not cheaperinference_price_is_fresh(
                 row.catalog_observed_at
             ):
-                raise CredentialUnusable(
-                    "CheaperInference price expired before gateway launch"
-                )
+                raise CredentialUnusable(f"{name} price expired before gateway launch")
+            if byok_row is None or byok_row.api_base is None:
+                raise CredentialUnusable(f"{name} has no user-funded gateway route")
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
@@ -682,8 +696,8 @@ class JobService:
                     deployment_alias=row.deployment_alias,
                     upstream_model=row.upstream_model,
                     upstream_api_base=(
-                        PLATFORM_GATEWAY_PROVIDERS["cheaperinference"].api_base
-                        if row.credential_id is not None
+                        byok_row.api_base
+                        if row.credential_id is not None and byok_row is not None
                         else None
                     ),
                     upstream_api_key=upstream_api_key,
@@ -2760,6 +2774,7 @@ class JobService:
                 resolve_task_by_digest = (
                     await session.get(DraftRevisionRun, job.job_id) is None
                 )
+            byok_identity = _byok_model_identity(job.gateway_route)
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -2772,26 +2787,11 @@ class JobService:
                 output_dir=job.output_dir,
                 resolve_task_by_digest=resolve_task_by_digest,
                 gateway_usage=await self._gateway_usage(job),
-                canonical_model_name=(
-                    f"cheaperinference/{job.gateway_route.upstream_model.removeprefix('openai/')}"
-                    if job.gateway_route is not None
-                    and job.gateway_route.provider
-                    is CredentialProvider.CHEAPERINFERENCE
-                    and job.gateway_route.upstream_model is not None
-                    else None
-                ),
-                canonical_model_provider=(
-                    CredentialProvider.CHEAPERINFERENCE.value
-                    if job.gateway_route is not None
-                    and job.gateway_route.provider
-                    is CredentialProvider.CHEAPERINFERENCE
-                    else None
-                ),
+                canonical_model_name=byok_identity[0] if byok_identity else None,
+                canonical_model_provider=(byok_identity[1] if byok_identity else None),
                 transient_model_alias=(
                     job.gateway_route.deployment_alias
-                    if job.gateway_route is not None
-                    and job.gateway_route.provider
-                    is CredentialProvider.CHEAPERINFERENCE
+                    if byok_identity and job.gateway_route is not None
                     else None
                 ),
             )

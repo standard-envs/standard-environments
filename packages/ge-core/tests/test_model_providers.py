@@ -260,11 +260,8 @@ def test_static_prices_reject_a_duplicate_slug() -> None:
         )
 
 
-async def test_adding_a_second_litellm_byok_provider_is_one_row() -> None:
-    """460's acceptance: a FAKE OpenAI-compatible row (not a real provider)
-    flows through the same table both `deepseek` and `cheaperinference` use --
-    the catalog service, the judge route absence, and static pricing --
-    without touching any code beyond adding the row itself."""
+async def test_a_frozen_litellm_byok_row_lists_through_the_catalog_service() -> None:
+    """The full one-row acceptance runs in the API's jobs tests (460)."""
     fake = _row(
         id="fakeprovider",
         label="fakeprovider — provider model",

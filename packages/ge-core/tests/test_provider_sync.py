@@ -17,7 +17,7 @@ import pytest
 
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.adapters.provider_sync import sync_provider_catalog
+from ge_core.adapters.provider_sync import SyncResult, sync_provider_catalog
 
 
 def _cheaperinference_catalog_page() -> dict:
@@ -102,7 +102,9 @@ DEEPSEEK_MODELS = json.loads(
 )
 
 
-async def _run_deepseek_sync(document: dict) -> tuple[object, list[httpx.Request]]:
+async def _run_deepseek_sync(
+    document: dict,
+) -> tuple[SyncResult, list[httpx.Request]]:
     provider_requests: list[httpx.Request] = []
     proxy_requests: list[httpx.Request] = []
 
