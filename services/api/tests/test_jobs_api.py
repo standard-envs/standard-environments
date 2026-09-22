@@ -471,8 +471,8 @@ async def test_a_cheaperinference_judge_with_a_gateway_route_assigns_no_credenti
         )
         == 0
     )
-    # 425 Codex: red before -- the key's budget covered only the agent, so
-    # grading on the same key could exhaust it; one judge trial is added.
+    # 425 Codex: the estimate covers agent and judge; 461: the estimate is
+    # shown and metered, the key itself carries only the user's own cap.
     settings = get_api_settings()
     agent_only = estimate_task_job_usd(
         agents=["goose"],
@@ -481,7 +481,8 @@ async def test_a_cheaperinference_judge_with_a_gateway_route_assigns_no_credenti
         tokens_per_trial=settings.job_estimated_tokens_per_trial,
         usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
     )
-    assert float(route.max_budget_usd) == pytest.approx(2 * agent_only)
+    assert response.json()["estimated_usd"] == pytest.approx(2 * agent_only)
+    assert route.max_budget_usd is None
 
 
 async def test_a_cheaperinference_judge_on_a_byok_route_is_refused(
@@ -982,6 +983,41 @@ async def test_explicit_litellm_gateway_refuses_an_unscoped_legacy_model(
     )
 
 
+async def test_the_gateway_key_carries_the_users_own_cap(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """461: the key's cap is the user's Settings number, never the estimate
+    (the uncapped case is asserted in the launch tests above)."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    limit = await client.put(
+        "/settings/spend-limit",
+        json={"max_spend_per_run_usd": 10},
+        headers=as_user("dev-contributor"),
+    )
+    assert limit.status_code == 200, limit.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["goose"],
+            "models": ["openai/gpt-4.1"],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None and route.max_budget_usd == 10.0
+    assert response.json()["estimated_usd"] != 10.0
+
+
 async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -1008,7 +1044,7 @@ async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
     assert route is not None
     assert route.model == "openrouter/openai/gpt-4.1"
     assert route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
-    assert response.json()["estimated_usd"] == route.max_budget_usd
+    assert route.max_budget_usd is None
     job = await session.get(JobSubmission, route.job_id)
     assert job is not None
     assert job.harbor_job_config["agents"] == [
@@ -1042,7 +1078,7 @@ async def test_explicit_litellm_gateway_accepts_cheaperinference_model(
     assert route is not None
     assert route.model == "cheaperinference/gpt-5.4-mini"
     assert route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
-    assert response.json()["estimated_usd"] == route.max_budget_usd
+    assert route.max_budget_usd is None
     job = await session.get(JobSubmission, route.job_id)
     assert job is not None
     assert job.harbor_job_config["agents"] == [
@@ -1075,7 +1111,7 @@ async def test_explicit_litellm_gateway_refuses_an_infinite_legacy_estimate(
     )
 
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == "gateway budget must be finite and positive"
+    assert response.json()["detail"] == "estimated spend must be finite"
 
 
 async def test_concurrent_sessions_replay_one_active_principal_task_job(
@@ -3413,7 +3449,6 @@ async def test_a_regrade_judge_route_refuses_a_byok_funded_source(session) -> No
             uuid4(),
             user_id="dev-contributor",
             judge_selector="openai/cheaperinference/glm-5.3-flash",
-            budget_usd=1.0,
         )
 
 
@@ -6149,6 +6184,14 @@ async def test_agent_retry_keeps_the_platform_gateway_route(
     source.failure_retryable = True
     source.finished_at = datetime.now(UTC)
     await session.flush()
+    # 461: the retry is the user's launch, so it takes their cap as set now.
+    assert source.gateway_route.max_budget_usd is None
+    limit = await client.put(
+        "/settings/spend-limit",
+        json={"max_spend_per_run_usd": 3},
+        headers=as_user("dev-contributor"),
+    )
+    assert limit.status_code == 200, limit.text
 
     retried = await client.post(
         f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
@@ -6158,6 +6201,7 @@ async def test_agent_retry_keeps_the_platform_gateway_route(
     assert route is not None
     assert route.gateway_id == source.gateway_route.gateway_id
     assert route.model == source.gateway_route.model
+    assert route.max_budget_usd == 3.0
     assert route.judge_model is None
     assert route.protocol == source.gateway_route.protocol
     assert route.key_alias == f"ge-job-{route.job_id}"

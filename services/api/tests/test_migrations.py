@@ -3573,6 +3573,20 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
                     {"budget": invalid_budget, "j": job_id},
                 )
 
+        # 461: a key minted with no cap is a NULL budget, and the user's own
+        # cap lives on their row.
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "UPDATE job_gateway_routes SET max_budget_usd=NULL WHERE job_id=:j"
+                ),
+                {"j": job_id},
+            )
+            connection.execute(
+                sa.text("UPDATE users SET max_spend_per_run_usd=10 WHERE user_id=:u"),
+                {"u": user_id},
+            )
+
         with (
             pytest.raises(sa.exc.DBAPIError),
             engine.begin() as connection,
