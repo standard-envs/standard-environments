@@ -269,7 +269,7 @@ class JobSubmission(Base):
         sa.Index(
             "ix_job_submissions_task_recent_runs",
             "task_id",
-            sa.desc("submitted_at"),
+            sa.desc("submitted_at").nulls_last(),
             sa.desc("job_id"),
             postgresql_where=sa.text("kind = 'harbor_run' AND purged_at IS NULL"),
         ),

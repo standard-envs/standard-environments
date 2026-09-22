@@ -68,7 +68,6 @@ export function useTaskRunBatch(
     queryFn: async ({ signal }) =>
       (await fetchTaskRunBatch(taskIds, limit, signal)) ?? null,
     enabled: taskIds.length > 0,
-    placeholderData: (previous) => previous,
     refetchInterval: options.refetchInterval,
   });
 }

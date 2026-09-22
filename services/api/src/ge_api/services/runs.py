@@ -42,7 +42,7 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.selectable import Subquery
+from sqlalchemy.sql.selectable import Select, Subquery
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
@@ -147,9 +147,11 @@ def viewer_owns(job: JobSubmission, principal: Principal) -> bool:
 # --------------------------------------------------------------------------
 
 
-def _best_reward_summary() -> Subquery:
+def _best_reward_summary(
+    job_ids: Select[tuple[UUID]] | None = None,
+) -> Subquery:
     """Aggregate `pick_reward` once for every job with authoritative rewards."""
-    return (
+    statement = (
         sa.select(
             Trial.job_id.label("job_id"),
             sa.func.coalesce(
@@ -170,8 +172,10 @@ def _best_reward_summary() -> Subquery:
             authoritative_trial(Trial),
         )
         .group_by(Trial.job_id)
-        .subquery("run_reward")
     )
+    if job_ids is not None:
+        statement = statement.where(Trial.job_id.in_(job_ids))
+    return statement.subquery("run_reward")
 
 
 async def trial_reward_summaries(
@@ -605,8 +609,17 @@ async def list_graded_runs_by_tasks(
         .correlate(requested_tasks)
         .lateral("candidate_runs")
     )
+    candidate_jobs = (
+        sa.select(
+            requested_tasks.c.task_id,
+            candidates.c.job_id,
+        )
+        .select_from(requested_tasks)
+        .join(candidates, sa.true())
+        .cte("candidate_jobs")
+    )
     membership = _membership()
-    reward_summary = _best_reward_summary()
+    reward_summary = _best_reward_summary(sa.select(candidate_jobs.c.job_id))
     statement = (
         sa.select(
             JobSubmission,
@@ -614,11 +627,10 @@ async def list_graded_runs_by_tasks(
             Task,
             Dataset,
             reward_summary.c.best_reward,
-            requested_tasks.c.task_id,
+            candidate_jobs.c.task_id,
         )
-        .select_from(requested_tasks)
-        .join(candidates, sa.true())
-        .join(JobSubmission, JobSubmission.job_id == candidates.c.job_id)
+        .select_from(candidate_jobs)
+        .join(JobSubmission, JobSubmission.job_id == candidate_jobs.c.job_id)
         .outerjoin(Job, Job.job_id == JobSubmission.job_id)
         .outerjoin(Task, Task.task_id == JobSubmission.task_id)
         .outerjoin(
@@ -631,9 +643,17 @@ async def list_graded_runs_by_tasks(
         .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
         .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
         .order_by(
-            requested_tasks.c.task_id,
+            candidate_jobs.c.task_id,
             JobSubmission.submitted_at.desc().nullslast(),
             JobSubmission.job_id.desc(),
+        )
+        .options(
+            sa.orm.selectinload(JobSubmission.env),
+            sa.orm.noload(JobSubmission.credentials),
+            sa.orm.noload(JobSubmission.model_route),
+            sa.orm.noload(JobSubmission.gateway_route),
+            sa.orm.noload(JobSubmission.sandbox_images),
+            sa.orm.noload(JobSubmission.provider_phases),
         )
     )
     fetched = (await session.execute(statement)).all()

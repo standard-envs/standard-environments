@@ -679,7 +679,7 @@ function BenchmarkDetailForDataset({
                   <tr className="border-b border-border-soft bg-elev/50">
                     <td colSpan={8} className="px-3.5 py-2">
                       <TaskRunExpansion
-                        key={identity.userId}
+                        key={`${identity.userId}:${runExpansion.get(task.id)}`}
                         taskId={task.id}
                         devUserId={identity.userId}
                         batchResult={pageBatchTaskIds.includes(task.id) ? {
@@ -788,7 +788,8 @@ function TaskRunExpansion({
   };
 }) {
   const [offset, setOffset] = useState(0);
-  const usesBatchPage = batchResult !== undefined && offset === 0;
+  const usesBatchPage =
+    batchResult !== undefined && !batchResult.unavailable && offset === 0;
   const runs = useRuns(devUserId, {
     taskId,
     gradedOnly: true,
@@ -804,9 +805,6 @@ function TaskRunExpansion({
   const page = usesBatchPage ? batchResult.page : runs.data;
   const isFetching = usesBatchPage ? batchResult.isFetching : runs.isFetching;
   if (error) return <p role="alert" className="text-err">{error.message}</p>;
-  if (usesBatchPage && batchResult.unavailable) {
-    return <p className="text-faint">Batch graded runs unavailable.</p>;
-  }
   if (page === undefined) return <p className="text-faint">loading…</p>;
   if (page === null) return <p className="text-faint">Graded runs unavailable.</p>;
   const isBatchPage = "hasMore" in page;

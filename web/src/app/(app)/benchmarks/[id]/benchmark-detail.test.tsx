@@ -1050,6 +1050,35 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByText("completed graded runs")).not.toBeInTheDocument();
   });
 
+  it("falls back to individual task queries while the batch route is unavailable", async () => {
+    const visibleTask = task(1);
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [visibleTask], total: 1, limit: 50, offset: 0,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set<string>(),
+      names: new Set([qualifiedTaskName(visibleTask)]),
+      runCounts: new Map([[qualifiedTaskName(visibleTask), 1]]),
+      truncated: false,
+    });
+    vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(undefined);
+    const individual = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+      items: [run({ taskId: visibleTask.id })], total: 1, limit: 20, offset: 0,
+    });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+
+    expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
+    expect(individual).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: visibleTask.id, offset: 0 }),
+      expect.anything(),
+    );
+    expect(screen.queryByText("Batch graded runs unavailable.")).not.toBeInTheDocument();
+  });
+
   it("distinguishes unresolved configurations and lists every mixed identity", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));

@@ -19,7 +19,11 @@ def upgrade() -> None:
     op.create_index(
         "ix_job_submissions_task_recent_runs",
         "job_submissions",
-        ["task_id", sa.text("submitted_at DESC"), sa.text("job_id DESC")],
+        [
+            "task_id",
+            sa.text("submitted_at DESC NULLS LAST"),
+            sa.text("job_id DESC"),
+        ],
         unique=False,
         postgresql_where=sa.text("kind = 'harbor_run' AND purged_at IS NULL"),
     )
