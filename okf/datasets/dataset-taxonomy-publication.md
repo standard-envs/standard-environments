@@ -9,13 +9,14 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-22T19:03:17Z"
+timestamp: "2026-09-22T22:32:21Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
   - "packages/ge-core/src/ge_core/taxonomy_evidence.py"
+  - "packages/ge-core/src/ge_core/taxonomy_report.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/planning/117-beast-native-publish-spec.md"
@@ -23,8 +24,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-22T20:55:36Z"
-  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, bounded evidence classification, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. The mandated Codex review findings are covered by regression tests. Core/orchestrator 103, focused API/migration 334, and focused web 80 tests pass; OpenAPI, ruff, mypy, and OKF checks are recorded in the PR."
+  at: "2026-09-22T22:32:21Z"
+  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, preserve Retry-After without fallback, enforce assignment-to-run task identity, and select indexed backfill candidates before membership ranking. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -38,11 +39,13 @@ covers:
   - "services/api/src/ge_api/services/dataset_reads.py"
   - "services/api/src/ge_api/services/controlled_taxonomy.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
+  - "services/api/migrations/versions/20260922_456_controlled_task_taxonomy.py"
   - "services/api/src/ge_api/routers/datasets.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/openapi.json"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
   - "packages/ge-core/src/ge_core/taxonomy_evidence.py"
+  - "packages/ge-core/src/ge_core/taxonomy_report.py"
   - "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
   - "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
@@ -66,10 +69,12 @@ environment. The registry contains 12 domains, 16 capabilities, and nine
 environments with stable keys, definitions, display order, selection caps, and
 required primary assignments for domain and capability.
 
-New dataset publications classify bounded retained task evidence after curation
-and before publication. Evidence extraction tolerates non-UTF-8 prose by using a
-deterministic replacement character, and classification memory is bounded by the
-concurrency window. OpenRouter's Jev decisions endpoint (`typesafe/jev-1.13`) is
+New dataset publications classify a shared, bounded task record after curation
+and before publication. The record is the exact model-visible input and its
+canonical JSON bytes define the evidence digest. Evidence extraction tolerates
+non-UTF-8 prose by using a deterministic replacement character, and
+classification memory is bounded by the concurrency window. OpenRouter's Jev
+decisions endpoint (`typesafe/jev-1.13`) is
 the primary classifier. The structured `openai/gpt-5.4-mini` fallback runs only
 for transport, schema, confidence, ambiguity, or capacity failures. An
 unresolved task stops publication. The envelope retains the canonical report.
@@ -78,11 +83,15 @@ requires each report row's task identity and evidence digest to match before any
 object upload. It then writes the classifier run and assignments atomically.
 
 Both the Temporal workflow and direct canonical CLI require that report for a
-new write. The CLI accepts only canonical JSON via `--taxonomy-report`. A report
+new write. They use the same strict parser and reject unknown fields, malformed
+assignments, and invalid task rows before storage or database work. The CLI
+accepts only canonical JSON via `--taxonomy-report`. A report
 is installed through a same-directory temporary file and exclusive link, so a
 worker crash cannot leave a partial document at the authoritative path. When
 both OpenRouter routes fail in transport, Temporal retries the classify activity.
-Schema, confidence, capacity, and unresolved decisions remain terminal.
+Rate limits do not invoke the fallback; the activity preserves `Retry-After`
+seconds or HTTP dates as the next retry delay. Schema, confidence, capacity, and
+unresolved decisions remain terminal.
 
 Task reads expose canonical assignment arrays while preserving scalar `domain`
 and `category` as primary-label compatibility projections. Dataset filters accept
@@ -92,12 +101,15 @@ are stored and displayed by task reads but are not a benchmark filter in v1.
 During rollout, dataset filters also match the legacy scalar values so existing
 benchmarks remain discoverable before the controlled backfill reaches them.
 The backfill records unresolved attempts and orders never-attempted tasks first,
-then the oldest unresolved attempt. This order prevents a full unresolved batch
-from starving later tasks. A task in several canonical publications uses its
-newest publication, with dataset id as the stable tie-breaker, as the authoritative
-evidence context. Classifier calls run before task-identity locks are taken. Apply
-then takes the locks, rechecks assignments, and persists only still-unassigned
-tasks in a short database phase.
+then the oldest unresolved attempt. An indexed candidate query applies the batch
+limit before ranking memberships, so a large catalog does not rank the entire
+relation for each batch and a full unresolved batch cannot starve later tasks. A
+task in several canonical publications uses its newest publication, with dataset
+id as the stable tie-breaker, as the authoritative evidence context. Classifier
+calls run before task-identity locks are taken. Apply then takes the locks,
+rechecks assignments, and persists only still-unassigned tasks in a short
+database phase. Composite database constraints require every assignment to
+reference a classification run for the same task and taxonomy version.
 
 ## Benchmark discovery
 
