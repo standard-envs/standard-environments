@@ -39,6 +39,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Subquery
@@ -615,39 +616,28 @@ async def _evaluation_configs_by_job(
         )
         .where(
             Trial.job_id.in_(list(job_ids)),
-            Trial.evaluation_config_digest.is_not(None),
-            Trial.evaluation_config.is_not(None),
             authoritative_trial(Trial),
         )
-        .distinct(Trial.job_id, Trial.evaluation_config_digest)
-        .order_by(Trial.job_id, Trial.evaluation_config_digest)
+        .order_by(Trial.job_id, Trial.evaluation_config_digest.nulls_last())
     )
-    grouped: dict[UUID, list[EvaluationConfigurationRead]] = {}
+    grouped: dict[UUID, dict[str, EvaluationConfigurationRead]] = {}
+    unresolved: dict[UUID, int] = {}
     for job_id, digest, document in rows.all():
-        if job_id is None or digest is None or not isinstance(document, dict):
+        if job_id is None:
             continue
-        grouped.setdefault(job_id, []).append(
-            EvaluationConfigurationRead.model_validate({"digest": digest, **document})
-        )
-    unresolved_rows = await session.execute(
-        sa.select(Trial.job_id, sa.func.count())
-        .where(
-            Trial.job_id.in_(list(job_ids)),
-            sa.or_(
-                Trial.evaluation_config.is_(None),
-                Trial.evaluation_config_digest.is_(None),
-            ),
-            authoritative_trial(Trial),
-        )
-        .group_by(Trial.job_id)
-    )
-    unresolved = {
-        job_id: int(count)
-        for job_id, count in unresolved_rows.all()
-        if job_id is not None
-    }
+        if digest is None or not isinstance(document, dict):
+            unresolved[job_id] = unresolved.get(job_id, 0) + 1
+            continue
+        try:
+            configuration = EvaluationConfigurationRead.model_validate(
+                {"digest": digest, **document}
+            )
+        except ValidationError:
+            unresolved[job_id] = unresolved.get(job_id, 0) + 1
+            continue
+        grouped.setdefault(job_id, {}).setdefault(digest, configuration)
     return (
-        {job_id: tuple(configs) for job_id, configs in grouped.items()},
+        {job_id: tuple(configs.values()) for job_id, configs in grouped.items()},
         unresolved,
     )
 

@@ -12,7 +12,11 @@ from ge_core.harbor.launch_options import (
     provider_row_for_harness,
     user_facing_launch_options,
 )
-from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES, judge_provider_for_selector
+from ge_core.models.job_env import (
+    JOB_ENV_SELECTOR_NAMES,
+    judge_provider_for_selector,
+    safe_job_env_selectors,
+)
 
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
@@ -79,11 +83,13 @@ def evaluation_config(
         provider.effort_agent_kwarg if provider is not None else None
     ) or "reasoning_effort"
     effort = _text(options.get(effort_key)) or PROVIDER_DEFAULT
-    env = {
-        name: value
-        for name, value in (judge_env or {}).items()
-        if name in JUDGE_ENV_NAMES
-    }
+    env = safe_job_env_selectors(
+        {
+            name: value
+            for name, value in (judge_env or {}).items()
+            if name in JUDGE_ENV_NAMES
+        }
+    )
     judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
     judge_provider = judge_provider_for_selector(judge_backend)
     judge_effort = (

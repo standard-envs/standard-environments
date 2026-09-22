@@ -67,12 +67,15 @@ async def backfill_evaluation_configs(
     raced: list[UUID] = []
     for trial in trials:
         payload = trial.harbor_payload or {}
-        document = evaluation_config(
-            payload,
-            judge_env=(
-                env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
-            ),
-        )
+        try:
+            document = evaluation_config(
+                payload,
+                judge_env=(
+                    env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
+                ),
+            )
+        except (TypeError, ValueError, OverflowError):
+            document = None
         if document is None:
             unresolved.append(trial.trial_id)
             continue

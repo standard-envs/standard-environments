@@ -105,5 +105,23 @@ def test_harness_version_and_judge_change_compatibility() -> None:
     assert len({original[1], changed_version[1], changed_judge[1]}) == 3
 
 
+def test_unapproved_historical_judge_values_are_never_projected() -> None:
+    projected = evaluation_config(
+        payload(),
+        judge_env={
+            "REWARDKIT_JUDGE": "secret-token",
+            "REWARDKIT_MODEL": "also-secret",
+        },
+    )
+
+    assert projected is not None
+    assert projected[0]["judge"] == {
+        "backend": "task_default",
+        "model": "task_default",
+        "effort": "provider_default",
+    }
+    assert "secret" not in str(projected[0])
+
+
 def test_missing_observed_version_is_not_comparable() -> None:
     assert evaluation_config(payload(version=None)) is None

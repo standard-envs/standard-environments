@@ -753,6 +753,18 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
         task=task,
         submitted_by=RUNNER,
     )
+    malformed = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.5},
+    )
+    malformed.evaluation_config = {
+        **malformed.evaluation_config,
+        "unexpected_future_field": "not-yet-supported",
+    }
+    malformed.evaluation_config_digest = _digest("malformed-evaluation-config")
     await session.flush()
 
     row = _row(await _page(client, RUNNER), job)
@@ -761,7 +773,7 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
         _digest("evaluation-config"),
         _digest("evaluation-config-2"),
     }
-    assert row["evaluation_configuration_unresolved_count"] == 1
+    assert row["evaluation_configuration_unresolved_count"] == 2
 
 
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:

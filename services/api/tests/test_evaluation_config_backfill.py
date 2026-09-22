@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
+from ge_api.services import evaluation_config_backfill as backfill_service
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
 from ge_api.services.results import ingest_trial_result
 from ge_core.models.market import CredentialSource
@@ -115,6 +117,45 @@ async def test_backfill_pages_past_unresolved_historical_evidence(
     )
     assert second.projected_trial_ids == [resolved.trial_id]
     assert second.page_exhausted is False
+
+
+async def test_backfill_isolates_malformed_historical_payloads(
+    session, users, monkeypatch
+) -> None:
+    malformed = _trial(trial_id=UUID(int=1))
+    resolved = _trial(trial_id=UUID(int=2))
+    session.add_all([malformed, resolved])
+    await session.flush()
+
+    real_evaluation_config = backfill_service.evaluation_config
+
+    def fail_one_payload(payload, *, judge_env=None):
+        if payload is malformed.harbor_payload:
+            raise TypeError("historical payload shape")
+        return real_evaluation_config(payload, judge_env=judge_env)
+
+    monkeypatch.setattr(backfill_service, "evaluation_config", fail_one_payload)
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [malformed.trial_id]
+    assert report.projected_trial_ids == [resolved.trial_id]
+
+
+async def test_trial_evaluation_configuration_constraints(session, users) -> None:
+    with pytest.raises(sa.exc.IntegrityError, match="evaluation_config_complete"):
+        async with session.begin_nested():
+            incomplete = _trial()
+            incomplete.evaluation_config = {"model_provider": "openai"}
+            session.add(incomplete)
+            await session.flush()
+
+    with pytest.raises(sa.exc.IntegrityError, match="evaluation_config_digest"):
+        async with session.begin_nested():
+            malformed = _trial()
+            malformed.evaluation_config = {"model_provider": "openai"}
+            malformed.evaluation_config_digest = "not-a-digest"
+            session.add(malformed)
+            await session.flush()
 
 
 async def test_live_ingest_projects_validated_options_and_all_judge_selectors(

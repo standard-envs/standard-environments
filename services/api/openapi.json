@@ -5590,6 +5590,7 @@
         "type": "object"
       },
       "EvaluationConfigurationRead": {
+        "additionalProperties": false,
         "description": "One strict compatibility class for evaluated benchmark trials.",
         "properties": {
           "agent_options": {
@@ -5639,6 +5640,7 @@
         "type": "object"
       },
       "EvaluationJudgeConfigurationRead": {
+        "additionalProperties": false,
         "description": "Public selectors that determine how the result was judged.",
         "properties": {
           "backend": {

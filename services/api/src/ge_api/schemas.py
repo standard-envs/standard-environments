@@ -2441,6 +2441,8 @@ class HealthRead(BaseModel):
 class EvaluationJudgeConfigurationRead(BaseModel):
     """Public selectors that determine how the result was judged."""
 
+    model_config = ConfigDict(extra="forbid")
+
     backend: str
     model: str
     effort: str
@@ -2448,6 +2450,8 @@ class EvaluationJudgeConfigurationRead(BaseModel):
 
 class EvaluationConfigurationRead(BaseModel):
     """One strict compatibility class for evaluated benchmark trials."""
+
+    model_config = ConfigDict(extra="forbid")
 
     digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     model_provider: str

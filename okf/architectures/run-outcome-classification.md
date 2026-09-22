@@ -233,6 +233,10 @@ is recorded explicitly as `provider_default`, while an absent judge is
 `task_default`. Credentials, funding route, worker lane, paths, and unreviewed
 kwargs are not part of this public identity.
 
+Historical judge selectors pass through the same closed value registry used by
+current submissions, so an obsolete or unsafe value becomes a documented default
+instead of public output.
+
 `RunRead.evaluation_configurations` exposes the distinct identities found across
 the run's authoritative trials. It is plural so a mixed historical job stays
 visibly mixed instead of being assigned a guessed common configuration;
@@ -240,7 +244,8 @@ visibly mixed instead of being assigned a guessed common configuration;
 trials whose identity could not be proven. The `evaluation-config-backfill`
 command projects the same identity from retained historical trial payloads and
 job selectors, defaults to bounded 500-row cursor pages, and leaves unresolved
-evidence null. Its compare-and-update guard skips a row if live ingestion changed
+evidence null. Malformed historical payloads are isolated to their row instead of
+aborting a page. Its compare-and-update guard skips a row if live ingestion changed
 the retained payload after the page read. This identity is the strict grouping
 key for suite leaderboards: a credential replacement alone never combines
 results, and a harness-version or reasoning-effort change always separates them.
