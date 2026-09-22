@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from ge_api.deps import Admin, CoreServices, DbSession, LiveRelays
 from ge_api.schemas import (
+    RunPurgeCountRead,
     RunPurgePreviewRead,
     RunPurgePreviewRequest,
     RunPurgeRead,
@@ -34,6 +35,10 @@ async def preview_run_purge(
     return RunPurgePreviewRead(
         preview_token=preview.preview_token,
         total=preview.total,
+        counts=[
+            RunPurgeCountRead(lane=c.lane, status=c.status, count=c.count)
+            for c in preview.counts
+        ],
         job_ids=preview.job_ids,
         job_ids_truncated=preview.job_ids_truncated,
         local_bytes_estimate=preview.local_bytes_estimate,

@@ -1,12 +1,11 @@
-import { SettingsSurface, type SettingsSection } from "./settings-surface";
+import { settingsSectionFrom } from "./settings-sections";
+import { SettingsSurface } from "./settings-surface";
 
 export default async function SettingsPage({
   searchParams,
 }: {
   searchParams: Promise<{ section?: string }>;
 }) {
-  const requested = (await searchParams).section;
-  const section: SettingsSection =
-    requested === "dataset-imports" ? "dataset-imports" : "credentials";
+  const section = settingsSectionFrom((await searchParams).section);
   return <SettingsSurface section={section} />;
 }

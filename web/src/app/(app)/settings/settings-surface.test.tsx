@@ -13,15 +13,18 @@ const mocks = vi.hoisted(() => ({
     error: null,
   })),
   imports: vi.fn(() => <p>dataset import controls mounted</p>),
+  failedRuns: vi.fn(() => <p>failed run controls mounted</p>),
 }));
 
 vi.mock("@/data/hooks", () => ({ useVault: mocks.useVault }));
 vi.mock("./dataset-imports", () => ({ DatasetImports: mocks.imports }));
+vi.mock("./failed-runs", () => ({ FailedRuns: mocks.failedRuns }));
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   mocks.useVault.mockClear();
   mocks.imports.mockClear();
+  mocks.failedRuns.mockClear();
 });
 
 afterEach(() => {
@@ -70,6 +73,37 @@ describe("SettingsSurface", () => {
 
     expect(screen.getByText("dataset import controls mounted")).toBeInTheDocument();
     expect(mocks.imports).toHaveBeenCalledTimes(1);
+    expect(mocks.useVault).not.toHaveBeenCalled();
+  });
+
+  it("links failed runs only for admins, from the sections registry", () => {
+    const mounted = render(<SettingsSurface section="credentials" />);
+    expect(screen.queryByRole("link", { name: "Failed runs" })).toBeNull();
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+    mounted.rerender(<SettingsSurface section="credentials" />);
+
+    expect(screen.getByRole("link", { name: "Failed runs" })).toHaveAttribute(
+      "href",
+      "/settings?section=failed-runs",
+    );
+  });
+
+  it("does not mount the purge controls for a crafted non-admin URL", () => {
+    render(<SettingsSurface section="failed-runs" />);
+
+    expect(
+      screen.getByText("Failed runs are not available for this identity."),
+    ).toBeInTheDocument();
+    expect(mocks.failedRuns).not.toHaveBeenCalled();
+  });
+
+  it("mounts the purge controls for an admin", () => {
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+    render(<SettingsSurface section="failed-runs" />);
+
+    expect(screen.getByText("failed run controls mounted")).toBeInTheDocument();
     expect(mocks.useVault).not.toHaveBeenCalled();
   });
 });
