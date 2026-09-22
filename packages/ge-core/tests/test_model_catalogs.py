@@ -274,6 +274,23 @@ async def test_agy_catalog_refuses_a_catalog_past_the_row_ceiling(
     assert catalog.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
 
 
+async def test_agy_catalog_reports_oversized_output_as_too_large(monkeypatch) -> None:
+    flood = b"gemini-3.8-flash-high\t" + b"x" * AgyCliCatalog.MAX_OUTPUT_BYTES + b"\n"
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return _CompletedProcess(flood, stderr=b"")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+
+
 async def test_agy_catalog_refuses_a_duplicate_slug(monkeypatch) -> None:
     async def spawn(*args, **kwargs):
         del args, kwargs

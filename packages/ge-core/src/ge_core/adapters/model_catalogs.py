@@ -155,6 +155,10 @@ class _CachedCatalog:
     catalog: ModelCatalog
 
 
+class _OutputTooLarge(RuntimeError):
+    """A CLI stream or row count past its bound; agy maps it to TOO_LARGE."""
+
+
 class _CachedCliCatalog:
     """Shared single-flight and bounded caching for local CLI catalogs."""
 
@@ -245,7 +249,7 @@ class _CachedCliCatalog:
             chunks.append(chunk)
             size += len(chunk)
             if size > self.MAX_OUTPUT_BYTES:
-                raise RuntimeError("claude /model output exceeded the size limit")
+                raise _OutputTooLarge("CLI output exceeded the size limit")
         return b"".join(chunks)
 
 
@@ -380,7 +384,7 @@ class AgyCliCatalog(_CachedCliCatalog):
             return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
             )
-        except OverflowError:
+        except _OutputTooLarge:  # before RuntimeError, its base class
             return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.RESPONSE_TOO_LARGE
             )
@@ -414,7 +418,7 @@ class AgyCliCatalog(_CachedCliCatalog):
             if match.group(1) in seen:
                 raise ValueError("agy models repeated a slug")
             if len(rows) >= _SAFETY_CEILING:
-                raise OverflowError("agy models exceeded the catalog ceiling")
+                raise _OutputTooLarge("agy models exceeded the catalog ceiling")
             seen.add(match.group(1))
             rows.append((match.group(1), match.group(2)))
         return rows
