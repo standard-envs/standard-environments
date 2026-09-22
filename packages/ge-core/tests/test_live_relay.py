@@ -4,12 +4,16 @@ and a reader streams them from there (445); no worker mirror sits between."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import (
+    _BATCH_NAME,
     LOG_TAIL_BYTES,
     LOG_TAIL_NAME,
     MAX_BATCHES_PER_READ,
@@ -18,6 +22,7 @@ from ge_core.live_relay import (
     TRIAL_INDEX_NAME,
     LiveRelayPush,
     LiveRelayReader,
+    boundary_object_name,
     live_prefix,
 )
 from ge_core.live_trajectory import (
@@ -45,6 +50,26 @@ def _cursor(offset: int) -> LiveTailCursor:
         checkpoint_sha256=f"sha256:{'a' * 64}",
         event_count=offset,
     )
+
+
+def _batch_bytes(step_id: int) -> bytes:
+    """One batch as `append_step_batch` writes it: the bytes the push copies."""
+    return (
+        LiveStepBatch(
+            stream_ref=make_stream_ref(JOB_ID, "task__trial"),
+            cursor=_cursor(step_id * 100),
+            steps=[
+                {
+                    "step_id": step_id,
+                    "timestamp": None,
+                    "source": "agent",
+                    "message": f"step {step_id}",
+                }
+            ],
+            last_step_id=step_id,
+        ).model_dump_json()
+        + "\n"
+    ).encode()
 
 
 def _publish_step(
@@ -260,9 +285,14 @@ async def test_push_resumes_the_sequence_a_previous_process_left_in_the_store(
     _publish_step(retried, 1)  # the retried phase starts its stream over
     await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
     names = [n async for n in store.names(f"{prefix}task__trial/batches/")]
-    assert names[-1] == f"{prefix}task__trial/batches/00000003.jsonl"
+    # 450: sequence 3 is the boundary object the fresh push wrote first.
+    assert names[-1] == f"{prefix}task__trial/batches/00000004.jsonl"
     assert await store.read(f"{prefix}task__trial/batches/00000001.jsonl") == first
     assert await store.read(f"{prefix}task__trial/batches/00000002.jsonl") == second
+    boundary = LiveStepBatch.model_validate_json(
+        await store.read(f"{prefix}task__trial/batches/00000003.restart.jsonl")
+    )
+    assert boundary.restart is True and boundary.steps == []
 
 
 async def test_push_scrubs_the_log_tail_and_drops_partial_lines(tmp_path: Path) -> None:
@@ -428,6 +458,298 @@ async def test_a_viewer_already_past_the_retrys_steps_is_told_to_start_over(
     steps, _ = await reader.steps("task__trial", after_sequence=reached, after_step=2)
     assert reader.restarted is False
     assert [s["step_id"] for s in steps] == [3]
+
+
+def _publish_meta_only(trial: Path) -> None:
+    """450: a replacement VM that dies before its first step still gets fresh
+    meta out -- `last_step_id: 0`, no `steps.jsonl` record behind it."""
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=make_stream_ref(JOB_ID, trial.name),
+            trial_name=trial.name,
+            agent_name="claude-code",
+            state=LiveStreamState.RUNNING,
+            last_step_id=0,
+            live_tier="incremental",
+        ),
+    )
+
+
+async def test_a_dead_retry_resets_a_mid_stream_viewer_to_an_empty_preview(
+    tmp_path: Path,
+) -> None:
+    """450: a retry that dies before a step writes no step-1 batch; the boundary
+    object still resets a mid-stream viewer to nothing, not the dead steps."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    for step in (1, 2, 3):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    seen, sequence = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert [s["step_id"] for s in seen] == [1, 2, 3]
+
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    retried = _trial(retry_out)
+    _publish_meta_only(retried)
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    steps, reached = await reader.steps(
+        "task__trial", after_sequence=sequence, after_step=3
+    )
+
+    assert reader.restarted is True
+    assert steps == []
+    assert reached == sequence + 1  # the boundary object, nothing past it
+
+
+async def test_a_new_viewer_of_a_dead_retry_gets_no_old_steps(tmp_path: Path) -> None:
+    """450: a viewer who never saw the dead execution must not get its steps
+    either -- the boundary clears what came before it in the same read."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    for step in (1, 2, 3):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    retried = _trial(retry_out)
+    _publish_meta_only(retried)
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, _ = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert steps == []
+
+
+async def test_a_boundary_past_the_first_page_still_hides_the_dead_steps(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r1: a boundary after a long dead execution sat past the
+    first page, and that page's stale steps were served before the reset."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    dead = MAX_BATCHES_PER_READ + 6
+    for step in range(1, dead + 1):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_meta_only(_trial(retry_out))
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    fresh, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    returning, _ = await reader.steps("task__trial", after_sequence=3, after_step=3)
+
+    assert fresh == []
+    assert reached == dead + 1  # the boundary itself
+    assert (returning, reader.restarted) == ([], True)
+
+
+async def test_a_reconnecting_viewer_past_a_full_page_still_gets_reset(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r2: a reconnect carries its step cursor with sequence 0; the
+    skip past a full page lost that steps were seen, so no reset went out."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    dead = MAX_BATCHES_PER_READ + 16
+    for step in range(1, dead + 1):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    retried = _trial(retry_out)
+    _publish_step(retried, 1)
+    _publish_step(retried, 2)
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, _ = await reader.steps("task__trial", after_sequence=0, after_step=dead)
+
+    assert reader.restarted is True
+    assert [s["step_id"] for s in steps] == [1, 2]
+
+
+async def test_a_full_page_that_starts_unreadable_stalls_instead_of_raising(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r2: `batches` stops at the first unreadable object and can
+    return nothing from a full listing; the boundary lookup indexed that."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    for step in range(1, MAX_BATCHES_PER_READ + 2):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    await store.write(f"{prefix}task__trial/batches/00000001.jsonl", b"{not json")
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert (steps, reached) == ([], 0)
+    assert reader.stalled_at == "00000001.jsonl"
+
+
+async def test_a_boundary_past_the_name_listing_cap_is_still_found(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r3: discovery listed at most MAX_DISCOVERY_NAMES names, so a
+    boundary after 4,096 dead batches was missed. The push now records it."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    prefix = live_prefix(JOB_ID, PHASE)
+    dead = 4_200
+    for step in range(1, dead + 1):  # the bytes the push copies from steps.jsonl
+        await store.write(
+            f"{prefix}task__trial/batches/{step:08d}.jsonl",
+            _batch_bytes(step),
+        )
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_meta_only(_trial(retry_out))
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    fresh, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert (fresh, reached) == ([], dead + 1)
+
+
+async def test_a_stray_object_named_like_a_boundary_is_ignored(tmp_path: Path) -> None:
+    """PR 464 review r3: `batches/junk.restart.jsonl` made discovery raise."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    for step in range(1, MAX_BATCHES_PER_READ + 2):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+    prefix = live_prefix(JOB_ID, PHASE)
+    await store.write(f"{prefix}task__trial/batches/junk.restart.jsonl", b"{}")
+    await store.write(f"{prefix}task__trial/restart.json", b"not a pointer")
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert len(steps) == MAX_BATCHES_PER_READ and reached == MAX_BATCHES_PER_READ
+
+
+class _BoundaryWriteFails(LocalNamedObjectStore):
+    """The VM dies between the two boundary writes: the boundary object is lost."""
+
+    async def write(self, name: str, data: bytes) -> None:
+        if name.endswith(".restart.jsonl"):
+            raise OSError("connection reset")
+        await super().write(name, data)
+
+
+async def test_a_pointer_written_first_survives_a_lost_boundary_object(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r4: the boundary went up before the pointer, so a VM dying
+    between the two left no pointer and a long dead execution leaked a page."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    dead = MAX_BATCHES_PER_READ + 6
+    for step in range(1, dead + 1):
+        _publish_step(trial, step)
+    store = _BoundaryWriteFails(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_meta_only(_trial(retry_out))
+    with pytest.raises(OSError):
+        await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    fresh, _ = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    returning, _ = await reader.steps("task__trial", after_sequence=3, after_step=3)
+
+    assert fresh == []
+    assert (returning, reader.restarted) == ([], True)
+
+
+async def test_a_stray_name_in_a_full_page_does_not_hide_the_boundary(
+    tmp_path: Path,
+) -> None:
+    """PR 464 review r4: a full listing with one non-batch name counted as 63
+    batches, so the page was not "full" and the pointer was never read."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    trial = _trial(first_out)
+    dead = MAX_BATCHES_PER_READ + 6
+    for step in range(1, dead + 1):
+        _publish_step(trial, step)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    prefix = live_prefix(JOB_ID, PHASE)
+    await store.write(f"{prefix}task__trial/batches/00000000.tmp", b"")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(first_out)
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_meta_only(_trial(retry_out))
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    fresh, reached = await reader.steps("task__trial", after_sequence=0, after_step=0)
+
+    assert (fresh, reached) == ([], dead + 1)
+
+
+def test_a_boundary_object_is_invisible_to_a_reader_one_release_behind() -> None:
+    """PR 464 review P1: the pre-450 reader matched `batches/NNNNNNNN.jsonl` only
+    and forbade unknown keys, so a boundary it could see would stall it for good."""
+    before_450 = re.compile(r"batches/(\d{8})\.jsonl$")
+
+    assert before_450.search(boundary_object_name(7)) is None
+    assert before_450.search("batches/00000007.jsonl") is not None
+    assert _BATCH_NAME.search(boundary_object_name(7)).group(1) == "00000007"
+
+
+async def test_a_healthy_stream_never_resets_though_meta_lags_its_batch(
+    tmp_path: Path,
+) -> None:
+    """450: the push writes a batch before meta.json, so meta routinely lags a
+    batch; only a boundary object marks a restart, never that lag."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    push = LiveRelayPush(store, job_id=JOB_ID, phase=PHASE)
+    _publish_step(trial, 1)
+    await push.sync(source_out)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, sequence = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert [s["step_id"] for s in steps] == [1]
+
+    # The batch for step 2 reaches the store; leave meta.json at last_step_id 1
+    # by writing the batch object directly, as a real push's own order would.
+    prefix = live_prefix(JOB_ID, PHASE)
+    await store.write(
+        f"{prefix}task__trial/batches/00000002.jsonl",
+        LiveStepBatch(
+            cursor=_cursor(200),
+            steps=[
+                {
+                    "step_id": 2,
+                    "timestamp": None,
+                    "source": "agent",
+                    "message": "step 2",
+                }
+            ],
+            last_step_id=2,
+        )
+        .model_dump_json()
+        .encode(),
+    )
+
+    steps, sequence = await reader.steps(
+        "task__trial", after_sequence=sequence, after_step=1
+    )
+
+    assert [s["step_id"] for s in steps] == [2]
+    assert reader.restarted is False
+    meta = await reader.meta("task__trial")
+    assert meta is not None and meta.last_step_id == 1  # still lagging the batch
 
 
 async def test_reader_takes_a_capped_page_of_unseen_batches_and_keeps_its_place(
