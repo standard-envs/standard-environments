@@ -141,7 +141,7 @@ async def reachable_digests(
 
 async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> list[str]:
     """*job_id*'s own tree-root digests (`output_digest` per phase), deduped,
-    in phase order -- deleted at purge time, or read back by a later sweep."""
+    in phase order -- the sweep's only trace from a purged run to its leaves."""
     rows = await session.scalars(
         sa.select(JobProviderPhase.output_digest)
         .where(
@@ -155,24 +155,6 @@ async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> li
         if digest is not None and digest not in seen:
             seen.append(digest)
     return seen
-
-
-async def delete_unreferenced_job_manifests(
-    session: AsyncSession, storage: ObjectStorage, job_id: UUID
-) -> int:
-    """459: delete *job_id*'s own tree-root manifests -- never their leaves,
-    which the sweep reclaims later -- skipping one a live row still names."""
-    digests = await purged_job_manifest_digests(session, job_id)
-    if not digests:
-        return 0
-    live = await live_root_digests(session, exclude_job_ids=frozenset({job_id}))
-    deleted = 0
-    for digest in digests:
-        if digest in live:
-            continue
-        if await storage.delete(digest):
-            deleted += 1
-    return deleted
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,23 +179,25 @@ class SweepReport:
 
 async def _purged_run_leaves(
     session: AsyncSession, storage: ObjectStorage
-) -> dict[str, None]:
-    """Every digest a purged job's still-present manifest names (a pre-459
-    purge); a reclaimed root's leaves surface as plain orphans instead."""
+) -> tuple[frozenset[str], dict[str, None]]:
+    """A purged job's root manifests, and every digest they name. The root is
+    the only trace to its leaves, so it is reclaimed last (see the sweep)."""
     purged_job_ids = list(
         await session.scalars(
             sa.select(JobSubmission.job_id).where(JobSubmission.purged_at.is_not(None))
         )
     )
     owned: dict[str, None] = {}
+    roots: set[str] = set()
     for job_id in purged_job_ids:
         for root in await purged_job_manifest_digests(session, job_id):
             if root in owned:
                 continue
             owned[root] = None
+            roots.add(root)
             for leaf in await expand_manifest_leaves(storage, root):
                 owned.setdefault(leaf, None)
-    return owned
+    return frozenset(roots), owned
 
 
 async def sweep_content_store(
@@ -224,8 +208,9 @@ async def sweep_content_store(
     delete: bool = False,
 ) -> SweepReport:
     """Dry run by default: report every `sha256/` object no live reference
-    reaches. `delete=True` removes only the ones this pass can still trace to
-    a purged run's own tree; anything else unreferenced is reported, not removed."""
+    reaches. `delete=True` removes only the ones this pass can trace to a purged
+    run's own tree, leaves first and the root manifests last, and only after a
+    scan `limit` did not cut short; anything else unreferenced is reported."""
     purged_job_ids = frozenset(
         await session.scalars(
             sa.select(JobSubmission.job_id).where(JobSubmission.purged_at.is_not(None))
@@ -234,7 +219,7 @@ async def sweep_content_store(
     reachable = await reachable_digests(
         session, storage, exclude_job_ids=purged_job_ids
     )
-    purged_owned = await _purged_run_leaves(session, storage)
+    purged_roots, purged_owned = await _purged_run_leaves(session, storage)
 
     scanned = 0
     scanned_bytes = 0
@@ -242,8 +227,11 @@ async def sweep_content_store(
     unreferenced: list[UnreferencedDigest] = []
     deleted: list[str] = []
     deleted_bytes = 0
+    deferred_roots: list[tuple[str, int]] = []
+    truncated = False
     async for digest in storage.iter_digests():
         if limit is not None and scanned >= limit:
+            truncated = True
             break
         scanned += 1
         try:
@@ -256,9 +244,18 @@ async def sweep_content_store(
             continue
         from_purged = digest in purged_owned
         unreferenced.append(UnreferencedDigest(digest, size, from_purged))
-        if delete and from_purged and await storage.delete(digest):
+        if not delete or not from_purged:
+            continue
+        if digest in purged_roots:
+            deferred_roots.append((digest, size))
+        elif await storage.delete(digest):
             deleted.append(digest)
             deleted_bytes += size
+    if not truncated:
+        for digest, size in deferred_roots:
+            if await storage.delete(digest):
+                deleted.append(digest)
+                deleted_bytes += size
     return SweepReport(
         scanned=scanned,
         scanned_bytes=scanned_bytes,

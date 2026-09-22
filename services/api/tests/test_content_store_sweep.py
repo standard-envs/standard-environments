@@ -7,11 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission, Task
-from ge_api.services.content_store_sweep import (
-    delete_unreferenced_job_manifests,
-    live_root_digests,
-    sweep_content_store,
-)
+from ge_api.services.content_store_sweep import live_root_digests, sweep_content_store
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance
@@ -120,21 +116,7 @@ async def test_live_root_digests_keeps_a_regrades_retained_reference(
     assert digest in live
 
 
-async def test_delete_unreferenced_job_manifests_removes_only_this_jobs_own_root(
-    session, users, tmp_path
-) -> None:
-    storage = LocalFileStorage(tmp_path / "cas")
-    stored = await storage.put_dir_layered(_tree(tmp_path / "tree", ("a.txt", b"a")))
-    job_id = uuid4()
-    await _purged_job(session, job_id, output_digest=stored.digest)
-
-    deleted = await delete_unreferenced_job_manifests(session, storage, job_id)
-
-    assert deleted == 1
-    assert not await storage.exists(stored.digest)
-
-
-async def test_delete_unreferenced_job_manifests_keeps_a_shared_root(
+async def test_sweep_keeps_a_purged_root_another_live_row_still_names(
     session, users, tmp_path
 ) -> None:
     storage = LocalFileStorage(tmp_path / "cas")
@@ -174,10 +156,33 @@ async def test_delete_unreferenced_job_manifests_keeps_a_shared_root(
     )
     await session.flush()
 
-    deleted = await delete_unreferenced_job_manifests(session, storage, job_id)
+    report = await sweep_content_store(session, storage, delete=True)
 
-    assert deleted == 0
+    assert report.deleted == []
     assert await storage.exists(stored.digest)
+
+
+async def test_sweep_deletes_a_purged_root_only_after_a_complete_scan(
+    session, users, tmp_path
+) -> None:
+    """The root manifest is the only trace from a purged run to its leaves,
+    so it goes last, and never on a pass `--limit` cut short."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(
+        _tree(tmp_path / "tree", ("a.txt", b"a"), ("b.txt", b"b"))
+    )
+    await _purged_job(session, uuid4(), output_digest=stored.digest)
+
+    truncated = await sweep_content_store(session, storage, limit=1, delete=True)
+
+    assert stored.digest not in truncated.deleted
+    assert await storage.exists(stored.digest)
+
+    complete = await sweep_content_store(session, storage, delete=True)
+
+    assert stored.digest in complete.deleted
+    assert complete.deleted.index(stored.digest) == len(complete.deleted) - 1
+    assert not await storage.exists(stored.digest)
 
 
 async def test_sweep_dry_run_classifies_and_deletes_nothing(
