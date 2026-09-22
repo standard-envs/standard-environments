@@ -122,6 +122,12 @@ class TaskTaxonomyClassificationRun(Base):
 
     __tablename__ = "task_taxonomy_classification_runs"
     __table_args__ = (
+        sa.UniqueConstraint(
+            "classification_id",
+            "task_id",
+            "taxonomy_version",
+            name="uq_taxonomy_classification_identity",
+        ),
         sa.CheckConstraint("status IN ('accepted','unresolved')", name="status_closed"),
         sa.CheckConstraint(
             "cost_usd IS NULL OR cost_usd >= 0", name="cost_non_negative"
@@ -138,6 +144,14 @@ class TaskTaxonomyClassificationRun(Base):
             "evidence_digest",
             "taxonomy_version",
             "classifier_version",
+        ),
+        sa.Index(
+            "ix_task_taxonomy_unresolved_retry",
+            "taxonomy_version",
+            "classifier_version",
+            "status",
+            "task_id",
+            "created_at",
         ),
     )
 
@@ -177,6 +191,16 @@ class TaskTaxonomyAssignment(Base):
             ),
             ondelete="RESTRICT",
         ),
+        sa.ForeignKeyConstraint(
+            ("classification_id", "task_id", "taxonomy_version"),
+            (
+                "task_taxonomy_classification_runs.classification_id",
+                "task_taxonomy_classification_runs.task_id",
+                "task_taxonomy_classification_runs.taxonomy_version",
+            ),
+            name="fk_taxonomy_assignment_classification_identity",
+            ondelete="RESTRICT",
+        ),
         sa.CheckConstraint(AXIS_CHECK, name="axis_closed"),
         sa.CheckConstraint(
             "confidence >= 0 AND confidence <= 1", name="confidence_probability"
@@ -208,10 +232,6 @@ class TaskTaxonomyAssignment(Base):
     term_key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     classification_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey(
-            "task_taxonomy_classification_runs.classification_id",
-            ondelete="RESTRICT",
-        ),
         nullable=False,
     )
     confidence: Mapped[float] = mapped_column(sa.Float, nullable=False)

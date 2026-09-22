@@ -8,10 +8,8 @@ import os
 import stat
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from ge_core.layer_manifest import digest_bytes as layer_digest_bytes
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 from ge_core.task_taxonomy import (
     OPENROUTER_FALLBACK_MODEL,
@@ -19,12 +17,10 @@ from ge_core.task_taxonomy import (
     OPENROUTER_TAXONOMY_PROVIDER,
     TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
-    TAXONOMY_REPORT_FORMAT,
+    ClassificationError,
     FallbackReason,
     TaxonomyAssignment,
-    TaxonomyAxis,
     TaxonomyEvidence,
-    assignments_are_valid,
     resolve_classification,
 )
 from ge_core.taxonomy_evidence import (
@@ -32,9 +28,14 @@ from ge_core.taxonomy_evidence import (
     taxonomy_evidence_digest,
     taxonomy_evidence_from_bundle,
 )
+from ge_core.taxonomy_report import (
+    TaskTaxonomyResult,
+    TaxonomyReport,
+    TaxonomyReportInvalid,
+    taxonomy_report_from_document,
+)
 
 REPORT_NAME = "taxonomy-classification.v1.json"
-REPORT_FORMAT = TAXONOMY_REPORT_FORMAT
 CLASSIFIER_VERSION = TAXONOMY_CLASSIFIER_VERSION
 JEV_MODEL = OPENROUTER_JEV_MODEL
 FALLBACK_MODEL = OPENROUTER_FALLBACK_MODEL
@@ -49,71 +50,15 @@ class TaxonomyClassificationRefused(ValueError):
 
 
 class TaxonomyClassificationRetryable(RuntimeError):
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class TaskTaxonomyResult:
-    harbor_name: str
-    source_task_id: str
-    evidence_digest: str
-    provider: str
-    requested_model: str
-    resolved_model: str
-    fallback_reason: str | None
-    assignments: tuple[TaxonomyAssignment, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class TaxonomyReport:
-    taxonomy_version: str
-    classifier_version: str
-    tasks: tuple[TaskTaxonomyResult, ...]
-
-    @property
-    def document(self) -> dict[str, object]:
-        return {
-            "format_version": REPORT_FORMAT,
-            "taxonomy_version": self.taxonomy_version,
-            "classifier_version": self.classifier_version,
-            "tasks": [
-                {
-                    "harbor_name": task.harbor_name,
-                    "source_task_id": task.source_task_id,
-                    "evidence_digest": task.evidence_digest,
-                    "provider": task.provider,
-                    "requested_model": task.requested_model,
-                    "resolved_model": task.resolved_model,
-                    "fallback_reason": task.fallback_reason,
-                    "assignments": [
-                        {
-                            "axis": item.axis.value,
-                            "key": item.key,
-                            "confidence": item.confidence,
-                            "primary": item.primary,
-                        }
-                        for item in task.assignments
-                    ],
-                }
-                for task in self.tasks
-            ],
-        }
-
-    @property
-    def report_bytes(self) -> bytes:
-        return canonical_json(self.document)
-
-    @property
-    def digest(self) -> str:
-        return digest_bytes(self.report_bytes)
-
-
-def canonical_json(value: object) -> bytes:
-    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode() + b"\n"
-
-
-def digest_bytes(value: bytes) -> str:
-    return layer_digest_bytes(value)
+    def __init__(
+        self,
+        code: str,
+        *,
+        retry_after_seconds: float | None = None,
+    ) -> None:
+        super().__init__(code)
+        self.code = code
+        self.retry_after_seconds = retry_after_seconds
 
 
 def _regular_bytes(path: Path, limit: int) -> tuple[bytes, bool]:
@@ -210,10 +155,22 @@ async def classify_evidence(
     primary: TaxonomyClassifier,
     fallback: TaxonomyClassifier,
 ) -> tuple[tuple[TaxonomyAssignment, ...], FallbackReason | None, str]:
-    first = resolve_classification(await primary.classify(evidence))
+    primary_response = await primary.classify(evidence)
+    if primary_response.error is ClassificationError.RATE_LIMIT:
+        raise TaxonomyClassificationRetryable(
+            "taxonomy_provider_rate_limited",
+            retry_after_seconds=primary_response.retry_after_seconds,
+        )
+    first = resolve_classification(primary_response)
     if not first.requires_fallback:
         return first.assignments, None, JEV_MODEL
-    second = resolve_classification(await fallback.classify(evidence))
+    fallback_response = await fallback.classify(evidence)
+    if fallback_response.error is ClassificationError.RATE_LIMIT:
+        raise TaxonomyClassificationRetryable(
+            "taxonomy_provider_rate_limited",
+            retry_after_seconds=fallback_response.retry_after_seconds,
+        )
+    second = resolve_classification(fallback_response)
     if second.requires_fallback:
         if second.fallback_reason is FallbackReason.TRANSPORT_ERROR:
             raise TaxonomyClassificationRetryable("taxonomy_provider_unavailable")
@@ -239,7 +196,7 @@ async def _classify_batch(
         None,
     )
     if retryable is not None:
-        raise TaxonomyClassificationRetryable(str(retryable)) from retryable
+        raise retryable
     refused = next(
         (
             outcome
@@ -317,114 +274,10 @@ async def build_report(
 
 
 def report_from_document(value: object) -> TaxonomyReport:
-    if not isinstance(value, Mapping) or set(value) != {
-        "format_version",
-        "taxonomy_version",
-        "classifier_version",
-        "tasks",
-    }:
-        raise TaxonomyClassificationRefused("taxonomy_report_invalid")
-    if (
-        value["format_version"] != REPORT_FORMAT
-        or value["taxonomy_version"] != TAXONOMY_REGISTRY.version
-        or value["classifier_version"] != CLASSIFIER_VERSION
-        or not isinstance(value["tasks"], list)
-    ):
-        raise TaxonomyClassificationRefused("taxonomy_report_invalid")
-    results: list[TaskTaxonomyResult] = []
-    identities: set[str] = set()
-    for raw_task in value["tasks"]:
-        if not isinstance(raw_task, Mapping) or set(raw_task) != {
-            "harbor_name",
-            "source_task_id",
-            "evidence_digest",
-            "provider",
-            "requested_model",
-            "resolved_model",
-            "fallback_reason",
-            "assignments",
-        }:
-            raise TaxonomyClassificationRefused("taxonomy_report_invalid")
-        strings = {
-            key: raw_task[key]
-            for key in (
-                "harbor_name",
-                "source_task_id",
-                "evidence_digest",
-                "provider",
-                "requested_model",
-                "resolved_model",
-            )
-        }
-        if not all(isinstance(item, str) and item for item in strings.values()):
-            raise TaxonomyClassificationRefused("taxonomy_report_invalid")
-        harbor_name = strings["harbor_name"]
-        if harbor_name in identities or not isinstance(raw_task["assignments"], list):
-            raise TaxonomyClassificationRefused("taxonomy_report_invalid")
-        identities.add(harbor_name)
-        assignments: list[TaxonomyAssignment] = []
-        primary_axes: set[TaxonomyAxis] = set()
-        seen: set[tuple[TaxonomyAxis, str]] = set()
-        for raw_assignment in raw_task["assignments"]:
-            if not isinstance(raw_assignment, Mapping) or set(raw_assignment) != {
-                "axis",
-                "key",
-                "confidence",
-                "primary",
-            }:
-                raise TaxonomyClassificationRefused("taxonomy_report_invalid")
-            try:
-                axis = TaxonomyAxis(raw_assignment["axis"])
-            except (TypeError, ValueError) as exc:
-                raise TaxonomyClassificationRefused("taxonomy_report_invalid") from exc
-            key = raw_assignment["key"]
-            confidence = raw_assignment["confidence"]
-            primary_flag = raw_assignment["primary"]
-            if (
-                not isinstance(key, str)
-                or TAXONOMY_REGISTRY.term(axis, key) is None
-                or isinstance(confidence, bool)
-                or not isinstance(confidence, (int, float))
-                or not 0 <= confidence <= 1
-                or not isinstance(primary_flag, bool)
-                or (axis, key) in seen
-                or (primary_flag and axis in primary_axes)
-            ):
-                raise TaxonomyClassificationRefused("taxonomy_report_invalid")
-            seen.add((axis, key))
-            if primary_flag:
-                primary_axes.add(axis)
-            assignments.append(
-                TaxonomyAssignment(axis, key, float(confidence), primary_flag)
-            )
-        required_primaries = {
-            policy.axis
-            for policy in TAXONOMY_REGISTRY.policies
-            if policy.requires_primary
-        }
-        materialized = tuple(assignments)
-        if primary_axes != required_primaries or not assignments_are_valid(
-            materialized
-        ):
-            raise TaxonomyClassificationRefused("taxonomy_report_invalid")
-        fallback_reason = raw_task["fallback_reason"]
-        if fallback_reason is not None:
-            try:
-                fallback_reason = FallbackReason(fallback_reason).value
-            except (TypeError, ValueError) as exc:
-                raise TaxonomyClassificationRefused("taxonomy_report_invalid") from exc
-        results.append(
-            TaskTaxonomyResult(
-                **strings,
-                fallback_reason=fallback_reason,
-                assignments=materialized,
-            )
-        )
-    return TaxonomyReport(
-        taxonomy_version=TAXONOMY_REGISTRY.version,
-        classifier_version=CLASSIFIER_VERSION,
-        tasks=tuple(results),
-    )
+    try:
+        return taxonomy_report_from_document(value)
+    except TaxonomyReportInvalid as exc:
+        raise TaxonomyClassificationRefused("taxonomy_report_invalid") from exc
 
 
 def read_report(path: Path) -> TaxonomyReport:

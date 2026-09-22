@@ -6,6 +6,8 @@ import asyncio
 import json
 import math
 from collections.abc import Mapping
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -22,6 +24,7 @@ from ge_core.task_taxonomy import (
     TaxonomyEvidence,
     TaxonomyRegistry,
 )
+from ge_core.taxonomy_evidence import taxonomy_classifier_record
 
 _DEFAULT_BASE_URL = "https://openrouter.ai"
 _JEV_PATH = "/api/alpha/decisions"
@@ -30,47 +33,17 @@ _HTTP_TIMEOUT_SECONDS = 15.0
 _DEADLINE_SECONDS = 30.0
 _MAX_REQUEST_BODY = 131_072
 _MAX_RESPONSE_BODY = 1_048_576
-_MAX_LIST_ITEMS = 32
-_MAX_PAIR_NAME = 128
-_MAX_PAIR_VALUE = 512
-_MAX_TOOL_NAME = 256
-_SCALAR_LIMITS = {
-    "task_id": 256,
-    "benchmark_id": 256,
-    "title": 512,
-    "summary": 2_048,
-    "instructions": 8_192,
-    "readme": 8_192,
-}
 
 
 class _SchemaFailure(Exception):
     pass
 
 
-def _text(value: str, limit: int) -> str:
-    return value[:limit]
-
-
-def _bounded_pairs(values: tuple[tuple[str, str], ...]) -> list[dict[str, str]]:
-    rows = (
-        {"name": _text(name, _MAX_PAIR_NAME), "value": _text(value, _MAX_PAIR_VALUE)}
-        for name, value in values
-    )
-    return sorted(rows, key=lambda row: (row["name"], row["value"]))[:_MAX_LIST_ITEMS]
-
-
 def _build_state(evidence: TaxonomyEvidence) -> dict[str, object]:
-    record: dict[str, object] = {
-        name: _text(getattr(evidence, name), limit)
-        for name, limit in _SCALAR_LIMITS.items()
+    return {
+        "description": "A benchmark task to classify.",
+        "record": taxonomy_classifier_record(evidence),
     }
-    record["source_labels"] = _bounded_pairs(evidence.source_labels)
-    record["declared_tools"] = sorted(
-        _text(value, _MAX_TOOL_NAME) for value in evidence.declared_tools
-    )[:_MAX_LIST_ITEMS]
-    record["runtime_shape"] = _bounded_pairs(evidence.runtime_shape)
-    return {"description": "A benchmark task to classify.", "record": record}
 
 
 def _probability(value: object) -> float:
@@ -107,6 +80,25 @@ def _json_object(body: bytes) -> Mapping[str, object]:
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise _SchemaFailure from exc
     return _mapping(value)
+
+
+def _retry_after_seconds(response: httpx.Response) -> float | None:
+    value = response.headers.get("retry-after")
+    if value is None:
+        return None
+    try:
+        delay = float(value)
+    except ValueError:
+        try:
+            deadline = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=UTC)
+        delay = (deadline - datetime.now(UTC)).total_seconds()
+    if not math.isfinite(delay):
+        return None
+    return max(0.0, delay)
 
 
 class _OpenRouterTaxonomyClassifier:
@@ -163,6 +155,13 @@ class _OpenRouterTaxonomyClassifier:
             return ClassifierResponse(decisions=self._parse(payload))
         except _SchemaFailure:
             return ClassifierResponse(error=ClassificationError.SCHEMA)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                return ClassifierResponse(
+                    error=ClassificationError.RATE_LIMIT,
+                    retry_after_seconds=_retry_after_seconds(exc.response),
+                )
+            return ClassifierResponse(error=ClassificationError.TRANSPORT)
         except (TimeoutError, httpx.HTTPError):
             return ClassifierResponse(error=ClassificationError.TRANSPORT)
 

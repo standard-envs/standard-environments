@@ -55,7 +55,11 @@ from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewSt
 from ge_core.models.market import CredentialSource, LedgerEntryKind, LicenseKind
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Role
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+from ge_core.task_taxonomy import (
+    TAXONOMY_CLASSIFIER_VERSION,
+    TAXONOMY_REGISTRY,
+    TaxonomyAxis,
+)
 
 
 @asynccontextmanager
@@ -202,7 +206,7 @@ async def test_controlled_taxonomy_publication_is_atomic_with_legacy_projection(
     report = {
         "format_version": "ge.task-taxonomy-classification/v1",
         "taxonomy_version": "v1",
-        "classifier_version": "test-classifier-v1",
+        "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
         "tasks": [
             {
                 "harbor_name": f"{task.org}/{task.name}",
@@ -367,11 +371,12 @@ async def test_controlled_taxonomy_registry_matches_core_v1(session) -> None:
 async def _classification_run(
     session, users
 ) -> tuple[Task, TaskTaxonomyClassificationRun]:
+    marker = uuid4().hex
     task = Task(
         org="example",
-        name=f"controlled-taxonomy-{uuid4()}",
+        name=f"controlled-taxonomy-{marker}",
         version=1,
-        digest="sha256:" + "2" * 64,
+        digest="sha256:" + marker * 2,
         contributor_id=users["admin"],
         title="Controlled taxonomy",
     )
@@ -417,6 +422,24 @@ async def test_controlled_taxonomy_assignment_constraints(session, users) -> Non
         )
     async with rejects(session, match="primary_assignment"):
         session.add(TaskTaxonomyAssignment(term_key="natural_sciences", **assignment))
+
+
+async def test_assignment_rejects_another_tasks_classification(session, users) -> None:
+    task, _ = await _classification_run(session, users)
+    _, other_run = await _classification_run(session, users)
+
+    async with rejects(session, match="foreign key"):
+        session.add(
+            TaskTaxonomyAssignment(
+                task_id=task.task_id,
+                taxonomy_version=TAXONOMY_REGISTRY.version,
+                axis=TaxonomyAxis.DOMAIN.value,
+                term_key="mathematics",
+                classification_id=other_run.classification_id,
+                confidence=0.99,
+                is_primary=True,
+            )
+        )
 
 
 async def test_classification_runs_are_immutable(session, users) -> None:

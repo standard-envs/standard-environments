@@ -337,6 +337,7 @@ class AxisDecision:
 
 
 class ClassificationError(StrEnum):
+    RATE_LIMIT = "rate_limit"
     TRANSPORT = "transport"
     SCHEMA = "schema"
 
@@ -345,6 +346,7 @@ class ClassificationError(StrEnum):
 class ClassifierResponse:
     decisions: tuple[AxisDecision, ...] = ()
     error: ClassificationError | None = None
+    retry_after_seconds: float | None = None
 
 
 class FallbackReason(StrEnum):

@@ -17,6 +17,10 @@ from ge_core.task_taxonomy import (
     TaxonomyAxis,
     TaxonomyEvidence,
 )
+from ge_core.taxonomy_evidence import (
+    taxonomy_classifier_record,
+    taxonomy_evidence_digest,
+)
 
 API_KEY = "sk-secret-taxonomy-key"
 
@@ -110,7 +114,8 @@ async def test_jev_request_shape_and_probability_parsing() -> None:
     assert request.headers["authorization"] == f"Bearer {API_KEY}"
     assert body["model"] == "typesafe/jev-1.13"
     assert body["state"]["description"] == "A benchmark task to classify."
-    assert body["state"]["record"]["task_id"] == "task-1"
+    assert body["state"]["record"] == taxonomy_classifier_record(_evidence())
+    assert "task_id" not in body["state"]["record"]
     assert set(body["questions"]) == {
         "primary_domain",
         "primary_capability",
@@ -264,6 +269,20 @@ async def test_transport_failure_is_normalized_without_secret(
 
 
 @pytest.mark.asyncio
+async def test_rate_limit_preserves_retry_after_without_reading_as_transport() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "37"})
+
+    async with _client(respond) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence()
+        )
+
+    assert result.error is ClassificationError.RATE_LIMIT
+    assert result.retry_after_seconds == 37
+
+
+@pytest.mark.asyncio
 async def test_evidence_fields_are_sorted_and_bounded() -> None:
     seen: list[dict[str, object]] = []
 
@@ -302,6 +321,21 @@ async def test_evidence_fields_are_sorted_and_bounded() -> None:
     assert record["declared_tools"] == sorted(record["declared_tools"])
     assert record["runtime_shape"] == sorted(
         record["runtime_shape"], key=lambda value: (value["name"], value["value"])
+    )
+    assert taxonomy_evidence_digest(evidence) == taxonomy_evidence_digest(
+        _evidence(
+            task_id="another-id",
+            benchmark_id="another-benchmark",
+            title="t" * 10_000,
+            readme="r" * 30_000,
+            source_labels=tuple(
+                (f"label-{index:03}", "v" * 1_000) for index in reversed(range(80))
+            ),
+            declared_tools=tuple(f"tool-{index:03}" for index in reversed(range(80))),
+            runtime_shape=tuple(
+                (f"runtime-{index:03}", "v" * 1_000) for index in reversed(range(80))
+            ),
+        )
     )
 
 

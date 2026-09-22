@@ -1807,6 +1807,25 @@ async def filter_corpus(session, users):
     return alpha, beta
 
 
+async def test_dataset_filter_openapi_accepts_scalar_and_repeated_values(client):
+    schema = (await client.get("/openapi.json")).json()
+    parameters = {
+        item["name"]: item["schema"]
+        for item in schema["paths"]["/datasets"]["get"]["parameters"]
+    }
+    for name in ("domain", "capability", "category"):
+        alternatives = parameters[name]["anyOf"]
+        assert {item["type"] for item in alternatives} == {
+            "string",
+            "array",
+            "null",
+        }
+        assert next(item for item in alternatives if item["type"] == "array") == {
+            "type": "array",
+            "items": {"type": "string"},
+        }
+
+
 async def test_benchmark_keywords_are_metadata_only_until_opted_in(
     client, filter_corpus
 ):

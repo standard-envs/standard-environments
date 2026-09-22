@@ -15828,6 +15828,9 @@
             "schema": {
               "anyOf": [
                 {
+                  "type": "string"
+                },
+                {
                   "items": {
                     "type": "string"
                   },
@@ -15846,6 +15849,9 @@
             "required": false,
             "schema": {
               "anyOf": [
+                {
+                  "type": "string"
+                },
                 {
                   "items": {
                     "type": "string"
@@ -15866,6 +15872,9 @@
             "required": false,
             "schema": {
               "anyOf": [
+                {
+                  "type": "string"
+                },
                 {
                   "items": {
                     "type": "string"
@@ -15940,6 +15949,9 @@
             "schema": {
               "anyOf": [
                 {
+                  "type": "string"
+                },
+                {
                   "items": {
                     "type": "string"
                   },
@@ -15958,6 +15970,9 @@
             "required": false,
             "schema": {
               "anyOf": [
+                {
+                  "type": "string"
+                },
                 {
                   "items": {
                     "type": "string"
@@ -15978,6 +15993,9 @@
             "required": false,
             "schema": {
               "anyOf": [
+                {
+                  "type": "string"
+                },
                 {
                   "items": {
                     "type": "string"

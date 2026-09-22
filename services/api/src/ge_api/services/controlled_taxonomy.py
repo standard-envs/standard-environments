@@ -15,11 +15,11 @@ from ge_api.db.tables import (
 )
 from ge_core.task_taxonomy import (
     TAXONOMY_REGISTRY,
-    TAXONOMY_REPORT_FORMAT,
     TaxonomyAssignment,
     TaxonomyAxis,
     assignments_are_valid,
 )
+from ge_core.taxonomy_report import TaxonomyReportInvalid, taxonomy_report_from_document
 
 
 class ControlledTaxonomyReportInvalid(ValueError):
@@ -46,9 +46,11 @@ def require_controlled_taxonomy_evidence(
     expected: Mapping[str, tuple[str, str]],
 ) -> None:
     """Require an exact task-identity and evidence-digest match."""
-    if report.get("format_version") != TAXONOMY_REPORT_FORMAT:
-        raise ControlledTaxonomyReportInvalid
-    documents = _task_documents(report)
+    try:
+        validated = taxonomy_report_from_document(report)
+    except TaxonomyReportInvalid as exc:
+        raise ControlledTaxonomyReportInvalid from exc
+    documents = _task_documents(validated.document)
     if set(documents) != set(expected):
         raise ControlledTaxonomyReportInvalid
     for harbor_name, (source_task_id, evidence_digest) in expected.items():
@@ -67,15 +69,13 @@ async def persist_controlled_taxonomy(
     report: Mapping[str, object],
     report_digest: str,
 ) -> None:
-    taxonomy_version = report.get("taxonomy_version")
-    classifier_version = report.get("classifier_version")
-    if (
-        report.get("format_version") != TAXONOMY_REPORT_FORMAT
-        or taxonomy_version != TAXONOMY_REGISTRY.version
-        or not isinstance(classifier_version, str)
-        or not classifier_version
-    ):
-        raise ControlledTaxonomyReportInvalid
+    try:
+        validated = taxonomy_report_from_document(report)
+    except TaxonomyReportInvalid as exc:
+        raise ControlledTaxonomyReportInvalid from exc
+    report = validated.document
+    taxonomy_version = validated.taxonomy_version
+    classifier_version = validated.classifier_version
     documents = _task_documents(report)
     if set(documents) != {name for name, _ in tasks}:
         raise ControlledTaxonomyReportInvalid

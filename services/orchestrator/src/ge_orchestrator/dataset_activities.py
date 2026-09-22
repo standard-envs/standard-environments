@@ -11,7 +11,7 @@ import stat
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 from uuid import UUID
@@ -762,8 +762,13 @@ class DatasetActivities:
         except TaxonomyClassificationRetryable as exc:
             raise ApplicationError(
                 str(exc),
-                type="taxonomy_provider_unavailable",
+                type=exc.code,
                 non_retryable=False,
+                next_retry_delay=(
+                    None
+                    if exc.retry_after_seconds is None
+                    else timedelta(seconds=exc.retry_after_seconds)
+                ),
             ) from exc
         except TaxonomyClassificationRefused as exc:
             raise ApplicationError(

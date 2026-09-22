@@ -428,6 +428,12 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "report_digest ~ '^sha256:[0-9a-f]{64}$'", name="report_digest_format"
         ),
+        sa.UniqueConstraint(
+            "classification_id",
+            "task_id",
+            "taxonomy_version",
+            name="uq_taxonomy_classification_identity",
+        ),
     )
     op.create_index(
         "ix_task_taxonomy_classification_task_created",
@@ -438,6 +444,22 @@ def upgrade() -> None:
         "ix_task_taxonomy_classification_evidence",
         "task_taxonomy_classification_runs",
         ["evidence_digest", "taxonomy_version", "classifier_version"],
+    )
+    op.create_index(
+        "ix_task_taxonomy_unresolved_retry",
+        "task_taxonomy_classification_runs",
+        [
+            "taxonomy_version",
+            "classifier_version",
+            "status",
+            "task_id",
+            "created_at",
+        ],
+    )
+    op.create_index(
+        "ix_canonical_dataset_tasks_task_dataset",
+        "canonical_dataset_tasks",
+        ["task_id", "dataset_id"],
     )
     op.create_table(
         "task_taxonomy_assignments",
@@ -453,10 +475,6 @@ def upgrade() -> None:
         sa.Column(
             "classification_id",
             sa.Uuid(),
-            sa.ForeignKey(
-                "task_taxonomy_classification_runs.classification_id",
-                ondelete="RESTRICT",
-            ),
             nullable=False,
         ),
         sa.Column("confidence", sa.Float(), nullable=False),
@@ -468,6 +486,16 @@ def upgrade() -> None:
                 "task_taxonomy_registry_terms.axis",
                 "task_taxonomy_registry_terms.term_key",
             ),
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("classification_id", "task_id", "taxonomy_version"),
+            (
+                "task_taxonomy_classification_runs.classification_id",
+                "task_taxonomy_classification_runs.task_id",
+                "task_taxonomy_classification_runs.taxonomy_version",
+            ),
+            name="fk_taxonomy_assignment_classification_identity",
             ondelete="RESTRICT",
         ),
         sa.CheckConstraint(
@@ -513,6 +541,10 @@ def downgrade() -> None:
     if evidence_exists:
         raise RuntimeError("cannot downgrade after taxonomy evidence exists")
     op.drop_index(
+        "ix_canonical_dataset_tasks_task_dataset",
+        table_name="canonical_dataset_tasks",
+    )
+    op.drop_index(
         "ix_task_taxonomy_assignment_lookup", table_name="task_taxonomy_assignments"
     )
     op.drop_index(
@@ -526,6 +558,10 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION reject_task_taxonomy_classification_change()")
     op.drop_index(
         "ix_task_taxonomy_classification_evidence",
+        table_name="task_taxonomy_classification_runs",
+    )
+    op.drop_index(
+        "ix_task_taxonomy_unresolved_retry",
         table_name="task_taxonomy_classification_runs",
     )
     op.drop_index(

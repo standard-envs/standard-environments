@@ -7,13 +7,22 @@ import os
 import stat
 import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict
 from pathlib import Path
 
 from ge_core.layer_manifest import digest_bytes
 from ge_core.task_taxonomy import TaxonomyEvidence
 
 MAX_TAXONOMY_EVIDENCE_FILE_BYTES = 32_768
+_MAX_LIST_ITEMS = 32
+_MAX_PAIR_NAME = 128
+_MAX_PAIR_VALUE = 512
+_MAX_TOOL_NAME = 256
+_SCALAR_LIMITS = {
+    "title": 512,
+    "summary": 2_048,
+    "instructions": 8_192,
+    "readme": 8_192,
+}
 
 
 class TaxonomyEvidenceError(ValueError):
@@ -99,17 +108,43 @@ def taxonomy_evidence_from_bundle(
     )
 
 
+def _bounded_pairs(values: Sequence[tuple[str, str]]) -> list[dict[str, str]]:
+    rows = (
+        {
+            "name": name[:_MAX_PAIR_NAME],
+            "value": value[:_MAX_PAIR_VALUE],
+        }
+        for name, value in values
+    )
+    return sorted(rows, key=lambda row: (row["name"], row["value"]))[:_MAX_LIST_ITEMS]
+
+
+def taxonomy_classifier_record(evidence: TaxonomyEvidence) -> dict[str, object]:
+    """Return the exact identity-free evidence record sent to classifiers."""
+    record: dict[str, object] = {
+        name: getattr(evidence, name)[:limit] for name, limit in _SCALAR_LIMITS.items()
+    }
+    record["source_labels"] = _bounded_pairs(evidence.source_labels)
+    record["declared_tools"] = sorted(
+        value[:_MAX_TOOL_NAME] for value in evidence.declared_tools
+    )[:_MAX_LIST_ITEMS]
+    record["runtime_shape"] = _bounded_pairs(evidence.runtime_shape)
+    return record
+
+
 def taxonomy_evidence_digest(evidence: TaxonomyEvidence) -> str:
-    content = asdict(evidence)
-    content.pop("task_id")
-    content.pop("benchmark_id")
-    content.pop("title")
-    raw = json.dumps(content, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+    raw = (
+        json.dumps(
+            taxonomy_classifier_record(evidence), separators=(",", ":"), sort_keys=True
+        ).encode()
+        + b"\n"
+    )
     return digest_bytes(raw)
 
 
 __all__ = [
     "TaxonomyEvidenceError",
+    "taxonomy_classifier_record",
     "taxonomy_evidence_digest",
     "taxonomy_evidence_from_bundle",
 ]

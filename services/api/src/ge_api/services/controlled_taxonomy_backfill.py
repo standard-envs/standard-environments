@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -29,6 +29,7 @@ from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_REGISTRY,
     TAXONOMY_REPORT_FORMAT,
+    ClassificationError,
     ClassificationResolution,
     FallbackReason,
     TaxonomyAssignment,
@@ -36,6 +37,7 @@ from ge_core.task_taxonomy import (
     TaxonomyEvidence,
     resolve_classification,
 )
+from ge_core.taxonomy_evidence import taxonomy_evidence_digest
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,13 +84,6 @@ def _evidence(
             ("dimensions", ",".join(membership.dimensions)),
         ),
     )
-
-
-def _content_digest(evidence: TaxonomyEvidence) -> str:
-    value = asdict(evidence)
-    value.pop("task_id")
-    value.pop("benchmark_id")
-    return _digest(value)
 
 
 def _cached_resolution(
@@ -160,6 +155,33 @@ async def backfill_controlled_taxonomy(
         .group_by(TaskTaxonomyClassificationRun.task_id)
         .subquery()
     )
+    reachable = sa.exists(
+        sa.select(1)
+        .select_from(CanonicalDatasetTask)
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .where(CanonicalDatasetTask.task_id == Task.task_id)
+    )
+    candidate_tasks = (
+        sa.select(
+            Task.task_id,
+            last_unresolved.c.attempted_at,
+        )
+        .outerjoin(last_unresolved, last_unresolved.c.task_id == Task.task_id)
+        .where(
+            Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+            reachable,
+            ~sa.exists().where(
+                TaskTaxonomyAssignment.task_id == Task.task_id,
+                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            ),
+        )
+        .order_by(last_unresolved.c.attempted_at.asc().nulls_first(), Task.task_id)
+        .limit(limit)
+        .cte("controlled_taxonomy_candidate_tasks")
+    )
     ranked_memberships = (
         sa.select(
             CanonicalDatasetTask.task_id,
@@ -175,6 +197,10 @@ async def backfill_controlled_taxonomy(
             .label("position"),
         )
         .join(
+            candidate_tasks,
+            candidate_tasks.c.task_id == CanonicalDatasetTask.task_id,
+        )
+        .join(
             CanonicalDatasetPublication,
             CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
         )
@@ -183,6 +209,7 @@ async def backfill_controlled_taxonomy(
     rows = (
         await session.execute(
             sa.select(Task, CanonicalDatasetTask, CanonicalDatasetPublication.name)
+            .join(candidate_tasks, candidate_tasks.c.task_id == Task.task_id)
             .join(
                 ranked_memberships,
                 ranked_memberships.c.task_id == Task.task_id,
@@ -199,18 +226,8 @@ async def backfill_controlled_taxonomy(
                 CanonicalDatasetPublication.dataset_id
                 == CanonicalDatasetTask.dataset_id,
             )
-            .outerjoin(last_unresolved, last_unresolved.c.task_id == Task.task_id)
-            .where(
-                Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
-                ranked_memberships.c.position == 1,
-                ~sa.exists().where(
-                    TaskTaxonomyAssignment.task_id == Task.task_id,
-                    TaskTaxonomyAssignment.taxonomy_version
-                    == TAXONOMY_REGISTRY.version,
-                ),
-            )
-            .order_by(last_unresolved.c.attempted_at.asc().nulls_first(), Task.task_id)
-            .limit(limit)
+            .where(ranked_memberships.c.position == 1)
+            .order_by(candidate_tasks.c.attempted_at.asc().nulls_first(), Task.task_id)
         )
     ).all()
     candidates: list[_Candidate] = []
@@ -222,7 +239,7 @@ async def backfill_controlled_taxonomy(
                 membership,
                 dataset_name,
                 evidence,
-                _content_digest(evidence),
+                taxonomy_evidence_digest(evidence),
             )
         )
     semaphore = asyncio.Semaphore(concurrency)
@@ -239,10 +256,28 @@ async def backfill_controlled_taxonomy(
         candidate: _Candidate,
     ) -> tuple[ClassificationResolution, FallbackReason | None, str]:
         async with semaphore:
-            first = resolve_classification(await primary.classify(candidate.evidence))
+            primary_response = await primary.classify(candidate.evidence)
+            if primary_response.error is ClassificationError.RATE_LIMIT:
+                return (
+                    ClassificationResolution(
+                        fallback_reason=FallbackReason.TRANSPORT_ERROR
+                    ),
+                    None,
+                    OPENROUTER_JEV_MODEL,
+                )
+            first = resolve_classification(primary_response)
             if not first.requires_fallback:
                 return first, None, OPENROUTER_JEV_MODEL
-            second = resolve_classification(await fallback.classify(candidate.evidence))
+            fallback_response = await fallback.classify(candidate.evidence)
+            if fallback_response.error is ClassificationError.RATE_LIMIT:
+                return (
+                    ClassificationResolution(
+                        fallback_reason=FallbackReason.TRANSPORT_ERROR
+                    ),
+                    first.fallback_reason,
+                    OPENROUTER_FALLBACK_MODEL,
+                )
+            second = resolve_classification(fallback_response)
             return second, first.fallback_reason, OPENROUTER_FALLBACK_MODEL
 
     digests = {candidate.evidence_digest for candidate in candidates}

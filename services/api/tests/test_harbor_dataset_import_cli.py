@@ -554,6 +554,29 @@ async def test_canonical_write_cli_uses_configured_storage_session_and_admin(
     ]
 
 
+async def test_canonical_write_rejects_malformed_taxonomy_before_storage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = json.loads(TAXONOMY_REPORT.read_text())
+    report["unexpected"] = True
+    report_path = tmp_path / "taxonomy.json"
+    report_path.write_text(
+        json.dumps(report, separators=(",", ":"), sort_keys=True) + "\n"
+    )
+    args = canonical_write_args()
+    args.taxonomy_report = report_path
+
+    def forbidden_storage(_settings: object) -> object:
+        raise AssertionError("malformed taxonomy reached storage construction")
+
+    monkeypatch.setattr(cli, "build_object_storage", forbidden_storage)
+
+    assert await cli._run_dataset(args) == 2
+    assert "taxonomy report is invalid or noncanonical" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("status", "expected"),
     [

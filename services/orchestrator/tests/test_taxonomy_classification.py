@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from temporalio.exceptions import ApplicationError
 
 import ge_orchestrator.taxonomy_classification as taxonomy_module
 from ge_core.task_taxonomy import (
@@ -112,7 +113,7 @@ def _write_bundles(root: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_report_deduplicates_identical_evidence_and_round_trips(
+async def test_report_keeps_model_visible_titles_distinct_and_round_trips(
     tmp_path: Path,
 ) -> None:
     _write_bundles(tmp_path)
@@ -121,10 +122,10 @@ async def test_report_deduplicates_identical_evidence_and_round_trips(
 
     report = await build_report(tmp_path, _manifest(), primary, fallback)
 
-    assert primary.calls == 1
+    assert primary.calls == 2
     assert fallback.calls == 0
     assert len(report.tasks) == 2
-    assert report.tasks[0].evidence_digest == report.tasks[1].evidence_digest
+    assert report.tasks[0].evidence_digest != report.tasks[1].evidence_digest
     assert report.tasks[0].resolved_model == JEV_MODEL
     path = tmp_path / "taxonomy-classification.v1.json"
     write_report(path, report)
@@ -167,7 +168,7 @@ async def test_report_classifies_oversized_instructions_from_a_bounded_prefix(
     )
 
     assert len(report.tasks) == 2
-    assert primary.calls == 1
+    assert primary.calls == 2
 
 
 @pytest.mark.asyncio
@@ -180,8 +181,8 @@ async def test_report_uses_structured_fallback_for_transport_failure(
 
     report = await build_report(tmp_path, _manifest(), primary, fallback)
 
-    assert primary.calls == 1
-    assert fallback.calls == 1
+    assert primary.calls == 2
+    assert fallback.calls == 2
     assert report.tasks[0].fallback_reason == "transport_error"
     assert report.tasks[0].resolved_model == FALLBACK_MODEL
 
@@ -218,6 +219,25 @@ async def test_report_retries_when_both_classifiers_have_transport_failures(
             FakeClassifier(failed),
             FakeClassifier(failed),
         )
+
+
+@pytest.mark.asyncio
+async def test_report_rate_limit_does_not_call_fallback(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(
+        ClassifierResponse(
+            error=ClassificationError.RATE_LIMIT,
+            retry_after_seconds=37,
+        )
+    )
+    fallback = FakeClassifier(_accepted_response())
+
+    with pytest.raises(TaxonomyClassificationRetryable) as caught:
+        await build_report(tmp_path, _manifest(), primary, fallback)
+
+    assert caught.value.code == "taxonomy_provider_rate_limited"
+    assert caught.value.retry_after_seconds == 37
+    assert fallback.calls == 0
 
 
 @pytest.mark.asyncio
@@ -434,13 +454,47 @@ async def test_activity_persists_and_reuses_the_report(
 
     assert first == second
     assert first.task_total == 2
-    assert primary.calls == 1
+    assert primary.calls == 2
     assert updates[-1] == {
         "stage": "classify",
         "taxonomy_report_digest": first.report_digest,
         "classification_total": 2,
         "classification_unresolved_total": 0,
     }
+
+
+@pytest.mark.asyncio
+async def test_activity_honors_provider_retry_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=FakeClassifier(
+            ClassifierResponse(
+                error=ClassificationError.RATE_LIMIT,
+                retry_after_seconds=37,
+            )
+        ),
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    monkeypatch.setattr(activities, "_context", context)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.classify(request)
+
+    assert caught.value.type == "taxonomy_provider_rate_limited"
+    assert caught.value.next_retry_delay is not None
+    assert caught.value.next_retry_delay.total_seconds() == 37
 
 
 @pytest.mark.asyncio
@@ -480,7 +534,7 @@ async def test_activity_adopts_report_installed_by_a_concurrent_attempt(
     )
 
     assert result.task_total == 2
-    assert primary.calls == 1
+    assert primary.calls == 2
     assert read_report(tmp_path / "taxonomy-classification.v1.json").digest == (
         result.report_digest
     )

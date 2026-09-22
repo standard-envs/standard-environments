@@ -205,7 +205,6 @@ from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterStructuredTaxonomyClassifier,
 )
 from ge_core.config import IdentityBackend, get_settings
-from ge_core.layer_manifest import digest_bytes
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
@@ -215,6 +214,10 @@ from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.taxonomy_report import (
+    TaxonomyReportInvalid,
+    taxonomy_report_from_document,
+)
 
 
 class _EvidencePolicyKwargs(TypedDict, total=False):
@@ -1312,19 +1315,20 @@ async def _run_dataset(args: argparse.Namespace) -> int:
                 return 2
             try:
                 taxonomy_bytes = args.taxonomy_report.read_bytes()
-                taxonomy_report = json.loads(taxonomy_bytes)
-                canonical_taxonomy = (
-                    json.dumps(
-                        taxonomy_report, separators=(",", ":"), sort_keys=True
-                    ).encode()
-                    + b"\n"
+                parsed_taxonomy = taxonomy_report_from_document(
+                    json.loads(taxonomy_bytes)
                 )
-                if not isinstance(taxonomy_report, dict) or (
-                    taxonomy_bytes != canonical_taxonomy
-                ):
+                if taxonomy_bytes != parsed_taxonomy.report_bytes:
                     raise ValueError
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-                print("taxonomy report is missing or noncanonical", file=sys.stderr)
+                taxonomy_report = parsed_taxonomy.document
+            except (
+                OSError,
+                UnicodeDecodeError,
+                json.JSONDecodeError,
+                TaxonomyReportInvalid,
+                ValueError,
+            ):
+                print("taxonomy report is invalid or noncanonical", file=sys.stderr)
                 return 2
             storage = build_object_storage(get_settings())
             async with session_scope() as session:
@@ -1346,7 +1350,7 @@ async def _run_dataset(args: argparse.Namespace) -> int:
                 storage=storage,
                 session_scope=session_scope,
                 taxonomy_report=taxonomy_report,
-                taxonomy_report_digest=digest_bytes(taxonomy_bytes),
+                taxonomy_report_digest=parsed_taxonomy.digest,
             )
             publisher = recorder
         importer = HarborDatasetImporter(

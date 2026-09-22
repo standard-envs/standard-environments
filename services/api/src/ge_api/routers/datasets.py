@@ -84,18 +84,23 @@ def _summary(row: PublicationRow) -> DatasetRead:
 
 def publication_filters(
     q: str = "",
-    domain: Annotated[list[str] | None, Query()] = None,
-    capability: Annotated[list[str] | None, Query()] = None,
-    category: Annotated[list[str] | None, Query(deprecated=True)] = None,
+    domain: Annotated[str | list[str] | None, Query()] = None,
+    capability: Annotated[str | list[str] | None, Query()] = None,
+    category: Annotated[str | list[str] | None, Query(deprecated=True)] = None,
     search_tasks: bool = False,
 ) -> PublicationFilters:
+    def values(value: str | list[str] | None) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        return (value,) if isinstance(value, str) else tuple(value)
+
     domains = tuple(
-        dict.fromkeys(value.strip() for value in domain or () if value.strip())
+        dict.fromkeys(value.strip() for value in values(domain) if value.strip())
     )
     capabilities = tuple(
         dict.fromkeys(
             value.strip()
-            for value in (*(capability or ()), *(category or ()))
+            for value in (*values(capability), *values(category))
             if value.strip()
         )
     )
