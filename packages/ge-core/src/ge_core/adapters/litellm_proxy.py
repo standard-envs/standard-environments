@@ -72,7 +72,8 @@ class VirtualKeyRequest(BaseModel):
     trial_id: UUID | None = None
     user_id: str = Field(min_length=1)
     model: str = Field(min_length=1)
-    max_budget_usd: float = Field(gt=0, allow_inf_nan=False)
+    #: 461: the user's own per-run cap; None mints a key with no spend limit.
+    max_budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     duration: str = Field(default="24h", min_length=1)
     extra_models: tuple[str, ...] = ()
 
@@ -154,7 +155,7 @@ class VirtualKeyGrant(BaseModel):
     secret: SecretStr
     token_id: str = Field(min_length=1)
     key_alias: str = Field(min_length=1)
-    max_budget_usd: float = Field(gt=0, allow_inf_nan=False)
+    max_budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 def validated_runtime_base_url(base_url: str) -> str:
@@ -241,18 +242,19 @@ class LiteLlmProxyClient:
         *,
         alias: str,
         models: Sequence[str],
-        max_budget_usd: float,
+        max_budget_usd: float | None,
         duration: str,
         metadata: Mapping[str, str],
     ) -> VirtualKeyGrant:
-        payload = {
+        payload: dict[str, Any] = {
             "key_alias": alias,
             "duration": duration,
             "models": list(dict.fromkeys(models)),
-            "max_budget": max_budget_usd,
             "metadata": dict(metadata),
             "key_type": "llm_api",
         }
+        if max_budget_usd is not None:
+            payload["max_budget"] = max_budget_usd
         response = await self._request("POST", "/key/generate", json=payload)
         data = self._json_object(response, endpoint="/key/generate")
         secret = self._nonempty_string(data.get("key")) or self._nonempty_string(

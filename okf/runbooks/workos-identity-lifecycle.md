@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-18T18:15:56Z"
+timestamp: "2026-09-22T17:23:53Z"
 tags: [workos, identity, security, migrations]
 verified:
   by: "controller"
-  at: "2026-09-18T18:15:56Z"
-  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: ticket 427: reviewed against this note after a change to a file this concept is also mapped to (defer the gcpbatch registry liveness probe to the worker); ticket 425: only the schema head constant advanced (migration 425a1b2c3d4e, a job_env CHECK constraint clause for the CheaperInference judge route); no WorkOS identity behavior touched. then as before: 422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: PR348 late-review re-attestation: the unmerged CheaperInference migration now includes optional cache-price columns. Migration round-trip, route schema, single-head, and runtime revision checks passed; WorkOS behavior is unchanged."
+  at: "2026-09-22T17:23:53Z"
+  method: "Ticket 461 (2026-09-22): `users` gained `max_spend_per_run_usd` (NULL by default), the account owner's own per-run gateway cap, written only by its owner through `/settings/spend-limit`; identity events never touch it. Read against `identity.py` and the 461 migration. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: ticket 427: reviewed against this note after a change to a file this concept is also mapped to (defer the gcpbatch registry liveness probe to the worker); ticket 425: only the schema head constant advanced (migration 425a1b2c3d4e, a job_env CHECK constraint clause for the CheaperInference judge route); no WorkOS identity behavior touched. then as before: 422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: PR348 late-review re-attestation: the unmerged CheaperInference migration now includes optional cache-price columns. Migration round-trip, route schema, single-head, and runtime revision checks passed; WorkOS behavior is unchanged."
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
@@ -71,7 +71,8 @@ can proceed. Reads stabilize the owner's mapping set with a key-share row lock;
 first-login insertion commits before final principal validation to preserve lock order.
 Any tombstoned linked identity denies that GE account;
 recovery/linking requires a separate reviewed procedure. GE's `is_active`, roles,
-capabilities, owned data and mappings remain unchanged. Events cannot clear a local
+capabilities, owned data, mappings and the owner's own per-run spend cap
+(`max_spend_per_run_usd`, 461) remain unchanged. Events cannot clear a local
 suspension or grant privileges. Creation/profile events are deliberately not consumed,
 so reordered delivery cannot resurrect a deleted subject. Ordinary logout is unrelated
 to this deletion feed and does not change existing run authority.

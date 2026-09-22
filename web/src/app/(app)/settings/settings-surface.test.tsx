@@ -14,11 +14,13 @@ const mocks = vi.hoisted(() => ({
   })),
   imports: vi.fn(() => <p>dataset import controls mounted</p>),
   failedRuns: vi.fn(() => <p>failed run controls mounted</p>),
+  spendLimit: vi.fn(() => <p>spend limit controls mounted</p>),
 }));
 
 vi.mock("@/data/hooks", () => ({ useVault: mocks.useVault }));
 vi.mock("./dataset-imports", () => ({ DatasetImports: mocks.imports }));
 vi.mock("./failed-runs", () => ({ FailedRuns: mocks.failedRuns }));
+vi.mock("./spend-limit", () => ({ SpendLimit: mocks.spendLimit }));
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);

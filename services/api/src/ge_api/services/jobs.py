@@ -61,6 +61,7 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
     Trial,
+    User,
     UserCredential,
 )
 from ge_api.schemas import JudgeSelectorsRead
@@ -265,13 +266,14 @@ class PlatformGatewayIntent:
             self.upstream_model,
         )
 
-    def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
-        if not math.isfinite(max_budget_usd):
+    def route_row(
+        self, *, job_id: UUID, max_budget_usd: float | None
+    ) -> JobGatewayRoute:
+        """461: the key's cap is the submitter's own number; None mints no cap."""
+        if max_budget_usd is not None and (
+            not math.isfinite(max_budget_usd) or max_budget_usd <= 0
+        ):
             raise JobSubmissionRefused("gateway budget must be finite and positive")
-        if max_budget_usd <= 0:
-            raise JobSubmissionRefused(
-                "zero-cost harnesses do not use the platform model gateway"
-            )
         return JobGatewayRoute(
             gateway_id=self.lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
@@ -314,6 +316,17 @@ def _with_user_gateway_budget(
     return max(
         base_estimated_usd,
         per_token * estimated_tokens_per_trial * trial_count,
+    )
+
+
+async def user_spend_cap_usd(
+    session: AsyncSession, user_id: str | None
+) -> float | None:
+    """461: the user's own per-run gateway cap from Settings; None is no cap."""
+    if user_id is None:
+        return None
+    return await session.scalar(
+        sa.select(User.max_spend_per_run_usd).where(User.user_id == user_id)
     )
 
 
@@ -773,7 +786,8 @@ async def _retry_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         protocol=source.protocol,
-        max_budget_usd=source.max_budget_usd,
+        # 461: a user-launched retry takes the user's cap as it stands now.
+        max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
         funding_route=source.funding_route,
@@ -802,7 +816,6 @@ async def _regrade_judge_route(
     *,
     user_id: str,
     judge_selector: str | None,
-    budget_usd: float,
 ) -> JobGatewayRoute | None:
     """445: a regrade that switches judge gets a route serving only that judge
     (its own key, its own allowlist); a credentialed judge needs no route."""
@@ -826,9 +839,6 @@ async def _regrade_judge_route(
         facts, judge_selector=judge_selector, judge_credential_id=None
     )
     assert judge_model is not None
-    budget = max(budget_usd, source.max_budget_usd if source is not None else 0.0)
-    if not math.isfinite(budget) or budget <= 0:
-        raise JobSubmissionRefused("gateway budget must be finite and positive")
     return JobGatewayRoute(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
@@ -838,7 +848,7 @@ async def _regrade_judge_route(
         model_quantization=quantization,
         judge_model_quantization=quantization,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
-        max_budget_usd=budget,
+        max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
         funding_route="platform",
@@ -1409,8 +1419,6 @@ async def retry_grading_job(
             replacement_job_id,
             user_id=submitted_by,
             judge_selector=judge_selector,
-            # A self-hosted judge costs nothing, but its key still needs a cap.
-            budget_usd=max(grading_estimate, judge_trial_usd),
         )
         if judge_switched
         else await _retry_gateway_route(
@@ -2822,6 +2830,8 @@ async def submit_task_job(
             )
         return active
 
+    if gateway_intent is not None and not math.isfinite(estimated_usd):
+        raise JobSubmissionRefused("estimated spend must be finite")
     if prepared_route is None:
         await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
@@ -2838,7 +2848,10 @@ async def submit_task_job(
         env=env_rows,
         model_route=route_row,
         gateway_route=(
-            gateway_intent.route_row(job_id=job_id, max_budget_usd=estimated_usd)
+            gateway_intent.route_row(
+                job_id=job_id,
+                max_budget_usd=await user_spend_cap_usd(session, submitted_by),
+            )
             if gateway_intent is not None
             else None
         ),
