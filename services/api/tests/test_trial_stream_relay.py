@@ -281,9 +281,8 @@ async def test_a_viewer_past_a_retried_vms_steps_is_reset_and_shown_the_retry(
 async def test_a_dead_retry_resets_a_viewer_to_an_empty_preview_not_the_first_run(
     client, session, api_app, users, stream_task, tmp_path
 ) -> None:
-    """450: the replacement VM publishes meta and dies before a step, so the
-    bucket never gets a step-1 batch of its own. The viewer at step 3 still
-    gets `reset` and nothing after it -- not the dead execution's steps."""
+    """450: the retry dies before a step, so no step-1 batch exists; the viewer
+    at step 3 still gets `reset` and nothing after it."""
     job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
     for step_id in (1, 2, 3):
         await vm.step(step_id, f"first execution {step_id}")

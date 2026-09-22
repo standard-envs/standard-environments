@@ -454,10 +454,8 @@ def _publish_meta_only(trial: Path) -> None:
 async def test_a_dead_retry_resets_a_mid_stream_viewer_to_an_empty_preview(
     tmp_path: Path,
 ) -> None:
-    """450: a replacement VM publishes fresh meta and dies before a step, so
-    the bucket never gets a step-1 batch of its own. The boundary object the
-    push wrote on its first sync still tells a viewer past the dead
-    execution's steps to reset, to nothing -- not the dead execution's preview."""
+    """450: a retry that dies before a step writes no step-1 batch; the boundary
+    object still resets a mid-stream viewer to nothing, not the dead steps."""
     first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
     trial = _trial(first_out)
     for step in (1, 2, 3):
@@ -506,11 +504,8 @@ async def test_a_new_viewer_of_a_dead_retry_gets_no_old_steps(tmp_path: Path) ->
 async def test_a_healthy_stream_never_resets_though_meta_lags_its_batch(
     tmp_path: Path,
 ) -> None:
-    """450: `_sync_trial` writes a batch before meta.json (the real push
-    order), so a reader routinely sees a batch through step N while meta
-    still says an older `last_step_id`. Only a boundary object marks a
-    restart -- never that ordinary lag (the rejected fix would have misread
-    it as one)."""
+    """450: the push writes a batch before meta.json, so meta routinely lags a
+    batch; only a boundary object marks a restart, never that lag."""
     source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
     trial = _trial(source_out)
     store = LocalNamedObjectStore(tmp_path / "bucket")

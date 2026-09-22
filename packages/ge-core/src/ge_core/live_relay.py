@@ -287,10 +287,8 @@ class LiveRelayReader:
     async def steps(
         self, trial: str, *, after_sequence: int, after_step: int
     ) -> tuple[list[dict[str, Any]], int]:
-        """(steps with an id past *after_step*, the sequence now reached). A Spot
-        retry pushes from step 1 again: `restarted` says so and its steps start
-        over. 450: a retry that dies before a step still marks this with a
-        boundary object, handled exactly like that first batch."""
+        """(steps with an id past *after_step*, the sequence now reached). A retry's
+        first batch, or a 450 boundary object, sets `restarted` and starts over."""
         steps: list[dict[str, Any]] = []
         reached = after_sequence
         self.restarted = False
