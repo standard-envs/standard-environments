@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T22:10:38.341885+00:00",
+    "extracted_at": "2026-09-22T22:13:36.724683+00:00",
     "root_path": ".",
     "node_count": 373,
     "edge_count": 906,
@@ -729,8 +729,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "258ea67cd8323973633aaedc6f1ba73fcfeb5d897c0bb51c033c4e05772bbe95",
-        "word_count": 4984,
+        "sha256": "2ef858132f3c05de11047e2dfb3376ce2e203a045fcaef52cfa44bde992c43c8",
+        "word_count": 5235,
         "verified_count": 1
       }
     },
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3d10058d4d9c24f6529548b027c77ecee3d3f2c157d36876b608fb82a8481624",
-        "word_count": 6463,
+        "sha256": "7830bcaeafcbf009811d1d6d169c126771f23d38ba8200d77016b6e92e6114d1",
+        "word_count": 6560,
         "verified_count": 1
       }
     },
@@ -983,8 +983,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "79d8a7651ad6315e0c4364d83cf07e7448849956cad1e6d1683b1f587a4709d2",
-        "word_count": 697,
+        "sha256": "e43f3d979904efc0480ec2c3b2443da5e8cc7117827eae897e881254bc49b14c",
+        "word_count": 773,
         "verified_count": 1
       }
     },
@@ -13085,7 +13085,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 467,
+        "line_number": 478,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13099,7 +13099,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 468,
+        "line_number": 479,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13114,7 +13114,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 469,
+        "line_number": 480,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13128,7 +13128,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 469,
+        "line_number": 480,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13142,7 +13142,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 479,
+        "line_number": 490,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13156,7 +13156,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 578,
+        "line_number": 589,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -14941,7 +14941,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 139,
+        "line_number": 147,
         "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }

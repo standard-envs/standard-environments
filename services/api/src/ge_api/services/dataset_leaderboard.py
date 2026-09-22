@@ -83,8 +83,7 @@ async def dataset_leaderboard(
             lineage.c.leaf_trial_id,
             parent.c.trial_id,
             parent.c.parent_trial_id,
-        )
-        .join(parent, parent.c.trial_id == lineage.c.parent_trial_id)
+        ).join(parent, parent.c.trial_id == lineage.c.parent_trial_id)
     )
     roots = (
         sa.select(
@@ -195,8 +194,7 @@ async def dataset_leaderboard(
         .cte("complete_community_rounds")
     )
     result = await session.execute(
-        sa.select(rounds)
-        .order_by(
+        sa.select(rounds).order_by(
             rounds.c.score.desc(),
             rounds.c.completed_at.desc(),
             rounds.c.config_digest,
