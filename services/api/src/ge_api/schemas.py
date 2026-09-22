@@ -2475,6 +2475,8 @@ class DatasetLeaderboardRow(BaseModel):
     cost_covered_tasks: int = Field(ge=0)
     runtime_seconds: float | None = None
     runtime_covered_tasks: int = Field(ge=0)
+    attempt_count: int = Field(ge=1)
+    imported_task_count: int = Field(ge=0)
 
 
 class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):

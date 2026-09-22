@@ -9,7 +9,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    CLI_TASK_RUN,
     CanonicalDatasetTask,
+    CliJobImport,
     Job,
     JobSubmission,
     Trial,
@@ -17,10 +19,10 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import DatasetLeaderboardRow, EvaluationConfigurationRead
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
-from ge_api.services.run_visibility import job_visible_to
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.visibility import public_task_trial_clause
 from ge_core.models.trial import RewardStatus
-from ge_core.ports.identity import Principal
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +34,6 @@ class DatasetLeaderboard:
 
 async def dataset_leaderboard(
     session: AsyncSession,
-    principal: Principal,
     dataset_id: UUID,
     *,
     limit: int,
@@ -51,6 +52,27 @@ async def dataset_leaderboard(
         return DatasetLeaderboard([], 0, 0)
 
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
+    retry = sa.orm.aliased(JobSubmission)
+    lineage_attempts = (
+        sa.select(sa.func.count())
+        .select_from(retry)
+        .where(
+            retry.retry_of_trial_id == JobSubmission.retry_of_trial_id,
+            retry.kind == HARBOR_RUN_KIND,
+        )
+        .correlate(JobSubmission)
+        .scalar_subquery()
+    )
+    attempt_count = sa.case(
+        (JobSubmission.retry_of_trial_id.is_not(None), lineage_attempts + 1),
+        else_=1,
+    )
+    imported = sa.exists().where(
+        CliJobImport.job_id == Trial.job_id,
+        CliJobImport.source_trial_id == Trial.trial_id,
+        CliJobImport.canonical_task_id == Trial.task_id,
+        CliJobImport.projection_kind == CLI_TASK_RUN,
+    )
     ordinal = sa.func.row_number().over(
         partition_by=(Trial.evaluation_config_digest, Trial.task_id),
         order_by=(Trial.finished_at, Trial.trial_id),
@@ -64,6 +86,8 @@ async def dataset_leaderboard(
             Trial.cost_usd.label("cost_usd"),
             duration.label("runtime_seconds"),
             TrialReward.value.label("reward"),
+            attempt_count.label("attempt_count"),
+            sa.cast(imported, sa.Integer).label("is_imported"),
             ordinal.label("round_number"),
         )
         .select_from(Trial)
@@ -87,8 +111,9 @@ async def dataset_leaderboard(
         )
         .where(
             authoritative_trial(Trial),
-            job_visible_to(principal),
+            public_task_trial_clause(),
             completed_graded_run(),
+            JobSubmission.kind == HARBOR_RUN_KIND,
             Trial.evaluation_config.is_not(None),
             Trial.evaluation_config_digest.is_not(None),
         )
@@ -106,6 +131,8 @@ async def dataset_leaderboard(
             sa.func.count(eligible.c.cost_usd).label("cost_covered_tasks"),
             sa.func.sum(eligible.c.runtime_seconds).label("runtime_seconds"),
             sa.func.count(eligible.c.runtime_seconds).label("runtime_covered_tasks"),
+            sa.func.sum(eligible.c.attempt_count).label("attempt_count"),
+            sa.func.sum(eligible.c.is_imported).label("imported_task_count"),
         )
         .group_by(
             eligible.c.config_digest,
@@ -115,8 +142,11 @@ async def dataset_leaderboard(
         .having(sa.func.count() == task_count)
         .cte("complete_community_rounds")
     )
+    total = int(
+        await session.scalar(sa.select(sa.func.count()).select_from(rounds)) or 0
+    )
     result = await session.execute(
-        sa.select(rounds, sa.func.count().over().label("total"))
+        sa.select(rounds)
         .order_by(
             rounds.c.score.desc(),
             rounds.c.completed_at.desc(),
@@ -127,9 +157,7 @@ async def dataset_leaderboard(
         .offset(offset)
     )
     rows = []
-    mappings = list(result.mappings())
-    total = int(mappings[0]["total"]) if mappings else 0
-    for row in mappings:
+    for row in result.mappings():
         rows.append(
             DatasetLeaderboardRow(
                 configuration=EvaluationConfigurationRead.model_validate(
@@ -149,6 +177,8 @@ async def dataset_leaderboard(
                     else None
                 ),
                 runtime_covered_tasks=row["runtime_covered_tasks"],
+                attempt_count=row["attempt_count"],
+                imported_task_count=row["imported_task_count"],
             )
         )
     return DatasetLeaderboard(rows, total, task_count)

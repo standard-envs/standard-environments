@@ -3349,6 +3349,11 @@
       "DatasetLeaderboardRow": {
         "description": "One complete community-assembled benchmark round.",
         "properties": {
+          "attempt_count": {
+            "minimum": 1.0,
+            "title": "Attempt Count",
+            "type": "integer"
+          },
           "completed_at": {
             "format": "date-time",
             "title": "Completed At",
@@ -3372,6 +3377,11 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "imported_task_count": {
+            "minimum": 0.0,
+            "title": "Imported Task Count",
+            "type": "integer"
           },
           "round_number": {
             "minimum": 1.0,
@@ -3411,7 +3421,9 @@
           "completed_at",
           "task_count",
           "cost_covered_tasks",
-          "runtime_covered_tasks"
+          "runtime_covered_tasks",
+          "attempt_count",
+          "imported_task_count"
         ],
         "title": "DatasetLeaderboardRow",
         "type": "object"

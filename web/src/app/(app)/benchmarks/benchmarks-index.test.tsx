@@ -154,6 +154,8 @@ describe("BenchmarksPage", () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
       total: 2,
+      limit: 20,
+      offset: 0,
       taskCount: 480,
       items: [{
         configuration: {
@@ -174,6 +176,8 @@ describe("BenchmarksPage", () => {
         costCoveredTasks: 470,
         runtimeSeconds: 3600,
         runtimeCoveredTasks: 480,
+        attemptCount: 482,
+        importedTaskCount: 0,
       }, {
         configuration: {
           digest: `sha256:${"b".repeat(64)}`,
@@ -193,6 +197,8 @@ describe("BenchmarksPage", () => {
         costCoveredTasks: 0,
         runtimeSeconds: null,
         runtimeCoveredTasks: 0,
+        attemptCount: 480,
+        importedTaskCount: 12,
       }],
     });
 
@@ -207,6 +213,9 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("max_turns=24")).toBeInTheDocument();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
+    expect(screen.getByText("482 (2 regrades)")).toBeInTheDocument();
+    expect(screen.getByText("attested")).toBeInTheDocument();
+    expect(screen.getByText("12/480 imported")).toBeInTheDocument();
   });
 
   it("shows the compatibility fallback when the leaderboard route is absent", async () => {

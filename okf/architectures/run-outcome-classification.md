@@ -415,16 +415,21 @@ for callers that do not opt in.
 `GET /datasets/{dataset_id}/leaderboard` assembles community trials into complete
 rounds without requiring one formal run group. Eligible trials satisfy the shared
 completed-grade and authoritative-retry policy, match the publication's exact
-task id and digest, pass the same caller visibility predicate as `GET /runs`, and
-carry a resolved evaluation-configuration digest. Within each configuration and
+task id and digest, belong to a public task, and carry a resolved
+evaluation-configuration digest. The board is therefore the same public view for
+every authenticated caller; ownership and admin access do not admit private
+trials. Within each configuration and
 task, trials are ordered by finish time and trial id; the first trial for every
-task forms round one, the second forms round two, and so on. A round is returned
-only when that ordinal covers every published task visible to the caller, so a
-hidden required task cannot produce an allegedly complete score.
+task forms snapshot one, the second forms snapshot two, and so on. This ordinal
+is recomputed from the currently eligible history and may shift when an older
+trial is imported. A snapshot is returned only when that ordinal covers every
+published task, so a private required task cannot produce an allegedly complete
+score.
 
 Rows rank by mean primary `reward`, then completion time. They expose model,
-provider, harness/version, reasoning effort, judge selectors, round number, and
-completion time. The library also renders every admitted agent option and exposes
+provider, harness/version, reasoning effort, judge selectors, snapshot number,
+attempt/regrade count, imported-evidence count, and completion time. The library
+also renders every admitted agent option and exposes
 the configuration digest on the row, so identities that differ only by judge or
 option never look identical. Cost and runtime are summed from the trials that
 report them and carry explicit coverage counts, so missing optional telemetry does

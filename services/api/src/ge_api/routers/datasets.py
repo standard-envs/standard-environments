@@ -222,7 +222,7 @@ async def get_dataset(
     summary="Complete community benchmark rounds",
 )
 async def get_dataset_leaderboard(
-    principal: CurrentUser,
+    _principal: CurrentUser,
     session: DbSession,
     settings: ApiConfig,
     dataset_id: UUID,
@@ -236,7 +236,7 @@ async def get_dataset_leaderboard(
         )
     limit = min(limit, settings.max_page_size)
     leaderboard = await dataset_leaderboard(
-        session, principal, dataset_id, limit=limit, offset=offset
+        session, dataset_id, limit=limit, offset=offset
     )
     return DatasetLeaderboardPage(
         items=leaderboard.rows,

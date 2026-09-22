@@ -506,6 +506,8 @@ describe("fetchDatasetLeaderboard", () => {
         cost_covered_tasks: 200,
         runtime_seconds: null,
         runtime_covered_tasks: 0,
+        attempt_count: 243,
+        imported_task_count: 2,
       }],
       total: 1,
       limit: 20,
@@ -518,13 +520,33 @@ describe("fetchDatasetLeaderboard", () => {
       "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
     )).resolves.toMatchObject({
       total: 1,
+      limit: 20,
+      offset: 0,
       items: [{
         roundNumber: 2,
         costCoveredTasks: 200,
         runtimeSeconds: null,
+        attemptCount: 243,
+        importedTaskCount: 2,
         configuration: { harnessVersion: "1.2.3", reasoningEffort: "xhigh" },
       }],
     });
+  });
+
+  it("returns undefined without fetching for the derived corpus", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchDatasetLeaderboard(DERIVED_CORPUS_ID)).resolves.toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("returns undefined when the leaderboard route is absent", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ detail: "missing" }, 404)));
+
+    await expect(fetchDatasetLeaderboard(
+      "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+    )).resolves.toBeUndefined();
   });
 });
 

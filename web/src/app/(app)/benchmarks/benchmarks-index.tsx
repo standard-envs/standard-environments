@@ -222,12 +222,13 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
     <div className="overflow-x-auto border-t border-border-soft px-5 py-4">
       <table aria-label="Benchmark leaderboard" className="w-full text-left font-mono text-[11px]">
         <thead className="text-faint">
-          <tr>{["Score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Cost", "Runtime", "Completed"].map((heading) => <th key={heading} className="px-2 py-1 font-normal">{heading}</th>)}</tr>
+          <tr>{["Score", "Model", "Harness", "Reasoning", "Judge", "Options", "Snapshot", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => <th key={heading} className="px-2 py-1 font-normal">{heading}</th>)}</tr>
         </thead>
         <tbody>
           {leaderboard.data.items.map((row) => {
             const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
             const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
+            const regrades = row.attemptCount - row.taskCount;
             const options = Object.entries(row.configuration.agentOptions)
               .sort(([left], [right]) => left.localeCompare(right))
               .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
@@ -240,7 +241,9 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
                 <td className="px-2 py-2">{row.configuration.reasoningEffort}</td>
                 <td className="px-2 py-2">{row.configuration.judge.backend}/{row.configuration.judge.model} · {row.configuration.judge.effort}</td>
                 <td className="px-2 py-2">{options}</td>
-                <td className="px-2 py-2">#{row.roundNumber}</td>
+                <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
+                <td className="px-2 py-2">{regrades > 0 ? `${row.attemptCount} (${regrades} regrades)` : row.attemptCount}</td>
+                <td className="px-2 py-2">{row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}</td>
                 <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
                   {row.costUsd === null ? "—" : `$${row.costUsd.toFixed(2)}`} · {costCoverage}
                 </td>
@@ -253,6 +256,11 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
           })}
         </tbody>
       </table>
+      {leaderboard.data.total > leaderboard.data.items.length ? (
+        <p className="px-2 pt-3 font-mono text-[11px] text-faint">
+          Top {leaderboard.data.items.length} of {leaderboard.data.total} complete snapshots.
+        </p>
+      ) : null}
     </div>
   );
 }

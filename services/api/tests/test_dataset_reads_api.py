@@ -436,9 +436,10 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert all(task is not None for task in tasks)
     first_time = datetime(2026, 9, 20, tzinfo=UTC)
 
+    first_trial: Trial | None = None
     for index, task in enumerate(tasks[:2]):
         job = await _run(session, task, status=RunStatus.SUCCEEDED)
-        await _score(
+        trial = await _score(
             session,
             job,
             task,
@@ -449,6 +450,8 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
             cost_usd=1.0 if index == 0 else None,
             include_runtime=True,
         )
+        if index == 0:
+            first_trial = trial
     mismatched = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
     await _score(
         session,
@@ -475,6 +478,21 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         config_version="1.0.0",
         finished_at=first_time,
         cost_usd=3.0,
+    )
+    assert first_trial is not None
+    regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    regrade.retry_of_trial_id = first_trial.trial_id
+    await session.flush()
+    await _score(
+        session,
+        regrade,
+        tasks[0],
+        seed="first-0-regrade",
+        value=0.8,
+        config_version="1.0.0",
+        finished_at=first_time,
+        cost_usd=1.0,
+        include_runtime=True,
     )
     second_time = first_time + timedelta(days=1)
     for index, task in enumerate(tasks):
@@ -515,10 +533,15 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         120.0,
         2,
     )
+    assert (first["attempt_count"], first["imported_task_count"]) == (4, 0)
     assert second["round_number"] == 2
     assert second["score"] == pytest.approx(0.2)
+    assert (second["cost_usd"], second["cost_covered_tasks"]) == (None, 0)
+    assert (second["runtime_seconds"], second["runtime_covered_tasks"]) == (None, 0)
     assert third["round_number"] == 3
     assert third["score"] == pytest.approx(0.1)
+    assert (third["cost_usd"], third["cost_covered_tasks"]) == (None, 0)
+    assert (third["runtime_seconds"], third["runtime_covered_tasks"]) == (None, 0)
 
     window = await client.get(f"{url}?limit=1&offset=1", headers=as_user(READER))
     assert window.status_code == 200, window.text
@@ -526,6 +549,11 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert window.json()["limit"] == 1
     assert window.json()["offset"] == 1
     assert [item["round_number"] for item in window.json()["items"]] == [2]
+
+    past_end = await client.get(f"{url}?limit=1&offset=3", headers=as_user(READER))
+    assert past_end.status_code == 200, past_end.text
+    assert past_end.json()["items"] == []
+    assert past_end.json()["total"] == 3
 
 
 async def test_leaderboard_does_not_count_a_callers_hidden_task_run(
@@ -544,9 +572,10 @@ async def test_leaderboard_does_not_count_a_callers_hidden_task_run(
     await session.flush()
 
     for index, task in enumerate(tasks):
+        job_task = tasks[0] if task is tasks[-1] else task
         job = await _run(
             session,
-            task,
+            job_task,
             status=RunStatus.SUCCEEDED,
             submitted_by=STRANGER,
         )
@@ -559,11 +588,54 @@ async def test_leaderboard_does_not_count_a_callers_hidden_task_run(
         )
 
     url = f"/datasets/{two_publications['alpha']}/leaderboard"
-    response = await client.get(url, headers=as_user(READER))
+    for viewer in (READER, STRANGER, CURATOR):
+        response = await client.get(url, headers=as_user(viewer))
+        assert response.status_code == 200, response.text
+        assert response.json()["items"] == []
+        assert response.json()["task_count"] == 3
 
+
+async def test_leaderboard_excludes_non_run_job_kinds(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.SUCCEEDED,
+            kind="harbor_gate" if index == 2 else "harbor_run",
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"kind-{index}",
+            config_version="1.0.0",
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(CURATOR),
+    )
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []
-    assert response.json()["task_count"] == 3
+
+
+async def test_leaderboard_returns_not_found_for_unknown_dataset(client) -> None:
+    response = await client.get(
+        f"/datasets/{uuid4()}/leaderboard", headers=as_user(READER)
+    )
+    assert response.status_code == 404
 
 
 async def test_only_the_latest_successful_regrade_of_a_trial_is_graded(

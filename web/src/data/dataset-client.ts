@@ -186,11 +186,15 @@ export interface DatasetLeaderboardRow {
   readonly costCoveredTasks: number;
   readonly runtimeSeconds: number | null;
   readonly runtimeCoveredTasks: number;
+  readonly attemptCount: number;
+  readonly importedTaskCount: number;
 }
 
 export interface DatasetLeaderboardPage {
   readonly items: readonly DatasetLeaderboardRow[];
   readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
   readonly taskCount: number;
 }
 
@@ -262,8 +266,12 @@ const datasetLeaderboardWireSchema = z.object({
     cost_covered_tasks: z.number().int().nonnegative(),
     runtime_seconds: z.number().nullable(),
     runtime_covered_tasks: z.number().int().nonnegative(),
+    attempt_count: z.number().int().positive(),
+    imported_task_count: z.number().int().nonnegative(),
   })),
   total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
   task_count: z.number().int().nonnegative(),
 });
 
@@ -512,6 +520,8 @@ export async function fetchDatasetLeaderboard(
   const page = datasetLeaderboardWireSchema.parse(payload);
   return {
     total: page.total,
+    limit: page.limit,
+    offset: page.offset,
     taskCount: page.task_count,
     items: page.items.map((row) => ({
       configuration: {
@@ -532,6 +542,8 @@ export async function fetchDatasetLeaderboard(
       costCoveredTasks: row.cost_covered_tasks,
       runtimeSeconds: row.runtime_seconds,
       runtimeCoveredTasks: row.runtime_covered_tasks,
+      attemptCount: row.attempt_count,
+      importedTaskCount: row.imported_task_count,
     })),
   };
 }
