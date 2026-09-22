@@ -153,7 +153,7 @@ describe("BenchmarksPage", () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
-      total: 1,
+      total: 2,
       taskCount: 480,
       items: [{
         configuration: {
@@ -163,6 +163,7 @@ describe("BenchmarksPage", () => {
           harness: "codex",
           harnessVersion: "1.2.3",
           reasoningEffort: "xhigh",
+          agentOptions: { max_turns: 12 },
           judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
         },
         roundNumber: 1,
@@ -173,6 +174,25 @@ describe("BenchmarksPage", () => {
         costCoveredTasks: 470,
         runtimeSeconds: 3600,
         runtimeCoveredTasks: 480,
+      }, {
+        configuration: {
+          digest: `sha256:${"b".repeat(64)}`,
+          modelProvider: "openai",
+          modelName: "gpt-5.5",
+          harness: "codex",
+          harnessVersion: "1.2.3",
+          reasoningEffort: "xhigh",
+          agentOptions: { max_turns: 24 },
+          judge: { backend: "claude-code", model: "claude-opus-5", effort: "max" },
+        },
+        roundNumber: 1,
+        score: 0.72,
+        completedAt: "2026-09-22T11:00:00Z",
+        taskCount: 480,
+        costUsd: null,
+        costCoveredTasks: 0,
+        runtimeSeconds: null,
+        runtimeCoveredTasks: 0,
       }],
     });
 
@@ -180,9 +200,25 @@ describe("BenchmarksPage", () => {
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
     expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
-    expect(screen.getByText("xhigh")).toBeInTheDocument();
+    expect(screen.getAllByText("xhigh")).toHaveLength(2);
+    expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
+    expect(screen.getByText("claude-code/claude-opus-5 · max")).toBeInTheDocument();
+    expect(screen.getByText("max_turns=12")).toBeInTheDocument();
+    expect(screen.getByText("max_turns=24")).toBeInTheDocument();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
+  });
+
+  it("shows the compatibility fallback when the leaderboard route is absent", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(undefined);
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+
+    expect(await screen.findByText("Leaderboard unavailable.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Benchmark leaderboard" })).toBeNull();
   });
 
   it("uses the server total instead of the number of loaded cards", async () => {

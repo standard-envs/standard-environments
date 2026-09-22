@@ -236,7 +236,7 @@ async def get_dataset_leaderboard(
         )
     limit = min(limit, settings.max_page_size)
     leaderboard = await dataset_leaderboard(
-        session, dataset_id, limit=limit, offset=offset
+        session, principal, dataset_id, limit=limit, offset=offset
     )
     return DatasetLeaderboardPage(
         items=leaderboard.rows,

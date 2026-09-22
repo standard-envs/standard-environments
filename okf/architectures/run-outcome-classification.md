@@ -410,6 +410,28 @@ This opt-in polling stops on unmount and does not poll taxonomy, corpus, or othe
 benchmark queries. The shared Runs hook retains its existing active-row polling
 for callers that do not opt in.
 
+## Community benchmark leaderboard
+
+`GET /datasets/{dataset_id}/leaderboard` assembles community trials into complete
+rounds without requiring one formal run group. Eligible trials satisfy the shared
+completed-grade and authoritative-retry policy, match the publication's exact
+task id and digest, pass the same caller visibility predicate as `GET /runs`, and
+carry a resolved evaluation-configuration digest. Within each configuration and
+task, trials are ordered by finish time and trial id; the first trial for every
+task forms round one, the second forms round two, and so on. A round is returned
+only when that ordinal covers every published task visible to the caller, so a
+hidden required task cannot produce an allegedly complete score.
+
+Rows rank by mean primary `reward`, then completion time. They expose model,
+provider, harness/version, reasoning effort, judge selectors, round number, and
+completion time. The library also renders every admitted agent option and exposes
+the configuration digest on the row, so identities that differ only by judge or
+option never look identical. Cost and runtime are summed from the trials that
+report them and carry explicit coverage counts, so missing optional telemetry does
+not erase a valid score or masquerade as complete metadata. Submitter identity,
+credentials, funding route, and worker lane are absent. The benchmark library
+opens this table inline from each card and labels partial cost/runtime coverage.
+
 ## Legacy no-answer repair
 
 A trial ingested before score-reason classification can retain a scored zero

@@ -488,12 +488,24 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
             config_version="1.0.0",
             finished_at=second_time,
         )
+    third_time = second_time + timedelta(days=1)
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"third-{index}",
+            value=0.1,
+            config_version="1.0.0",
+            finished_at=third_time,
+        )
 
     response = await client.get(url, headers=as_user(READER))
     assert response.status_code == 200, response.text
     page = response.json()
-    assert (page["task_count"], page["total"]) == (3, 2)
-    first, second = page["items"]
+    assert (page["task_count"], page["total"]) == (3, 3)
+    first, second, third = page["items"]
     assert first["round_number"] == 1
     assert first["score"] == pytest.approx(0.8)
     assert first["configuration"]["harness_version"] == "1.0.0"
@@ -505,6 +517,53 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     )
     assert second["round_number"] == 2
     assert second["score"] == pytest.approx(0.2)
+    assert third["round_number"] == 3
+    assert third["score"] == pytest.approx(0.1)
+
+    window = await client.get(f"{url}?limit=1&offset=1", headers=as_user(READER))
+    assert window.status_code == 200, window.text
+    assert window.json()["total"] == 3
+    assert window.json()["limit"] == 1
+    assert window.json()["offset"] == 1
+    assert [item["round_number"] for item in window.json()["items"]] == [2]
+
+
+async def test_leaderboard_does_not_count_a_callers_hidden_task_run(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    tasks[-1].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.SUCCEEDED,
+            submitted_by=STRANGER,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"hidden-{index}",
+            config_version="1.0.0",
+        )
+
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+    response = await client.get(url, headers=as_user(READER))
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+    assert response.json()["task_count"] == 3
 
 
 async def test_only_the_latest_successful_regrade_of_a_trial_is_graded(

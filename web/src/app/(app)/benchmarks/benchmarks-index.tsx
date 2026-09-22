@@ -222,18 +222,24 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
     <div className="overflow-x-auto border-t border-border-soft px-5 py-4">
       <table aria-label="Benchmark leaderboard" className="w-full text-left font-mono text-[11px]">
         <thead className="text-faint">
-          <tr>{["Score", "Model", "Harness", "Reasoning", "Round", "Cost", "Runtime", "Completed"].map((heading) => <th key={heading} className="px-2 py-1 font-normal">{heading}</th>)}</tr>
+          <tr>{["Score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Cost", "Runtime", "Completed"].map((heading) => <th key={heading} className="px-2 py-1 font-normal">{heading}</th>)}</tr>
         </thead>
         <tbody>
           {leaderboard.data.items.map((row) => {
             const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
             const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
+            const options = Object.entries(row.configuration.agentOptions)
+              .sort(([left], [right]) => left.localeCompare(right))
+              .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
+              .join(", ") || "default";
             return (
-              <tr key={`${row.configuration.digest}-${row.roundNumber}`} className="border-t border-border-soft">
+              <tr key={`${row.configuration.digest}-${row.roundNumber}`} className="border-t border-border-soft" title={row.configuration.digest}>
                 <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
                 <td className="px-2 py-2">{row.configuration.modelProvider}/{row.configuration.modelName}</td>
                 <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
                 <td className="px-2 py-2">{row.configuration.reasoningEffort}</td>
+                <td className="px-2 py-2">{row.configuration.judge.backend}/{row.configuration.judge.model} · {row.configuration.judge.effort}</td>
+                <td className="px-2 py-2">{options}</td>
                 <td className="px-2 py-2">#{row.roundNumber}</td>
                 <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
                   {row.costUsd === null ? "—" : `$${row.costUsd.toFixed(2)}`} · {costCoverage}

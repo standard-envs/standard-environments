@@ -17,8 +17,10 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import DatasetLeaderboardRow, EvaluationConfigurationRead
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.identity import Principal
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +32,7 @@ class DatasetLeaderboard:
 
 async def dataset_leaderboard(
     session: AsyncSession,
+    principal: Principal,
     dataset_id: UUID,
     *,
     limit: int,
@@ -84,6 +87,7 @@ async def dataset_leaderboard(
         )
         .where(
             authoritative_trial(Trial),
+            job_visible_to(principal),
             completed_graded_run(),
             Trial.evaluation_config.is_not(None),
             Trial.evaluation_config_digest.is_not(None),
@@ -111,11 +115,8 @@ async def dataset_leaderboard(
         .having(sa.func.count() == task_count)
         .cte("complete_community_rounds")
     )
-    total = int(
-        await session.scalar(sa.select(sa.func.count()).select_from(rounds)) or 0
-    )
     result = await session.execute(
-        sa.select(rounds)
+        sa.select(rounds, sa.func.count().over().label("total"))
         .order_by(
             rounds.c.score.desc(),
             rounds.c.completed_at.desc(),
@@ -126,7 +127,9 @@ async def dataset_leaderboard(
         .offset(offset)
     )
     rows = []
-    for row in result.mappings():
+    mappings = list(result.mappings())
+    total = int(mappings[0]["total"]) if mappings else 0
+    for row in mappings:
         rows.append(
             DatasetLeaderboardRow(
                 configuration=EvaluationConfigurationRead.model_validate(

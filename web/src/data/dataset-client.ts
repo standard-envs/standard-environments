@@ -175,6 +175,7 @@ export interface DatasetLeaderboardRow {
     readonly harness: string;
     readonly harnessVersion: string;
     readonly reasoningEffort: string;
+    readonly agentOptions: Readonly<Record<string, unknown>>;
     readonly judge: { readonly backend: string; readonly model: string; readonly effort: string };
   };
   readonly roundNumber: number;
@@ -520,6 +521,7 @@ export async function fetchDatasetLeaderboard(
         harness: row.configuration.harness,
         harnessVersion: row.configuration.harness_version,
         reasoningEffort: row.configuration.reasoning_effort,
+        agentOptions: row.configuration.agent_options,
         judge: row.configuration.judge,
       },
       roundNumber: row.round_number,
