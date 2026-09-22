@@ -44,6 +44,7 @@ __all__ = [
     "GoogleModelsCatalog",
     "HTTP_CATALOG_ADAPTERS",
     "OpenAICompatibleModelsCatalog",
+    "STATIC_PRICE_MAX_AGE",
     "http_catalog_adapter",
     "OpenAIModelsCatalog",
     "openai_shaped_model_ids",
@@ -59,6 +60,9 @@ _TIMEOUT_SECONDS = 10.0
 _DEADLINE_SECONDS = 30.0
 #: Above any real catalog size; a breach fails closed rather than truncating.
 _SAFETY_CEILING = 4096
+#: How long a hand-verified row price (`ProviderPrice.verified_on`) is re-attested
+#: at each listing: a vendor's list price is re-read monthly (the principal's knob).
+STATIC_PRICE_MAX_AGE = timedelta(days=30)
 _MAX_PAGES = 20
 _MAX_CREDENTIAL_CACHE_ENTRIES = 256
 
@@ -301,17 +305,21 @@ class _CachedHttpCatalog:
         raise NotImplementedError
 
     def _with_row_price(self, model: CatalogModel, now: datetime) -> CatalogModel:
-        """A listed model priced from the row's ``static_prices`` (460), observed
-        with the listing that proves it is still served."""
+        """A listed model priced from the row's ``static_prices`` (460): observed
+        now while its verified day is within `STATIC_PRICE_MAX_AGE`, else then."""
         price = self._provider.price_for_model(model.provider_model_id)
         if model.price is not None or price is None:
             return model
+        verified_at = self._provider.static_prices_by_slug[
+            model.provider_model_id
+        ].verified_at
+        observed_at = now if now - verified_at < STATIC_PRICE_MAX_AGE else verified_at
         return replace(
             model,
             price=ModelPrice(
                 input_usd_per_token=price[0],
                 output_usd_per_token=price[1],
-                observed_at=now,
+                observed_at=observed_at,
             ),
         )
 
@@ -511,8 +519,11 @@ class OpenAICompatibleModelsCatalog(_CachedHttpCatalog):
             if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                 continue
             model = self._model(item["id"], str(item.get("name") or item["id"]))
-            if model is None:
-                continue
+            if model is None or (
+                self._provider.static_prices
+                and self._provider.price_for_model(item["id"]) is None
+            ):
+                continue  # a row that prices its models lists only priced ones
             efforts, default_effort = _entry_efforts(item.get("effort"))
             context = item.get("context_window")
             models.append(

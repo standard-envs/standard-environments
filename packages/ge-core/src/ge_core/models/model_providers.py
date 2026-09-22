@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
@@ -107,6 +108,18 @@ class ProviderPrice:
     slug: str
     input_usd_per_million: Decimal | None
     output_usd_per_million: Decimal | None
+    #: The day the vendor's price page was read; the catalog re-attests a price
+    #: only within `STATIC_PRICE_MAX_AGE` of it (Codex, PR 476).
+    verified_on: date
+
+    @property
+    def verified_at(self) -> datetime:
+        return datetime(
+            self.verified_on.year,
+            self.verified_on.month,
+            self.verified_on.day,
+            tzinfo=UTC,
+        )
 
 
 @dataclass(frozen=True)
@@ -439,8 +452,18 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: Peak USD/1M (cache miss, output) from api-docs.deepseek.com/
                 #: quick_start/pricing on 2026-09-22; off-peak is half.
                 static_prices=(
-                    ProviderPrice("deepseek-flash", Decimal("0.30"), Decimal("1.20")),
-                    ProviderPrice("deepseek-v4-pro", Decimal("1.32"), Decimal("3.96")),
+                    ProviderPrice(
+                        "deepseek-flash",
+                        Decimal("0.30"),
+                        Decimal("1.20"),
+                        date(2026, 9, 22),
+                    ),
+                    ProviderPrice(
+                        "deepseek-v4-pro",
+                        Decimal("1.32"),
+                        Decimal("3.96"),
+                        date(2026, 9, 22),
+                    ),
                 ),
             ),
             ModelProvider(

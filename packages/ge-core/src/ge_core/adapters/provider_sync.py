@@ -41,6 +41,7 @@ def _static_registration(
     if price is None:
         return None
     input_price, output_price = price
+    verified = provider.static_prices_by_slug[model_id]
     alias = gateway.model_name(model_id)
     prefix = provider.litellm_provider or "openai"
     model_info = {
@@ -50,6 +51,9 @@ def _static_registration(
         "display_name": model_id,
         "input_cost_per_token": float(input_price),
         "output_cost_per_token": float(output_price),
+        # The proxy loader reads these for admission freshness (420).
+        "pricing_checked_at": verified.verified_at.isoformat(),
+        "pricing_version": f"static:{verified.verified_on.isoformat()}",
     }
     return {
         "model_name": alias,
@@ -111,6 +115,10 @@ async def _sync_static_priced_catalog(
             and (registration := _static_registration(model_id, provider, gateway))
             is not None
         ]
+        if not registrations:
+            # Fail closed like the CheaperInference sync: a transient empty or
+            # unpriced listing must not retire the working roster.
+            raise ValueError(f"{provider.label} catalog lists no priced model")
         live = {str(item["model_name"]) for item in registrations}
         retained = await proxy.platform_model_ids(gateway)
         rotated = 0

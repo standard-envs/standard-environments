@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -273,8 +274,8 @@ def test_static_prices_reject_a_duplicate_slug() -> None:
     with pytest.raises(ValueError, match="at most once"):
         _row(
             static_prices=(
-                ProviderPrice("dup", Decimal(1), Decimal(2)),
-                ProviderPrice("dup", Decimal(3), Decimal(4)),
+                ProviderPrice("dup", Decimal(1), Decimal(2), date.today()),
+                ProviderPrice("dup", Decimal(3), Decimal(4), date.today()),
             )
         )
 
@@ -298,7 +299,9 @@ async def test_a_frozen_litellm_byok_row_lists_through_the_catalog_service() -> 
         litellm_provider="fakeprovider",
         api_base="https://api.fakeprovider.test",
         catalog_path="/models",
-        static_prices=(ProviderPrice("fake-model-1", Decimal(1), Decimal(2)),),
+        static_prices=(
+            ProviderPrice("fake-model-1", Decimal(1), Decimal(2), date.today()),
+        ),
     )
     providers = {**MODEL_PROVIDERS, "fakeprovider": fake}
     service = build_model_catalog_service(_InertGateway(), providers)

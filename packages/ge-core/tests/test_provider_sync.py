@@ -165,3 +165,61 @@ async def test_deepseek_sync_skips_a_listed_model_the_row_does_not_price() -> No
     assert "deepseek/deepseek-v5-next" not in {
         json.loads(w.read())["model_name"] for w in writes
     }
+
+
+async def test_deepseek_sync_stamps_each_registration_with_its_price_verification() -> (
+    None
+):
+    """Codex, PR 476: the proxy loader reads `pricing_checked_at` and marks a
+    row without one CACHE_EXPIRED; a static price carries its verified day."""
+    _result, writes = await _run_deepseek_sync(DEEPSEEK_MODELS)
+
+    for write in writes:
+        info = json.loads(write.read())["model_info"]
+        assert info["pricing_checked_at"] == "2026-09-22T00:00:00+00:00"
+        assert info["pricing_version"] == "static:2026-09-22"
+
+
+async def test_deepseek_sync_refuses_an_empty_catalog_before_retiring_anything() -> (
+    None
+):
+    """Codex, PR 476: a transient `{"data": []}` must not delete the retained
+    deployments, as the CheaperInference sync already refuses."""
+    proxy_requests: list[httpx.Request] = []
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        proxy_requests.append(request)
+        if request.url.path == "/model/info":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "model_name": "deepseek/deepseek-flash",
+                            "model_info": {
+                                "id": "deepseek/deepseek-flash@old",
+                                "ge_platform_provider": "deepseek",
+                            },
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={"object": "list", "data": []})
+            )
+        ) as provider_http,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        with pytest.raises(ValueError, match="no priced model"):
+            await sync_provider_catalog(
+                "deepseek", proxy=proxy, api_key="deepseek-secret", http=provider_http
+            )
+
+    assert [r.url.path for r in proxy_requests if r.method == "POST"] == []

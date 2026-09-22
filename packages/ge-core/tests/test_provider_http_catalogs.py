@@ -411,7 +411,7 @@ async def test_deepseek_catalog_prices_each_model_from_the_row() -> None:
     }
 
 
-async def test_a_listed_model_the_row_does_not_price_carries_no_price() -> None:
+async def test_a_listed_model_the_row_does_not_price_is_not_listed() -> None:
     document = json.loads(DEEPSEEK_MODELS_BODY)
     document["data"].append({**document["data"][0], "id": "deepseek-v5-next"})
     body = json.dumps(document).encode()
@@ -427,8 +427,9 @@ async def test_a_listed_model_the_row_does_not_price_carries_no_price() -> None:
         FreshnessRequirement.DISPLAY_ALLOW_STALE,
     )
 
-    unpriced = [m.provider_model_id for m in result.models if m.price is None]
-    assert unpriced == ["deepseek-v5-next"]
+    # Codex, PR 476: an unpriced model would be selectable but never admitted.
+    assert "deepseek-v5-next" not in {m.provider_model_id for m in result.models}
+    assert all(m.price is not None for m in result.models)
 
 
 async def test_deepseek_catalog_refuses_a_shape_the_row_does_not_admit() -> None:
@@ -1246,3 +1247,44 @@ async def test_list_account_models_marks_a_refresh_with_expired_prices_stale() -
     assert result.freshness is CatalogFreshness.STALE
     assert result.reason is CatalogUnavailableReason.CACHE_EXPIRED
     assert [m.provider_model_id for m in result.models] == ["claude-fable-5.1"]
+
+
+async def test_a_static_price_past_its_verification_window_is_not_re_attested() -> None:
+    """Codex, PR 476: stamping `now` on every listing made a hand-recorded price
+    fresh forever; past `STATIC_PRICE_MAX_AGE` it keeps its verified day."""
+    from dataclasses import replace as dc_replace
+    from datetime import date
+
+    from ge_core.adapters.cheaperinference_catalog import (
+        cheaperinference_price_is_fresh,
+    )
+    from ge_core.models.model_providers import ProviderPrice
+
+    row = MODEL_PROVIDERS["deepseek"]
+    stale_row = dc_replace(
+        row,
+        static_prices=tuple(
+            ProviderPrice(
+                p.slug,
+                p.input_usd_per_million,
+                p.output_usd_per_million,
+                date(2026, 1, 1),
+            )
+            for p in row.static_prices
+        ),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        stale_row, _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    observed = {m.price.observed_at for m in result.models if m.price is not None}
+    assert observed == {datetime(2026, 1, 1, tzinfo=UTC)}
+    assert not any(cheaperinference_price_is_fresh(when) for when in observed)

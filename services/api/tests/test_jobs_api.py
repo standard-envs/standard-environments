@@ -21,7 +21,7 @@ import json
 import shutil
 from copy import deepcopy
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import UUID, uuid4
@@ -506,7 +506,9 @@ async def test_a_second_openai_compatible_provider_is_one_row_plus_one_enum_memb
         harbor_model_prefix="fakeai",
         api_base="https://api.fakeai.test/v1",
         litellm_provider=None,
-        static_prices=(ProviderPrice("fake-model-1", Decimal("2"), Decimal("8")),),
+        static_prices=(
+            ProviderPrice("fake-model-1", Decimal("2"), Decimal("8"), date.today()),
+        ),
     )
     table = {key: row for key, row in MODEL_PROVIDERS.items() if key != "deepseek"}
     monkeypatch.setattr(
