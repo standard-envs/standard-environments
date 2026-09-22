@@ -4,10 +4,12 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from ge_core.adapters.model_catalogs import (
+    AgyCliCatalog,
     ClaudeCliCatalog,
     CodexCliCatalog,
     CodexModelsCatalog,
@@ -22,10 +24,19 @@ from ge_core.ports.model_gateway import (
     ModelPrice,
 )
 
+#: The real `agy models` output, measured against the principal's account on
+#: 2026-09-22 (ticket 462) -- 14 rows, `slug<TAB>display name`.
+_AGY_MODELS_FIXTURE = (
+    Path(__file__).resolve().parent / "fixtures/agy-models-2026-09-22.tsv"
+)
+
 
 class _CompletedProcess:
-    def __init__(self, stdout: bytes, stderr: bytes = b"") -> None:
+    def __init__(
+        self, stdout: bytes, stderr: bytes = b"", *, returncode: int = 0
+    ) -> None:
         self.returncode: int | None = None
+        self._exit_code = returncode
         self.stdout = asyncio.StreamReader()
         self.stdout.feed_data(stdout)
         self.stdout.feed_eof()
@@ -34,7 +45,7 @@ class _CompletedProcess:
         self.stderr.feed_eof()
 
     async def wait(self) -> int:
-        self.returncode = 0
+        self.returncode = self._exit_code
         return self.returncode
 
     def kill(self) -> None:
@@ -116,6 +127,148 @@ async def test_one_unknown_codex_default_does_not_hide_the_other_models(
     assert catalog.models[0].efforts == ("low",)
     assert catalog.models[0].default_effort is None
     assert catalog.models[1].default_effort == "medium"
+
+
+async def test_agy_catalog_parses_the_measured_fixture(monkeypatch) -> None:
+    fixture = _AGY_MODELS_FIXTURE.read_bytes()
+
+    async def spawn(*args, **kwargs):
+        assert args == ("agy", "models")
+        del kwargs
+        return _CompletedProcess(fixture, stderr=b"Fetching available models...\n")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.FRESH
+    rows = [line.split("\t") for line in fixture.decode().splitlines() if line.strip()]
+    assert len(rows) == 14
+    assert [model.provider_model_id for model in catalog.models] == [
+        slug for slug, _ in rows
+    ]
+    assert [model.display_name for model in catalog.models] == [
+        name for _, name in rows
+    ]
+    assert [model.harbor_model_name for model in catalog.models] == [
+        f"antigravity/{slug}" for slug, _ in rows
+    ]
+    by_slug = {model.provider_model_id: model for model in catalog.models}
+    assert by_slug["gemini-3.8-flash-high"].efforts == ("high",)
+    assert by_slug["gemini-3.1-pro-low"].efforts == ("low",)
+
+
+def test_a_slug_with_no_suffix_has_no_effort_and_gpt_oss_has_exactly_medium(
+    monkeypatch,
+) -> None:
+    from ge_core.models.model_shapes import agy_model_efforts
+
+    assert agy_model_efforts("claude-sonnet-4-6") == frozenset()
+    assert agy_model_efforts("claude-opus-4-6-thinking") == frozenset()
+    assert agy_model_efforts("gpt-oss-120b-medium") == {"medium"}
+
+
+async def test_agy_catalog_contains_the_new_tier_not_the_retired_one(
+    monkeypatch,
+) -> None:
+    """The whole point of ticket 462: the frozen list carried 3.5, not 3.8."""
+    fixture = _AGY_MODELS_FIXTURE.read_bytes()
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return _CompletedProcess(fixture, stderr=b"Fetching available models...\n")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    slugs = {model.provider_model_id for model in catalog.models}
+    assert "gemini-3.8-flash-high" in slugs
+    assert "gemini-3.5-flash-high" not in slugs
+
+
+async def test_agy_catalog_reports_a_nonzero_exit_as_unavailable(monkeypatch) -> None:
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return _CompletedProcess(b"", stderr=b"not authenticated\n", returncode=1)
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_agy_catalog_reports_a_malformed_line_as_unavailable(monkeypatch) -> None:
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return _CompletedProcess(b"gemini-3.8-flash-high no tab here\n")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_agy_catalog_reports_a_missing_binary_as_unavailable(monkeypatch) -> None:
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        raise FileNotFoundError("agy")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+
+
+async def test_agy_catalog_reports_a_timeout_as_unavailable(monkeypatch) -> None:
+    spawned = asyncio.Event()
+
+    class Process:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+        async def wait(self) -> int:
+            await asyncio.sleep(3600)
+            return 0  # pragma: no cover -- the timeout fires first
+
+    process = Process()
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        spawned.set()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr(AgyCliCatalog, "TIMEOUT_SECONDS", 0)
+
+    catalog = await AgyCliCatalog(MODEL_PROVIDERS["agy"]).list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    await spawned.wait()
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
 
 
 async def test_claude_catalog_reads_every_cli_oauth_model(monkeypatch) -> None:
