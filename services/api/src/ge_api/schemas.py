@@ -2216,6 +2216,12 @@ class UserCredentialRead(ORMModel):
     revoked_at: datetime | None
 
 
+class SpendLimitRead(BaseModel):
+    """461: the caller's own cap on one run's gateway spend; null is no cap."""
+
+    max_spend_per_run_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
 class UserCredentialRename(BaseModel):
     """Rename a stored credential. The only field this credential exposes for
     editing after registration -- see `services.credentials.rename_credential`

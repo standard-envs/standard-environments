@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T17:45:32.821844+00:00",
+    "extracted_at": "2026-09-22T19:28:02.523522+00:00",
     "root_path": ".",
     "node_count": 371,
     "edge_count": 904,
@@ -299,13 +299,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-21T03:47:56Z",
+      "timestamp": "2026-09-22T17:24:05Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7fff4f044d02c76bf87f32e779635d76df94a14593f7ec9fa294c44c0f37ee2e",
-        "word_count": 1034,
+        "sha256": "0dda8ea8c7c967398bc3ccc20cedc9a76ba8bbe5139de5f5ca9772dc02573059",
+        "word_count": 1047,
         "verified_count": 1
       }
     },
@@ -615,13 +615,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-18T17:56:09Z",
+      "timestamp": "2026-09-22T17:23:53Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "10e251dc45bde985417e75ff697048c70bd22e23a339a6328a1c1c5da46b4c81",
-        "word_count": 2713,
+        "sha256": "47163af6fe33136ca0b32f37577b495b312480a9a3f7a14169c47c81d2ea5ea2",
+        "word_count": 2733,
         "verified_count": 1
       }
     },
@@ -697,13 +697,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-18T18:15:56Z",
+      "timestamp": "2026-09-22T17:23:22Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "10a172e4d022c6bd7598f98cd8f7d8e8670882a4e76cc05df3a22dce2ed0d018",
-        "word_count": 2485,
+        "sha256": "139d82e317f56d4d026811d653ec39ebec4088826d954aea8d81ff768a06239b",
+        "word_count": 2497,
         "verified_count": 1
       }
     },
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-22T14:17:03Z",
+      "timestamp": "2026-09-22T17:23:22Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f35d5b5d3ec3952c3594a5be01fbebb99005561c24f1be5cb5329e55af772bdb",
-        "word_count": 6019,
+        "sha256": "96b8478d644ebf672eee1207185d042d8f95733910469fe01fe93064d6c8bebb",
+        "word_count": 6051,
         "verified_count": 1
       }
     },
@@ -1725,13 +1725,13 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-18T18:15:56Z",
+      "timestamp": "2026-09-22T17:23:53Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ca446c9b4bb081024f203a7faf57fa574e7fbf3d30e7b742a5ee94a19b7132cd",
-        "word_count": 913,
+        "sha256": "c5fd902623e649262ad13efd7a6cf57b269491b0a4686323e8b99bbc43928415",
+        "word_count": 921,
         "verified_count": 1
       }
     },
@@ -10073,7 +10073,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 144,
+        "line_number": 145,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -12300,7 +12300,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 137,
+        "line_number": 139,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -12315,7 +12315,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 137,
+        "line_number": 139,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -12801,7 +12801,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 302,
+        "line_number": 303,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12815,7 +12815,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 302,
+        "line_number": 303,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12829,7 +12829,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 341,
+        "line_number": 342,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13023,7 +13023,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 424,
+        "line_number": 426,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13037,7 +13037,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 425,
+        "line_number": 427,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13052,7 +13052,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 426,
+        "line_number": 428,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13066,7 +13066,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 426,
+        "line_number": 428,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13080,7 +13080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 436,
+        "line_number": 438,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13094,7 +13094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 535,
+        "line_number": 537,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

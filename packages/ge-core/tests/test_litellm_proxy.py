@@ -266,6 +266,26 @@ def test_virtual_key_requires_a_positive_finite_budget() -> None:
             _request(max_budget_usd=invalid)
 
 
+async def test_mint_without_a_cap_sends_no_max_budget() -> None:
+    """461: a user with no spend limit gets a key LiteLLM never stops."""
+    bodies: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.read()))
+        return httpx.Response(
+            200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test:4000", master_key="sk-master", http=http
+        )
+        grant = await client.mint_virtual_key(_request(max_budget_usd=None))
+
+    assert "max_budget" not in bodies[0]
+    assert grant.max_budget_usd is None
+
+
 async def test_mint_refuses_a_response_without_a_recoverable_key() -> None:
     calls: list[tuple[str, object]] = []
 

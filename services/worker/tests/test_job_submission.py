@@ -1193,7 +1193,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert lifecycle.prepared[0].job_id == job.job_id
     assert lifecycle.prepared[0].user_id == "dev-contributor"
     assert lifecycle.prepared[0].model == "openrouter/openai/gpt-4.1"
-    assert lifecycle.prepared[0].max_budget_usd == job.estimated_usd
+    assert lifecycle.prepared[0].max_budget_usd is None  # 461: no platform cap
     assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
     assert runner.submissions[0].gateway_runtime is not None
     assert runner.submissions[0].gateway_runtime.key == "sk-runtime-only"
