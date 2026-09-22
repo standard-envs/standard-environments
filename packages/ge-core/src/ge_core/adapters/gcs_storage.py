@@ -257,9 +257,10 @@ class GcsStorage:
         #: a shared digest pays the network again. On the APEX corpus that is
         #: the difference between 9,021 probes and 85,186 of them.
         #:
-        #: Safe because objects here are content-addressed and immutable and
-        #: nothing in this system deletes them; the set lives and dies with one
-        #: adapter instance, so it cannot outlive the process that verified it.
+        #: Safe because objects here are content-addressed and immutable, and
+        #: `delete` discards a removed digest on its way out (459); the set
+        #: lives and dies with one adapter instance, so it cannot outlive the
+        #: process that verified it.
         self._present: set[str] = set()
         if native_client:
             self._validate_bucket()
@@ -870,6 +871,22 @@ class GcsStorage:
             return bool(await self._call(blob.exists, timeout=_TIMEOUT, retry=None))
         except NotFound:
             return False
+
+    async def stat(self, digest: str) -> int:
+        blob = self._bucket.blob(_key_for(digest))
+        return await self._reload(blob, digest)
+
+    async def delete(self, digest: str) -> bool:
+        """459: also drops *digest* from `_present` -- a re-upload of the same
+        bytes after this must not believe the (now-deleted) object is there."""
+        blob = self._bucket.blob(_key_for(digest))
+        try:
+            await self._call(blob.delete, timeout=_TIMEOUT, retry=None)
+        except (NotFound, FileNotFoundError):
+            return False
+        finally:
+            self._present.discard(digest)
+        return True
 
     def _list_page(
         self, provider_prefix: str, page_token: str | None

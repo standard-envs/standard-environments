@@ -128,6 +128,15 @@ class ObjectStorage(Protocol):
 
     async def exists(self, digest: str) -> bool: ...
 
+    async def stat(self, digest: str) -> int:
+        """The stored object's byte size. Raises `FileNotFoundError` if absent."""
+        ...
+
+    async def delete(self, digest: str) -> bool:
+        """Remove one object by digest. True if it existed, false if it was
+        already gone. Never a prefix delete -- one object, one call (459)."""
+        ...
+
     def iter_digests(self, prefix: str = "") -> AsyncIterator[str]: ...
 
     async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:

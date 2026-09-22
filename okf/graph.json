@@ -468,12 +468,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-22T14:15:38Z",
+      "timestamp": "2026-09-22T18:40:00Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1c77430de21b811a79254b7ea1b7425d03e5767be7f24686343315078a44c31b",
+        "sha256": "94ecbba5ea74b12689e90619f7ec4372ca1b417ff0ac0b49fca97cac8873f078",
         "word_count": 2948,
         "verified_count": 1
       }
@@ -749,7 +749,7 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-22T17:22:50Z",
+      "timestamp": "2026-09-22T19:15:16Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
@@ -13023,7 +13023,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 426,
+        "line_number": 465,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13037,7 +13037,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 427,
+        "line_number": 466,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13052,7 +13052,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 428,
+        "line_number": 467,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13066,7 +13066,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 428,
+        "line_number": 467,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13080,7 +13080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 438,
+        "line_number": 477,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13094,7 +13094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 537,
+        "line_number": 576,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

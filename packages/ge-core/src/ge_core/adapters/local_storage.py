@@ -526,6 +526,24 @@ class LocalFileStorage:
     async def exists(self, digest: str) -> bool:
         return await asyncio.to_thread(self._path_for(digest).exists)
 
+    def _stat_sync(self, digest: str) -> int:
+        path = self._path_for(digest)
+        if not path.is_file():
+            raise FileNotFoundError(f"no object for {digest}")
+        return path.stat().st_size
+
+    async def stat(self, digest: str) -> int:
+        return await asyncio.to_thread(self._stat_sync, digest)
+
+    def _delete_sync(self, digest: str) -> bool:
+        path = self._path_for(digest)
+        existed = path.is_file()
+        path.unlink(missing_ok=True)
+        return existed
+
+    async def delete(self, digest: str) -> bool:
+        return await asyncio.to_thread(self._delete_sync, digest)
+
     async def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
         base = self._root / _ALGO
         if not base.exists():

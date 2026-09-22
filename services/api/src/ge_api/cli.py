@@ -81,6 +81,11 @@ from ge_api.services.cli_run_import import (
     apply_cli_run_import,
     plan_cli_run_import,
 )
+from ge_api.services.content_store_sweep import (
+    SweepRefused,
+    configured_content_stores,
+    sweep_content_store,
+)
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
@@ -542,6 +547,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Remove a job's folder once its shipped digest is verified, "
         "instead of uploading unshipped ones.",
+    )
+
+    content_store_sweep = sub.add_parser(
+        "content-store-sweep",
+        help="Reclaim a purged run's content-store tree (459). Dry run by default.",
+    )
+    content_store_sweep.add_argument(
+        "--delete",
+        action="store_true",
+        help=(
+            "Remove exactly the objects this pass can prove were a purged "
+            "run's own, unshared tree. Everything else this command finds "
+            "unreferenced is reported, never removed by --delete."
+        ),
+    )
+    content_store_sweep.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Scan at most this many stored objects (default: no bound).",
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -2325,6 +2350,46 @@ async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failed_job_ids else 0
 
 
+async def _run_content_store_sweep(args: argparse.Namespace) -> int:
+    """459: report or reclaim purged runs' trees in every configured store."""
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    settings = get_settings()
+    secrets = build_secret_store(settings)
+    default_storage = build_object_storage(settings)
+    verb = "deleted" if args.delete else "would delete"
+    async with session_scope() as session:
+        async for name, storage in configured_content_stores(
+            settings, secrets, default_storage
+        ):
+            try:
+                report = await sweep_content_store(
+                    session, storage, store=name, limit=args.limit, delete=args.delete
+                )
+            except SweepRefused as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            reclaim = (
+                (len(report.deleted), report.deleted_bytes)
+                if args.delete
+                else (report.from_purged_runs, report.from_purged_runs_bytes)
+            )
+            print(
+                f"{name}: scanned={report.scanned} ({report.scanned_bytes} bytes) "
+                f"referenced={report.referenced} "
+                f"from_purged_runs={report.from_purged_runs} "
+                f"({report.from_purged_runs_bytes} bytes) "
+                f"unknown={report.unknown} ({report.unknown_bytes} bytes) "
+                f"{verb}={reclaim[0]} ({reclaim[1]} bytes)"
+                + (" [truncated by --limit; roots kept]" if report.truncated else "")
+            )
+            for item in report.samples:
+                kind = "from a purged run" if item.from_purged_run else "unknown"
+                print(f"  {kind}: {item.digest} ({item.size_bytes} bytes)")
+    return 0
+
+
 async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
@@ -3208,6 +3273,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_verifier_details_backfill(args)
         if args.command == "docker-output-backfill":
             return await _run_docker_output_backfill(args)
+        if args.command == "content-store-sweep":
+            return await _run_content_store_sweep(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "gcpbatch":

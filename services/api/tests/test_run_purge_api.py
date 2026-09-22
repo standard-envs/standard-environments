@@ -57,6 +57,8 @@ async def _job(
     with_reward: bool = False,
     with_criterion: bool = False,
     with_phase: bool = False,
+    phase: str = "agent",
+    output_digest: str | None = None,
     kind: str = "harbor_run",
 ) -> JobSubmission:
     job_id = uuid4()
@@ -91,9 +93,10 @@ async def _job(
         session.add(
             JobProviderPhase(
                 job_id=job_id,
-                phase="agent",
+                phase=phase,
                 provider=environment,
                 external_job_name="ge-agent",
+                output_digest=output_digest,
             )
         )
         await session.flush()
@@ -394,6 +397,46 @@ async def test_a_blob_shared_with_another_job_survives(
     assert outcome["job_id"] == str(job.job_id)
     assert outcome["purged"] is True
     assert await cas.exists(stored.digest)
+
+
+async def test_purge_keeps_the_root_manifest_for_the_sweep(
+    session, users, api_app, client, tmp_path, bundle_storage
+) -> None:
+    """459: the tree's root manifest is the only trace from a purged run to
+    its file blobs, so the purge leaves it and `content-store-sweep` reclaims
+    both; the purge itself deletes only the named `jobs/<id>/...` objects."""
+    tree = tmp_path / "docker-tree"
+    (tree / "jobs" / "j").mkdir(parents=True)
+    (tree / "jobs" / "j" / "result.json").write_text("{}")
+    stored = await bundle_storage.put_dir_layered(tree)
+
+    runs_root = _point_data_root(api_app, tmp_path / "ge-data")
+    await _job(
+        session,
+        runs_root,
+        environment="docker",
+        with_phase=True,
+        phase="grader",
+        output_digest=stored.digest,
+    )
+
+    preview = await _preview(client, lanes=["docker"])
+    purge = await client.post(
+        "/admin/runs/purge",
+        json={"preview_token": preview["preview_token"]},
+        headers=as_user(ADMIN),
+    )
+    assert purge.status_code == 200, purge.text
+    outcome = purge.json()["outcomes"][0]
+    assert outcome["purged"] is True
+    assert outcome["bucket_objects_deleted"] == 0
+    assert await bundle_storage.exists(stored.digest)
+
+    from ge_api.services.content_store_sweep import sweep_content_store
+
+    report = await sweep_content_store(session, bundle_storage, delete=True)
+    assert stored.digest in report.deleted
+    assert not await bundle_storage.exists(stored.digest)
 
 
 async def test_the_audit_record_is_written(

@@ -54,6 +54,13 @@ covers:
   - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
   - "web/src/app/(app)/runs/benchmark-runs.tsx"
   - "web/src/app/(app)/runs/run-groups-table.tsx"
+  - "services/api/src/ge_api/services/content_store_sweep.py"
+  - "services/api/src/ge_api/services/run_outputs.py"
+  - "services/api/src/ge_api/cli.py"
+  - "packages/ge-core/src/ge_core/ports/storage.py"
+  - "packages/ge-core/src/ge_core/adapters/local_storage.py"
+  - "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+  - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
 ---
 
 # Run Submission and Durable Run Groups
@@ -404,18 +411,50 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   step** (`_purge_one_job`). Objects already deleted when the bucket step fails are
   still counted (`_BucketStepFailed`), as are bytes removed before the local step
   fails (`_LocalStepFailed`), and a store whose `close()` fails is logged,
-  not failed (`_close_store`). The bucket step deletes only the named
-  `jobs/<job_id>/...` objects. Nothing under `sha256/` is touched, because a
-  content-addressed blob can belong to a kept run; the eligible runs' trees hold
-  about 5 GiB. The local step acts only on a folder inside
-  `Settings.runner_work_dir` that has the shape a runner writes: a batch job dir
-  (`batch_job_dir`) or a local lane's run folder (`run_outputs.local_run_folder`),
-  and that is named for this job's id (`_local_target`), since `batch_job_dir` checks
-  a folder's shape and not whose it is.
-- **A purged run is hidden, not gone.** `GET /runs` leaves out `purged_at` rows
-  unless `include_purged=true`, and `RunRead.purged_at` tells them apart. Run groups
-  still count the job, so a group's attempt history and totals do not change. A
-  batch run's content-addressed tree stays readable through `job_output_reference`.
+  not failed (`_close_store`). The bucket step deletes the named
+  `jobs/<job_id>/...` objects (remote lanes only). Nothing under `sha256/` goes
+  here (459): a leaf blob may be shared with a kept run, and the tree's root
+  manifest is the sweep's only trace to those leaves, so
+  `ge-ingest content-store-sweep` reclaims both once nothing reaches them. The local
+  step acts only on a folder inside `Settings.runner_work_dir` that has the shape
+  a runner writes: a batch job dir (`batch_job_dir`) or a local lane's run folder
+  (`run_outputs.local_run_folder`), and that is named for this job's id
+  (`_local_target`), since `batch_job_dir` checks a folder's shape and not whose
+  it is.
+- **A purged run is hidden, not gone from the database; its tree is meant to be
+  gone from the routes that serve it.** `GET /runs` leaves out `purged_at` rows
+  unless `include_purged=true`, and `RunRead.purged_at` tells them apart. Run
+  groups still count the job, so a group's attempt history and totals do not
+  change. `run_outputs.phase_output_digests` returns nothing for a job whose
+  `purged_at` is set (459) -- the one rule both `job_output_reference` (trial
+  files, artifacts) and `job_logs.read_job_logs` (retained logs) resolve through,
+  so none of the three routes reads a purged job's tree even though the bucket
+  copy the local step could not reach (a local-ship lane's shipped tree, a shared
+  leaf blob) may still physically exist until the sweep runs.
+- **`ge-ingest content-store-sweep`** (459, `content_store_sweep.py`) reclaims
+  a purged run's content-store tree, which the purge step leaves in place, in every
+  store a tree can land in (`configured_content_stores`: the CAS bucket, the gcpbatch
+  bucket, each awsbatch region's bucket per phase): it walks
+  `default_storage.iter_digests()` against every digest the schema's own
+  `digest_check` columns declare as a possible CAS reference (read off
+  `Base.metadata`, so a new digest column needs no edit here), plus
+  `job_provider_phases.output_digest` and the two `cas:<digest>:<job_id>`-wrapped
+  columns (`retained_output_ref`, `source_evidence_digest`, 182) that predate that
+  constraint, plus a CLI import's `output_dir` path digest and its projection
+  snapshot digests inside `harbor_job_config` -- a job-scoped digest is excluded from the live set for every job
+  whose `purged_at` is set (a subquery, never an expanded id list). A still-live
+  root's manifest is decoded to protect its leaves too, only when it is under
+  `MAX_MANIFEST_BYTES`; a purged job's roots come from its phase rows or, for a
+  job that failed before ingest, the runner handle it kept. Dry run by default; `--delete` removes only a digest this pass can
+  trace to a purged job's own manifest (that job's `output_digest`, decoded now):
+  leaves during the walk, the root manifests last and only when no `--limit` cut
+  the walk short, since a root deleted before its leaves would leave them
+  untraceable; anything else unreferenced is reported (counts, plus a bounded
+  sample), never deleted by this command. `--delete` is refused while any run is
+  not terminal, since a live run's publisher skips an upload whose digest already
+  exists and would then reference a blob the sweep just removed. The storage port gained `stat` and
+  `delete`, one object by digest, no prefix delete, implemented on all three
+  adapters.
 - **Every purge writes an audit row** (`run_purges`, `run_purge_job_outcomes`;
   migration `455f6a7b8c9d`, which also adds `job_submissions.purged_at`): who,
   when, the filter, the job id set, and one outcome row per job. Normalized, not

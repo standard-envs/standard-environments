@@ -303,6 +303,26 @@ async def test_materialise_refuses_unsafe_manifest_and_targets(
     assert list(real_directory.iterdir()) == []
 
 
+async def test_stat_and_delete_roundtrip(storage_case: str, tmp_path: Path) -> None:
+    storage, _bucket = _storage(storage_case, tmp_path)
+    stored = await storage.put_bytes(b"459 delete-by-digest payload")
+
+    assert await storage.stat(stored.digest) == stored.size_bytes
+    assert await storage.delete(stored.digest) is True
+
+    assert not await storage.exists(stored.digest)
+    with pytest.raises(FileNotFoundError):
+        await storage.stat(stored.digest)
+    # Idempotent: deleting an already-gone digest reports false, not an error.
+    assert await storage.delete(stored.digest) is False
+
+
+async def test_stat_missing_digest_raises(storage_case: str, tmp_path: Path) -> None:
+    storage, _bucket = _storage(storage_case, tmp_path)
+    with pytest.raises(FileNotFoundError):
+        await storage.stat("sha256:" + "0" * 64)
+
+
 async def test_materialise_select_fetches_only_the_chosen_entries(
     storage_case: str, tmp_path: Path
 ) -> None:
