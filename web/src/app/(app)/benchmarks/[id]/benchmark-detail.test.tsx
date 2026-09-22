@@ -243,6 +243,7 @@ beforeEach(() => {
   // The Runs tab reads the live runs API (ruling 6, 2026-08-27). Default to
   // an empty, deployed answer; the runs block below serves real rows.
   vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY_RUN_PAGE);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
   vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(EMPTY_RUN_PAGE);
   vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(EMPTY_GROUP_PAGE);
 });
@@ -972,22 +973,68 @@ describe("BenchmarkDetail", () => {
       runCounts: new Map(tasks.map((item) => [qualifiedTaskName(item), 1])),
       truncated: false,
     });
-    const results = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
-      items: [run({ taskId: query?.taskId ?? null })],
-      total: 1,
-      limit: 20,
-      offset: 0,
-    }));
+    const pages = new Map(tasks.map((item) => [
+      item.id,
+      { items: [run({ taskId: item.id })], total: 1, limit: 20, offset: 0 },
+    ]));
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(pages);
+    const individual = vi.spyOn(runsApi, "fetchRuns");
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
     await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
     expect(await screen.findAllByRole("table", { name: "Completed graded runs" })).toHaveLength(2);
-    expect(results).toHaveBeenCalledTimes(2);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 20, expect.anything());
+    expect(individual).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeInTheDocument();
+  });
+
+  it("keeps unknown configurations unspecified and lists every mixed identity", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
+      runCounts: new Map([[qualifiedTaskName(task(1)), 2]]), truncated: false,
+    });
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+      items: [
+        run({ evaluationConfigurations: [] }),
+        run({
+          jobId: "mixed",
+          evaluationConfigurations: [
+            {
+              digest: `sha256:${"a".repeat(64)}`,
+              modelProvider: "openai", modelName: "gpt-5.5",
+              harness: "codex", harnessVersion: "1.2.3", reasoningEffort: "xhigh",
+              agentOptions: {}, judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+            },
+            {
+              digest: `sha256:${"b".repeat(64)}`,
+              modelProvider: "anthropic", modelName: "claude-opus-5",
+              harness: "claude-code", harnessVersion: "2.0.0", reasoningEffort: "high",
+              agentOptions: {}, judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+            },
+          ],
+        }),
+      ],
+      total: 2,
+      limit: 20,
+      offset: 0,
+    });
+
+    const user = userEvent.setup();
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
+
+    const table = await screen.findByRole("table", { name: "Completed graded runs" });
+    expect(within(table).getAllByText("unspecified")).toHaveLength(3);
+    expect(within(table).getByText("openai/gpt-5.5 + anthropic/claude-opus-5")).toBeInTheDocument();
+    expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0")).toBeInTheDocument();
+    expect(within(table).getByText("xhigh + high")).toBeInTheDocument();
   });
 
   it("refreshes zero grade counts and open results without refreshing static queries", async () => {

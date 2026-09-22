@@ -539,35 +539,115 @@ async def list_runs(
     )
     fetched = (await session.execute(statement)).all()
 
-    job_ids = [job.job_id for job, *_ in fetched]
+    return (await _hydrate_run_rows(session, fetched), total or 0)
+
+
+async def list_graded_runs_by_tasks(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    task_ids: Sequence[UUID],
+    limit: int,
+) -> dict[UUID, tuple[list[RunRow], int]]:
+    """The newest completed graded runs per task in one bounded query."""
+    requested = list(task_ids)
+    if not requested:
+        return {}
+
+    order = (
+        JobSubmission.submitted_at.desc().nullslast(),
+        JobSubmission.job_id.desc(),
+    )
+    ranked = (
+        sa.select(
+            JobSubmission.job_id.label("job_id"),
+            JobSubmission.task_id.label("task_id"),
+            sa.func.row_number()
+            .over(partition_by=JobSubmission.task_id, order_by=order)
+            .label("row_number"),
+            sa.func.count().over(partition_by=JobSubmission.task_id).label("total"),
+        )
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            job_visible_to(principal),
+            completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
+            JobSubmission.task_id.in_(requested),
+        )
+        .subquery("task_run_rank")
+    )
+    membership = _membership()
+    reward_summary = _best_reward_summary()
+    statement = (
+        sa.select(
+            JobSubmission,
+            Job,
+            Task,
+            Dataset,
+            reward_summary.c.best_reward,
+            ranked.c.task_id,
+            ranked.c.total,
+        )
+        .select_from(ranked)
+        .join(JobSubmission, JobSubmission.job_id == ranked.c.job_id)
+        .outerjoin(Job, Job.job_id == JobSubmission.job_id)
+        .outerjoin(Task, Task.task_id == JobSubmission.task_id)
+        .outerjoin(
+            membership,
+            sa.and_(
+                membership.c.task_id == Task.task_id,
+                membership.c.task_digest == Task.digest,
+            ),
+        )
+        .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
+        .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
+        .where(ranked.c.row_number <= limit)
+        .order_by(ranked.c.task_id, ranked.c.row_number)
+    )
+    fetched = (await session.execute(statement)).all()
+    rows = await _hydrate_run_rows(session, [tuple(row[:5]) for row in fetched])
+    result: dict[UUID, tuple[list[RunRow], int]] = {
+        task_id: ([], 0) for task_id in requested
+    }
+    for row, fetched_row in zip(rows, fetched, strict=True):
+        task_id = fetched_row[5]
+        total = fetched_row[6]
+        page, _ = result[task_id]
+        page.append(row)
+        result[task_id] = (page, total)
+    return result
+
+
+async def _hydrate_run_rows(
+    session: AsyncSession, fetched: Sequence[Any]
+) -> list[RunRow]:
+    """Attach bounded trial/config/replacement projections to selected jobs."""
+    job_ids = [row[0].job_id for row in fetched]
     trials, evaluation_configs, unresolved_configs = await _trial_evidence_by_job(
         session, job_ids
     )
     replacements = await _replacements_by_job(session, job_ids)
-    return (
-        [
-            RunRow(
-                job=job,
-                stats=stats,
-                task=task,
-                dataset=dataset,
-                best_reward=reward,
-                trial_ids=trials.get(job.job_id, ()),
-                evaluation_configurations=evaluation_configs.get(job.job_id, ()),
-                evaluation_configuration_unresolved_count=unresolved_configs.get(
-                    job.job_id, 0
-                ),
-                replaced_by_job_id=(
-                    replacements[job.job_id][0] if job.job_id in replacements else None
-                ),
-                replaced_by_job_status=(
-                    replacements[job.job_id][1] if job.job_id in replacements else None
-                ),
-            )
-            for job, stats, task, dataset, reward in fetched
-        ],
-        total or 0,
-    )
+    return [
+        RunRow(
+            job=job,
+            stats=stats,
+            task=task,
+            dataset=dataset,
+            best_reward=reward,
+            trial_ids=trials.get(job.job_id, ()),
+            evaluation_configurations=evaluation_configs.get(job.job_id, ()),
+            evaluation_configuration_unresolved_count=unresolved_configs.get(
+                job.job_id, 0
+            ),
+            replaced_by_job_id=(
+                replacements[job.job_id][0] if job.job_id in replacements else None
+            ),
+            replaced_by_job_status=(
+                replacements[job.job_id][1] if job.job_id in replacements else None
+            ),
+        )
+        for job, stats, task, dataset, reward in fetched
+    ]
 
 
 async def _trial_evidence_by_job(

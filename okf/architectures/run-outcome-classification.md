@@ -410,6 +410,17 @@ This opt-in polling stops on unmount and does not poll taxonomy, corpus, or othe
 benchmark queries. The shared Runs hook retains its existing active-row polling
 for callers that do not opt in.
 
+The task toolbar's independent `Show all graded runs` control expands only tasks
+with completed grades on the currently rendered page. It neither selects tasks
+nor emits the whole-benchmark launch mode; individual result toggles continue to
+work. Bulk expansion uses one `POST /runs/by-tasks` request and one partitioned
+database query for the first page of every visible task, then refreshes that batch
+once instead of mounting one poller per task. Each expanded run reports its strict
+evaluation configuration when known: model/provider, harness and observed version,
+and reasoning effort. Historical rows that cannot prove that identity say
+`unspecified` rather than being grouped under a guessed default; an observed
+omitted effort says `provider default`.
+
 ## Legacy no-answer repair
 
 A trial ingested before score-reason classification can retain a scored zero

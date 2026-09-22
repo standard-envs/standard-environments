@@ -1,5 +1,5 @@
 /**
- * The runs seam — `GET /runs` and `GET /runs/active`, and nothing else.
+ * The runs seam — list, active, and bounded per-task batch reads.
  *
  * Same conventions as `client.ts` and `dataset-client.ts`: zod at the wire,
  * snake→camel at the boundary, an `AbortSignal` on every read.
@@ -156,6 +156,10 @@ const runPageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
+const taskRunBatchWireSchema = z.object({
+  tasks: z.array(runPageWireSchema.extend({ task_id: z.string().uuid() })),
+});
+
 export interface Run {
   readonly jobId: string;
   readonly taskId: string | null;
@@ -262,9 +266,11 @@ function errorDetail(payload: unknown, status: number): string {
 async function runsJson(
   path: string,
   signal?: AbortSignal,
+  init: RequestInit = {},
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "GET",
+    ...init,
+    method: init.method ?? "GET",
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -342,6 +348,15 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
   };
 }
 
+function runPageFromWire(wire: z.infer<typeof runPageWireSchema>): RunPage {
+  return {
+    items: wire.items.map(runFromWire),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+  };
+}
+
 /** Exported so the page and its tests build the same string the server reads. */
 export function runQueryString(query: RunQuery): string {
   const params = new URLSearchParams();
@@ -375,6 +390,31 @@ export function fetchRuns(
   signal?: AbortSignal,
 ): Promise<RunPage | undefined> {
   return runsPage(`/runs?${runQueryString(query)}`, signal);
+}
+
+/** The first graded page for many tasks, served by one database-backed request. */
+export async function fetchTaskRunBatch(
+  taskIds: readonly string[],
+  limit: number,
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, RunPage> | undefined> {
+  let payload: unknown;
+  try {
+    payload = await runsJson("/runs/by-tasks", signal, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ task_ids: taskIds, limit }),
+    });
+  } catch (error) {
+    if (error instanceof RunRequestError && ROUTE_ABSENT.has(error.status)) {
+      return undefined;
+    }
+    throw error;
+  }
+  const wire = taskRunBatchWireSchema.parse(payload);
+  return new Map(
+    wire.tasks.map((page) => [page.task_id, runPageFromWire(page)]),
+  );
 }
 
 /**

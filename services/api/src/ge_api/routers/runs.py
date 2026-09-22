@@ -34,10 +34,17 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
-from ge_api.schemas import Page, RunRead
+from ge_api.schemas import (
+    Page,
+    RunRead,
+    TaskRunBatchRead,
+    TaskRunBatchRequest,
+    TaskRunPage,
+)
 from ge_api.services.runs import (
     RunSort,
     SortOrder,
+    list_graded_runs_by_tasks,
     list_runs,
     run_read,
 )
@@ -153,6 +160,33 @@ async def list_runs_route(
         total=total,
         limit=limit,
         offset=offset,
+    )
+
+
+@router.post(
+    "/by-tasks", response_model=TaskRunBatchRead, summary="Batch graded runs by task"
+)
+async def list_graded_runs_by_tasks_route(
+    body: TaskRunBatchRequest,
+    principal: CurrentUser,
+    session: DbSession,
+) -> TaskRunBatchRead:
+    pages = await list_graded_runs_by_tasks(
+        session,
+        principal,
+        task_ids=body.task_ids,
+        limit=body.limit,
+    )
+    return TaskRunBatchRead(
+        tasks=[
+            TaskRunPage(
+                task_id=task_id,
+                items=[run_read(row, principal) for row in pages[task_id][0]],
+                total=pages[task_id][1],
+                limit=body.limit,
+            )
+            for task_id in body.task_ids
+        ]
     )
 
 

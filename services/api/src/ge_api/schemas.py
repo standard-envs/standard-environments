@@ -2578,6 +2578,32 @@ class RunRead(BaseModel):
     redacted: bool = False
 
 
+class TaskRunBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_ids: list[UUID] = Field(min_length=1, max_length=500)
+    limit: int = Field(default=20, ge=1, le=50)
+
+    @field_validator("task_ids")
+    @classmethod
+    def task_ids_are_unique(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("task_ids must be unique")
+        return value
+
+
+class TaskRunPage(BaseModel):
+    task_id: UUID
+    items: list[RunRead]
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1)
+    offset: int = Field(default=0, ge=0)
+
+
+class TaskRunBatchRead(BaseModel):
+    tasks: list[TaskRunPage]
+
+
 # --------------------------------------------------------------------------
 # run purge (455) -- admin deletion of failed/cancelled runs
 # --------------------------------------------------------------------------

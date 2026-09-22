@@ -776,6 +776,53 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
     assert row["evaluation_configuration_unresolved_count"] == 2
 
 
+async def test_batch_lists_one_graded_run_page_per_task(
+    client, session: AsyncSession, corpus
+) -> None:
+    second = await _run(
+        session,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=1),
+    )
+    await _stats(session, second, cost_usd=0.25)
+    second_trial = await _trial(
+        session,
+        job=second,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.75},
+    )
+    for trial in (corpus["succeeded_trial"], second_trial):
+        trial.finished_at = NOW
+        trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    await session.flush()
+
+    response = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(RUNNER),
+        json={
+            "task_ids": [
+                str(corpus["private_task"].task_id),
+                str(corpus["benchmark_task"].task_id),
+            ],
+            "limit": 20,
+        },
+    )
+
+    assert response.status_code == 200
+    pages = {page["task_id"]: page for page in response.json()["tasks"]}
+    private_page = pages[str(corpus["private_task"].task_id)]
+    benchmark_page = pages[str(corpus["benchmark_task"].task_id)]
+    assert private_page["total"] == 1
+    assert [row["job_id"] for row in private_page["items"]] == [
+        str(corpus["private_succeeded"].job_id)
+    ]
+    assert benchmark_page["total"] == 1
+    assert [row["job_id"] for row in benchmark_page["items"]] == [str(second.job_id)]
+
+
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:
     """`JobStats` verbatim, and null before ingest rather than zero.
 

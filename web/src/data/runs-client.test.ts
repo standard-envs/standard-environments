@@ -4,6 +4,7 @@ import {
   MAX_RUN_PAGE,
   RunRequestError,
   fetchActiveRuns,
+  fetchTaskRunBatch,
   fetchRuns,
   runQueryString,
 } from "./runs-client";
@@ -307,6 +308,36 @@ describe("fetchRuns", () => {
     );
 
     await expect(fetchRuns()).rejects.toThrow();
+  });
+});
+
+describe("fetchTaskRunBatch", () => {
+  it("loads and maps one graded page for every visible task in one request", async () => {
+    const secondTaskId = "238920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const fetchMock = vi.fn().mockResolvedValue(json({
+      tasks: [
+        { task_id: TASK_ID, items: [runWire()], total: 1, limit: 20, offset: 0 },
+        {
+          task_id: secondTaskId,
+          items: [runWire({ task_id: secondTaskId })],
+          total: 1,
+          limit: 20,
+          offset: 0,
+        },
+      ],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchTaskRunBatch([TASK_ID, secondTaskId], 20);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toContain("/runs/by-tasks");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ task_ids: [TASK_ID, secondTaskId], limit: 20 }),
+    });
+    expect(result?.get(TASK_ID)?.items[0]?.taskId).toBe(TASK_ID);
+    expect(result?.get(secondTaskId)?.items[0]?.taskId).toBe(secondTaskId);
   });
 });
 
