@@ -502,7 +502,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
     regrade.retry_of_trial_id = first_trial.trial_id
     await session.flush()
-    first_regrade_trial = await _score(
+    await _score(
         session,
         regrade,
         tasks[0],
@@ -514,7 +514,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         include_runtime=True,
     )
     second_regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
-    second_regrade.retry_of_trial_id = first_regrade_trial.trial_id
+    second_regrade.retry_of_trial_id = first_trial.trial_id
     await session.flush()
     await _score(
         session,
@@ -587,6 +587,117 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert past_end.status_code == 200, past_end.text
     assert past_end.json()["items"] == []
     assert past_end.json()["total"] == 3
+
+
+async def test_leaderboard_does_not_backfill_failed_attempt_ordinals(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    first_time = datetime(2026, 9, 20, tzinfo=UTC)
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.FAILED if index == 0 else RunStatus.SUCCEEDED,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"attempt-{index}",
+            config_version="1.0.0",
+            finished_at=first_time,
+        )
+    replacement = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        replacement,
+        tasks[0],
+        seed="replacement",
+        config_version="1.0.0",
+        finished_at=first_time + timedelta(minutes=1),
+    )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+async def test_leaderboard_skips_malformed_complete_configuration(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trial = await _score(
+            session,
+            job,
+            task,
+            seed=f"malformed-{index}",
+            config_version="1.0.0",
+        )
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "unexpected_future_field": True,
+        }
+    await session.flush()
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+async def test_leaderboard_ignores_unrelated_cyclic_retry_lineage(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["beta"])
+        .limit(1)
+    )
+    first = await _run(session, task, status=RunStatus.SUCCEEDED)
+    first_trial = await _score(
+        session, first, task, seed="cycle-first", config_version="1.0.0"
+    )
+    second = await _run(session, task, status=RunStatus.SUCCEEDED)
+    second_trial = await _score(
+        session, second, task, seed="cycle-second", config_version="1.0.0"
+    )
+    first.retry_of_trial_id = second_trial.trial_id
+    second.retry_of_trial_id = first_trial.trial_id
+    await session.flush()
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
 
 
 async def test_leaderboard_does_not_count_a_callers_hidden_task_run(
