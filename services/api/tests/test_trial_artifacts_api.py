@@ -22,6 +22,7 @@ import io
 import json
 import os
 import tarfile
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -2376,6 +2377,81 @@ async def _ship_run_folder(session, api_app, tmp_path, trial):
 
     api_app.state.lane_output_storage = lane_output_storage
     return lane_bucket
+
+
+async def test_a_purged_batch_trials_files_route_serves_nothing(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """459: purged means gone -- the shipped tree is still in the bucket (the
+    sweep command reclaims it separately) but the route must not read it."""
+    task = await _task(session, name="purged-files", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 200, response.text
+    assert response.json()["files"] == []
+    assert response.json()["directories"] == []
+
+
+async def test_a_purged_batch_trials_artifacts_route_serves_nothing(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """459: the same shipped-but-purged tree, through the artifacts route."""
+    task = await _task(
+        session, name="purged-artifacts", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    # `output_dir` is still set (purge stamps the row, it does not clear it),
+    # so this is the same "answers, finds nothing" shape as a genuinely empty
+    # tree -- not the 404 a trial with no `output_dir` at all gets.
+    assert response.status_code == 200, response.text
+    assert response.json() == []
+
+
+async def test_an_unpurged_batch_trial_is_unaffected(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """459: the purged check must not fire for an ordinary shipped run."""
+    task = await _task(session, name="not-purged", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 200, response.text
+    assert response.json()["files"]
 
 
 async def test_a_shipped_run_folder_is_listed_from_its_manifest_not_fetched(

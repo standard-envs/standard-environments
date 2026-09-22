@@ -1,5 +1,6 @@
 """Job diagnostics remain readable without creating synthetic trials."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -722,6 +723,41 @@ async def test_a_shipped_docker_job_serves_its_log_from_the_bucket(tmp_path) -> 
 
     assert [log.status for log in logs] == ["available"]
     assert "harbor: trial finished" in (logs[0].content or "")
+
+
+async def test_a_purged_docker_jobs_shipped_log_is_not_served(tmp_path) -> None:
+    """459: the same shipped tree as the test above, but the job is purged --
+    the log route must answer as it does for a job with no output at all."""
+    import shutil
+
+    from ge_api.services import job_logs
+    from ge_core.adapters.factory import build_object_storage
+    from ge_core.config import Settings, StorageSettings
+    from ge_core.ports.runner import RunStatus
+
+    settings = Settings(storage=StorageSettings(root=tmp_path / "blobs"))
+    job_id = uuid4()
+    job_dir = tmp_path / "runs" / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text("{}")
+    (job_dir / "harbor.log").write_text("harbor: trial finished\n")
+    stored = await build_object_storage(settings).put_dir_layered(job_dir)
+    shutil.rmtree(job_dir)
+    job = SimpleNamespace(
+        job_id=job_id,
+        environment="docker",
+        status=RunStatus.SUCCEEDED,
+        terminal_status=RunStatus.SUCCEEDED,
+        output_dir=str(output_dir),
+        external_ref=None,
+        purged_at=datetime.now(UTC),
+    )
+    phases = [SimpleNamespace(phase="grader", output_digest=stored.digest)]
+
+    logs = await job_logs.read_job_logs(job, phases, settings, None, lambda text: text)
+
+    assert [log.status for log in logs] == ["missing"]
 
 
 @pytest.mark.anyio

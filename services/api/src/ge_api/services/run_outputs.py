@@ -196,7 +196,13 @@ def phase_output_digests(
     job: JobSubmission, phases: Iterable[JobProviderPhase | tuple[str, str | None]]
 ) -> dict[str, str | None]:
     """Each phase's shipped-tree digest: the ingested row, else the runner's own
-    handle, which carries it before (or without) an ingest."""
+    handle, which carries it before (or without) an ingest. 459: a purged job
+    never resolves one -- the one rule every reader of a job's tree shares,
+    since `job_output_reference` and `read_job_logs` both call this first."""
+    # `getattr`, not `job.purged_at`: `read_job_logs`' callers pass a
+    # `SimpleNamespace` in tests, and a job with no such column is never purged.
+    if getattr(job, "purged_at", None) is not None:
+        return {}
     digests: dict[str, str | None] = {}
     for phase in phases:
         name, digest = (
