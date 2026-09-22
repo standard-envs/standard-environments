@@ -62,6 +62,11 @@ The user requested a comprehensive specification and two reviews before executio
 Existing accepted ADRs continue to govern until the conflicting changes proposed
 here are explicitly approved. This draft does not silently supersede them.
 
+The batched graded-run reader adds no credential identifier or secret material to
+its response and does not create or replace runs. It applies the existing task and
+run visibility rules for the authenticated principal, while evaluation identities
+remain public-safe projections without funding-route or credential data.
+
 Confirmed user direction:
 
 - WorkOS is acceptable for application authentication; enterprise SSO is not required.

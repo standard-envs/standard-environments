@@ -51,6 +51,10 @@ implementation or mark these design-review rounds complete.
 Neither round is completed by silence, an earlier request to implement a different
 plan, or the drafting assistant's checks below.
 
+Ticket 211's batched graded-result reader was rechecked against this ledger. It
+returns no credential or funding-route identity, creates no paid work, and changes
+none of the pending decisions or approval gates below.
+
 ## Decisions requiring review
 
 | ID | Proposed position | Decision/evidence still needed |
