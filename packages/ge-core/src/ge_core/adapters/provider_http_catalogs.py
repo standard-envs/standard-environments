@@ -625,11 +625,15 @@ _OWN_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
 
 def http_catalog_adapter(provider: ModelProvider) -> type[_CachedHttpCatalog] | None:
     """A row's own adapter, else the OpenAI-compatible one for a ``LITELLM_BYOK``
-    row naming its ``api_base`` (460)."""
+    row naming its ``api_base`` and ``catalog_path`` (460)."""
     own = _OWN_ADAPTERS.get(provider.id)
     if own is not None:
         return own
-    if provider.delivery is DeliveryMode.LITELLM_BYOK and provider.api_base:
+    if (
+        provider.delivery is DeliveryMode.LITELLM_BYOK
+        and provider.api_base
+        and provider.catalog_path
+    ):
         return OpenAICompatibleModelsCatalog
     return None
 

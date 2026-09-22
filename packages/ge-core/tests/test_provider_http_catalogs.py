@@ -460,6 +460,18 @@ def test_every_litellm_byok_row_has_an_http_catalog_adapter() -> None:
     assert HTTP_CATALOG_ADAPTERS["deepseek"] is OpenAICompatibleModelsCatalog
 
 
+def test_a_byok_row_without_a_catalog_path_gets_no_listing_adapter() -> None:
+    import dataclasses
+
+    from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
+
+    row = dataclasses.replace(MODEL_PROVIDERS["deepseek"], catalog_path=None)
+    assert http_catalog_adapter(row) is None
+    assert http_catalog_adapter(MODEL_PROVIDERS["deepseek"]) is (
+        OpenAICompatibleModelsCatalog
+    )
+
+
 # --- Google: fixture shape cited from the lane-191 brief. --------------------
 
 

@@ -668,8 +668,6 @@ class JobService:
                 row.catalog_observed_at
             ):
                 raise CredentialUnusable(f"{name} price expired before gateway launch")
-            if byok_row is None or byok_row.api_base is None:
-                raise CredentialUnusable(f"{name} has no user-funded gateway route")
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
