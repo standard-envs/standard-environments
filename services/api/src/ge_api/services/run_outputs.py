@@ -192,6 +192,21 @@ def _slice_key(
     return f"sha256:{hashlib.sha256(material.encode()).hexdigest()}"
 
 
+def handle_output_digests(external_ref: str | None) -> dict[str, str | None]:
+    """The agent/grader `output_digest` a serialized runner handle carries, by
+    phase: the one parser readers and the sweep (471) share."""
+    digests: dict[str, str | None] = {}
+    try:
+        reference = json.loads(external_ref or "{}")
+        for name in ("agent", "grader"):
+            record = reference.get(name)
+            if isinstance(record, dict):
+                digests[name] = record.get("output_digest")
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return digests
+
+
 def phase_output_digests(
     job: JobSubmission, phases: Iterable[JobProviderPhase | tuple[str, str | None]]
 ) -> dict[str, str | None]:
@@ -209,14 +224,11 @@ def phase_output_digests(
             phase if isinstance(phase, tuple) else (phase.phase, phase.output_digest)
         )
         digests[name] = digest
-    try:
-        reference = json.loads(job.external_ref or "{}")
-        for name in ("agent", "grader"):
-            record = reference.get(name)
-            if isinstance(record, dict) and not digests.get(name):
-                digests[name] = record.get("output_digest")
-    except (ValueError, TypeError, AttributeError):
-        pass
+    for name, digest in handle_output_digests(
+        getattr(job, "external_ref", None)
+    ).items():
+        if not digests.get(name):
+            digests[name] = digest
     return digests
 
 

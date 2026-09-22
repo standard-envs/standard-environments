@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -17,11 +16,24 @@ from ge_api.services.content_store_sweep import (
     sweep_content_store,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.runner import RunStatus
 
 RUNNER = "dev-contributor"
+
+
+def _handle(job_id, *, agent: str | None = None, grader: str | None = None) -> str:
+    """Serialized as the gcpbatch runner writes it (`typed.model_dump_json()`)."""
+    return GcpBatchHandle(
+        job_id=job_id,
+        project="p",
+        region="r",
+        bucket="b",
+        agent=PhaseRecord(output_digest=agent),
+        grader=PhaseRecord(output_digest=grader) if grader else None,
+    ).model_dump_json()
 
 
 async def _purged_job(
@@ -128,9 +140,10 @@ async def test_live_root_digests_keeps_a_live_jobs_handle_only_root(
     """471: a live batch job that failed before ingest has no phase row; its
     handle still names the tree readers serve, so the sweep must keep it."""
     root = "sha256:" + "d" * 64
+    job_id = uuid4()
     session.add(
         JobSubmission(
-            job_id=uuid4(),
+            job_id=job_id,
             env=[],
             credentials=[],
             submitted_by=RUNNER,
@@ -138,7 +151,7 @@ async def test_live_root_digests_keeps_a_live_jobs_handle_only_root(
             status=RunStatus.FAILED,
             environment="gcpbatch",
             harbor_job_config={},
-            external_ref=json.dumps({"agent": {"output_digest": root}}),
+            external_ref=_handle(job_id, agent=root),
         )
     )
     await session.flush()
@@ -152,9 +165,10 @@ async def test_sweep_delete_keeps_a_purged_root_a_live_handle_still_names(
     storage = LocalFileStorage(tmp_path / "cas")
     stored = await storage.put_dir_layered(_tree(tmp_path / "tree", ("a.txt", b"a")))
     await _purged_job(session, uuid4(), output_digest=stored.digest)
+    live_id = uuid4()
     session.add(
         JobSubmission(
-            job_id=uuid4(),
+            job_id=live_id,
             env=[],
             credentials=[],
             submitted_by=RUNNER,
@@ -162,7 +176,7 @@ async def test_sweep_delete_keeps_a_purged_root_a_live_handle_still_names(
             status=RunStatus.FAILED,
             environment="gcpbatch",
             harbor_job_config={},
-            external_ref=json.dumps({"grader": {"output_digest": stored.digest}}),
+            external_ref=_handle(live_id, grader=stored.digest),
         )
     )
     await session.flush()
@@ -359,7 +373,7 @@ async def test_a_purged_jobs_roots_come_from_its_handle_when_ingest_never_ran(
             environment="gcpbatch",
             harbor_job_config={},
             purged_at=datetime.now(UTC),
-            external_ref=json.dumps({"agent": {"output_digest": root}}),
+            external_ref=_handle(job_id, agent=root),
         )
     )
     await session.flush()

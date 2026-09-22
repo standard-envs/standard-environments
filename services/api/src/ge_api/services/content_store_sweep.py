@@ -4,7 +4,6 @@ writes; the reference registry is read off the schema's own `digest_check`s."""
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from collections.abc import AsyncIterator
@@ -18,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import JobProviderPhase, JobSubmission
 from ge_api.services.cli_evidence_policy import PROJECTION_KEY
-from ge_api.services.run_outputs import REMOTE_PHASE_LANES
+from ge_api.services.run_outputs import REMOTE_PHASE_LANES, handle_output_digests
 from ge_core.config import Settings
 from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
 from ge_core.ports.runner import RunStatus
@@ -107,23 +106,9 @@ async def _column_digests(
     return digests
 
 
-def _handle_digests(external_ref: str | None) -> dict[str, str | None]:
-    """The agent/grader `output_digest` a runner handle carries, by phase."""
-    digests: dict[str, str | None] = {}
-    try:
-        reference = json.loads(external_ref or "{}")
-        for name in ("agent", "grader"):
-            record = reference.get(name)
-            if isinstance(record, dict):
-                digests[name] = record.get("output_digest")
-    except (ValueError, TypeError, AttributeError):
-        pass
-    return digests
-
-
 async def _live_handle_digests(session: AsyncSession) -> set[str]:
     """Unpurged jobs' handle roots (471): a job whose ingest never ran has no
-    phase row, and `run_outputs` still serves the tree the handle names."""
+    phase row, and `phase_output_digests` still serves what the handle names."""
     handles = await session.scalars(
         sa.select(JobSubmission.external_ref).where(
             JobSubmission.purged_at.is_(None), JobSubmission.external_ref.is_not(None)
@@ -132,7 +117,7 @@ async def _live_handle_digests(session: AsyncSession) -> set[str]:
     return {
         digest
         for handle in handles
-        for digest in _handle_digests(handle).values()
+        for digest in handle_output_digests(handle).values()
         if digest and _BARE_DIGEST.fullmatch(digest)
     }
 
@@ -187,7 +172,7 @@ async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> li
     external_ref = await session.scalar(
         sa.select(JobSubmission.external_ref).where(JobSubmission.job_id == job_id)
     )
-    for name, digest in _handle_digests(external_ref).items():
+    for name, digest in handle_output_digests(external_ref).items():
         if not digests.get(name):
             digests[name] = digest
     seen: list[str] = []
