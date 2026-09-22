@@ -313,9 +313,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harness="antigravity-cli",
                 admits=is_agy_model_id,
                 effort_env="AGY_MODEL_EFFORT",
-                #: Not derived from a live enumeration (462: there is none to
-                #: derive from at import time) -- the three tiers `--effort`
-                #: parses at all, per agy_models.py's measured rule.
+                #: The three tiers `--effort` parses at all (agy_models.py's
+                #: measured rule); nothing is enumerable at import time (462).
                 effort_values=AGY_EFFORT_VALUES,
                 effort_required=True,
                 effort_for_slug=agy_model_efforts,

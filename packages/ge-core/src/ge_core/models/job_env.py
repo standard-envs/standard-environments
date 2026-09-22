@@ -202,7 +202,11 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
         # Name the ABSENT selector, not the model (Devin, PR 101): the
         # actionable fix is adding the effort, and a refusal naming
         # REWARDKIT_MODEL sent the caller to change the wrong field.
-        model_efforts = provider.efforts_for_slug(model or "")
+        model_efforts = (
+            provider.efforts_for_slug(model or "")
+            if judge == provider.id
+            else frozenset()
+        )
         allowed = (
             (model_efforts if provider.effort_required else provider.effort_values)
             if judge == provider.id and model

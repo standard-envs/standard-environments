@@ -61,14 +61,11 @@ SELF_HOSTED_JUDGE_ROUTE_PATTERN = r"^openai/sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,
 #: (``gpt-5.4``). Reaches Harbor as a single argv element, never a shell.
 OPENAI_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
-#: One of the three families the account owner decided to offer through agy
-#: (agy_models.py), bounded the same as OPENAI_MODEL_ID_PATTERN otherwise. A
-#: bare bounded slug would also admit codex's own reviewed values (both are
-#: unprefixed model ids) and let one backend's value travel to the other's.
+#: One of the three families offered through agy (agy_models.py), else bounded
+#: like OPENAI_MODEL_ID_PATTERN; a bare slug would admit codex's values too.
 AGY_MODEL_ID_PATTERN = r"^(gemini|claude|gpt-oss)-[a-z0-9][a-z0-9.-]{0,60}$"
 #: Reasoning tiers `agy --effort` parses at all (agy_models.py's measured
-#: probe). Kept literal rather than derived, so the SQL trigger's identical
-#: pattern (job_env_sql.py) is deterministic.
+#: probe); literal so the SQL trigger's pattern (job_env_sql.py) is deterministic.
 AGY_EFFORT_VALUES: frozenset[str] = frozenset({"high", "medium", "low"})
 #: A slug's suffix names the one tier above it accepts; no suffix means
 #: `--effort` is refused outright (agy_models.py).

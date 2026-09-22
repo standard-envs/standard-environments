@@ -268,3 +268,10 @@ def test_self_hosted_and_cheaperinference_judges_ride_the_platform_gateway() -> 
 def test_a_platform_gateway_judge_needs_a_provider_route_judge() -> None:
     with pytest.raises(ValueError, match="provider-route judge"):
         _row(judge_via_platform_gateway=True)
+
+
+def test_a_tier_suffixed_codex_slug_owes_no_agy_effort() -> None:
+    # Codex, PR 470: the agy suffix rule must not reach another judge's model.
+    env = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.2-high"}
+
+    assert "AGY_MODEL_EFFORT" not in job_env.refused_job_env_selector_names(env)
