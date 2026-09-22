@@ -1,11 +1,5 @@
-"""CLI for synchronizing any provider row's models into LiteLLM (460).
-
-CheaperInference's own entrypoint (`cheaperinference_sync_cli.py`, wired into
-`infra/litellm/sync_cheaperinference.py`) is untouched and still the one that
-runs in production; this is the generalized form the ticket asks for --
-``GE_PROVIDER_SYNC_ID`` selects the row, defaulting to ``cheaperinference``
-so an unconfigured invocation behaves exactly as before.
-"""
+"""CLI for any provider row's LiteLLM sync (460): `GE_PROVIDER_SYNC_ID` picks the
+row and defaults to `cheaperinference`, whose own entrypoint still runs in production."""
 
 from __future__ import annotations
 

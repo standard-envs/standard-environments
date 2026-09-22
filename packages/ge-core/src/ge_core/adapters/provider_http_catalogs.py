@@ -17,6 +17,7 @@ from weakref import WeakValueDictionary
 import httpx
 
 from ge_core.adapters.cheaperinference_catalog import (
+    PRICE_MAX_AGE,
     cheaperinference_price_is_fresh,
     normalize_cheaperinference_catalog,
 )
@@ -310,16 +311,26 @@ class _CachedHttpCatalog:
         price = self._provider.price_for_model(model.provider_model_id)
         if model.price is not None or price is None:
             return model
-        verified_at = self._provider.static_prices_by_slug[
-            model.provider_model_id
-        ].verified_at
-        observed_at = now if now - verified_at < STATIC_PRICE_MAX_AGE else verified_at
+        cutoff = (
+            self._provider.static_prices_by_slug[model.provider_model_id].verified_at
+            + STATIC_PRICE_MAX_AGE
+        )
+        # Re-attested only up to the cutoff, so no 24-hour grant outlives it
+        # (Codex round 2); past it the model is listed but unavailable.
+        expired = now >= cutoff
         return replace(
             model,
             price=ModelPrice(
                 input_usd_per_token=price[0],
                 output_usd_per_token=price[1],
-                observed_at=observed_at,
+                observed_at=cutoff - STATIC_PRICE_MAX_AGE
+                if expired
+                else min(now, cutoff - PRICE_MAX_AGE),
+            ),
+            availability_reason=(
+                CatalogUnavailableReason.CACHE_EXPIRED
+                if expired
+                else model.availability_reason
             ),
         )
 

@@ -1,8 +1,5 @@
-"""SQL for the gateway route funding CHECK, rendered from the provider table.
-
-The ORM CHECK reads :func:`render_funding_route_check`; a migration pastes its
-output as a frozen literal, and ``test_migrations.py`` goes red on drift (460).
-"""
+"""SQL for the gateway route funding CHECK, rendered from the provider table; a
+migration pastes the literal and ``test_migrations.py`` goes red on drift (460)."""
 
 from __future__ import annotations
 

@@ -1,13 +1,5 @@
-"""Synchronize any provider row's live catalog into LiteLLM (460).
-
-Generalizes ``cheaperinference_sync.py``'s pattern over ``MODEL_PROVIDERS``:
-a provider whose own catalog carries live prices (CheaperInference) keeps
-that exact path unchanged; a provider whose catalog carries none (DeepSeek,
-and the next OpenAI-compatible row after it) prices from the row's own
-``static_prices`` instead, and a model with no price there is skipped --
-the sync-time version of admission's "no price, no run" rule (460's
-acceptance e).
-"""
+"""Synchronize any provider row's live catalog into LiteLLM (460): CheaperInference
+keeps its own priced path; a static-priced row registers only what it prices."""
 
 from __future__ import annotations
 
@@ -150,9 +142,8 @@ async def sync_provider_catalog(
     api_key: str,
     http: httpx.AsyncClient | None = None,
 ) -> SyncResult:
-    """Upsert *provider_id*'s current catalog; the CheaperInference path is
-    untouched (its own prices, its own shape), every other row prices
-    itself from ``MODEL_PROVIDERS[provider_id].static_prices``."""
+    """Upsert *provider_id*'s current catalog: CheaperInference by its own priced
+    path, every other row from ``MODEL_PROVIDERS[provider_id].static_prices``."""
     if provider_id == "cheaperinference":
         return await sync_cheaperinference_catalog(
             proxy=proxy, api_key=api_key, http=http

@@ -1288,3 +1288,56 @@ async def test_a_static_price_past_its_verification_window_is_not_re_attested() 
     observed = {m.price.observed_at for m in result.models if m.price is not None}
     assert observed == {datetime(2026, 1, 1, tzinfo=UTC)}
     assert not any(cheaperinference_price_is_fresh(when) for when in observed)
+    # Codex round 2: the roster must not offer what admission will refuse.
+    assert {m.availability_reason for m in result.models} == {
+        CatalogUnavailableReason.CACHE_EXPIRED
+    }
+    assert not any(m.available for m in result.models)
+
+
+async def test_a_re_attested_static_price_never_outlives_its_verification_cutoff() -> (
+    None
+):
+    """Codex round 2: a listing just before the cutoff must not grant a fresh
+    24 hours past it; the stamp is capped at cutoff minus the admission window."""
+    from dataclasses import replace as dc_replace
+
+    from ge_core.adapters.cheaperinference_catalog import (
+        PRICE_MAX_AGE,
+        cheaperinference_price_is_fresh,
+    )
+    from ge_core.adapters.provider_http_catalogs import STATIC_PRICE_MAX_AGE
+    from ge_core.models.model_providers import ProviderPrice
+
+    verified_on = (datetime.now(UTC) - STATIC_PRICE_MAX_AGE + timedelta(hours=3)).date()
+    row = MODEL_PROVIDERS["deepseek"]
+    edge_row = dc_replace(
+        row,
+        static_prices=tuple(
+            ProviderPrice(
+                p.slug, p.input_usd_per_million, p.output_usd_per_million, verified_on
+            )
+            for p in row.static_prices
+        ),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        edge_row, _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.ADMISSION_FRESH,
+    )
+
+    cutoff = (
+        datetime.combine(verified_on, datetime.min.time(), UTC) + STATIC_PRICE_MAX_AGE
+    )
+    for model in result.models:
+        assert model.price is not None
+        assert model.price.observed_at == cutoff - PRICE_MAX_AGE
+        assert not cheaperinference_price_is_fresh(
+            model.price.observed_at, now=cutoff + timedelta(minutes=1)
+        )
