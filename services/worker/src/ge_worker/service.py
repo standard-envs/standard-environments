@@ -1482,6 +1482,7 @@ class JobService:
                     session,
                     job,
                     bundle_root=self._services.settings.bundle_root,
+                    storage=self._services.storage,
                 )
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
             logger.exception("failed to materialise bundle for %s", job.job_id)

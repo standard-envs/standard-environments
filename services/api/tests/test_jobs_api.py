@@ -57,6 +57,11 @@ from ge_api.services.jobs import (
     retry_grading_job,
     submit_task_job,
 )
+from ge_api.services.run_outputs import (
+    LOCAL_SHIP_PHASE,
+    record_shipped,
+    ship_run_folder,
+)
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.testing import as_user, write_bundle
@@ -3878,6 +3883,181 @@ async def test_prepare_grading_retry_applies_the_evidence_bounds(
     with pytest.raises(JobSubmissionRefused, match="exceed the regrade evidence bound"):
         await prepare_grading_retry(
             session, retry, bundle_root=api_app.state.services.settings.bundle_root
+        )
+
+
+async def _shipped_grading_source(
+    client, api_app, session, task, tmp_path, *, suffix: str
+):
+    """457: a docker source job whose run folder has the real
+    `LocalHarborRunner` shape (`local_run_folder`), so `ship_run_folder` can
+    upload it the way the worker does. Returns (source, trial, job_dir)."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.SUCCEEDED
+    source.finished_at = datetime.now(UTC)
+    source.environment = "docker"
+    job_dir = tmp_path / f"docker-run-{suffix}" / str(source.job_id)
+    output_dir = job_dir / "jobs" / str(source.job_id)
+    trial_name = f"widget__{suffix}"
+    trial_dir = output_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    output_dir.mkdir(exist_ok=True)
+    (output_dir / "result.json").write_text("{}")
+    source.output_dir = str(output_dir)
+    session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=source.job_id,
+        trial_name=trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="VerifierTimeoutError",
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(trial)
+    await session.flush()
+    return source, trial, job_dir
+
+
+async def test_a_regrade_reads_a_shipped_docker_trial_once_the_folder_is_gone(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """457: a docker trial's folder is gone but its tree reached the bucket
+    (`ship_run_folder`); the regrade launches by rebuilding the trial there."""
+    source, trial, job_dir = await _shipped_grading_source(
+        client, api_app, session, task, tmp_path, suffix="shipped"
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    storage = api_app.state.services.storage
+    shipped = await ship_run_folder(source, storage)
+    assert shipped is not None
+    assert shipped.phase == LOCAL_SHIP_PHASE
+    record_shipped(source, shipped)
+    await session.flush()
+    shutil.rmtree(job_dir)
+
+    await prepare_grading_retry(
+        session,
+        retry,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        storage=storage,
+    )
+
+    path = retry.harbor_job_config["source_jobs"][0]["path"]
+    assert path is not None
+    link = Path(path) / trial.trial_name
+    assert link.is_symlink()
+    materialised = link.resolve()
+    assert materialised != (job_dir / "jobs" / str(source.job_id) / trial.trial_name)
+    assert (materialised / "config.json").is_file()
+    assert (materialised / "agent" / "trajectory.json").is_file()
+
+
+async def test_a_regrade_reads_the_folder_when_it_still_exists(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """457: unchanged path -- the wrapper symlink targets the source's own
+    folder directly, no bucket read, whether or not it was ever shipped."""
+    source, trial, job_dir = await _shipped_grading_source(
+        client, api_app, session, task, tmp_path, suffix="still-local"
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    trial_dir = job_dir / "jobs" / str(source.job_id) / trial.trial_name
+
+    await prepare_grading_retry(
+        session,
+        retry,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        storage=api_app.state.services.storage,
+    )
+
+    path = retry.harbor_job_config["source_jobs"][0]["path"]
+    link = Path(path) / trial.trial_name
+    assert link.is_symlink()
+    assert link.resolve() == trial_dir.resolve()
+
+
+async def test_a_regrade_with_neither_folder_nor_digest_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """457: the folder is gone and nothing was ever shipped -- the same
+    refusal `source.output_dir is None` already raises, not a new one."""
+    source, trial, job_dir = await _shipped_grading_source(
+        client, api_app, session, task, tmp_path, suffix="never-shipped"
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    shutil.rmtree(job_dir)
+
+    with pytest.raises(
+        JobSubmissionRefused, match="grading retry source outputs are unavailable"
+    ):
+        await prepare_grading_retry(
+            session,
+            retry,
+            bundle_root=api_app.state.services.settings.bundle_root,
+            storage=api_app.state.services.storage,
+        )
+
+
+async def test_a_shipped_tree_whose_digest_drifted_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """457: the rehash after materialising from the bucket enforces the same
+    drift check the on-disk path already runs."""
+    source, trial, job_dir = await _shipped_grading_source(
+        client, api_app, session, task, tmp_path, suffix="drifted"
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    storage = api_app.state.services.storage
+    shipped = await ship_run_folder(source, storage)
+    assert shipped is not None
+    record_shipped(source, shipped)
+    retry.source_evidence_digest = "sha256:" + "f" * 64
+    await session.flush()
+    shutil.rmtree(job_dir)
+
+    with pytest.raises(JobSubmissionRefused, match="source evidence changed"):
+        await prepare_grading_retry(
+            session,
+            retry,
+            bundle_root=api_app.state.services.settings.bundle_root,
+            storage=storage,
         )
 
 

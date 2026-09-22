@@ -149,6 +149,17 @@ def record_shipped(job: JobSubmission, shipped: JobProviderPhase) -> None:
     job.provider_phases.append(shipped)
 
 
+def trial_subtree(job_id: object, trial_name: str) -> Callable[[LayerEntry], bool]:
+    """457: one trial's complete entries inside a shipped local-lane job tree --
+    no other trial, no job-level file, no size cap (regrade needs it whole)."""
+    prefix = (_JOBS_SUBDIR, str(job_id), trial_name)
+
+    def select(entry: LayerEntry) -> bool:
+        return tuple(entry.path.split("/"))[: len(prefix)] == prefix
+
+    return select
+
+
 def trial_slice(
     job_id: object, trial_name: str, *, trace_file_cap: int, output_file_cap: int
 ) -> Callable[[LayerEntry], bool]:

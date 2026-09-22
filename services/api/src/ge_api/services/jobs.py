@@ -34,6 +34,7 @@ import asyncio
 import json
 import logging
 import math
+import shutil
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
@@ -94,7 +95,11 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
-from ge_api.services.run_outputs import WORKER_LOCAL_ENVIRONMENTS
+from ge_api.services.run_outputs import (
+    LOCAL_SHIP_PHASE,
+    WORKER_LOCAL_ENVIRONMENTS,
+    trial_subtree,
+)
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.visibility import visible_to
@@ -104,6 +109,7 @@ from ge_core.adapters.cheaperinference_catalog import (
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
@@ -1681,8 +1687,52 @@ def grading_replacement_is_active(job: JobSubmission) -> bool:
     return job.status in (RunStatus.PENDING, RunStatus.RUNNING)
 
 
+async def _shipped_trial_dir(
+    job: JobSubmission,
+    source: JobSubmission,
+    trial: Trial,
+    *,
+    storage: ObjectStorage | None,
+    bundle_root: Path,
+) -> Path:
+    """457: the source's local folder is gone; rebuild this one trial from the
+    bucket tree `_ship_local_output` recorded (`LOCAL_SHIP_PHASE`)."""
+    ship_digest = next(
+        (
+            row.output_digest
+            for row in source.provider_phases
+            if row.phase == LOCAL_SHIP_PHASE and row.output_digest
+        ),
+        None,
+    )
+    if storage is None or ship_digest is None:
+        raise JobSubmissionRefused("grading retry source outputs are unavailable")
+    root = bundle_root.parent / "regrade-sources" / f"{job.job_id}-shipped"
+    trial_dir = root / LOCAL_JOBS_SUBDIR / str(source.job_id) / trial.trial_name
+    if trial_dir.is_dir() and any(trial_dir.iterdir()):
+        return trial_dir
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    try:
+        await storage.materialise_dir(
+            ship_digest, root, select=trial_subtree(source.job_id, trial.trial_name)
+        )
+    except (OSError, ValueError, LayerManifestError) as exc:
+        raise JobSubmissionRefused(
+            "grading retry source outputs are temporarily unavailable"
+        ) from exc
+    if not trial_dir.is_dir():
+        raise JobSubmissionRefused("grading retry source outputs are unavailable")
+    return trial_dir
+
+
 async def prepare_grading_retry(
-    session: AsyncSession, job: JobSubmission, *, bundle_root: Path
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    bundle_root: Path,
+    storage: ObjectStorage | None = None,
 ) -> None:
     """Verify and expose one source trial to Harbor's native regrade job.
     A CAS-sourced (remote) regrade needs no local wrapper."""
@@ -1695,6 +1745,12 @@ async def prepare_grading_retry(
     if source is None or source.output_dir is None:
         raise JobSubmissionRefused("grading retry source outputs are unavailable")
     trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
+    if not trial_dir.is_dir():
+        # 457: a worker-local lane ships its folder and, later, drops it; read
+        # the bucket instead of refusing a regrade the evidence still backs.
+        trial_dir = await _shipped_trial_dir(
+            job, source, trial, storage=storage, bundle_root=bundle_root
+        )
     try:
         evidence_digest = await asyncio.to_thread(bounded_tree_digest, trial_dir)
     except OSError as exc:
