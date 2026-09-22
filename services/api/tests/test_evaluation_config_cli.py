@@ -1,0 +1,54 @@
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+import pytest
+
+from ge_api import cli
+from ge_api.services.evaluation_config_backfill import EvaluationConfigBackfillReport
+
+
+async def test_evaluation_config_backfill_uses_bounded_default_and_forwards_args(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: dict[str, object] = {}
+    session = object()
+
+    @asynccontextmanager
+    async def scope():
+        yield session
+
+    async def backfill(actual_session, **kwargs):
+        seen["session"] = actual_session
+        seen.update(kwargs)
+        return EvaluationConfigBackfillReport(
+            considered=1,
+            unresolved=1,
+            unresolved_trial_ids=[uuid4()],
+        )
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "backfill_evaluation_configs", backfill)
+    args = cli.build_parser().parse_args(["evaluation-config-backfill", "--dry-run"])
+
+    assert await cli._run_evaluation_config_backfill(args) == 0
+    assert seen == {
+        "session": session,
+        "limit": 500,
+        "job_id": None,
+        "dry_run": True,
+        "after": None,
+    }
+    output = capsys.readouterr().out
+    assert "would project=0 unresolved=1 raced=0" in output
+
+
+async def test_evaluation_config_backfill_rejects_zero_before_opening_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def forbidden():
+        pytest.fail("invalid limit opened a database session")
+
+    monkeypatch.setattr(cli, "session_scope", forbidden)
+    args = cli.build_parser().parse_args(["evaluation-config-backfill", "--limit", "0"])
+
+    assert await cli._run_evaluation_config_backfill(args) == 2

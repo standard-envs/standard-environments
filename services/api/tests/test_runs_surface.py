@@ -720,6 +720,48 @@ async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> 
             },
         }
     ]
+    assert row["evaluation_configuration_unresolved_count"] == 0
+
+
+async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
+    client, session, corpus
+) -> None:
+    job = corpus["private_succeeded"]
+    task = corpus["private_task"]
+    await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.7},
+    )
+    second = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.6},
+    )
+    second.evaluation_config = {
+        **second.evaluation_config,
+        "harness_version": "2.0.0",
+    }
+    second.evaluation_config_digest = _digest("evaluation-config-2")
+    await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+    )
+    await session.flush()
+
+    row = _row(await _page(client, RUNNER), job)
+    assert len(row["evaluation_configurations"]) == 2
+    assert {config["digest"] for config in row["evaluation_configurations"]} == {
+        _digest("evaluation-config"),
+        _digest("evaluation-config-2"),
+    }
+    assert row["evaluation_configuration_unresolved_count"] == 1
 
 
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:

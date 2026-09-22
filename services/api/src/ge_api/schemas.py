@@ -2553,12 +2553,13 @@ class RunRead(BaseModel):
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
-    #: Distinct strict compatibility classes observed across this run's
-    #: authoritative trials. Usually one; plural keeps mixed historical jobs
-    #: honest instead of presenting a guessed shared configuration.
+    #: Distinct compatibility classes across authoritative trials; plural
+    #: keeps mixed historical jobs honest instead of guessing one identity.
     evaluation_configurations: list[EvaluationConfigurationRead] = Field(
         default_factory=list
     )
+    #: Authoritative trials whose configuration identity could not be proven.
+    evaluation_configuration_unresolved_count: int = Field(default=0, ge=0)
 
     #: Withheld from non-owners: a pid locally, a GKE job name in cloud.
     external_ref: str | None = None

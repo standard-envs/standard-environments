@@ -17,8 +17,10 @@ class EvaluationConfigBackfillReport:
     considered: int = 0
     projected: int = 0
     unresolved: int = 0
+    raced: int = 0
     projected_trial_ids: list[UUID] = field(default_factory=list)
     unresolved_trial_ids: list[UUID] = field(default_factory=list)
+    raced_trial_ids: list[UUID] = field(default_factory=list)
     last_trial_id: UUID | None = None
     page_exhausted: bool = True
 
@@ -62,17 +64,37 @@ async def backfill_evaluation_configs(
 
     projected: list[UUID] = []
     unresolved: list[UUID] = []
+    raced: list[UUID] = []
     for trial in trials:
+        payload = trial.harbor_payload or {}
         document = evaluation_config(
-            trial.harbor_payload or {},
-            judge_env=env_by_job.get(trial.job_id, {}),
+            payload,
+            judge_env=(
+                env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
+            ),
         )
         if document is None:
             unresolved.append(trial.trial_id)
             continue
-        projected.append(trial.trial_id)
-        if not dry_run:
-            trial.evaluation_config, trial.evaluation_config_digest = document
+        if dry_run:
+            projected.append(trial.trial_id)
+            continue
+        config, digest = document
+        updated = await session.scalar(
+            sa.update(Trial)
+            .where(
+                Trial.trial_id == trial.trial_id,
+                Trial.evaluation_config.is_(None),
+                Trial.evaluation_config_digest.is_(None),
+                Trial.harbor_payload == payload,
+            )
+            .values(evaluation_config=config, evaluation_config_digest=digest)
+            .returning(Trial.trial_id)
+        )
+        if updated is None:
+            raced.append(trial.trial_id)
+        else:
+            projected.append(trial.trial_id)
 
     if not dry_run:
         await session.flush()
@@ -80,8 +102,10 @@ async def backfill_evaluation_configs(
         considered=len(trials),
         projected=len(projected),
         unresolved=len(unresolved),
+        raced=len(raced),
         projected_trial_ids=projected,
         unresolved_trial_ids=unresolved,
+        raced_trial_ids=raced,
         last_trial_id=trials[-1].trial_id if trials else None,
         page_exhausted=limit is None or len(trials) < limit,
     )

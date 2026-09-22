@@ -8,22 +8,22 @@ from collections.abc import Mapping
 from typing import Any
 
 from ge_core.harbor.launch_options import (
+    admit_launch_options,
     provider_row_for_harness,
     user_facing_launch_options,
 )
+from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES, judge_provider_for_selector
 
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
-JUDGE_ENV_NAMES = frozenset(
-    {"REWARDKIT_JUDGE", "REWARDKIT_MODEL", "AGY_MODEL_EFFORT"}
-)
+JUDGE_ENV_NAMES = JOB_ENV_SELECTOR_NAMES
 
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object]:
+def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] | None:
     agent = config.get("agent")
     if not isinstance(agent, Mapping):
         return {}
@@ -32,13 +32,17 @@ def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object]:
         return {}
     try:
         admitted = {option.name for option in user_facing_launch_options(harness)}
+        validated = admit_launch_options(
+            harness,
+            {
+                name: value
+                for name, value in kwargs.items()
+                if isinstance(name, str) and name in admitted
+            },
+        )
+        return {name: value for name, value in validated.items()}
     except (ImportError, ValueError):
-        admitted = set()
-    return {
-        name: value
-        for name, value in kwargs.items()
-        if isinstance(name, str) and name in admitted
-    }
+        return None
 
 
 def evaluation_config(
@@ -46,11 +50,7 @@ def evaluation_config(
     *,
     judge_env: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, object], str] | None:
-    """Return the comparable configuration and its sha256 identity.
-
-    Missing identity fields cannot prove compatibility. An omitted effort is
-    different: it means the provider-selected default and is retained as such.
-    """
+    """Return comparable configuration identity; unresolved input returns None."""
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):
         return None
@@ -72,6 +72,8 @@ def evaluation_config(
     config = trial_payload.get("config")
     config = config if isinstance(config, Mapping) else {}
     options = _safe_options(harness, config)
+    if options is None:
+        return None
     provider = provider_row_for_harness(harness)
     effort_key = (
         provider.effort_agent_kwarg if provider is not None else None
@@ -82,6 +84,13 @@ def evaluation_config(
         for name, value in (judge_env or {}).items()
         if name in JUDGE_ENV_NAMES
     }
+    judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
+    judge_provider = judge_provider_for_selector(judge_backend)
+    judge_effort = (
+        env.get(judge_provider.effort_env, PROVIDER_DEFAULT)
+        if judge_provider is not None and judge_provider.effort_env is not None
+        else PROVIDER_DEFAULT
+    )
     document: dict[str, object] = {
         "model_provider": model_provider,
         "model_name": model_name,
@@ -90,9 +99,9 @@ def evaluation_config(
         "reasoning_effort": effort,
         "agent_options": options,
         "judge": {
-            "backend": env.get("REWARDKIT_JUDGE", TASK_DEFAULT),
+            "backend": judge_backend,
             "model": env.get("REWARDKIT_MODEL", TASK_DEFAULT),
-            "effort": env.get("AGY_MODEL_EFFORT", PROVIDER_DEFAULT),
+            "effort": judge_effort,
         },
     }
     try:

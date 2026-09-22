@@ -111,6 +111,7 @@ class RunRow:
     best_reward: float | None
     trial_ids: tuple[UUID, ...]
     evaluation_configurations: tuple[EvaluationConfigurationRead, ...]
+    evaluation_configuration_unresolved_count: int
     replaced_by_job_id: UUID | None
     replaced_by_job_status: str | None
 
@@ -333,6 +334,9 @@ def run_read(row: RunRow, principal: Principal) -> RunRead:
         best_reward=row.best_reward,
         trial_ids=list(row.trial_ids),
         evaluation_configurations=list(row.evaluation_configurations),
+        evaluation_configuration_unresolved_count=(
+            row.evaluation_configuration_unresolved_count
+        ),
         external_ref=job.external_ref,
         env=JobEnvSelectors.from_mapping(safe_job_env_selectors(raw_env)),
         refused_env_names=refused,
@@ -536,7 +540,9 @@ async def list_runs(
 
     job_ids = [job.job_id for job, *_ in fetched]
     trials = await _trial_ids_by_job(session, job_ids)
-    evaluation_configs = await _evaluation_configs_by_job(session, job_ids)
+    evaluation_configs, unresolved_configs = await _evaluation_configs_by_job(
+        session, job_ids
+    )
     replacements = await _replacements_by_job(session, job_ids)
     return (
         [
@@ -548,6 +554,9 @@ async def list_runs(
                 best_reward=reward,
                 trial_ids=trials.get(job.job_id, ()),
                 evaluation_configurations=evaluation_configs.get(job.job_id, ()),
+                evaluation_configuration_unresolved_count=unresolved_configs.get(
+                    job.job_id, 0
+                ),
                 replaced_by_job_id=(
                     replacements[job.job_id][0] if job.job_id in replacements else None
                 ),
@@ -591,10 +600,13 @@ async def _trial_ids_by_job(
 
 async def _evaluation_configs_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
-) -> dict[UUID, tuple[EvaluationConfigurationRead, ...]]:
+) -> tuple[
+    dict[UUID, tuple[EvaluationConfigurationRead, ...]],
+    dict[UUID, int],
+]:
     """Distinct public configuration identities for authoritative page trials."""
     if not job_ids:
-        return {}
+        return {}, {}
     rows = await session.execute(
         sa.select(
             Trial.job_id,
@@ -607,23 +619,37 @@ async def _evaluation_configs_by_job(
             Trial.evaluation_config.is_not(None),
             authoritative_trial(Trial),
         )
+        .distinct(Trial.job_id, Trial.evaluation_config_digest)
         .order_by(Trial.job_id, Trial.evaluation_config_digest)
     )
     grouped: dict[UUID, list[EvaluationConfigurationRead]] = {}
-    seen: set[tuple[UUID, str]] = set()
     for job_id, digest, document in rows.all():
         if job_id is None or digest is None or not isinstance(document, dict):
             continue
-        identity = (job_id, digest)
-        if identity in seen:
-            continue
-        seen.add(identity)
         grouped.setdefault(job_id, []).append(
-            EvaluationConfigurationRead.model_validate(
-                {"digest": digest, **document}
-            )
+            EvaluationConfigurationRead.model_validate({"digest": digest, **document})
         )
-    return {job_id: tuple(configs) for job_id, configs in grouped.items()}
+    unresolved_rows = await session.execute(
+        sa.select(Trial.job_id, sa.func.count())
+        .where(
+            Trial.job_id.in_(list(job_ids)),
+            sa.or_(
+                Trial.evaluation_config.is_(None),
+                Trial.evaluation_config_digest.is_(None),
+            ),
+            authoritative_trial(Trial),
+        )
+        .group_by(Trial.job_id)
+    )
+    unresolved = {
+        job_id: int(count)
+        for job_id, count in unresolved_rows.all()
+        if job_id is not None
+    }
+    return (
+        {job_id: tuple(configs) for job_id, configs in grouped.items()},
+        unresolved,
+    )
 
 
 async def _replacements_by_job(

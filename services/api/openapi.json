@@ -10422,6 +10422,12 @@
             ],
             "title": "Estimated Usd"
           },
+          "evaluation_configuration_unresolved_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Evaluation Configuration Unresolved Count",
+            "type": "integer"
+          },
           "evaluation_configurations": {
             "items": {
               "$ref": "#/components/schemas/EvaluationConfigurationRead"

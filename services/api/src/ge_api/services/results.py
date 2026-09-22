@@ -934,6 +934,17 @@ async def ingest_job_result(
     n_trials = 0
     quarantined: list[QuarantinedTrial] = []
     quality_run = await session.scalar(_quality_run_query(job_id))
+    judge_env: dict[str, str] = {
+        name: value
+        for name, value in (
+            await session.execute(
+                sa.select(JobEnv.name, JobEnv.value).where(
+                    JobEnv.job_id == job_id,
+                    JobEnv.name.in_(JUDGE_ENV_NAMES),
+                )
+            )
+        ).tuples()
+    }
     if gateway_usage is not None and len(trial_candidates) != 1:
         logger.info(
             "job %s has %s trials; gateway cost stays at the job level",
@@ -970,6 +981,7 @@ async def ingest_job_result(
                     _trials_in_job=len(trial_candidates),
                     _canonical_model_name=canonical_model_name,
                     _canonical_model_provider=canonical_model_provider,
+                    _judge_env=judge_env,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -1044,6 +1056,7 @@ async def ingest_trial_result(
     _trials_in_job: int = 1,
     _canonical_model_name: str | None = None,
     _canonical_model_provider: str | None = None,
+    _judge_env: Mapping[str, str] | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -1224,18 +1237,19 @@ async def ingest_trial_result(
         if score_reason is not None:
             harbor_payload[SCORE_REASON_KEY] = score_reason
 
-    judge_env: dict[str, str] = {}
-    if job_id is not None:
-        judge_env = dict(
-            (
+    judge_env = dict(_judge_env or {})
+    if _judge_env is None and job_id is not None:
+        judge_env = {
+            name: value
+            for name, value in (
                 await session.execute(
                     sa.select(JobEnv.name, JobEnv.value).where(
                         JobEnv.job_id == job_id,
                         JobEnv.name.in_(JUDGE_ENV_NAMES),
                     )
                 )
-            ).all()
-        )
+            ).tuples()
+        }
     evaluated = evaluation_config(scrubbed_trial, judge_env=judge_env)
 
     values: dict[str, Any] = {

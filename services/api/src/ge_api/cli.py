@@ -522,7 +522,12 @@ def build_parser() -> argparse.ArgumentParser:
         "evaluation-config-backfill",
         help="Project comparable settings from retained trial results.",
     )
-    evaluation_backfill.add_argument("--limit", type=int, default=None)
+    evaluation_backfill.add_argument(
+        "--limit",
+        type=int,
+        default=500,
+        help="Process at most this many trials; rerun with the printed cursor.",
+    )
     evaluation_backfill.add_argument("--job-id", type=UUID, default=None)
     evaluation_backfill.add_argument(
         "--dry-run", action="store_true", help="Report, change nothing."
@@ -2450,10 +2455,13 @@ async def _run_evaluation_config_backfill(args: argparse.Namespace) -> int:
     verb = "would project" if args.dry_run else "projected"
     print(
         f"evaluation configs: considered={report.considered} "
-        f"{verb}={report.projected} unresolved={report.unresolved}"
+        f"{verb}={report.projected} unresolved={report.unresolved} "
+        f"raced={report.raced}"
     )
     for trial_id in report.unresolved_trial_ids[:50]:
         print(f"  unresolved: {trial_id}")
+    for trial_id in report.raced_trial_ids[:50]:
+        print(f"  raced: {trial_id}")
     if report.last_trial_id is not None and not report.page_exhausted:
         print(f"next page: --after {report.last_trial_id}")
     return 0

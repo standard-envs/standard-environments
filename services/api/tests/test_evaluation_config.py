@@ -53,12 +53,51 @@ def test_absent_effort_is_the_provider_default() -> None:
     assert projected[0]["reasoning_effort"] == "provider_default"
 
 
+def test_admitted_options_are_canonicalized_or_rejected() -> None:
+    spelled = payload()
+    spelled["config"]["agent"]["kwargs"]["max_turns"] = "0012"
+    projected = evaluation_config(spelled)
+
+    assert projected is not None
+    assert projected[0]["agent_options"]["max_turns"] == 12
+
+    nested = payload()
+    nested["config"]["agent"]["kwargs"]["max_turns"] = {"not": "scalar"}
+    assert evaluation_config(nested) is None
+
+    excessive = payload()
+    excessive["config"]["agent"]["kwargs"]["max_turns"] = 10_000_001
+    assert evaluation_config(excessive) is None
+
+
+def test_codex_judge_effort_changes_the_configuration_identity() -> None:
+    low = evaluation_config(
+        payload(),
+        judge_env={
+            "REWARDKIT_JUDGE": "codex",
+            "REWARDKIT_MODEL": "gpt-5.2",
+            "CODEX_MODEL_EFFORT": "low",
+        },
+    )
+    ultra = evaluation_config(
+        payload(),
+        judge_env={
+            "REWARDKIT_JUDGE": "codex",
+            "REWARDKIT_MODEL": "gpt-5.2",
+            "CODEX_MODEL_EFFORT": "ultra",
+        },
+    )
+
+    assert low is not None and ultra is not None
+    assert low[0]["judge"]["effort"] == "low"
+    assert ultra[0]["judge"]["effort"] == "ultra"
+    assert low[1] != ultra[1]
+
+
 def test_harness_version_and_judge_change_compatibility() -> None:
     original = evaluation_config(payload())
     changed_version = evaluation_config(payload(version="1.2.4"))
-    changed_judge = evaluation_config(
-        payload(), judge_env={"REWARDKIT_JUDGE": "agy"}
-    )
+    changed_judge = evaluation_config(payload(), judge_env={"REWARDKIT_JUDGE": "agy"})
 
     assert original is not None
     assert changed_version is not None

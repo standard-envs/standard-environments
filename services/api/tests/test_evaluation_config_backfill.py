@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.results import ingest_trial_result
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
@@ -67,6 +71,7 @@ async def test_backfill_projects_safe_config_and_judge_selectors(
         [
             JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="codex"),
             JobEnv(job_id=job_id, name="REWARDKIT_MODEL", value="gpt-5.2"),
+            JobEnv(job_id=job_id, name="CODEX_MODEL_EFFORT", value="ultra"),
         ]
     )
     await session.flush()
@@ -87,7 +92,7 @@ async def test_backfill_projects_safe_config_and_judge_selectors(
     assert trial.evaluation_config["judge"] == {
         "backend": "codex",
         "model": "gpt-5.2",
-        "effort": "provider_default",
+        "effort": "ultra",
     }
     assert trial.evaluation_config_digest.startswith("sha256:")
     assert (await backfill_evaluation_configs(session)).considered == 0
@@ -110,3 +115,125 @@ async def test_backfill_pages_past_unresolved_historical_evidence(
     )
     assert second.projected_trial_ids == [resolved.trial_id]
     assert second.page_exhausted is False
+
+
+async def test_live_ingest_projects_validated_options_and_all_judge_selectors(
+    session, users
+) -> None:
+    job_id = uuid4()
+    trial_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    session.add_all(
+        [
+            JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="codex"),
+            JobEnv(job_id=job_id, name="REWARDKIT_MODEL", value="gpt-5.2"),
+            JobEnv(job_id=job_id, name="CODEX_MODEL_EFFORT", value="max"),
+        ]
+    )
+    await session.flush()
+
+    payload = _trial(trial_id=trial_id, job_id=job_id).harbor_payload
+    payload["id"] = str(trial_id)
+    payload["trial_name"] = "live"
+    payload["task_name"] = "org/task"
+    await ingest_trial_result(session, payload, job_id=job_id, submitted_by="dev-admin")
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["agent_options"] == {
+        "reasoning_effort": "xhigh",
+        "web_search": "live",
+    }
+    assert trial.evaluation_config["judge"] == {
+        "backend": "codex",
+        "model": "gpt-5.2",
+        "effort": "max",
+    }
+    assert "secret" not in str(trial.evaluation_config)
+
+
+async def test_backfill_does_not_overwrite_payload_changed_after_its_read(
+    engine, monkeypatch
+) -> None:
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    job_id = uuid4()
+    trial = _trial(job_id=job_id)
+    trial.submitted_by = None
+    async with maker() as setup:
+        setup.add(
+            JobSubmission(
+                job_id=job_id,
+                env=[],
+                credentials=[],
+                submitted_by=None,
+                status=RunStatus.SUCCEEDED,
+                environment="docker",
+                harbor_job_config={},
+            )
+        )
+        await setup.flush()
+        setup.add(Job(job_id=job_id, n_total_trials=1))
+        await setup.flush()
+        setup.add(trial)
+        await setup.commit()
+
+    original_execute = AsyncSession.execute
+    original_scalar = AsyncSession.scalar
+    raced = False
+
+    async with maker() as backfill_session, maker() as ingest_session:
+
+        async def scalar_with_race(self, statement, *args, **kwargs):
+            nonlocal raced
+            if (
+                self is backfill_session
+                and isinstance(statement, sa.sql.dml.Update)
+                and not raced
+            ):
+                raced = True
+                fresh_payload = dict(trial.harbor_payload)
+                fresh_payload["agent_info"] = {
+                    **fresh_payload["agent_info"],
+                    "version": "9.9.9",
+                }
+                await original_execute(
+                    ingest_session,
+                    sa.update(Trial)
+                    .where(Trial.trial_id == trial.trial_id)
+                    .values(harbor_payload=fresh_payload),
+                )
+                await ingest_session.commit()
+            return await original_scalar(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(AsyncSession, "scalar", scalar_with_race)
+        report = await backfill_evaluation_configs(backfill_session)
+        await backfill_session.commit()
+
+    assert report.projected == 0
+    assert report.raced_trial_ids == [trial.trial_id]
+    async with maker() as verify:
+        stored = await verify.get(Trial, trial.trial_id)
+        assert stored is not None
+        assert stored.harbor_payload["agent_info"]["version"] == "9.9.9"
+        assert stored.evaluation_config is None
+        assert stored.evaluation_config_digest is None
+        await verify.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
+        await verify.execute(sa.delete(Job).where(Job.job_id == job_id))
+        await verify.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+        )
+        await verify.commit()
