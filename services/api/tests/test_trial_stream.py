@@ -726,6 +726,50 @@ async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(
     assert "event: complete" in response.text
 
 
+async def test_an_open_local_stream_closes_from_the_database_once_the_folder_ships(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    """457: the docker lane removes its folder after the ship; a connection
+    open at that moment closes `complete` from the database, never `failed`."""
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    session.add(Job(job_id=job.job_id, n_total_trials=1))
+    await session.flush()
+
+    open_stream = asyncio.create_task(
+        client.get(
+            f"/trials/{stream_ref}/stream",
+            headers={**as_user("dev-contributor"), "Last-Event-ID": "2"},
+        )
+    )
+    await asyncio.sleep(0.2)
+    assert not open_stream.done()
+
+    # The worker's terminal pass: ingested, acked, folder shipped and gone.
+    session.add(
+        Trial(
+            trial_id=FINAL_TRIAL_ID,
+            job_id=job.job_id,
+            trial_name=trial.name,
+            task_name="acme/widget",
+            agent_name="codex",
+            submitted_by="dev-contributor",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    shutil.rmtree(trial.parent)
+
+    response = await asyncio.wait_for(open_stream, timeout=10)
+
+    assert response.status_code == 200, response.text
+    assert "live preview unavailable" not in response.text
+    assert 'event: complete\ndata: {"state":"complete"' in response.text
+    assert '"trajectory":null' in response.text
+
+
 async def test_stream_auth_failures_are_private_and_do_not_poison_owner_read(
     client, session, users, stream_task, tmp_path
 ) -> None:

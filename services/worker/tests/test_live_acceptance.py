@@ -301,11 +301,11 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         assert streamed.text.count("id: 36\n") == 1
         assert streamed.text.count("id: 39\n") == 1
         assert '"message":"Sanitized message 828."' in streamed.text
-        # 457: the folder went while this connection was still open; the
-        # stream closes from the database (`_shipped_closing_events`)
-        # instead of failing, with no local trajectory left to attach.
+        # 457: the stream either read the sealed trajectory before the folder
+        # went, or closed from the database after (test_trial_stream covers
+        # that path deterministically); it never fails.
+        assert "live preview unavailable" not in streamed.text
         assert 'event: complete\ndata: {"state":"complete"' in streamed.text
-        assert '"trajectory":null' in streamed.text
         assert streamed.text.index("event: step") < streamed.text.index(
             "event: complete"
         )
