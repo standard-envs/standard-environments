@@ -13,11 +13,50 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     Dataset,
     Task,
+    TaskTaxonomyAssignment,
     TaskTaxonomyTerm,
 )
+from ge_api.services.controlled_taxonomy_backfill import backfill_controlled_taxonomy
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
 from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance
+from ge_core.task_taxonomy import (
+    AxisDecision,
+    ClassificationError,
+    ClassifierResponse,
+    PrimaryChoice,
+    SecondaryScore,
+    TaxonomyAxis,
+)
+
+
+class _Classifier:
+    def __init__(self, response: ClassifierResponse) -> None:
+        self.response = response
+        self.calls = 0
+
+    async def classify(self, request):
+        self.calls += 1
+        return self.response
+
+
+def _controlled_response() -> ClassifierResponse:
+    return ClassifierResponse(
+        decisions=(
+            AxisDecision(
+                TaxonomyAxis.DOMAIN,
+                primary=PrimaryChoice("business_operations", 0.98),
+            ),
+            AxisDecision(
+                TaxonomyAxis.CAPABILITY,
+                primary=PrimaryChoice("workflow_execution", 0.97),
+            ),
+            AxisDecision(
+                TaxonomyAxis.ENVIRONMENT,
+                secondary=(SecondaryScore("text_only", 0.96),),
+            ),
+        )
+    )
 
 
 def _digest(seed: str) -> str:
@@ -214,6 +253,65 @@ async def test_backfill_dry_run_and_apply_make_the_same_decisions(
 
     repeated = await backfill_task_taxonomy(session, catalog_root=tmp_path, apply=True)
     assert repeated.changed == 0
+
+
+async def test_controlled_backfill_dry_run_apply_and_resume(session, users) -> None:
+    dataset_name = f"example/controlled-{uuid4().hex}"
+    task = await _publish_task(session, users["admin"], dataset_name=dataset_name)
+    primary = _Classifier(_controlled_response())
+    fallback = _Classifier(_controlled_response())
+
+    dry = await backfill_controlled_taxonomy(
+        session,
+        primary=primary,
+        fallback=fallback,
+        apply=False,
+        limit=10,
+        concurrency=2,
+    )
+    assert dry.selected == 1
+    assert dry.classified == 1
+    assert task.domain is None
+
+    applied = await backfill_controlled_taxonomy(
+        session,
+        primary=primary,
+        fallback=fallback,
+        apply=True,
+        limit=10,
+        concurrency=2,
+    )
+    assert applied.classified == 1
+    assert task.domain == "Business & Operations"
+    assert task.category == "Workflow Execution"
+
+    await session.execute(
+        sa.delete(TaskTaxonomyAssignment).where(
+            TaskTaxonomyAssignment.task_id == task.task_id
+        )
+    )
+    await session.flush()
+    failed = _Classifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    reused = await backfill_controlled_taxonomy(
+        session,
+        primary=failed,
+        fallback=failed,
+        apply=True,
+        limit=10,
+        concurrency=2,
+    )
+    assert reused.reused == 1
+    assert failed.calls == 0
+
+    resumed = await backfill_controlled_taxonomy(
+        session,
+        primary=primary,
+        fallback=fallback,
+        apply=True,
+        limit=10,
+        concurrency=2,
+    )
+    assert resumed.selected == 0
 
 
 async def test_legacy_schema_1_0_missing_receipt_remains_backfill_eligible(

@@ -17,6 +17,39 @@ REGISTRY_TERMS = (('v1', 'domain', 'general_cross_domain', 'General & Cross-doma
 
 
 def upgrade() -> None:
+    op.drop_constraint(
+        op.f("ck_dataset_pipeline_runs_stage_closed"),
+        "dataset_pipeline_runs",
+        type_="check",
+    )
+    op.create_check_constraint(
+        "stage_closed",
+        "dataset_pipeline_runs",
+        "stage IN ('queued','prepare','convert','curate','classify','publish',"
+        "'verify','replay','cleanup','complete')",
+    )
+    op.add_column(
+        "dataset_pipeline_runs", sa.Column("taxonomy_report_digest", sa.Text())
+    )
+    op.add_column(
+        "dataset_pipeline_runs", sa.Column("classification_total", sa.Integer())
+    )
+    op.add_column(
+        "dataset_pipeline_runs",
+        sa.Column("classification_unresolved_total", sa.Integer()),
+    )
+    op.create_check_constraint(
+        "taxonomy_report_digest_format",
+        "dataset_pipeline_runs",
+        "taxonomy_report_digest ~ '^sha256:[0-9a-f]{64}$'",
+    )
+    op.create_check_constraint(
+        "classification_metrics_nonnegative",
+        "dataset_pipeline_runs",
+        "(classification_total IS NULL OR classification_total >= 0) AND "
+        "(classification_unresolved_total IS NULL OR "
+        "classification_unresolved_total >= 0)",
+    )
     terms = op.create_table(
         "task_taxonomy_registry_terms",
         sa.Column("taxonomy_version", sa.Text(), primary_key=True),
@@ -111,3 +144,27 @@ def downgrade() -> None:
     op.drop_index("ix_task_taxonomy_classification_task_created", table_name="task_taxonomy_classification_runs")
     op.drop_table("task_taxonomy_classification_runs")
     op.drop_table("task_taxonomy_registry_terms")
+    op.drop_constraint(
+        op.f("ck_dataset_pipeline_runs_classification_metrics_nonnegative"),
+        "dataset_pipeline_runs",
+        type_="check",
+    )
+    op.drop_constraint(
+        op.f("ck_dataset_pipeline_runs_taxonomy_report_digest_format"),
+        "dataset_pipeline_runs",
+        type_="check",
+    )
+    op.drop_column("dataset_pipeline_runs", "classification_unresolved_total")
+    op.drop_column("dataset_pipeline_runs", "classification_total")
+    op.drop_column("dataset_pipeline_runs", "taxonomy_report_digest")
+    op.drop_constraint(
+        op.f("ck_dataset_pipeline_runs_stage_closed"),
+        "dataset_pipeline_runs",
+        type_="check",
+    )
+    op.create_check_constraint(
+        "stage_closed",
+        "dataset_pipeline_runs",
+        "stage IN ('queued','prepare','convert','curate','publish','verify',"
+        "'replay','cleanup','complete')",
+    )

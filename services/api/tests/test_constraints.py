@@ -50,6 +50,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.market import CredentialSource, LedgerEntryKind, LicenseKind
 from ge_core.models.trial import CostMeasurementSource
@@ -183,6 +184,78 @@ async def test_task_taxonomy_is_nullable_and_namespaces_are_independent(
 
     assert task.domain is None
     assert task.category is None
+
+
+async def test_controlled_taxonomy_publication_is_atomic_with_legacy_projection(
+    session, users
+) -> None:
+    task = Task(
+        org="example",
+        name=f"controlled-taxonomy-{uuid4()}",
+        version=1,
+        digest="sha256:" + "2" * 64,
+        contributor_id=users["admin"],
+        title="Controlled taxonomy",
+    )
+    session.add(task)
+    await session.flush()
+    report = {
+        "taxonomy_version": "v1",
+        "classifier_version": "test-classifier-v1",
+        "tasks": [
+            {
+                "harbor_name": f"{task.org}/{task.name}",
+                "source_task_id": task.name,
+                "evidence_digest": "sha256:" + "3" * 64,
+                "provider": "openrouter",
+                "requested_model": "typesafe/jev-1.13",
+                "resolved_model": "typesafe/jev-1.13",
+                "fallback_reason": None,
+                "assignments": [
+                    {
+                        "axis": "domain",
+                        "key": "business_operations",
+                        "confidence": 0.98,
+                        "primary": True,
+                    },
+                    {
+                        "axis": "capability",
+                        "key": "workflow_execution",
+                        "confidence": 0.97,
+                        "primary": True,
+                    },
+                    {
+                        "axis": "environment",
+                        "key": "web_browser",
+                        "confidence": 0.96,
+                        "primary": False,
+                    },
+                ],
+            }
+        ],
+    }
+
+    await persist_controlled_taxonomy(
+        session,
+        tasks=[(f"{task.org}/{task.name}", task)],
+        report=report,
+        report_digest="sha256:" + "4" * 64,
+    )
+
+    assignments = (
+        await session.scalars(
+            sa.select(TaskTaxonomyAssignment).where(
+                TaskTaxonomyAssignment.task_id == task.task_id
+            )
+        )
+    ).all()
+    assert {(item.axis, item.term_key) for item in assignments} == {
+        ("domain", "business_operations"),
+        ("capability", "workflow_execution"),
+        ("environment", "web_browser"),
+    }
+    assert task.domain == "Business & Operations"
+    assert task.category == "Workflow Execution"
 
 
 async def test_task_taxonomy_rejects_an_invalid_kind(session) -> None:

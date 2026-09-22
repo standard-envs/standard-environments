@@ -20,6 +20,7 @@ from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_orchestrator.dataset_activities import _pinned_definition
 from ge_orchestrator.dataset_workflow import (
+    ClassificationResult,
     CurationResult,
     DatasetCancellationInput,
     DatasetFailureInput,
@@ -83,6 +84,15 @@ class SuccessfulActivities:
             failure_total=0,
         )
 
+    @activity.defn(name="dataset_classify")
+    async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
+        self.calls.append("classify")
+        return ClassificationResult(
+            report_digest="sha256:" + "c" * 64,
+            task_total=4,
+            unresolved_total=0,
+        )
+
     @activity.defn(name="dataset_publish")
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         self.calls.append("publish")
@@ -113,6 +123,7 @@ class SuccessfulActivities:
             self.prepare,
             self.convert,
             self.curate,
+            self.classify,
             self.publish,
             self.verify,
             self.replay,
@@ -165,6 +176,7 @@ async def test_workflow_publishes_only_after_zero_failure_curation() -> None:
         "prepare",
         "convert",
         "curate",
+        "classify",
         "publish",
         "verify",
         "replay",
@@ -201,6 +213,33 @@ async def test_workflow_refuses_partial_dataset_before_publish() -> None:
     ]
 
 
+async def test_workflow_refuses_unresolved_taxonomy_before_publish() -> None:
+    class UnresolvedActivities(SuccessfulActivities):
+        @activity.defn(name="dataset_classify")
+        async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
+            self.calls.append("classify")
+            return ClassificationResult(
+                report_digest="sha256:" + "c" * 64,
+                task_total=4,
+                unresolved_total=1,
+            )
+
+    activities = UnresolvedActivities()
+
+    with pytest.raises(WorkflowFailureError) as caught:
+        await _run_workflow(activities)
+
+    assert isinstance(caught.value.cause, ApplicationError)
+    assert caught.value.cause.type == "taxonomy_classification_incomplete"
+    assert activities.calls == [
+        "prepare",
+        "convert",
+        "curate",
+        "classify",
+        "mark_failed:taxonomy_classification_incomplete",
+    ]
+
+
 async def test_workflow_persists_activity_failure_before_failing() -> None:
     class FailedPublishActivities(SuccessfulActivities):
         @activity.defn(name="dataset_publish")
@@ -221,6 +260,7 @@ async def test_workflow_persists_activity_failure_before_failing() -> None:
         "prepare",
         "convert",
         "curate",
+        "classify",
         "publish",
         "mark_failed:publication_refused",
     ]

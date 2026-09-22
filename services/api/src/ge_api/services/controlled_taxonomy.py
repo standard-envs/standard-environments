@@ -1,0 +1,150 @@
+"""Persist one validated controlled-taxonomy report inside publication."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyClassificationRun,
+)
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+
+
+class ControlledTaxonomyReportInvalid(ValueError):
+    pass
+
+
+def _task_documents(report: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
+    tasks = report.get("tasks")
+    if not isinstance(tasks, list):
+        raise ControlledTaxonomyReportInvalid
+    result: dict[str, Mapping[str, object]] = {}
+    for task in tasks:
+        if not isinstance(task, Mapping):
+            raise ControlledTaxonomyReportInvalid
+        name = task.get("harbor_name")
+        if not isinstance(name, str) or not name or name in result:
+            raise ControlledTaxonomyReportInvalid
+        result[name] = task
+    return result
+
+
+async def persist_controlled_taxonomy(
+    session: AsyncSession,
+    *,
+    tasks: Sequence[tuple[str, Task]],
+    report: Mapping[str, object],
+    report_digest: str,
+) -> None:
+    taxonomy_version = report.get("taxonomy_version")
+    classifier_version = report.get("classifier_version")
+    if (
+        taxonomy_version != TAXONOMY_REGISTRY.version
+        or not isinstance(classifier_version, str)
+        or not classifier_version
+    ):
+        raise ControlledTaxonomyReportInvalid
+    documents = _task_documents(report)
+    if set(documents) != {name for name, _ in tasks}:
+        raise ControlledTaxonomyReportInvalid
+    for harbor_name, task in tasks:
+        document = documents[harbor_name]
+        assignments = document.get("assignments")
+        strings = {
+            key: document.get(key)
+            for key in (
+                "evidence_digest",
+                "provider",
+                "requested_model",
+                "resolved_model",
+            )
+        }
+        if not isinstance(assignments, list) or not all(
+            isinstance(value, str) and value for value in strings.values()
+        ):
+            raise ControlledTaxonomyReportInvalid
+        classification = await session.scalar(
+            sa.select(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.task_id == task.task_id,
+                TaskTaxonomyClassificationRun.report_digest == report_digest,
+            )
+        )
+        if classification is None:
+            classification = TaskTaxonomyClassificationRun(
+                task_id=task.task_id,
+                evidence_digest=strings["evidence_digest"],
+                taxonomy_version=taxonomy_version,
+                classifier_version=classifier_version,
+                provider=strings["provider"],
+                requested_model=strings["requested_model"],
+                resolved_model=strings["resolved_model"],
+                status="accepted",
+                fallback_reason=document.get("fallback_reason"),
+                decision=dict(document),
+                cost_usd=None,
+                report_digest=report_digest,
+            )
+            session.add(classification)
+            await session.flush()
+        await session.execute(
+            sa.delete(TaskTaxonomyAssignment).where(
+                TaskTaxonomyAssignment.task_id == task.task_id,
+                TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
+            )
+        )
+        primary_labels: dict[TaxonomyAxis, str] = {}
+        seen: set[tuple[TaxonomyAxis, str]] = set()
+        for assignment in assignments:
+            if not isinstance(assignment, Mapping):
+                raise ControlledTaxonomyReportInvalid
+            raw_axis = assignment.get("axis")
+            if not isinstance(raw_axis, str):
+                raise ControlledTaxonomyReportInvalid
+            try:
+                axis = TaxonomyAxis(raw_axis)
+            except (TypeError, ValueError) as exc:
+                raise ControlledTaxonomyReportInvalid from exc
+            key = assignment.get("key")
+            confidence = assignment.get("confidence")
+            primary = assignment.get("primary")
+            term = TAXONOMY_REGISTRY.term(axis, key) if isinstance(key, str) else None
+            if (
+                term is None
+                or isinstance(confidence, bool)
+                or not isinstance(confidence, (int, float))
+                or not 0 <= confidence <= 1
+                or not isinstance(primary, bool)
+                or (axis, term.key) in seen
+                or (primary and axis in primary_labels)
+            ):
+                raise ControlledTaxonomyReportInvalid
+            seen.add((axis, term.key))
+            if primary:
+                primary_labels[axis] = term.label
+            session.add(
+                TaskTaxonomyAssignment(
+                    task_id=task.task_id,
+                    taxonomy_version=taxonomy_version,
+                    axis=axis.value,
+                    term_key=term.key,
+                    classification_id=classification.classification_id,
+                    confidence=float(confidence),
+                    is_primary=primary,
+                )
+            )
+        if set(primary_labels) != {TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY}:
+            raise ControlledTaxonomyReportInvalid
+        task.domain = primary_labels[TaxonomyAxis.DOMAIN]
+        task.category = primary_labels[TaxonomyAxis.CAPABILITY]
+    await session.flush()
+
+
+__all__ = [
+    "ControlledTaxonomyReportInvalid",
+    "persist_controlled_taxonomy",
+]

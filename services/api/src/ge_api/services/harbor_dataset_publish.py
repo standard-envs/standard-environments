@@ -76,7 +76,7 @@ authoring itself refuses to build.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -107,6 +107,10 @@ from ge_api.services.bundles import (
     index_prepared_bundle,
     lock_task_identity,
     prepare_bundle,
+)
+from ge_api.services.controlled_taxonomy import (
+    ControlledTaxonomyReportInvalid,
+    persist_controlled_taxonomy,
 )
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
@@ -849,10 +853,16 @@ class PostgresDatasetPublisher:
         principal: Principal,
         storage: ObjectStorage,
         session_scope: SessionScope,
+        taxonomy_report: Mapping[str, object] | None = None,
+        taxonomy_report_digest: str | None = None,
     ) -> None:
         self._principal = principal
         self._storage = storage
         self._session_scope = session_scope
+        if (taxonomy_report is None) != (taxonomy_report_digest is None):
+            raise ValueError("taxonomy report and digest must be provided together")
+        self._taxonomy_report = taxonomy_report
+        self._taxonomy_report_digest = taxonomy_report_digest
         #: Whether `publish` was ever entered on this publisher. Every report
         #: `publish` returns is recorded before it returns, so this is how a
         #: caller tells a report the publisher has already made durable from
@@ -1076,6 +1086,22 @@ class PostgresDatasetPublisher:
                 # state discovered late, not a crash. The scope rolls the
                 # transaction back on the way out.
                 raise PublicationRefused("task_identity_conflict", kind="task") from exc
+        if self._taxonomy_report is not None:
+            assert self._taxonomy_report_digest is not None
+            try:
+                await persist_controlled_taxonomy(
+                    session,
+                    tasks=[
+                        (member.record.harbor_name, result.task)
+                        for member, result in zip(validated.tasks, results, strict=True)
+                    ],
+                    report=self._taxonomy_report,
+                    report_digest=self._taxonomy_report_digest,
+                )
+            except ControlledTaxonomyReportInvalid as exc:
+                raise PublicationRefused(
+                    "taxonomy_report_invalid", kind="task"
+                ) from exc
         dataset = Dataset(
             name=manifest.dataset.name,
             org=manifest.dataset.name.partition("/")[0],

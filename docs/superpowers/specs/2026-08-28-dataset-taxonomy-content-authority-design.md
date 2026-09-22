@@ -7,7 +7,7 @@ okf_summary_path: okf/datasets/dataset-taxonomy-publication.md
 
 # Dataset Taxonomy and Content-Addressed Import Authority
 
-Status: approved in conversation on 2026-08-28
+Status: amended on 2026-09-22 by the controlled-taxonomy implementation
 
 Branch: `feat/dataset-taxonomy-content-authority`
 
@@ -22,13 +22,79 @@ The benchmark taxonomy also conflates two independent concepts. PostgreSQL and t
 only `tasks.domain`, while the benchmark UI labels those values as sectors. Existing values mix
 industries such as Private Equity with work types such as Research and Code.
 
+## 2026-09-22 controlled-taxonomy amendment
+
+This amendment supersedes the earlier decisions that domain/category remain open vocabularies,
+that missing values remain publishable, and that classification never calls a model. Those rules
+produced hundreds of spelling, granularity, subject, capability, and environment variants in the
+same selectors.
+
+The canonical taxonomy is now versioned and closed across three independent axes:
+
+- **Domain** describes subject matter and has 12 terms, with at most three assignments and one
+  required primary term.
+- **Capability** replaces the product word Category, has 16 terms, at most five assignments, and
+  one required primary term.
+- **Environment** describes the interaction surface and has nine terms with at most three
+  assignments. It is stored for inspection but is not a benchmark filter in this release.
+
+The exact keys, labels, definitions, order, and selection policies live in
+`packages/ge-core/src/ge_core/task_taxonomy.py`. Stable keys travel in URLs and storage; labels are
+display text. `tasks.domain` and `tasks.category` remain compatibility projections of the primary
+domain and capability labels.
+
+The taxonomy shape follows recurring divisions in public benchmark catalogs and papers: subject
+or scenario, capability or task type, and interaction environment. The implementation was checked
+against [HELM](https://arxiv.org/abs/2211.09110),
+[BIG-bench](https://arxiv.org/abs/2206.04615),
+[Hugging Face Tasks](https://huggingface.co/tasks),
+[AgentBench](https://arxiv.org/abs/2308.03688),
+[GAIA](https://arxiv.org/abs/2311.12983),
+[WorkArena](https://arxiv.org/abs/2403.07718), and
+[OSWorld](https://arxiv.org/abs/2404.07972). These sources informed the axes and coverage; the GE
+registry remains a product-owned versioned contract.
+
+### Classification and publication
+
+New Temporal histories run `dataset_classify` after curation and before publication. The activity
+extracts bounded evidence from the retained task bundle, hashes content evidence independently of
+task identity, and reuses identical decisions within a report. It calls OpenRouter Jev
+`typesafe/jev-1.13` first. Transport, schema, low-confidence, near-threshold, and over-capacity
+outcomes invoke the structured `openai/gpt-5.4-mini` fallback. An unresolved fallback stops
+publication.
+
+The activity writes canonical `taxonomy-classification.v1.json` bytes once inside the retained
+envelope. Retries validate and reuse those exact bytes. Publication writes the immutable classifier
+run and current assignments in the same transaction as the dataset membership. The database seeds
+the v1 registry, enforces its foreign keys, permits one primary per task/axis, and rejects updates
+or deletes to classifier runs.
+
+### API, UI, and compatibility
+
+Task reads expose `domains`, `capabilities`, and `environments` as key/label/primary/confidence
+objects while retaining nullable scalar `domain` and `category`. Dataset filtering accepts repeated
+`domain` and `capability` keys, applies OR within an axis and AND between axes, and keeps `category`
+as a deprecated capability alias. Facets return stable keys, labels, and distinct benchmark counts.
+
+The benchmark UI uses multi-select **Domain** and **Capability** controls. It writes repeated stable
+keys to the URL, displays labels, and can remove one selected chip at a time. Environment is not a
+filter until the catalog has enough classified coverage to make it useful.
+
+### Backfill and rollout
+
+`ge-ingest controlled-taxonomy-backfill` classifies published benchmark-reference tasks in bounded
+batches. It supports dry-run/apply, concurrency limits, evidence-digest reuse, resumability from
+missing v1 assignments, and reports classified, fallback, unresolved, and remaining totals. The
+older `dataset-taxonomy-backfill` remains available only for the legacy free-form projection during
+the transition.
+
 ## Goals
 
 1. Make the local progress list and selected dataset directory the runtime import source of truth.
 2. Remove Git and converter-checkout inspection from catalog sync and Temporal activities.
 3. Use canonical curation bytes and digests as publication authority.
-4. Model `domain` and `category` as separate, nullable, dynamic task metadata.
-5. Match cosmetic variants without imposing a fixed taxonomy.
+4. Model domain, capability, and environment as separate controlled dimensions.
+5. Preserve compatibility projections while using stable taxonomy keys for canonical filtering.
 6. Backfill existing benchmark-reference tasks from source evidence.
 7. Show and filter both fields on benchmark and task surfaces.
 8. Make missing taxonomy easy to audit without inventing an `Uncategorized` value.
@@ -39,23 +105,20 @@ industries such as Private Equity with work types such as Research and Code.
 
 - Editing AgencyBench task/verifier conversion. The corrected local bundle is already the source.
 - Automatically merging semantic neighbors such as Coding and Software Engineering.
-- Introducing a fixed list of allowed domains or categories.
-- Running an LLM during an import or taxonomy backfill.
 - Changing Harbor execution, grading, or verifier ownership.
 
 ## Vocabulary
 
 - **Domain**: the task's subject area, industry, or operating context, such as Sports,
   Healthcare, Biotechnology, or Private Equity.
-- **Category**: the kind of work performed, such as Research, Code, Backend, Analysis, or
-  Spreadsheet.
+- **Capability**: the kind of work performed, selected from the v1 controlled registry.
 - **Raw value**: the value present in source metadata.
 - **Canonical label**: the display/filter value chosen after lexical normalization and aliases.
 - **Alias**: an explicitly confirmed mapping from one normalized value to a canonical label.
 - **Suggestion**: a possible semantic match requiring review; it never changes task metadata.
 
-Both vocabularies are open. A previously unseen trustworthy value is valid product metadata.
-Either field may be absent.
+The raw legacy fields remain readable during migration. Canonical assignments must reference the
+versioned registry, and new publication requires primary domain and capability assignments.
 
 ## Runtime import authority
 
@@ -101,7 +164,7 @@ with the same dataset ID.
 The progress list's source revision is an operator assertion about the finished local dataset.
 The importer does not independently prove that assertion through Git.
 
-## Taxonomy extraction and matching
+## Legacy taxonomy extraction and matching
 
 ### Source precedence
 
@@ -153,9 +216,9 @@ is added. There is no `sector` database field.
 The taxonomy alias/suggestion records use a closed `kind` discriminator of `domain` or
 `category`. Uniqueness is scoped by kind so the same text can exist independently in both.
 
-Task list/detail schemas return nullable `domain` and `category`. Task filtering accepts both;
-when both are present the predicates are combined with AND. Facets support both fields and omit
-null values.
+Task list/detail schemas retain nullable `domain` and `category` and add canonical assignment
+arrays. Dataset filtering uses repeated `domain` and `capability` keys; `category` is a deprecated
+capability alias. Filters combine with OR within one axis and AND across axes.
 
 The benchmark page query parameter becomes `domain`. It may read the historical `sector`
 parameter as a temporary compatibility alias, but generated links use only `domain`.
@@ -185,9 +248,9 @@ the product rather than appearing as `Uncategorized` or a dataset-family guess.
 
 ## Product behavior
 
-The benchmark detail page displays two independent facet rows labeled **Domain** and
-**Category**. Selecting values from both applies an AND filter. Task rows and task details show
-both chips when present and omit missing chips.
+The benchmark detail page displays two independent multi-select facet rows labeled **Domain** and
+**Capability**. Selecting values from both applies an AND filter. Task rows and task details show
+canonical chips and retain legacy scalars for compatibility.
 
 The benchmark index remains grouped by benchmark, not by taxonomy. Counts shown on a benchmark
 detail page are scoped to that benchmark's membership.
@@ -232,8 +295,8 @@ the corrected publication as the current benchmark reference.
 - Blocked or over-limit entries remain visible but cannot start.
 - Missing local paths or count drift fail before curation.
 - Source mutation during curation fails without publication.
-- Missing taxonomy does not fail import or backfill; it appears in the audit report.
-- Ambiguous semantic matches create suggestions and do not alter canonical values.
+- Missing or unresolved controlled taxonomy fails new publication before database mutation.
+- The controlled backfill reports unresolved rows and leaves them eligible for a later retry.
 - Backfill database updates are bounded and transactional per batch.
 - Existing successful publications and retained envelopes remain immutable.
 
@@ -245,13 +308,13 @@ The implementation must prove:
 2. a selected local runnable dataset completes the full Temporal path;
 3. mutation during curation is still refused;
 4. retry/replay uses the retained envelope and exact manifest;
-5. domain and category parse independently from representative source shapes;
-6. cosmetic variants normalize together while semantic neighbors remain separate;
-7. missing values remain null and appear in the audit report;
-8. dry-run and applied backfills report the same candidate decisions;
+5. domain, capability, and environment assignments are closed-registry values;
+6. low-confidence or malformed Jev responses use the structured fallback;
+7. unresolved classification prevents publication;
+8. dry-run and applied controlled backfills classify the same candidates;
 9. existing benchmark tasks are backfilled without changing immutable digests;
-10. domain/category API filters compose with AND and facets omit nulls;
-11. benchmark UI renders and filters both dimensions without sector terminology;
+10. repeated domain/capability API filters use OR within and AND across axes;
+11. benchmark UI renders Domain and Capability using stable keys;
 12. Apex Agents and AgencyBench dates render above their descriptions;
 13. migration upgrade/downgrade and single-head checks pass;
 14. the repository's required Python and affected web verification gates pass;

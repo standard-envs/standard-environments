@@ -1,0 +1,293 @@
+"""Resumable controlled-taxonomy backfill for published benchmark tasks."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyClassificationRun,
+)
+from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_core.models.task import TaskProvenance
+from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.task_taxonomy import (
+    TAXONOMY_REGISTRY,
+    ClassificationResolution,
+    FallbackReason,
+    TaxonomyAssignment,
+    TaxonomyAxis,
+    TaxonomyEvidence,
+    resolve_classification,
+)
+
+CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class ControlledBackfillReport:
+    apply: bool
+    selected: int
+    classified: int
+    fallback: int
+    reused: int
+    unresolved: int
+    remaining: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Candidate:
+    task: Task
+    membership: CanonicalDatasetTask
+    dataset_name: str
+    evidence: TaxonomyEvidence
+    evidence_digest: str
+
+
+def _digest(value: object) -> str:
+    raw = json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+    return f"sha256:{hashlib.sha256(raw).hexdigest()}"
+
+
+def _evidence(
+    task: Task, membership: CanonicalDatasetTask, dataset_name: str
+) -> TaxonomyEvidence:
+    return TaxonomyEvidence(
+        task_id=str(task.task_id),
+        benchmark_id=dataset_name,
+        title=task.title,
+        summary=task.summary or "",
+        declared_tools=tuple(membership.app_identities),
+        runtime_shape=(
+            ("environment_type", membership.environment_type),
+            ("verifier_environment_mode", membership.verifier_environment_mode),
+            ("step_count", str(membership.step_count)),
+            ("dimensions", ",".join(membership.dimensions)),
+        ),
+    )
+
+
+def _content_digest(evidence: TaxonomyEvidence) -> str:
+    value = asdict(evidence)
+    value.pop("task_id")
+    value.pop("benchmark_id")
+    return _digest(value)
+
+
+def _cached_resolution(
+    decision: object,
+) -> tuple[ClassificationResolution, FallbackReason | None, str] | None:
+    if not isinstance(decision, dict) or not isinstance(
+        decision.get("assignments"), list
+    ):
+        return None
+    assignments: list[TaxonomyAssignment] = []
+    for raw in decision["assignments"]:
+        if not isinstance(raw, dict):
+            return None
+        raw_axis = raw.get("axis")
+        if not isinstance(raw_axis, str):
+            return None
+        try:
+            axis = TaxonomyAxis(raw_axis)
+        except (TypeError, ValueError):
+            return None
+        key = raw.get("key")
+        confidence = raw.get("confidence")
+        primary = raw.get("primary")
+        if (
+            not isinstance(key, str)
+            or TAXONOMY_REGISTRY.term(axis, key) is None
+            or isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not isinstance(primary, bool)
+        ):
+            return None
+        assignments.append(TaxonomyAssignment(axis, key, float(confidence), primary))
+    try:
+        reason = (
+            None
+            if decision.get("fallback_reason") is None
+            else FallbackReason(decision["fallback_reason"])
+        )
+    except (TypeError, ValueError):
+        return None
+    model = decision.get("resolved_model")
+    if not isinstance(model, str) or not model:
+        return None
+    return ClassificationResolution(tuple(assignments)), reason, model
+
+
+async def _ready(
+    value: tuple[ClassificationResolution, FallbackReason | None, str],
+) -> tuple[ClassificationResolution, FallbackReason | None, str]:
+    return value
+
+
+async def backfill_controlled_taxonomy(
+    session: AsyncSession,
+    *,
+    primary: TaxonomyClassifier,
+    fallback: TaxonomyClassifier,
+    apply: bool,
+    limit: int = 100,
+    concurrency: int = 4,
+) -> ControlledBackfillReport:
+    if limit < 1 or concurrency < 1:
+        raise ValueError("limit and concurrency must be positive")
+    rows = (
+        await session.execute(
+            sa.select(Task, CanonicalDatasetTask, CanonicalDatasetPublication.name)
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.task_id == Task.task_id,
+            )
+            .join(
+                CanonicalDatasetPublication,
+                CanonicalDatasetPublication.dataset_id
+                == CanonicalDatasetTask.dataset_id,
+            )
+            .where(
+                Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+                ~sa.exists().where(
+                    TaskTaxonomyAssignment.task_id == Task.task_id,
+                    TaskTaxonomyAssignment.taxonomy_version
+                    == TAXONOMY_REGISTRY.version,
+                ),
+            )
+            .order_by(Task.task_id)
+            .limit(limit)
+        )
+    ).all()
+    candidates: list[_Candidate] = []
+    for task, membership, dataset_name in rows:
+        evidence = _evidence(task, membership, dataset_name)
+        candidates.append(
+            _Candidate(
+                task,
+                membership,
+                dataset_name,
+                evidence,
+                _content_digest(evidence),
+            )
+        )
+    semaphore = asyncio.Semaphore(concurrency)
+    cache: dict[
+        str,
+        asyncio.Task[tuple[ClassificationResolution, FallbackReason | None, str]],
+    ] = {}
+    reused_digests: set[str] = set()
+
+    async def classify(
+        candidate: _Candidate,
+    ) -> tuple[ClassificationResolution, FallbackReason | None, str]:
+        async with semaphore:
+            first = resolve_classification(await primary.classify(candidate.evidence))
+            if not first.requires_fallback:
+                return first, None, "typesafe/jev-1.13"
+            second = resolve_classification(await fallback.classify(candidate.evidence))
+            return second, first.fallback_reason, "openai/gpt-5.4-mini"
+
+    for candidate in candidates:
+        if candidate.evidence_digest in cache:
+            continue
+        previous = await session.scalar(
+            sa.select(TaskTaxonomyClassificationRun)
+            .where(
+                TaskTaxonomyClassificationRun.evidence_digest
+                == candidate.evidence_digest,
+                TaskTaxonomyClassificationRun.taxonomy_version
+                == TAXONOMY_REGISTRY.version,
+                TaskTaxonomyClassificationRun.classifier_version == CLASSIFIER_VERSION,
+                TaskTaxonomyClassificationRun.status == "accepted",
+            )
+            .order_by(TaskTaxonomyClassificationRun.created_at.desc())
+            .limit(1)
+        )
+        cached = None if previous is None else _cached_resolution(previous.decision)
+        if cached is not None:
+            reused_digests.add(candidate.evidence_digest)
+            cache[candidate.evidence_digest] = asyncio.create_task(_ready(cached))
+        else:
+            cache[candidate.evidence_digest] = asyncio.create_task(classify(candidate))
+    classified = 0
+    fallback_total = 0
+    unresolved = 0
+    for candidate in candidates:
+        resolution, fallback_reason, resolved_model = await cache[
+            candidate.evidence_digest
+        ]
+        if resolution.requires_fallback:
+            unresolved += 1
+            continue
+        classified += 1
+        if fallback_reason is not None:
+            fallback_total += 1
+        task_document = {
+            "harbor_name": candidate.membership.harbor_name,
+            "source_task_id": candidate.membership.source_task_id,
+            "evidence_digest": candidate.evidence_digest,
+            "provider": "openrouter",
+            "requested_model": "typesafe/jev-1.13",
+            "resolved_model": resolved_model,
+            "fallback_reason": (
+                None if fallback_reason is None else fallback_reason.value
+            ),
+            "assignments": [
+                {
+                    "axis": item.axis.value,
+                    "key": item.key,
+                    "confidence": item.confidence,
+                    "primary": item.primary,
+                }
+                for item in resolution.assignments
+            ],
+        }
+        report = {
+            "taxonomy_version": TAXONOMY_REGISTRY.version,
+            "classifier_version": CLASSIFIER_VERSION,
+            "tasks": [task_document],
+        }
+        if apply:
+            await persist_controlled_taxonomy(
+                session,
+                tasks=[(candidate.membership.harbor_name, candidate.task)],
+                report=report,
+                report_digest=_digest(report),
+            )
+    if apply:
+        await session.flush()
+    remaining = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Task)
+        .where(
+            Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+            ~sa.exists().where(
+                TaskTaxonomyAssignment.task_id == Task.task_id,
+                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            ),
+        )
+    )
+    return ControlledBackfillReport(
+        apply=apply,
+        selected=len(candidates),
+        classified=classified,
+        fallback=fallback_total,
+        reused=sum(
+            candidate.evidence_digest in reused_digests for candidate in candidates
+        ),
+        unresolved=unresolved,
+        remaining=int(remaining or 0),
+    )
+
+
+__all__ = ["ControlledBackfillReport", "backfill_controlled_taxonomy"]

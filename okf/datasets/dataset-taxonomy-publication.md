@@ -9,20 +9,22 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-20T20:19:38Z"
+timestamp: "2026-09-22T23:30:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
+  - "packages/ge-core/src/ge_core/task_taxonomy.py"
+  - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/planning/117-beast-native-publish-spec.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
-  by: "controller"
-  at: "2026-09-22T21:10:00Z"
-  details: "Ticket 211 adds strictly validated evaluation-configuration fields to run reads and counts malformed historical identities as unresolved. Dataset taxonomy, publication state, visibility, task membership, and filtering contracts are unchanged."
-  method: "ticket 460: openapi.json gained one new CredentialProvider enum value (deepseek), the only reason this note was mapped; re-read against the dataset taxonomy and publication pipeline -- unaffected, nothing here changed. ticket 462 (2026-09-22): reviewed against this note after a change to a file this concept is also mapped to (schemas.py's AgyModelJobEnvSelectors now validates by shape instead of a frozen list; hooks.ts's judge-catalog comment now says agy is live-enumerated too); no dataset or taxonomy schema change (coverage-policy mapping only). ticket 452 (2026-09-20): GET /trials/{id}/files gained a `directory` query parameter, `directories` in TrialFileListing and a nullable `modified_at` (a shipped tree is now listed from its layer manifest, which records no mtime); openapi.json and web/src/data/trial-stream.ts follow. Re-read against services/api/src/ge_api/routers/trials.py, services/api/src/ge_api/services/trial_artifacts.py and trial-stream.ts -- the dataset taxonomy and publication pipeline is not touched by it and nothing this note documents changed. Earlier: ticket 448: web/src/data/trial-stream.ts and hooks.ts gained a reset stream event (a retried VM's preview starts over); re-reviewed, dataset taxonomy and publication is not touched by it and nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: ticket 427: reviewed against this note after a change to a file this concept is also mapped to (defer the gcpbatch registry liveness probe to the worker); ticket 425 layer B: schemas.py's REWARDKIT_JUDGE shape validator now also admits an openai/cheaperinference/<model> route; no dataset or taxonomy schema change (coverage-policy mapping only). then as before: ticket 424 (head e5b9a883, 2026-09-17T00:23:09Z): schemas.py gains CredentialModelsRead for the per-credential priced listing; no dataset or taxonomy schema change (coverage-policy mapping only); then as before: ticket 419 part A: hooks.ts terminal handling for a complete event with no trajectory; nothing this page claims changed; then as before: PR 412 r1: schemas.py gained the additive AgentCatalogModelRead.provider field; nothing this page claims changed; then as before: attested 2026-09-16: studio-load layer 2 added three vault actions (endpoints.load/unload/loadProgress) to data/hooks.ts; dataset taxonomy and publication are untouched; then as before: attested 2026-09-16 (studio-load layer 1): EndpointModelRead gained an additive load_options field and openapi.json gained the Studio load/unload/progress routes; nothing this page claims changed; then as before: attested 2026-09-15: the endpoint contract gained PATCH /settings/endpoints/{id} (EndpointUpdate) and the web endpoints.update action; nothing this page claims changed; then as before: attested 2026-09-15: the endpoint model contract gained PATCH …/models/{alias} with declared_quantization and quantization_source, and migration d4e5f6a7b8c9 (server kinds, declared quantization) is the schema head; then as before: TrialRead gains grading_judge_switchable (schemas.py, OpenAPI); dataset schemas unchanged; then as before: GradingRetryRequest gains reviewed judge selectors (schemas.py); dataset schemas unchanged; then as before: ticket 415: per-launch gcpbatch boot disk; then as before; then as before: launch-options layer 3 restacked on PR 387 r2; then as before: PR 387 r2: request validators allow options on one exact target; dataset contract unchanged; then as before: launch-options layer 2: schemas.py adds LaunchOptionRead and agent_options; dataset contract unchanged; then as before: hooks.ts start() forwards modelEffort; run outcome and dataset publication paths unchanged, web suites 1030 green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: useVault agentRoster opt-in restored for the settings module; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Re-attested after the shared web hook separated stored-credential authority from optional provider discovery. Dataset taxonomy, filters, and publication behavior are unchanged; the PR348 touched-surface gate passed 6,393 Python and 1,416 web tests."
+  by: "codex"
+  at: "2026-09-22T23:30:00Z"
+  details: "Ticket 211 adds strictly validated evaluation-configuration fields to run reads and counts malformed historical identities as unresolved; the controlled taxonomy and publication semantics remain as documented below."
+  method: "Implemented and read against the v1 controlled registry, OpenRouter adapters, retained classification report, Temporal classify-before-publish gate, atomic classification persistence, repeated-key API filters/facets, multi-select benchmark UI, and resumable operator backfill. Focused core, API, orchestrator, web, migration, OpenAPI, ruff, and mypy checks recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -34,9 +36,16 @@ depends_on:
 covers:
   - "services/api/src/ge_api/services/dataset_filters.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
   - "services/api/src/ge_api/routers/datasets.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/openapi.json"
+  - "packages/ge-core/src/ge_core/task_taxonomy.py"
+  - "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
+  - "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
+  - "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
+  - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
   - "web/src/data/dataset-client.ts"
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
@@ -49,25 +58,33 @@ supersedes:
 
 # Dataset Taxonomy and Publication Pipeline
 
-## Domain Classification Taxonomy
+## Controlled benchmark taxonomy
 
-The following are conceptual capability groupings. Persisted task domains and
-categories are free-form source metadata, not this fixed vocabulary:
+Version `v1` separates subject matter, evaluated capability, and interaction
+environment. The registry contains 12 domains, 16 capabilities, and nine
+environments with stable keys, definitions, display order, selection caps, and
+required primary assignments for domain and capability.
 
-1. **Software Engineering (SWE)**: Code editing, bug fixing, test suite generation, repository navigation (e.g. SWE-bench, APEX SWE tasks).
-2. **Office Productivity & Multi-Tool**: Spreadsheet calculations, document processing, database queries, email automation (e.g. APEX Agents).
-3. **Web & Browser Automation**: DOM interaction, multi-page workflows, visual element selection (e.g. WebArena, AgencyBench).
-4. **Data Science & Analytics**: Exploratory data analysis, machine learning model training, chart generation (e.g. DS-Bench).
-5. **Operating System & Terminal**: Linux sysadmin tasks, package compilation, configuration debugging.
+New dataset publications classify the retained task evidence after curation and
+before publication. Jev is the primary classifier and a structured model is used
+only for transport, schema, confidence, ambiguity, or capacity failures. An
+unresolved task stops publication. The canonical report is retained in the
+envelope and its classifier run plus assignments are written atomically with the
+publication.
+
+Task reads expose canonical assignment arrays while preserving scalar `domain`
+and `category` as primary-label compatibility projections. Dataset filters accept
+repeated `domain` and `capability` keys, with OR inside an axis and AND across
+axes. `category` remains a deprecated capability alias. Environment assignments
+are stored and displayed by task reads but are not a benchmark filter in v1.
 
 ## Benchmark discovery
 
 The Benchmarks screen filters current publications (one newest publication per
-name) with searchable Domain and Category selectors populated from PostgreSQL.
-The labels remain unchanged: Health, Healthcare, medicine, and medical are
-separate choices. No taxonomy backfill or synonym registry is required.
+name) with searchable multi-select Domain and Capability selectors populated from the controlled registry.
+Stable keys are stored in URLs while human labels are rendered in the controls.
 
-`GET /datasets` accepts `q`, `domain`, `category`, and `search_tasks=false`.
+`GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the deprecated `category` alias, and `search_tasks=false`.
 Keyword search is a case-insensitive literal substring of benchmark name,
 organization, or description. Opting into task search additionally examines
 member-task name, title, summary, domain, category, and tags. It never fetches
@@ -86,8 +103,7 @@ counts retain their existing visibility and grade eligibility rules. The respons
 adds nullable `matching_task_count`: populated for taxonomy or opted-in task
 search, otherwise null. `task_count` remains the full publication inventory.
 
-`GET /datasets/facets` takes the same filters and returns `domains` and
-`categories`, each containing `{value, benchmark_count}` rows. Counts represent
+`GET /datasets/facets` takes the same filters and returns `domains`, `capabilities`, and a compatibility `categories` alias, each containing stable keys, labels, values, and distinct benchmark counts. Counts represent
 distinct current benchmarks with matching visible members, not task totals. Each
 facet applies the other filters while omitting its own selection. Blank labels
 are omitted; options sort by count descending, then label.

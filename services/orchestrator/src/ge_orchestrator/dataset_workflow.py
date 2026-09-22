@@ -57,6 +57,13 @@ class CurationResult:
 
 
 @dataclass(frozen=True)
+class ClassificationResult:
+    report_digest: str
+    task_total: int
+    unresolved_total: int
+
+
+@dataclass(frozen=True)
 class PublishResult:
     status: Literal["accepted", "duplicate"]
     dataset_id: str
@@ -141,6 +148,28 @@ class DatasetPublishWorkflow:
                     non_retryable=True,
                     type="curation_incomplete",
                 )
+            if workflow.patched("dataset-controlled-taxonomy-v1"):
+                classified = await _activity(
+                    "dataset_classify", request, ClassificationResult
+                )
+                if (
+                    classified.task_total != curated.task_total
+                    or classified.unresolved_total != 0
+                ):
+                    await _activity(
+                        "dataset_mark_failed",
+                        DatasetFailureInput(
+                            run_id=request.run_id,
+                            definition_id=request.definition_id,
+                            error_code="taxonomy_classification_incomplete",
+                        ),
+                        type(None),
+                    )
+                    raise ApplicationError(
+                        "taxonomy_classification_incomplete",
+                        non_retryable=True,
+                        type="taxonomy_classification_incomplete",
+                    )
             published = await _activity("dataset_publish", request, PublishResult)
             await _activity("dataset_verify", request, type(None))
             await _start_image_publish(request)
@@ -178,6 +207,7 @@ class DatasetPublishWorkflow:
 
 
 __all__ = [
+    "ClassificationResult",
     "CurationResult",
     "DatasetCancellationInput",
     "DatasetFailureInput",

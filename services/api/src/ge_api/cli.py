@@ -47,6 +47,7 @@ from pathlib import Path, PurePosixPath
 from typing import TypedDict
 from uuid import UUID
 
+import httpx
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,6 +87,7 @@ from ge_api.services.content_store_sweep import (
     configured_content_stores,
     sweep_content_store,
 )
+from ge_api.services.controlled_taxonomy_backfill import backfill_controlled_taxonomy
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
@@ -198,6 +200,10 @@ from ge_core.adapters.factory import (
     build_services,
 )
 from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.adapters.openrouter_taxonomy import (
+    OpenRouterJevTaxonomyClassifier,
+    OpenRouterStructuredTaxonomyClassifier,
+)
 from ge_core.config import IdentityBackend, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
@@ -687,6 +693,16 @@ def build_parser() -> argparse.ArgumentParser:
     taxonomy.add_argument("--report-json", type=Path, required=True)
     taxonomy.add_argument("--apply", action="store_true")
     taxonomy.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    controlled_taxonomy = sub.add_parser(
+        "controlled-taxonomy-backfill",
+        help="Classify published benchmark tasks into the controlled taxonomy.",
+    )
+    controlled_taxonomy.add_argument("--report-json", type=Path, required=True)
+    controlled_taxonomy.add_argument("--apply", action="store_true")
+    controlled_taxonomy.add_argument("--limit", type=int, default=100)
+    controlled_taxonomy.add_argument("--concurrency", type=int, default=4)
+    controlled_taxonomy.add_argument("--as-user", default=DEFAULT_OWNER)
 
     alias = sub.add_parser(
         "dataset-taxonomy-alias-set",
@@ -1716,6 +1732,46 @@ async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:
     print(f"suggestions={len(report.suggestions)}")
     print(f"errors={len(report.errors)}")
     return 0
+
+
+async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
+    principal = await _pipeline_operator(args.as_user)
+    if principal is None:
+        return 2
+    settings = get_api_settings()
+    key = settings.taxonomy_openrouter_api_key
+    if key is None:
+        print("GE_API_TAXONOMY_OPENROUTER_API_KEY is required", file=sys.stderr)
+        return 2
+    async with httpx.AsyncClient() as client:
+        secret = key.get_secret_value()
+        async with session_scope(settings) as session:
+            stored = await _ensure_user(session, principal.user_id)
+            if not stored.is_admin:
+                print(
+                    "controlled taxonomy operation requires an admin row",
+                    file=sys.stderr,
+                )
+                return 2
+            report = await backfill_controlled_taxonomy(
+                session,
+                primary=OpenRouterJevTaxonomyClassifier(client, api_key=secret),
+                fallback=OpenRouterStructuredTaxonomyClassifier(client, api_key=secret),
+                apply=args.apply,
+                limit=args.limit,
+                concurrency=args.concurrency,
+            )
+    args.report_json.write_text(
+        json.dumps(asdict(report), sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+    print(f"selected={report.selected}")
+    print(f"classified={report.classified}")
+    print(f"fallback={report.fallback}")
+    print(f"reused={report.reused}")
+    print(f"unresolved={report.unresolved}")
+    print(f"remaining={report.remaining}")
+    return 4 if report.unresolved else 0
 
 
 async def _run_dataset_taxonomy_alias_set(args: argparse.Namespace) -> int:
@@ -3298,6 +3354,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset_images(args)
         if args.command == "dataset-taxonomy-backfill":
             return await _run_dataset_taxonomy_backfill(args)
+        if args.command == "controlled-taxonomy-backfill":
+            return await _run_controlled_taxonomy_backfill(args)
         if args.command == "dataset-taxonomy-alias-set":
             return await _run_dataset_taxonomy_alias_set(args)
         if args.command == "dataset":

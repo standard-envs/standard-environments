@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 from uuid import UUID
 
+import httpx
 import sqlalchemy as sa
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -58,18 +59,32 @@ from ge_api.services.harbor_dataset_publish import (
 )
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
+from ge_core.adapters.openrouter_taxonomy import (
+    OpenRouterJevTaxonomyClassifier,
+    OpenRouterStructuredTaxonomyClassifier,
+)
 from ge_core.config import get_settings
 from ge_core.dataset_pipeline import (
     DatasetPipelineDefinition as DatasetPipelineContract,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 
 from .dataset_workflow import (
+    ClassificationResult,
     CurationResult,
     DatasetCancellationInput,
     DatasetFailureInput,
     DatasetWorkflowInput,
     PublishResult,
+)
+from .taxonomy_classification import (
+    REPORT_NAME,
+    TaxonomyClassificationRefused,
+    build_report,
+    read_report,
+    require_report_matches_manifest,
+    write_report,
 )
 
 
@@ -378,8 +393,18 @@ def _task_total(manifest: Path) -> int:
 
 
 class DatasetActivities:
-    def __init__(self, settings: ApiSettings | None = None) -> None:
+    def __init__(
+        self,
+        settings: ApiSettings | None = None,
+        *,
+        taxonomy_primary: TaxonomyClassifier | None = None,
+        taxonomy_fallback: TaxonomyClassifier | None = None,
+    ) -> None:
         self._settings = settings or get_api_settings()
+        if (taxonomy_primary is None) != (taxonomy_fallback is None):
+            raise ValueError("both taxonomy classifiers must be provided together")
+        self._taxonomy_primary = taxonomy_primary
+        self._taxonomy_fallback = taxonomy_fallback
 
     async def _context(self, request: DatasetWorkflowInput) -> _Context:
         try:
@@ -681,6 +706,76 @@ class DatasetActivities:
             failure_total=failures,
         )
 
+    @activity.defn(name="dataset_classify")
+    async def classify(self, request: DatasetWorkflowInput) -> ClassificationResult:
+        context = await self._context(request)
+        manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
+        try:
+            manifest = json.loads(await asyncio.to_thread(manifest_path.read_bytes))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ApplicationError(
+                "taxonomy_manifest_invalid",
+                type="taxonomy_manifest_invalid",
+                non_retryable=True,
+            ) from exc
+        if not isinstance(manifest, dict):
+            raise ApplicationError(
+                "taxonomy_manifest_invalid",
+                type="taxonomy_manifest_invalid",
+                non_retryable=True,
+            )
+        report_path = context.envelope_root / REPORT_NAME
+        try:
+            if report_path.is_file():
+                report = await asyncio.to_thread(read_report, report_path)
+            elif self._taxonomy_primary is not None:
+                assert self._taxonomy_fallback is not None
+                report = await build_report(
+                    context.envelope_root,
+                    manifest,
+                    self._taxonomy_primary,
+                    self._taxonomy_fallback,
+                )
+                await asyncio.to_thread(write_report, report_path, report)
+            else:
+                key = self._settings.taxonomy_openrouter_api_key
+                if key is None:
+                    raise TaxonomyClassificationRefused(
+                        "taxonomy_classifier_not_configured"
+                    )
+                async with httpx.AsyncClient() as client:
+                    secret = key.get_secret_value()
+                    report = await build_report(
+                        context.envelope_root,
+                        manifest,
+                        OpenRouterJevTaxonomyClassifier(client, api_key=secret),
+                        OpenRouterStructuredTaxonomyClassifier(client, api_key=secret),
+                    )
+                await asyncio.to_thread(write_report, report_path, report)
+            require_report_matches_manifest(report, manifest)
+        except FileExistsError:
+            report = await asyncio.to_thread(read_report, report_path)
+            require_report_matches_manifest(report, manifest)
+        except TaxonomyClassificationRefused as exc:
+            raise ApplicationError(
+                exc.code,
+                type=exc.code,
+                non_retryable=True,
+            ) from exc
+        result = ClassificationResult(
+            report_digest=report.digest,
+            task_total=len(report.tasks),
+            unresolved_total=0,
+        )
+        await self._update(
+            request.run_id,
+            stage="classify",
+            taxonomy_report_digest=result.report_digest,
+            classification_total=result.task_total,
+            classification_unresolved_total=result.unresolved_total,
+        )
+        return result
+
     async def _publish_once(self, context: _Context, run_id: str) -> PublishResult:
         expected_digest = context.run.manifest_digest
         if expected_digest is None:
@@ -691,6 +786,33 @@ class DatasetActivities:
             )
         admission_report = await self._load_admission_report(context, run_id)
         await self._require_retained_report(context, admission_report)
+        taxonomy_report = None
+        if getattr(context.run, "taxonomy_report_digest", None) is not None:
+            try:
+                taxonomy_report = await asyncio.to_thread(
+                    read_report, context.envelope_root / REPORT_NAME
+                )
+                manifest_path = (
+                    context.envelope_root / "harbor-dataset-manifest.v1.json"
+                )
+                manifest = json.loads(await asyncio.to_thread(manifest_path.read_bytes))
+                if not isinstance(manifest, dict):
+                    raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
+                require_report_matches_manifest(taxonomy_report, manifest)
+                if taxonomy_report.digest != context.run.taxonomy_report_digest:
+                    raise TaxonomyClassificationRefused("taxonomy_report_invalid")
+            except (
+                TaxonomyClassificationRefused,
+                OSError,
+                UnicodeDecodeError,
+                json.JSONDecodeError,
+            ) as exc:
+                code = (
+                    exc.code
+                    if isinstance(exc, TaxonomyClassificationRefused)
+                    else "taxonomy_report_invalid"
+                )
+                raise ApplicationError(code, type=code, non_retryable=True) from exc
         async with session_scope(self._settings) as session:
             user = await session.get(User, context.run.requested_by)
             if user is None or not user.role.value == "admin":
@@ -709,6 +831,12 @@ class DatasetActivities:
             principal=principal,
             storage=storage,
             session_scope=lambda: session_scope(self._settings),
+            taxonomy_report=(
+                None if taxonomy_report is None else taxonomy_report.document
+            ),
+            taxonomy_report_digest=(
+                None if taxonomy_report is None else taxonomy_report.digest
+            ),
         )
         # Snapshot copies go next to the envelopes on the big disk, never the
         # quota'd tmpfs tempfile picks by default (apex-agents-v1.1, 2026-09-10:
@@ -840,6 +968,7 @@ class DatasetActivities:
             self.prepare,
             self.convert,
             self.curate,
+            self.classify,
             self.publish,
             self.verify,
             self.replay,

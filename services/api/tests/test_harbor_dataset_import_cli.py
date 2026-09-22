@@ -192,6 +192,28 @@ def test_taxonomy_backfill_cli_parses_audit_arguments(tmp_path: Path) -> None:
     assert args.apply is True
 
 
+def test_controlled_taxonomy_backfill_cli_parses_batch_limits(tmp_path: Path) -> None:
+    report = tmp_path / "controlled.json"
+
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(report),
+            "--limit",
+            "25",
+            "--concurrency",
+            "3",
+            "--apply",
+        ]
+    )
+
+    assert args.report_json == report
+    assert args.limit == 25
+    assert args.concurrency == 3
+    assert args.apply is True
+
+
 async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

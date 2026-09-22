@@ -1481,9 +1481,12 @@ class DatasetPipelineRunRead(ORMModel):
     force_add: bool
     conversion_identity: str
     manifest_digest: str | None
+    taxonomy_report_digest: str | None
     publication_dataset_id: UUID | None
     task_total: int | None
     failure_total: int | None
+    classification_total: int | None
+    classification_unresolved_total: int | None
     logical_bytes: int | None
     unique_bytes: int | None
     dedup_ratio: float | None
