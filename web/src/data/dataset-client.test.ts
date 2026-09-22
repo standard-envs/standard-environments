@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DERIVED_CORPUS_ID,
   DatasetRequestError,
+  datasetFilterParams,
   fetchBenchmarkTaskNames,
   fetchCorpusTaskPage,
   fetchDataset,
+  fetchDatasetFacets,
   fetchDatasets,
   fetchTaxonomyFacets,
   fetchTaskInspection,
@@ -49,6 +51,31 @@ const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const UNCOVERED_TASK_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const ARCHIVE = `sha256:${"b".repeat(64)}`;
+
+describe("benchmark taxonomy filters", () => {
+  it("serializes repeated domain and capability values", () => {
+    const params = datasetFilterParams({
+      domain: ["health-medicine", "natural-sciences"],
+      capability: ["research", "analysis-reasoning"],
+    });
+
+    expect(params.getAll("domain")).toEqual(["health-medicine", "natural-sciences"]);
+    expect(params.getAll("capability")).toEqual(["research", "analysis-reasoning"]);
+  });
+
+  it("normalizes keyed facet labels and falls back to legacy categories", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      domains: [{ key: "health-medicine", label: "Health & Medicine", benchmark_count: 2 }],
+      categories: [{ value: "Research", benchmark_count: 1 }],
+    })));
+
+    await expect(fetchDatasetFacets()).resolves.toEqual({
+      domains: [{ key: "health-medicine", label: "Health & Medicine", value: "health-medicine", benchmark_count: 2 }],
+      capabilities: [{ key: "Research", label: "Research", value: "Research", benchmark_count: 1 }],
+      categories: [{ key: "Research", label: "Research", value: "Research", benchmark_count: 1 }],
+    });
+  });
+});
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
