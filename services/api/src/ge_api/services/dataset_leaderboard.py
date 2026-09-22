@@ -52,20 +52,35 @@ async def dataset_leaderboard(
         return DatasetLeaderboard([], 0, 0)
 
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
-    retry = sa.orm.aliased(JobSubmission)
-    lineage_attempts = (
-        sa.select(sa.func.count())
-        .select_from(retry)
-        .where(
-            retry.retry_of_trial_id == JobSubmission.retry_of_trial_id,
-            retry.kind == HARBOR_RUN_KIND,
+    lineage = (
+        sa.select(
+            JobSubmission.job_id.label("leaf_job_id"),
+            JobSubmission.retry_of_trial_id.label("parent_trial_id"),
+            sa.literal(1).label("depth"),
         )
+        .where(JobSubmission.kind == HARBOR_RUN_KIND)
+        .cte("regrade_lineage", recursive=True)
+    )
+    parent_trial = sa.orm.aliased(Trial)
+    parent_submission = sa.orm.aliased(JobSubmission)
+    lineage = lineage.union_all(
+        sa.select(
+            lineage.c.leaf_job_id,
+            parent_submission.retry_of_trial_id,
+            lineage.c.depth + 1,
+        )
+        .join(parent_trial, parent_trial.trial_id == lineage.c.parent_trial_id)
+        .join(parent_submission, parent_submission.job_id == parent_trial.job_id)
+        .where(
+            lineage.c.parent_trial_id.is_not(None),
+            parent_submission.kind == HARBOR_RUN_KIND,
+        )
+    )
+    attempt_count = (
+        sa.select(sa.func.max(lineage.c.depth))
+        .where(lineage.c.leaf_job_id == JobSubmission.job_id)
         .correlate(JobSubmission)
         .scalar_subquery()
-    )
-    attempt_count = sa.case(
-        (JobSubmission.retry_of_trial_id.is_not(None), lineage_attempts + 1),
-        else_=1,
     )
     imported = sa.exists().where(
         CliJobImport.job_id == Trial.job_id,
@@ -142,11 +157,8 @@ async def dataset_leaderboard(
         .having(sa.func.count() == task_count)
         .cte("complete_community_rounds")
     )
-    total = int(
-        await session.scalar(sa.select(sa.func.count()).select_from(rounds)) or 0
-    )
     result = await session.execute(
-        sa.select(rounds)
+        sa.select(rounds, sa.func.count().over().label("total"))
         .order_by(
             rounds.c.score.desc(),
             rounds.c.completed_at.desc(),
@@ -156,8 +168,16 @@ async def dataset_leaderboard(
         .limit(limit)
         .offset(offset)
     )
+    result_rows = list(result.mappings())
+    total = (
+        int(result_rows[0]["total"])
+        if result_rows
+        else int(
+            await session.scalar(sa.select(sa.func.count()).select_from(rounds)) or 0
+        )
+    )
     rows = []
-    for row in result.mappings():
+    for row in result_rows:
         rows.append(
             DatasetLeaderboardRow(
                 configuration=EvaluationConfigurationRead.model_validate(

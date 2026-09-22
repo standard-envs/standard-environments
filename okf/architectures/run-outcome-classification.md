@@ -428,7 +428,7 @@ score.
 
 Rows rank by mean primary `reward`, then completion time. They expose model,
 provider, harness/version, reasoning effort, judge selectors, snapshot number,
-attempt/regrade count, imported-evidence count, and completion time. The library
+full-lineage attempt/regrade count, imported-evidence count, and completion time. The library
 also renders every admitted agent option and exposes
 the configuration digest on the row, so identities that differ only by judge or
 option never look identical. Cost and runtime are summed from the trials that

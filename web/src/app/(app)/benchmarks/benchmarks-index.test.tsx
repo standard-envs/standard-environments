@@ -230,6 +230,19 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByRole("table", { name: "Benchmark leaderboard" })).toBeNull();
   });
 
+  it("shows a leaderboard request error inline", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockRejectedValue(
+      new Error("leaderboard failed"),
+    );
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("leaderboard failed");
+  });
+
   it("uses the server total instead of the number of loaded cards", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue({
       items: [APEX_AGENTS],

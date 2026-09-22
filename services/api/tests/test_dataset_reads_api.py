@@ -31,10 +31,12 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    CLI_TASK_RUN,
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CatalogApp,
+    CliJobImport,
     Dataset,
     Job,
     JobSubmission,
@@ -469,7 +471,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert empty.json()["items"] == []
 
     completing = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
-    await _score(
+    completing_trial = await _score(
         session,
         completing,
         tasks[2],
@@ -479,15 +481,46 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         finished_at=first_time,
         cost_usd=3.0,
     )
+    session.add(
+        CliJobImport(
+            job_id=completing.job_id,
+            projection_kind=CLI_TASK_RUN,
+            source_harbor_job_id=uuid4(),
+            source_trial_id=completing_trial.trial_id,
+            source_job_digest=_digest("imported-source-job"),
+            source_trial_digest=_digest("imported-source-trial"),
+            source_report_digest=None,
+            executed_task_digest=tasks[2].digest,
+            canonical_task_id=tasks[2].task_id,
+            canonical_task_digest=tasks[2].digest,
+            dataset_id=two_publications["alpha"],
+            artifact_ref="gs://benchmark/imported-trial",
+            importer_version="test",
+        )
+    )
     assert first_trial is not None
     regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
     regrade.retry_of_trial_id = first_trial.trial_id
     await session.flush()
-    await _score(
+    first_regrade_trial = await _score(
         session,
         regrade,
         tasks[0],
         seed="first-0-regrade",
+        value=0.8,
+        config_version="1.0.0",
+        finished_at=first_time,
+        cost_usd=1.0,
+        include_runtime=True,
+    )
+    second_regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    second_regrade.retry_of_trial_id = first_regrade_trial.trial_id
+    await session.flush()
+    await _score(
+        session,
+        second_regrade,
+        tasks[0],
+        seed="first-0-second-regrade",
         value=0.8,
         config_version="1.0.0",
         finished_at=first_time,
@@ -533,7 +566,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         120.0,
         2,
     )
-    assert (first["attempt_count"], first["imported_task_count"]) == (4, 0)
+    assert (first["attempt_count"], first["imported_task_count"]) == (5, 1)
     assert second["round_number"] == 2
     assert second["score"] == pytest.approx(0.2)
     assert (second["cost_usd"], second["cost_covered_tasks"]) == (None, 0)
