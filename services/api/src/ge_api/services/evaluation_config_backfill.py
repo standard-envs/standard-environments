@@ -8,7 +8,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobEnv, Trial
+from ge_api.db.tables import JobEnv, JobSubmission, Trial
 from ge_api.services.evaluation_config import JUDGE_ENV_NAMES, evaluation_config
 
 
@@ -52,6 +52,15 @@ async def backfill_evaluation_configs(
 
     job_ids = {trial.job_id for trial in trials if trial.job_id is not None}
     env_by_job: dict[UUID, dict[str, str]] = {}
+    if job_ids and not dry_run:
+        list(
+            await session.scalars(
+                sa.select(JobSubmission.job_id)
+                .where(JobSubmission.job_id.in_(job_ids))
+                .order_by(JobSubmission.job_id)
+                .with_for_update()
+            )
+        )
     if job_ids:
         env_rows = await session.execute(
             sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
@@ -73,6 +82,8 @@ async def backfill_evaluation_configs(
                 judge_env=(
                     env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
                 ),
+                credential_source=trial.credential_source,
+                resolved_model_name=trial.resolved_model_name,
             )
         except (TypeError, ValueError, OverflowError):
             document = None

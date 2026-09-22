@@ -18,6 +18,7 @@ from ge_core.models.job_env import (
     judge_provider_for_selector,
     safe_job_env_selectors,
 )
+from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
@@ -37,18 +38,18 @@ def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] 
     agent = config.get("agent")
     if not isinstance(agent, Mapping):
         return {}
-    kwargs = agent.get("kwargs")
-    if not isinstance(kwargs, Mapping):
+    if "kwargs" not in agent:
         return {}
+    kwargs = agent["kwargs"]
+    if not isinstance(kwargs, Mapping):
+        return None
     try:
         admitted = {option.name for option in user_facing_launch_options(harness)}
+        if any(not isinstance(name, str) or name not in admitted for name in kwargs):
+            return None
         validated = admit_launch_options(
             harness,
-            {
-                name: value
-                for name, value in kwargs.items()
-                if isinstance(name, str) and name in admitted
-            },
+            dict(kwargs),
         )
         return {name: value for name, value in validated.items()}
     except (ImportError, ValueError):
@@ -59,6 +60,7 @@ def _model_identity(
     harness: str,
     config: Mapping[str, Any],
     model_info: Mapping[str, Any],
+    resolved_model_name: str | None,
 ) -> tuple[str, str] | None:
     """Return the requested route identity after validating observed evidence."""
     observed_name = _text(model_info.get("name"))
@@ -68,12 +70,30 @@ def _model_identity(
     if requested is None:
         if observed_name is None or observed_provider is None:
             return None
-        return observed_provider, observed_name
+        model_name = resolved_model_name or observed_name
+        return observed_provider, model_name.removeprefix(f"{observed_provider}/")
+    if resolved_model_name is not None and resolved_model_name == observed_name:
+        provider_name, separator, model_name = resolved_model_name.partition("/")
+        if separator and observed_provider == provider_name:
+            return provider_name, model_name
 
     try:
         channel = gateway_channel_for(harness)
     except ValueError:
-        return None
+        provider = provider_row_for_harness(harness)
+        if provider is None:
+            return None
+        expected_prefix = f"{provider.harbor_model_prefix}/"
+        if not requested.startswith(expected_prefix):
+            return None
+        model_name = requested.removeprefix(expected_prefix)
+        if (
+            not provider.admits_model(model_name)
+            or observed_name != model_name
+            or observed_provider != provider.harbor_model_prefix
+        ):
+            return None
+        return provider.harbor_model_prefix, resolved_model_name or model_name
     gateway_model = requested
     prefix = channel.harbor_model_prefix
     if prefix is not None:
@@ -90,17 +110,24 @@ def _model_identity(
         return "self-hosted", gateway_model
     if is_platform_gateway_model(gateway_model):
         gateway_provider = gateway_provider_for_model(gateway_model)
-        return gateway_provider.id, gateway_model.partition("/")[2]
+        model_name = resolved_model_name or gateway_model.partition("/")[2]
+        prefix = f"{gateway_provider.id}/"
+        return gateway_provider.id, model_name.removeprefix(prefix)
     provider_name, separator, model_name = gateway_model.partition("/")
     if separator:
-        return provider_name, model_name
-    return observed_provider or channel.harbor_provider, gateway_model
+        resolved = resolved_model_name or model_name
+        return provider_name, resolved.removeprefix(f"{provider_name}/")
+    provider_name = observed_provider or channel.harbor_provider
+    resolved = resolved_model_name or gateway_model
+    return provider_name, resolved.removeprefix(f"{provider_name}/")
 
 
 def evaluation_config(
     trial_payload: Mapping[str, Any],
     *,
     judge_env: Mapping[str, str] | None = None,
+    credential_source: CredentialSource = CredentialSource.UNKNOWN,
+    resolved_model_name: str | None = None,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None."""
     if not isinstance(trial_payload, Mapping):
@@ -118,7 +145,7 @@ def evaluation_config(
 
     config = trial_payload.get("config")
     config = config if isinstance(config, Mapping) else {}
-    identity = _model_identity(harness, config, model_info)
+    identity = _model_identity(harness, config, model_info, resolved_model_name)
     if identity is None:
         return None
     model_provider, model_name = identity
@@ -150,6 +177,7 @@ def evaluation_config(
         "model_name": model_name,
         "harness": harness,
         "harness_version": harness_version,
+        "credential_source": credential_source.value,
         "reasoning_effort": effort,
         "agent_options": options,
         "judge": {

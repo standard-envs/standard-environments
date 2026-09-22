@@ -14,6 +14,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
 )
+from ge_core.models.market import CredentialSource
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
 
@@ -117,6 +118,33 @@ async def test_canonical_model_identity_preserves_the_funding_provider(
     assert trial is not None
     assert trial.model_name == "cheaperinference/gpt-4.1-nano"
     assert trial.model_provider == "cheaperinference"
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_name"] == "gpt-4.1-nano"
+
+
+async def test_evaluation_identity_keeps_first_persisted_funding_source(
+    session, users
+) -> None:
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["credential_source"] == "byo_oauth"
 
 
 async def test_untrusted_trajectory_steps_cannot_clear_no_model_call_failure(

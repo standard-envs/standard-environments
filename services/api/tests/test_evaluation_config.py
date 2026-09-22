@@ -1,5 +1,6 @@
 from ge_api.db.tables import Trial
 from ge_api.services.evaluation_config import evaluation_config
+from ge_core.models.market import CredentialSource
 
 
 def test_unresolved_configuration_uses_database_null() -> None:
@@ -18,22 +19,20 @@ def payload(*, effort: str | None = "high", version: str | None = "1.2.3") -> di
         },
         "config": {
             "agent": {
-                "kwargs": {
-                    **kwargs,
-                    "permission_mode": "dangerously-public-secret",
-                }
+                "kwargs": kwargs,
             }
         },
     }
 
 
-def test_configuration_is_stable_and_keeps_only_admitted_options() -> None:
+def test_configuration_is_stable_and_keeps_admitted_options() -> None:
+    configured = payload()
     first = evaluation_config(
-        payload(),
+        configured,
         judge_env={"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.5"},
     )
     second = evaluation_config(
-        payload(),
+        configured,
         judge_env={"REWARDKIT_MODEL": "gpt-5.5", "REWARDKIT_JUDGE": "codex"},
     )
 
@@ -42,8 +41,21 @@ def test_configuration_is_stable_and_keeps_only_admitted_options() -> None:
     document, digest = first
     assert document["reasoning_effort"] == "high"
     assert document["agent_options"] == {"max_turns": 12, "reasoning_effort": "high"}
-    assert "permission_mode" not in str(document)
     assert digest.startswith("sha256:")
+
+
+def test_untracked_agent_options_leave_configuration_unresolved() -> None:
+    trial = payload()
+    trial["config"]["agent"]["kwargs"]["permission_mode"] = "dangerously-public-secret"
+
+    assert evaluation_config(trial) is None
+
+
+def test_malformed_agent_options_leave_configuration_unresolved() -> None:
+    malformed = payload()
+    malformed["config"]["agent"]["kwargs"] = "invalid"
+
+    assert evaluation_config(malformed) is None
 
 
 def test_absent_effort_is_the_provider_default() -> None:
@@ -95,9 +107,14 @@ def test_codex_judge_effort_changes_the_configuration_identity() -> None:
 
 
 def test_harness_version_and_judge_change_compatibility() -> None:
-    original = evaluation_config(payload())
-    changed_version = evaluation_config(payload(version="1.2.4"))
-    changed_judge = evaluation_config(payload(), judge_env={"REWARDKIT_JUDGE": "agy"})
+    original_payload = payload()
+    changed_version_payload = payload(version="1.2.4")
+    changed_judge_payload = payload()
+    original = evaluation_config(original_payload)
+    changed_version = evaluation_config(changed_version_payload)
+    changed_judge = evaluation_config(
+        changed_judge_payload, judge_env={"REWARDKIT_JUDGE": "agy"}
+    )
 
     assert original is not None
     assert changed_version is not None
@@ -134,6 +151,7 @@ def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None
         "model_info": {"name": alias, "provider": None},
     }
     trial["config"]["agent"]["model_name"] = alias
+    trial["config"]["agent"]["kwargs"] = {}
 
     projected = evaluation_config(trial)
 
@@ -147,3 +165,50 @@ def test_requested_route_must_match_observed_model_evidence() -> None:
     trial["config"]["agent"]["model_name"] = "anthropic/claude-opus-5"
 
     assert evaluation_config(trial) is None
+
+
+def test_direct_cli_identity_uses_the_provider_registry() -> None:
+    trial = {
+        "agent_info": {
+            "name": "antigravity-cli",
+            "version": "0.22.0",
+            "model_info": {
+                "provider": "antigravity",
+                "name": "gemini-3.8-flash-high",
+            },
+        },
+        "config": {
+            "agent": {
+                "model_name": "antigravity/gemini-3.8-flash-high",
+            }
+        },
+    }
+
+    projected = evaluation_config(trial)
+
+    assert projected is not None
+    assert projected[0]["model_provider"] == "antigravity"
+    assert projected[0]["model_name"] == "gemini-3.8-flash-high"
+
+
+def test_funding_source_changes_configuration_identity() -> None:
+    trial = payload()
+
+    oauth = evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH)
+    api_key = evaluation_config(trial, credential_source=CredentialSource.BYO_API_KEY)
+
+    assert oauth is not None and api_key is not None
+    assert oauth[0]["credential_source"] == "byo_oauth"
+    assert api_key[0]["credential_source"] == "byo_api_key"
+    assert oauth[1] != api_key[1]
+
+
+def test_resolved_model_identity_replaces_a_moving_alias() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/sonnet"
+    trial["agent_info"]["model_info"]["name"] = "sonnet"
+
+    projected = evaluation_config(trial, resolved_model_name="claude-sonnet-5")
+
+    assert projected is not None
+    assert projected[0]["model_name"] == "claude-sonnet-5"

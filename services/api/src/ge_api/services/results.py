@@ -1142,7 +1142,21 @@ async def ingest_trial_result(
             "provider": _canonical_model_provider or "openai",
         }
         agent_info = {**agent_info, "model_info": model_info}
-        scrubbed_trial = {**scrubbed_trial, "agent_info": agent_info}
+        config = scrubbed_trial.get("config") or {}
+        if not isinstance(config, dict):
+            config = {}
+        agent = config.get("agent") or {}
+        if not isinstance(agent, dict):
+            agent = {}
+        config = {
+            **config,
+            "agent": {**agent, "model_name": _canonical_model_name},
+        }
+        scrubbed_trial = {
+            **scrubbed_trial,
+            "agent_info": agent_info,
+            "config": config,
+        }
     exception_info = scrubbed_trial.get("exception_info") or {}
     if not isinstance(exception_info, dict):
         exception_info = {
@@ -1250,7 +1264,21 @@ async def ingest_trial_result(
                 )
             ).tuples()
         }
-    evaluated = evaluation_config(scrubbed_trial, judge_env=judge_env)
+    resolved_model_name = _canonical_model_name or _credential_free(
+        evidence.resolved_model_name, scrub
+    )
+    existing_source = await session.scalar(
+        sa.select(Trial.credential_source)
+        .where(Trial.trial_id == trial_id)
+        .with_for_update()
+    )
+    configuration_source = existing_source or effective_source
+    evaluated = evaluation_config(
+        scrubbed_trial,
+        judge_env=judge_env,
+        credential_source=configuration_source,
+        resolved_model_name=resolved_model_name,
+    )
 
     values: dict[str, Any] = {
         "trial_id": trial_id,
@@ -1268,8 +1296,7 @@ async def ingest_trial_result(
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
-        "resolved_model_name": _canonical_model_name
-        or _credential_free(evidence.resolved_model_name, scrub),
+        "resolved_model_name": resolved_model_name,
         "evaluation_config": evaluated[0] if evaluated is not None else None,
         "evaluation_config_digest": evaluated[1] if evaluated is not None else None,
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
@@ -1303,6 +1330,23 @@ async def ingest_trial_result(
     )
     if persisted_source is None:  # pragma: no cover -- NOT NULL + RETURNING
         raise RuntimeError("trial credential provenance was not persisted")
+    if persisted_source != configuration_source:
+        evaluated = evaluation_config(
+            scrubbed_trial,
+            judge_env=judge_env,
+            credential_source=persisted_source,
+            resolved_model_name=resolved_model_name,
+        )
+        await session.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial_id)
+            .values(
+                evaluation_config=evaluated[0] if evaluated is not None else None,
+                evaluation_config_digest=(
+                    evaluated[1] if evaluated is not None else None
+                ),
+            )
+        )
 
     # Reward dimensions need their raw identity until collision detection has
     # compared it with the scrubbed key. Passing the already-walked document

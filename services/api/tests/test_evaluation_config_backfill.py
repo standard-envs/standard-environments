@@ -41,7 +41,6 @@ def _trial(
                     "kwargs": {
                         "reasoning_effort": "xhigh",
                         "web_search": "live",
-                        "secret": "never-project-this",
                     }
                 }
             },
@@ -87,6 +86,7 @@ async def test_backfill_projects_safe_config_and_judge_selectors(
     await session.refresh(trial)
     assert trial.evaluation_config is not None
     assert trial.evaluation_config["reasoning_effort"] == "xhigh"
+    assert trial.evaluation_config["credential_source"] == "unknown"
     assert trial.evaluation_config["agent_options"] == {
         "reasoning_effort": "xhigh",
         "web_search": "live",
@@ -129,10 +129,10 @@ async def test_backfill_isolates_malformed_historical_payloads(
 
     real_evaluation_config = backfill_service.evaluation_config
 
-    def fail_one_payload(payload, *, judge_env=None):
+    def fail_one_payload(payload, **kwargs):
         if payload is malformed.harbor_payload:
             raise TypeError("historical payload shape")
-        return real_evaluation_config(payload, judge_env=judge_env)
+        return real_evaluation_config(payload, **kwargs)
 
     monkeypatch.setattr(backfill_service, "evaluation_config", fail_one_payload)
     report = await backfill_evaluation_configs(session)
@@ -154,6 +154,85 @@ async def test_backfill_isolates_non_mapping_historical_payloads(
 
     assert report.unresolved_trial_ids == [malformed.trial_id]
     assert report.projected_trial_ids == [resolved.trial_id]
+
+
+async def test_backfill_leaves_untracked_agent_options_unresolved(
+    session, users
+) -> None:
+    trial = _trial()
+    trial.harbor_payload["config"]["agent"]["kwargs"]["disallowed_tools"] = (
+        "WebSearch,WebFetch"
+    )
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is None
+
+
+async def test_backfill_uses_the_resolved_cli_model_identity(session, users) -> None:
+    trial = _trial()
+    trial.harbor_payload["config"]["agent"]["model_name"] = "openai/best"
+    trial.harbor_payload["agent_info"]["model_info"] = {
+        "provider": "openai",
+        "name": "best",
+    }
+    trial.resolved_model_name = "gpt-5.5"
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_name"] == "gpt-5.5"
+
+
+async def test_backfill_locks_job_before_reading_judge_selectors(
+    session, users, monkeypatch
+) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    session.add(_trial(job_id=job_id))
+    await session.flush()
+
+    original_scalars = AsyncSession.scalars
+    original_execute = AsyncSession.execute
+    parent_locked = False
+
+    async def scalars_with_lock_check(self, statement, *args, **kwargs):
+        nonlocal parent_locked
+        if "FROM job_submissions" in str(statement):
+            parent_locked = statement._for_update_arg is not None
+        return await original_scalars(self, statement, *args, **kwargs)
+
+    async def execute_after_lock(self, statement, *args, **kwargs):
+        if "FROM job_env" in str(statement):
+            assert parent_locked
+        return await original_execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "scalars", scalars_with_lock_check)
+    monkeypatch.setattr(AsyncSession, "execute", execute_after_lock)
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected == 1
+    assert parent_locked
 
 
 async def test_trial_evaluation_configuration_constraints(session, users) -> None:
