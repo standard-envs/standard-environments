@@ -14,12 +14,15 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_studio_lane_admission import _endpoint, _job
 
+from ge_api.db.tables.endpoints import ModelEndpoint
 from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import Settings
+from ge_core.models.self_hosted import EndpointStatus
 from ge_core.ports.runner import RunStatus
 from ge_worker.studio_admission import _studio_load_outcome, studio_admission_for_tick
 
@@ -35,6 +38,8 @@ class _StudioServer:
         self.model_id = model_id
         self.display_name = display_name
         self.parallel_slots = parallel_slots
+        #: The GGUF variant every route reports, as the recorded fixtures do.
+        self.quant = "UD-IQ1_M"
         self.active_model: str | None = None
         self.fail_load = False
         self.fail_message: str | None = None
@@ -72,7 +77,7 @@ class _StudioServer:
                 "context_length": json_body["max_seq_length"],
                 "native_context_length": json_body["max_seq_length"],
                 "parallel_slots": self.parallel_slots,
-                "gguf_variant": "UD-IQ1_M",
+                "gguf_variant": self.quant,
             }
             return HttpResponse(200, json.dumps(body).encode())
         if method == "GET" and path == "/v1/status":
@@ -81,7 +86,7 @@ class _StudioServer:
                 "model_identifier": self.active_model,
                 "loaded": [],
                 "is_gguf": self.active_model is not None,
-                "gguf_variant": "UD-IQ1_M" if self.active_model else None,
+                "gguf_variant": self.quant if self.active_model else None,
                 "llama_cpp_installed_tag": "b10909",
                 "parallel_slots": self.parallel_slots if self.active_model else None,
             }
@@ -94,7 +99,7 @@ class _StudioServer:
                         "object": "model",
                         "owned_by": "unsloth-studio",
                         "loaded": self.active_model == self.model_id,
-                        "quant": "UD-IQ1_M",
+                        "quant": self.quant,
                         "display_name": self.display_name,
                     }
                 ]
@@ -901,3 +906,271 @@ def test_a_studio_error_is_scrubbed_of_the_endpoint_key_it_was_sent() -> None:
 
     key = "studio-endpoint-key-" + "a1B2c3D4" * 3
     assert key not in _truncate_error(f"401 for {key}", (key,))
+
+
+async def test_a_load_that_changes_the_quantization_fails_the_job_instead_of_admitting(
+    session, users
+) -> None:
+    """Codex P1 (ticket 440): the post-load refresh can rewrite the alias's
+    quantization; the run was frozen against the old one and must not launch."""
+    alias = "sh-00000140-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-q",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    server.quant = "UD-Q4_K_XL"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+
+    first = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    assert first.blocked_job_ids == [job_id]
+    await load_jobs[endpoint.endpoint_id].task
+    assert load_jobs[endpoint.endpoint_id].state == "loaded"
+    # The worker's next tick opens a fresh session; drop the setup's cached rows.
+    session.expire_all()
+
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    assert job_id not in second.reservations
+    assert second.load_failures[job_id] == (
+        f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
+        "UD-Q4_K_XL; submit a new run",
+        False,
+    )
+
+
+async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drifted(
+    session, users
+) -> None:
+    """PR 479 (Codex P1): the check must not depend on this process having done
+    the load; a fresh registry (restart, sibling replica, manual reload) refuses too."""
+    alias = "sh-00000142-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-s",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    server.quant = "UD-Q4_K_XL"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    first = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    assert first.blocked_job_ids == [job_id]
+    await load_jobs[endpoint.endpoint_id].task
+    session.expire_all()
+
+    # The next tick runs in a process that never saw the load.
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs={}, transport=server
+    )
+
+    assert job_id not in second.reservations
+    assert second.load_failures[job_id] == (
+        f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
+        "UD-Q4_K_XL; submit a new run",
+        False,
+    )
+
+
+async def test_a_recovered_studio_endpoint_still_marked_disconnected_admits(
+    session, users
+) -> None:
+    """PR 479 round 2 (Codex P2): a prior full probe marked the endpoint
+    DISCONNECTED, the server is back, and this tick's live refresh proved the
+    model; the frozen-route check must not fail the job on the stale status."""
+    alias = "sh-00000143-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-t",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    first = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    assert first.blocked_job_ids == [job_id]
+    await load_jobs[endpoint.endpoint_id].task
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+        .values(status=EndpointStatus.DISCONNECTED)
+    )
+    session.expire_all()
+
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    assert second.load_failures == {}
+    assert job_id in second.reservations
+
+
+async def test_a_studio_side_reload_to_another_variant_is_refused_without_a_worker_load(
+    session, users
+) -> None:
+    """PR 479 round 3 (Codex P1): the operator reloaded the same model with
+    another GGUF build in Studio itself; the live status refresh must carry the
+    active variant into the row so the frozen-route check sees the drift."""
+    alias = "sh-00000144-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-u",
+        alias=alias,
+        parallel_slots=4,
+        loaded=True,
+    )
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    server.active_model = model_id
+    server.quant = "UD-Q4_K_XL"
+    sessionmaker = await _session_bound_sessionmaker(session)
+
+    tick = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs={}, transport=server
+    )
+
+    assert job_id not in tick.reservations
+    assert tick.load_failures[job_id] == (
+        f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
+        "UD-Q4_K_XL; submit a new run",
+        False,
+    )
+
+
+async def test_a_studio_side_reload_to_another_variant_voids_the_judge_certification(
+    session, users
+) -> None:
+    """PR 479 round 4 (Codex P1): the live refresh that records a new build must
+    clear the judge certification the way the full refresh does."""
+    alias = "sh-00000145-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-v",
+        alias=alias,
+        parallel_slots=4,
+        loaded=True,
+    )
+    model.quantization = "UD-IQ1_M"
+    model.judge_certified_at = datetime.now(UTC)
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    model_pk = (model.endpoint_id, model.gateway_alias)
+
+    server = _StudioServer(model_id, alias)
+    server.active_model = model_id
+    server.quant = "UD-Q4_K_XL"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    await _tick(session, sessionmaker=sessionmaker, load_jobs={}, transport=server)
+    session.expire_all()
+
+    row = await session.scalar(
+        sa.select(type(model)).where(
+            type(model).endpoint_id == model_pk[0],
+            type(model).gateway_alias == model_pk[1],
+        )
+    )
+    assert row is not None
+    assert row.quantization == "UD-Q4_K_XL"
+    assert row.judge_certified_at is None
+    assert row.judge_certification_reason == "the served model changed; certify again"
+
+
+async def test_a_matching_route_on_an_auto_loaded_alias_admits_past_probe_freshness(
+    session, users
+) -> None:
+    """440: the frozen-route check must not add a probe-age refusal; a job that
+    waited behind a long run still admits on the worker's own live status."""
+    alias = "sh-00000141-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-r",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+    endpoint_id = endpoint.endpoint_id
+
+    server = _StudioServer(model_id, alias)
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint_id].task
+    assert load_jobs[endpoint_id].state == "loaded"
+    session.expire_all()
+    stale = await session.get(type(endpoint), endpoint_id)
+    assert stale is not None
+    stale.last_probe_at = datetime.now(UTC) - timedelta(minutes=31)
+    await session.flush()
+
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    assert second.load_failures == {}
+    assert second.reservations.get(job_id) == 1

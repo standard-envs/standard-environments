@@ -26,6 +26,7 @@ from ge_api.services.endpoints import (
     EndpointRefused,
     Resolver,
     _probe_target,
+    self_hosted_route_refusal,
 )
 from ge_api.services.studio_control import StudioLoadJob, begin_load, evict_job
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -235,6 +236,17 @@ async def _refresh_lane_facts(
             model.loaded = model.model_id == live.active_model
             if model.loaded:
                 model.parallel_slots = live.parallel_slots
+                # The active build too, so a reload from Studio's own UI to
+                # another variant is visible to the frozen-route check (PR 479).
+                if live.gguf_variant and live.gguf_variant != model.quantization:
+                    changed_build = live.gguf_variant != model.effective_quantization
+                    model.quantization = live.gguf_variant
+                    # The full refresh's invariant: a changed build voids the cert.
+                    if changed_build and model.judge_certified_at is not None:
+                        model.judge_certified_at = None
+                        model.judge_certification_reason = (
+                            "the served model changed; certify again"
+                        )
     await session.flush()
 
 
@@ -283,6 +295,37 @@ async def _alias_loaded_now(
         )
     )
     return any(loaded and slots for loaded, slots in row.all())
+
+
+async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | None:
+    """The retry path's frozen-route check (440) for any Studio-routed candidate,
+    with the worker's own live status refresh standing in for probe freshness."""
+    row = (
+        await session.execute(
+            sa.select(
+                JobSubmission.submitted_by,
+                JobGatewayRoute.model,
+                JobGatewayRoute.judge_model,
+                JobGatewayRoute.model_quantization,
+                JobGatewayRoute.judge_model_quantization,
+            )
+            .join(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
+            .where(JobSubmission.job_id == job_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    submitted_by, model, judge_model, quantization, judge_quantization = row
+    return await self_hosted_route_refusal(
+        session,
+        user_id=submitted_by or "",
+        model=model,
+        judge_model=judge_model,
+        model_quantization=quantization,
+        judge_model_quantization=judge_quantization,
+        require_snapshot_match=True,
+        require_live=False,
+    )
 
 
 async def _studio_load_outcome(
@@ -576,6 +619,13 @@ async def studio_admission_for_tick(
             result.blocked_job_ids.append(job_id)
             result.wait_reasons[job_id] = wait_reason or "waiting for a lane"
             continue
+        if job_loads and studio_aliases:
+            # Durable facts decide, not this process's load registry: a restarted
+            # or sibling worker must refuse the same drift (PR 479 review).
+            refusal = await _frozen_route_refusal(session, job_id)
+            if refusal is not None:
+                result.load_failures[job_id] = (refusal, False)
+                continue
         config = configs[job_id]
         trial_count = _trial_count(config)
         requested = config.get(LANE_RESERVATION_KEY) or trial_count
