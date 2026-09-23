@@ -31,6 +31,7 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    StringConstraints,
     computed_field,
     field_serializer,
     field_validator,
@@ -542,6 +543,12 @@ class GateRunRead(BaseModel):
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
+HarnessVersionPicks = dict[
+    Annotated[str, StringConstraints(min_length=1, max_length=200)],
+    Annotated[str, StringConstraints(min_length=1, max_length=64)],
+]
+
+
 class ModelTargetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -645,6 +652,8 @@ class JobSubmitRequest(BaseModel):
     )
     #: Alias for `agent_options[<effort kwarg>]`, kept one release for callers.
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
+    #: Harness -> picked CLI release; a pickable harness left out takes the newest.
+    harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     #: Explicit platform route. Omitted preserves direct/BYO selection.
     gateway: Literal["litellm"] | None = None
@@ -781,6 +790,8 @@ class RunGroupLaunchRequest(BaseModel):
     #: CLI's own rate limiter (429); lane-agnostic, unlike `parallelism`
     #: above (AWS-only explicit waves).
     max_concurrency: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    #: Harness -> picked CLI release; a pickable harness left out takes the newest.
+    harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
@@ -821,6 +832,8 @@ class RunGroupSubmitRequest(BaseModel):
     selection: RunGroupAllSelection | RunGroupSubsetSelection
     idempotency_key: str = Field(min_length=1, max_length=200)
     run: RunGroupLaunchRequest
+    #: Links sibling groups launched together to compare harness versions.
+    comparison_id: UUID | None = None
 
     @field_validator("idempotency_key")
     @classmethod
@@ -904,6 +917,8 @@ class JudgeSelectorsRead(BaseModel):
 class RunGroupTargetRead(BaseModel):
     harness: str
     model_name: str | None
+    #: The harness CLI release frozen at launch; None when it ran unpinned.
+    harness_version: str | None = None
     #: Harbor's `agents[].kwargs` value for this target's effort kwarg, read
     #: from a representative child job's persisted `harbor_job_config` (430).
     reasoning_effort: str | None = None
@@ -984,6 +999,7 @@ class RunGroupRead(BaseModel):
     dataset_manifest_digest: str
     task_set_digest: str
     comparison_fingerprint: RunGroupComparisonFingerprintRead | None
+    comparison_id: UUID | None = None
     selected_task_count: int
     total_task_count: int | None
     target_count: int

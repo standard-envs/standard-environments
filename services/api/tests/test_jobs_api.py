@@ -7448,3 +7448,54 @@ async def test_a_cheaperinference_regrade_refusal_names_its_own_provider(
     assert "cannot be combined with a judge credential" in refused.text
     assert "cheaperinference" in refused.text
     assert "self-hosted" not in refused.text
+
+
+async def test_a_single_job_freezes_the_newest_harness_release(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    from dataclasses import replace as _replace
+
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    now = datetime.now(UTC)
+    for version, days_old in (("0.156.1", 1), ("0.155.0", 6)):
+        session.add(
+            HarnessReleaseRow(
+                harness="codex",
+                version=version,
+                published_at=now - timedelta(days=days_old),
+                source="npm",
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+        )
+    await session.flush()
+    services = api_app.state.services
+    api_app.state.services = _replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+
+    newest = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["codex"]},
+        headers=as_user("dev-contributor"),
+    )
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "harness_versions": {"codex": "9.9.9"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert newest.status_code == 202, newest.text
+    job = await session.get(JobSubmission, newest.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
+    assert refused.status_code == 409, refused.text
+    assert "not a cataloged codex release" in refused.text

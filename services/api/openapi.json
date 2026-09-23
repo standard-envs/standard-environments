@@ -7416,6 +7416,20 @@
             ],
             "title": "Gateway"
           },
+          "harness_versions": {
+            "additionalProperties": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
           "judge_credential_id": {
             "anyOf": [
               {
@@ -9616,6 +9630,20 @@
             ],
             "title": "Gateway"
           },
+          "harness_versions": {
+            "additionalProperties": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
           "judge_credential_id": {
             "anyOf": [
               {
@@ -10095,6 +10123,18 @@
               }
             ]
           },
+          "comparison_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison Id"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -10300,6 +10340,18 @@
         "additionalProperties": false,
         "description": "Create one immutable benchmark selection and its child jobs.",
         "properties": {
+          "comparison_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison Id"
+          },
           "dataset_id": {
             "format": "uuid",
             "title": "Dataset Id",
@@ -10376,6 +10428,17 @@
           "harness": {
             "title": "Harness",
             "type": "string"
+          },
+          "harness_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Version"
           },
           "judge": {
             "anyOf": [

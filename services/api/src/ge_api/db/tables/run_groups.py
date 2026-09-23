@@ -89,6 +89,8 @@ class RunGroup(Base):
     #: User-set cap on concurrent trials for a run riding a subscription CLI's
     #: rate limiter (429); lane-agnostic, unlike AWS-only `parallelism`.
     max_concurrency: Mapped[int | None] = mapped_column(sa.Integer)
+    #: Shared by sibling groups launched together to compare harness versions.
+    comparison_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
     aws_admission_deadline: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
@@ -193,6 +195,10 @@ class RunGroupTarget(Base):
     __table_args__ = (
         sa.CheckConstraint("ordinal >= 0", name="ordinal_nonnegative"),
         sa.CheckConstraint("length(btrim(harness)) > 0", name="harness_nonempty"),
+        sa.CheckConstraint(
+            "harness_version IS NULL OR length(harness_version) BETWEEN 1 AND 64",
+            name="harness_version_bounded",
+        ),
     )
 
     group_id: Mapped[UUID] = mapped_column(
@@ -203,6 +209,8 @@ class RunGroupTarget(Base):
     ordinal: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
     harness: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: The harness CLI release frozen at launch; None when it ran unpinned.
+    harness_version: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class RunGroupEnv(Base):
