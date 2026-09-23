@@ -224,6 +224,10 @@ function BenchmarkRunLauncherIntent({
       break;
     }
   }
+  // 442: a subscription judge carries its own registry default; a target's wins.
+  if (subscriptionDefaultMaxConcurrency === null && hasSubscriptionJudge) {
+    subscriptionDefaultMaxConcurrency = judgeCredential?.defaultMaxConcurrency ?? null;
+  }
   const maxConcurrencyRefusal =
     hasSubscriptionTarget && maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
@@ -266,16 +270,16 @@ function BenchmarkRunLauncherIntent({
     setLaunchNotice(null);
   }, [controlledSelectionKey]);
 
-  // 429: pre-fill once from the registry default; a cleared field stays uncapped.
-  const maxConcurrencyAutoFilled = useRef(false);
+  // 429: pre-fill from the registry default until the user edits the field; a
+  // cleared field stays uncapped. Codex (442): an untouched prefill follows its source.
+  const maxConcurrencyEdited = useRef(false);
   useEffect(() => {
     if (
       hasSubscriptionTarget &&
       subscriptionDefaultMaxConcurrency &&
-      maxConcurrency === "" &&
-      !maxConcurrencyAutoFilled.current
+      !maxConcurrencyEdited.current &&
+      maxConcurrency !== String(subscriptionDefaultMaxConcurrency)
     ) {
-      maxConcurrencyAutoFilled.current = true;
       setMaxConcurrency(String(subscriptionDefaultMaxConcurrency));
     }
   }, [hasSubscriptionTarget, subscriptionDefaultMaxConcurrency, maxConcurrency]);
@@ -613,7 +617,10 @@ function BenchmarkRunLauncherIntent({
               className="input w-56"
               aria-label="Max concurrent trials"
               onChange={(event) =>
-                changeIntent(() => setMaxConcurrency(event.target.value))
+                changeIntent(() => {
+                  maxConcurrencyEdited.current = true;
+                  setMaxConcurrency(event.target.value);
+                })
               }
             />
             {maxConcurrencyRefusal ? (

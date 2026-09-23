@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T14:41:30.885361+00:00",
+    "extracted_at": "2026-09-23T15:54:19.490759+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-23T04:23:42Z",
+      "timestamp": "2026-09-23T11:43:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "819bfb089afb17c31cd08b22ac1aee30dd25595b6d64bec57e2d128fc6a3ec80",
+        "sha256": "e2d1377d7a8e25ca23b624b294d3c70a368df363ce7660ad9e45b5d10acdcab3",
         "word_count": 1047,
         "verified_count": 1
       }
@@ -615,12 +615,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-22T20:03:44Z",
+      "timestamp": "2026-09-23T11:43:49Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "38cbaafab00fb2f1139f9d9b725347a587680db2733922bb6e501f5534634d4e",
+        "sha256": "e1079002aaadd41883818fc52328628919fed68b32b1c499a224d1287b4f1a24",
         "word_count": 2819,
         "verified_count": 1
       }
@@ -729,7 +729,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4268bad2b69ab7fe9068cad81f7b2777695840b260a0f032b856d23aec788ec8",
+        "sha256": "9a4e34079ad385b23861cdd107689826e8452fdf9d0a9380b043a6c17f0a671d",
         "word_count": 5323,
         "verified_count": 1
       }
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-23T04:05:40Z",
+      "timestamp": "2026-09-23T11:43:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "982c288b471eb27f532c605e13584e46a47052f58b318bb525d6447ca8553fd8",
-        "word_count": 6583,
+        "sha256": "bbaadd57f56a7f587506dfa586d10d9d80b93b0901a601483ec3dc954ff2c3a7",
+        "word_count": 6656,
         "verified_count": 1
       }
     },
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-22T23:38:16Z",
+      "timestamp": "2026-09-23T11:43:49Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f3bd1298d3a33c8d88c1565c93f65ef136a11a83309a0a1d2ab68fe069644484",
+        "sha256": "c1ef7b1da444a1f3a47d5f636a86022e176d6953a285a96af54453f18600ac7d",
         "word_count": 1430,
         "verified_count": 1
       }
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-23T01:18:45Z",
+      "timestamp": "2026-09-23T11:43:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7e101eab3add006e3113d2349fcce9d9a16c3fe6092dc6d285673495a15c8b3e",
+        "sha256": "9c26d273f9c0a45928368e39a50bfb2eaf2b9ef15f60080cd608929cf7727eb0",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -1752,12 +1752,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-22T20:03:44Z",
+      "timestamp": "2026-09-23T11:43:49Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a136180a23dd7b12345ac8858ae239178e1a407aeaea63810641b0b542796fea",
+        "sha256": "881a0e4c319ab7a6e6e23835a3101de640d938507139b0674e0c33c478420767",
         "word_count": 1909,
         "verified_count": 1
       }
@@ -13445,7 +13445,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 468,
+        "line_number": 478,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13459,7 +13459,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 469,
+        "line_number": 479,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13474,7 +13474,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 470,
+        "line_number": 480,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13488,7 +13488,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 470,
+        "line_number": 480,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13502,7 +13502,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 480,
+        "line_number": 490,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13516,7 +13516,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 579,
+        "line_number": 589,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

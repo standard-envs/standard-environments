@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-22T23:38:16Z"
+timestamp: "2026-09-23T11:43:49Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -23,10 +23,10 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
-  by: "codex"
+  by: "lane-442 codex"
   at: "2026-09-23T13:30:55Z"
   details: "Rebased after PR 484, PR 479, and PR 473 merged; taxonomy migration 456 follows evaluation-configuration migration 211 and the API-suite sharding change is preserved. Final review fixes make controlled assignments authoritative over stale compatibility scalars and preserve the union of capability and legacy category URL selections."
-  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles while preserving retryable storage and provider-wide failures, freeze and enforce an aggregate classification task budget before model calls, cascade immutable classification history only when its owning task is deleted, cancel and await every in-flight classifier task whenever a concurrent batch fails, suppress legacy filter scalars on classified axes, and merge and deduplicate capability and compatibility-category URL values. Validation evidence is recorded in the PR."
+  method: "ticket 442 (2026-09-23): schemas.py/openapi.json gained one nullable field on UserCredentialRead; re-read -- dataset taxonomy and publication unaffected. Earlier: Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles while preserving retryable storage and provider-wide failures, freeze and enforce an aggregate classification task budget before model calls, cascade immutable classification history only when its owning task is deleted, cancel and await every in-flight classifier task whenever a concurrent batch fails, suppress legacy filter scalars on classified axes, and merge and deduplicate capability and compatibility-category URL values. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
