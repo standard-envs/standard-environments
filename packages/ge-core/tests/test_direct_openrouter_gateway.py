@@ -284,3 +284,17 @@ async def test_a_stale_flight_cannot_erase_the_newer_flights_retry_deadline() ->
     held = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     assert held.reason is CatalogUnavailableReason.PROVIDER_RATE_LIMITED
     assert len(transport.calls) == 2  # the deadline stood; no third fetch
+
+
+def test_every_catalog_bounds_prices_with_the_one_port_quantizer() -> None:
+    from decimal import Decimal
+
+    from ge_core.adapters.cheaperinference_catalog import _per_token
+    from ge_core.adapters.direct_openrouter_gateway import _rate
+    from ge_core.ports.model_gateway import PRICE_FRACTIONAL_DIGITS, bound_price
+
+    quoted = Decimal("0." + "0" * 21 + "1")  # 22 fractional digits, past the scale
+    expected = Decimal(1).scaleb(-PRICE_FRACTIONAL_DIGITS)  # rounded up, never down
+    assert bound_price(quoted) == expected
+    assert _rate(str(quoted)) == expected
+    assert _per_token(str(quoted * 1_000_000)) == expected

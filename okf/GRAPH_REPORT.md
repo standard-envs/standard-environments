@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-23T13:39:03.448835+00:00`
+**Extracted At:** `2026-09-23T14:08:59.436739+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 383 |
-| **Total Edges** | 920 |
-| **Graph Density** | 0.006288 |
+| **Total Nodes** | 384 |
+| **Total Edges** | 921 |
+| **Graph Density** | 0.006262 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 11 (`.github`, `adrs`, `agents`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,12 +22,12 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 167 | 43.6% |
+| `codebase` | 168 | 43.8% |
 | `research` | 71 | 18.5% |
-| `legacy` | 47 | 12.3% |
+| `legacy` | 47 | 12.2% |
 | `external` | 35 | 9.1% |
-| `architectures` | 19 | 5.0% |
-| `runbooks` | 14 | 3.7% |
+| `architectures` | 19 | 4.9% |
+| `runbooks` | 14 | 3.6% |
 | `adrs` | 9 | 2.3% |
 | `root` | 7 | 1.8% |
 | `schemas` | 6 | 1.6% |
@@ -41,9 +41,9 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 337 | 36.6% |
+| `sources_from` | 338 | 36.7% |
 | `references` | 228 | 24.8% |
-| `related_to` | 191 | 20.8% |
+| `related_to` | 191 | 20.7% |
 | `implements_resource` | 57 | 6.2% |
 | `depends_on` | 40 | 4.3% |
 | `supersedes` | 33 | 3.6% |
@@ -58,7 +58,7 @@
 | :---: | :--- | :--- | :---: | :---: | :---: |
 | 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 18 | 23 | 41 |
 | 2 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 18 | 14 | 32 |
-| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 11 | 26 |
+| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 12 | 27 |
 | 4 | `okf/architectures/oidc-byok-vaulting.md` | `architectures` | 14 | 19 | 33 |
 | 5 | `okf/architectures/content-addressed-storage.md` | `architectures` | 14 | 11 | 25 |
 
