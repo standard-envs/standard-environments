@@ -133,10 +133,11 @@ uv run ge-ingest controlled-taxonomy-backfill \
   --as-user dev-admin
 ```
 
-One mutating taxonomy operation holds a database advisory lock. A second apply
-or correction exits `6` before model calls. Exit `75` is a retryable
-provider-wide failure. Fix shared evidence, storage, accounting, or classifier
-failures before retrying unresolved work.
+Each model-backed taxonomy operation holds a database advisory lock. A second
+dry run, apply, or correction exits `6` before model calls. Exit `75` is a
+retryable provider-wide failure. Honor the journal's `retry_after_seconds`
+value, then fix shared evidence, storage, accounting, or classifier failures
+before retrying unresolved work.
 
 The journal atomically records `batch_started` before model calls and a terminal
 record after commit. A restart reconciles an open batch from current assignments

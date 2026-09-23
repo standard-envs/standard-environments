@@ -104,7 +104,7 @@ class ControlledTaxonomyJournal:
         if not isinstance(normalized, dict):
             raise ControlledTaxonomyRolloutRefused("invalid taxonomy report identity")
         self.identity = normalized
-        self.records = self._load()
+        self.records, repair_needed = self._load()
         if self.records:
             header = self.records[0]
             existing = header.get("identity")
@@ -132,28 +132,50 @@ class ControlledTaxonomyJournal:
                     "taxonomy report identity does not match this operation"
                 )
             self.identity = existing
+            if repair_needed:
+                self._replace()
         else:
             self.records = [{"type": "header", "identity": self.identity}]
             self._replace()
 
-    def _load(self) -> list[dict[str, Any]]:
+    def _load(self) -> tuple[list[dict[str, Any]], bool]:
         if not self.path.exists():
-            return []
+            return [], False
         records: list[dict[str, Any]] = []
+        repair_needed = False
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines = self.path.read_bytes().splitlines(keepends=True)
             if not lines:
                 raise ValueError
-            for line in lines:
-                value = json.loads(line)
+            for index, line in enumerate(lines):
+                final = index == len(lines) - 1
+                if final and not line.endswith(b"\n"):
+                    repair_needed = True
+                    break
+                try:
+                    value = json.loads(line)
+                except (UnicodeDecodeError, ValueError):
+                    if final:
+                        repair_needed = True
+                        break
+                    raise
                 if not isinstance(value, dict):
                     raise ValueError
                 records.append(value)
-        except (OSError, ValueError) as exc:
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
             raise ControlledTaxonomyRolloutRefused(
                 "taxonomy report is not valid JSONL"
             ) from exc
-        return records
+        if not records:
+            raise ControlledTaxonomyRolloutRefused("taxonomy report is not valid JSONL")
+        return records, repair_needed
+
+    def _fsync_parent(self) -> None:
+        descriptor = os.open(self.path.parent, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
     def _replace(self) -> None:
         document = "".join(
@@ -172,6 +194,7 @@ class ControlledTaxonomyJournal:
                 os.fsync(handle.fileno())
             os.chmod(temporary, 0o600)
             os.replace(temporary, self.path)
+            self._fsync_parent()
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
@@ -180,8 +203,21 @@ class ControlledTaxonomyJournal:
         normalized = _jsonable(record)
         if not isinstance(normalized, dict):
             raise ControlledTaxonomyRolloutRefused("invalid taxonomy journal record")
+        line = (
+            json.dumps(normalized, sort_keys=True, separators=(",", ":")) + "\n"
+        ).encode()
+        descriptor = os.open(self.path, os.O_WRONLY | os.O_APPEND)
+        try:
+            offset = 0
+            while offset < len(line):
+                written = os.write(descriptor, line[offset:])
+                if written == 0:
+                    raise OSError("taxonomy journal append made no progress")
+                offset += written
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
         self.records.append(normalized)
-        self._replace()
 
     @property
     def cumulative_cost_usd(self) -> Decimal:
@@ -197,6 +233,18 @@ class ControlledTaxonomyJournal:
 
     @property
     def processed_tasks(self) -> int:
+        return sum(self._committed_tasks(record) for record in self.records)
+
+    @staticmethod
+    def _committed_tasks(record: Mapping[str, Any]) -> int:
+        if record.get("type") == "batch_completed":
+            return int(record.get("selected", 0))
+        if record.get("type") == "batch_reconciled":
+            return int(record.get("assigned", 0))
+        return 0
+
+    @property
+    def attempted_tasks(self) -> int:
         return sum(
             int(record.get("selected", 0))
             for record in self.records

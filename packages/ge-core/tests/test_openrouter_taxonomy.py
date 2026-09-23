@@ -178,6 +178,30 @@ async def test_jev_response_preserves_exact_usage_metadata() -> None:
     assert result.usage.request_id == "req-jev-1"
 
 
+@pytest.mark.asyncio
+async def test_schema_failure_preserves_provider_usage_metadata() -> None:
+    payload = {
+        "answers": {"primary_domain": {"choice": "unknown"}},
+        "id": "req-invalid-1",
+        "model": "typesafe/jev-1.13",
+        "usage": {
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cost": 0.000003,
+        },
+    }
+
+    async with _client(_json_response(payload)) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence()
+        )
+
+    assert result.error is ClassificationError.SCHEMA
+    assert result.usage is not None
+    assert result.usage.cost_usd == Decimal("0.000003")
+    assert result.usage.request_id == "req-invalid-1"
+
+
 def _structured_output() -> dict[str, object]:
     output: dict[str, object] = {}
     primaries = {

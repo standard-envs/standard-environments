@@ -205,19 +205,24 @@ class _OpenRouterTaxonomyClassifier:
         return _json_object(b"".join(chunks))
 
     async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
+        usage: ClassifierUsage | None = None
         try:
             body = self._body(request)
             payload = await self._request(body)
+            usage = _usage_metadata(
+                payload,
+                input_name=self._input_tokens_name,
+                output_name=self._output_tokens_name,
+            )
             return ClassifierResponse(
                 decisions=self._parse(payload),
-                usage=_usage_metadata(
-                    payload,
-                    input_name=self._input_tokens_name,
-                    output_name=self._output_tokens_name,
-                ),
+                usage=usage,
             )
         except _SchemaFailure:
-            return ClassifierResponse(error=ClassificationError.SCHEMA)
+            return ClassifierResponse(
+                error=ClassificationError.SCHEMA,
+                usage=usage,
+            )
         except httpx.HTTPStatusError as exc:
             status_code = exc.response.status_code
             if status_code == 429:

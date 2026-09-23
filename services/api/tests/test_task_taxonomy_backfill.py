@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
+import ge_api.services.controlled_taxonomy_backfill as controlled_backfill_module
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -638,6 +639,111 @@ async def test_controlled_backfill_rejects_success_without_cost(
     assert task.domain is None
 
 
+async def test_controlled_backfill_stops_scheduling_after_cost_limit(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(5):
+        task = await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/budget-{index}-{uuid4().hex}",
+        )
+        task.title = f"Unique budget task {index}"
+    await session.flush()
+    primary = _Classifier(_controlled_response(cost_usd="0.01"))
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=5,
+        concurrency=1,
+        max_cost_usd=Decimal("0.015"),
+        include_remaining=False,
+    )
+
+    assert primary.calls == 2
+    assert report.selected == 2
+    assert report.cost_usd == Decimal("0.02")
+
+
+async def test_controlled_backfill_reports_cost_when_assignment_arrives_concurrently(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/concurrent-assignment-{uuid4().hex}",
+    )
+    original_lock = controlled_backfill_module.lock_task_identity
+    assigned = False
+
+    async def assign_during_lock(current_session, org, name):
+        nonlocal assigned
+        await original_lock(current_session, org, name)
+        if assigned:
+            return
+        assigned = True
+        run = TaskTaxonomyClassificationRun(
+            task_id=task.task_id,
+            evidence_digest=_digest("concurrent-evidence"),
+            taxonomy_version="v1",
+            classifier_version="concurrent-classifier",
+            provider="test",
+            requested_model="test/model",
+            resolved_model="test/model",
+            status="accepted",
+            fallback_reason=None,
+            decision="{}",
+            cost_usd=Decimal("0.02"),
+            report_digest=_digest("concurrent-report"),
+        )
+        current_session.add(run)
+        await current_session.flush()
+        current_session.add(
+            TaskTaxonomyAssignment(
+                task_id=task.task_id,
+                taxonomy_version="v1",
+                axis="domain",
+                term_key="business_operations",
+                classification_id=run.classification_id,
+                confidence=0.99,
+                is_primary=True,
+            )
+        )
+        await current_session.flush()
+
+    monkeypatch.setattr(
+        controlled_backfill_module,
+        "lock_task_identity",
+        assign_during_lock,
+    )
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response(cost_usd="0.01")),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        include_remaining=False,
+    )
+
+    assert report.selected == 1
+    assert report.classified == 0
+    assert report.cost_usd == Decimal("0.01")
+    assert report.model_calls == 1
+    assert report.tasks[0].status == "already_assigned"
+    assert report.tasks[0].cost_usd == Decimal("0.01")
+
+
 async def test_controlled_backfill_correction_appends_and_repoints_assignments(
     session, users, bundle_storage, tmp_path
 ) -> None:
@@ -1053,6 +1159,48 @@ async def test_retryable_batch_reports_completed_request_cost(
     assert len(raised.value.tasks) == 1
     assert raised.value.tasks[0].status == "rolled_back"
     assert raised.value.tasks[0].request_ids == ("completed-before-limit",)
+
+
+async def test_fallback_rate_limit_preserves_primary_cost_and_retry_hint(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/fallback-rate-cost-{uuid4().hex}",
+    )
+    primary_response = _controlled_response(cost_usd="0.01")
+    primary_response = replace(
+        primary_response,
+        decisions=tuple(
+            replace(decision, primary=replace(decision.primary, confidence=0.5))
+            if decision.primary is not None
+            else decision
+            for decision in primary_response.decisions
+        ),
+    )
+    limited = ClassifierResponse(
+        error=ClassificationError.RATE_LIMIT,
+        retry_after_seconds=7,
+    )
+
+    with pytest.raises(ControlledBackfillRetryableError) as raised:
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=_Classifier(primary_response),
+            fallback=_Classifier(limited),
+            apply=True,
+            limit=1,
+        )
+
+    assert raised.value.retry_after_seconds == 7
+    assert raised.value.cost_usd == Decimal("0.01")
+    assert raised.value.tasks[0].status == "rolled_back"
+    assert raised.value.tasks[0].model_calls == 2
 
 
 async def test_controlled_backfill_aborts_when_both_routes_are_unavailable(

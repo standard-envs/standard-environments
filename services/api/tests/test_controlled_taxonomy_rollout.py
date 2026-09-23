@@ -125,10 +125,33 @@ def test_journal_refuses_existing_empty_report(tmp_path: Path) -> None:
         )
 
 
+def test_journal_repairs_torn_terminal_append(tmp_path: Path) -> None:
+    path = tmp_path / "taxonomy.jsonl"
+    identity = {"mode": "apply", "starting_usage": Decimal("1.00")}
+    journal = ControlledTaxonomyJournal(path, identity)
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(uuid4())],
+            "provider_usage": Decimal("1.00"),
+            "provider_limit_reset": None,
+        }
+    )
+    with path.open("ab") as handle:
+        handle.write(b'{"type":"batch_completed"')
+
+    resumed = ControlledTaxonomyJournal(path, identity)
+
+    assert resumed.open_batch is not None
+    assert path.read_bytes().endswith(b"\n")
+    assert b"batch_completed" not in path.read_bytes()
+
+
 async def test_open_batch_reconciliation_records_provider_delta(
     tmp_path: Path,
 ) -> None:
-    task_id = uuid4()
+    task_ids = (uuid4(), uuid4())
     journal = ControlledTaxonomyJournal(
         tmp_path / "taxonomy.jsonl",
         {"mode": "apply", "starting_usage": Decimal("1.00")},
@@ -137,7 +160,7 @@ async def test_open_batch_reconciliation_records_provider_delta(
         {
             "type": "batch_started",
             "batch": 1,
-            "task_ids": [str(task_id)],
+            "task_ids": [str(task_id) for task_id in task_ids],
             "provider_usage": Decimal("1.00"),
             "provider_limit_reset": "monthly",
         }
@@ -163,6 +186,7 @@ async def test_open_batch_reconciliation_records_provider_delta(
     assert journal.open_batch is None
     assert journal.cumulative_cost_usd == Decimal("0.25")
     assert journal.processed_tasks == 1
+    assert journal.attempted_tasks == 2
     record = json.loads(journal.path.read_text().splitlines()[-1])
     assert record["type"] == "batch_reconciled"
     assert record["assigned"] == 1

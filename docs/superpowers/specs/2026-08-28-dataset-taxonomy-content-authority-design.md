@@ -107,7 +107,7 @@ rechecks assignments, and writes only tasks that remain unassigned. The
 older `dataset-taxonomy-backfill` remains available only for the legacy free-form projection during
 the transition.
 
-Each mutating invocation holds a taxonomy-version advisory lock. Before calls, an atomic JSONL
+Each model-backed invocation holds a taxonomy-version advisory lock. Before calls, an atomic JSONL
 journal records the selected task ids and dedicated-key usage checkpoint. Every batch uses a fresh
 transaction; a restart resumes from database assignments and reconciles any open journal batch with
 immutable runs and provider usage. Unknown cost, unavailable provider metadata, or a changed key
