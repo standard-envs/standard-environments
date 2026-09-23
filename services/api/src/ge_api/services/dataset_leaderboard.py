@@ -19,12 +19,23 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
-from ge_api.schemas import DatasetLeaderboardRow, EvaluationConfigurationRead
+from ge_api.schemas import (
+    DatasetLeaderboardRow,
+    EvaluationConfigurationRead,
+    EvaluationJudgeConfigurationRead,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_api.services.visibility import public_task_trial_clause
+from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
+
+_CONFIGURATION_KEYS = tuple(
+    key for key in EvaluationConfigurationRead.model_fields if key != "digest"
+)
+_JUDGE_KEYS = tuple(EvaluationJudgeConfigurationRead.model_fields)
+_CREDENTIAL_SOURCES = tuple(source.value for source in CredentialSource)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,31 +55,41 @@ def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement
     )
 
 
+def _json_optional_string(value: Any) -> sa.ColumnElement[bool]:
+    kind = sa.func.jsonb_typeof(value)
+    return sa.or_(kind.is_(None), kind.in_(("string", "null")))
+
+
+def _json_optional_credential_source(value: Any) -> sa.ColumnElement[bool]:
+    kind = sa.func.jsonb_typeof(value)
+    return sa.or_(
+        kind.is_(None),
+        kind == "null",
+        sa.and_(kind == "string", value.astext.in_(_CREDENTIAL_SOURCES)),
+    )
+
+
 def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
     judge = value["judge"]
     return sa.and_(
-        _json_object_has_only(
-            value,
-            (
-                "model_provider",
-                "model_name",
-                "harness",
-                "harness_version",
-                "reasoning_effort",
-                "agent_options",
-                "judge",
-            ),
-        ),
+        _json_object_has_only(value, _CONFIGURATION_KEYS),
         sa.func.jsonb_typeof(value["model_provider"]) == "string",
         sa.func.jsonb_typeof(value["model_name"]) == "string",
+        _json_optional_string(value["model_quantization"]),
         sa.func.jsonb_typeof(value["harness"]) == "string",
         sa.func.jsonb_typeof(value["harness_version"]) == "string",
         sa.func.jsonb_typeof(value["reasoning_effort"]) == "string",
         sa.func.jsonb_typeof(value["agent_options"]) == "object",
-        _json_object_has_only(judge, ("backend", "model", "effort")),
+        sa.and_(
+            sa.func.jsonb_typeof(value["credential_source"]) == "string",
+            value["credential_source"].astext.in_(_CREDENTIAL_SOURCES),
+        ),
+        _json_object_has_only(judge, _JUDGE_KEYS),
         sa.func.jsonb_typeof(judge["backend"]) == "string",
         sa.func.jsonb_typeof(judge["model"]) == "string",
         sa.func.jsonb_typeof(judge["effort"]) == "string",
+        _json_optional_string(judge["model_quantization"]),
+        _json_optional_credential_source(judge["credential_source"]),
     )
 
 
