@@ -72,6 +72,16 @@ describe("siblingDuplicateRefusal", () => {
       siblingDuplicateRefusal(roster, [target("claude-code"), target("claude-code")]),
     ).toMatch(/claude-code/);
   });
+
+  it("treats an empty release list as unpickable (Codex, PR 491)", () => {
+    const empty = {
+      name: "codex",
+      harnessVersions: { versions: [], newestVersion: null, syncedAt: null },
+    } as unknown as AgentRosterEntry;
+    expect(
+      siblingDuplicateRefusal([empty], [target("codex"), target("codex", { providerModelId: "x/y" })]),
+    ).toMatch(/cannot pick a version/);
+  });
 });
 
 describe("harnessVersionsFor", () => {
@@ -87,6 +97,16 @@ describe("harnessVersionsFor", () => {
 });
 
 describe("carryHarnessVersions", () => {
+  it("never carries across a removal, which shifts the cards (Codex, PR 491)", () => {
+    const previous = [
+      target("codex", { harnessVersion: "0.155.0" }),
+      target("codex"),
+    ];
+    expect(carryHarnessVersions(previous, [target("codex")])[0]?.harnessVersion).toBe(
+      undefined,
+    );
+  });
+
   it("keeps a card's pick when another control rebuilds the targets", () => {
     const previous = [target("codex", { harnessVersion: "0.155.0" })];
     const rebuilt = [target("codex", { providerModelId: "openai/gpt-5.5" })];

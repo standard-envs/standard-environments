@@ -34,7 +34,7 @@ export function siblingDuplicateRefusal(
   for (const target of targets) {
     const version = resolvedHarnessVersion(roster, target);
     const entry = roster.find((candidate) => candidate.name === target.harness);
-    if (!entry?.harnessVersions && seen.has(`harness:${target.harness}`)) {
+    if (!entry?.harnessVersions?.versions.length && seen.has(`harness:${target.harness}`)) {
       return `${target.harness} cannot pick a version, so a second card would repeat the first.`;
     }
     seen.add(`harness:${target.harness}`);
@@ -64,11 +64,13 @@ export function harnessVersionsFor(
   );
 }
 
-/** Keep each card's pick when a route or model control rebuilds the targets. */
+/** Keep each card's pick when a route or model control rebuilds the targets;
+ *  an add or remove shifts the cards, so it carries nothing. */
 export function carryHarnessVersions(
   previous: readonly RunTargetSelection[],
   next: readonly RunTargetSelection[],
 ): RunTargetSelection[] {
+  if (previous.length !== next.length) return [...next];
   return next.map((target, index) => {
     const prior = previous[index];
     return prior?.harness === target.harness &&

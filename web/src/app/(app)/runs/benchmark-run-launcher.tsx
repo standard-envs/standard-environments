@@ -389,8 +389,8 @@ function BenchmarkRunLauncherIntent({
     });
     setIsSubmitting(true);
     setError(null);
+    const created: Awaited<ReturnType<typeof submitRunGroup>>[] = [];
     try {
-      const created = [];
       for (const [index, configured] of configuredGroups.entries()) {
         created.push(
           await submitRunGroup({
@@ -428,6 +428,13 @@ function BenchmarkRunLauncherIntent({
     } catch (cause) {
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
+      // Siblings already launched keep running; the kept keys make a retry replay them.
+      if (created[0]) {
+        setLaunched(created[0].groupId);
+        setLaunchNotice(
+          `Launched ${created.length} of ${groups.length} linked run groups; a retry launches only the rest.`,
+        );
+      }
     } finally {
       if (currentControlledSelectionKey.current === submissionSelectionKey) {
         setIsSubmitting(false);
@@ -572,6 +579,7 @@ function BenchmarkRunLauncherIntent({
           onStudioLoadSettled={vault.actions["endpoints.refresh"]}
           onStudioLoadActive={onStudioLoadActive}
           onCredentialListingsChange={setCredentialListings}
+          pickHarnessVersions
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls
