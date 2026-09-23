@@ -159,18 +159,29 @@ describe("fetchRuns", () => {
         digest: `sha256:${"a".repeat(64)}`,
         model_provider: "openai",
         model_name: "gpt-5.5",
+        model_quantization: "fp8",
         harness: "codex",
         harness_version: "1.2.3",
         reasoning_effort: "xhigh",
         agent_options: { reasoning_effort: "xhigh" },
-        judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+        judge: {
+          backend: "codex",
+          model: "gpt-5.2",
+          effort: "high",
+          model_quantization: "int8",
+        },
       }],
     })])));
 
     const result = await fetchRuns();
 
     expect(result?.items[0]?.evaluationConfigurations).toEqual([
-      expect.objectContaining({ harnessVersion: "1.2.3", reasoningEffort: "xhigh" }),
+      expect.objectContaining({
+        harnessVersion: "1.2.3",
+        reasoningEffort: "xhigh",
+        modelQuantization: "fp8",
+        judge: expect.objectContaining({ modelQuantization: "int8" }),
+      }),
     ]);
   });
 

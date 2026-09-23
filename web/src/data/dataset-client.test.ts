@@ -516,17 +516,23 @@ describe("fetchDataset", () => {
 
 describe("fetchDatasetLeaderboard", () => {
   it("maps strict configuration and partial metadata coverage", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+    const fetch = vi.fn().mockResolvedValue(json({
       items: [{
         configuration: {
           digest: DIGEST,
           model_provider: "openai",
           model_name: "gpt-5.5",
+          model_quantization: "fp8",
           harness: "codex",
           harness_version: "1.2.3",
           reasoning_effort: "xhigh",
           agent_options: { reasoning_effort: "xhigh" },
-          judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+          judge: {
+            backend: "codex",
+            model: "gpt-5.2",
+            effort: "high",
+            model_quantization: "int8",
+          },
         },
         round_number: 2,
         score: 0.75,
@@ -544,10 +550,13 @@ describe("fetchDatasetLeaderboard", () => {
       offset: 0,
       dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
       task_count: 240,
-    })));
+    }));
+    vi.stubGlobal("fetch", fetch);
 
     await expect(fetchDatasetLeaderboard(
       "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+      undefined,
+      { limit: 5, offset: 10 },
     )).resolves.toMatchObject({
       total: 1,
       limit: 20,
@@ -558,9 +567,18 @@ describe("fetchDatasetLeaderboard", () => {
         runtimeSeconds: null,
         attemptCount: 243,
         importedTaskCount: 2,
-        configuration: { harnessVersion: "1.2.3", reasoningEffort: "xhigh" },
+        configuration: {
+          harnessVersion: "1.2.3",
+          reasoningEffort: "xhigh",
+          modelQuantization: "fp8",
+          judge: { modelQuantization: "int8" },
+        },
       }],
     });
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/leaderboard?limit=5&offset=10"),
+      expect.objectContaining({ method: "GET" }),
+    );
   });
 
   it("returns undefined without fetching for the derived corpus", async () => {

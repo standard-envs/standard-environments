@@ -445,23 +445,28 @@ trials. Round ordinals are assigned per lineage-root submitter before
 completed-grade filtering across that submitter's public, authoritative,
 resolved-configuration history. Ordering uses each trial's lineage-root finish
 time and trial id, so a regrade keeps the original attempt's submitter and
-position. Failed or otherwise ineligible trials consume positions only for their
-submitter, while importing older history can still shift that submitter's later
-ordinals. At each ordinal, only completed graded trials feed the aggregate. A
+position. A lineage whose submitter has been removed is isolated to its root job
+instead of sharing one nullable-submitter partition with unrelated history.
+Failed or otherwise ineligible trials consume positions only for their submitter,
+while importing older history can still shift that submitter's later ordinals. At
+each ordinal, only completed graded trials feed the aggregate. A
 snapshot is returned only when one root submitter's ordinal covers every
 published task, so another contributor's failed run or a private required task
 cannot suppress or produce a complete score.
 
 Rows rank by mean primary `reward`, then completion time. They expose model,
-provider, harness/version, reasoning effort, judge selectors, snapshot number,
-full-lineage attempt/regrade count, imported-evidence count, and completion time. The library
-also renders every admitted agent option and exposes
+provider, model and judge quantization, harness/version, reasoning effort, judge
+selectors, snapshot number, full-lineage attempt/regrade count, imported-evidence
+count, and completion time. The library also renders every admitted agent option
+and exposes
 the configuration digest on the row, so identities that differ only by judge or
 option never look identical. Cost and runtime are summed from the trials that
 report them and carry explicit coverage counts, so missing optional telemetry does
 not erase a valid score or masquerade as complete metadata. Submitter identity,
 credentials, funding route, and worker lane are absent. The benchmark library
 opens this table inline from each card and labels partial cost/runtime coverage.
+Its bounded pages include previous and next controls, so every row in the exact
+total remains reachable.
 
 The leaderboard executes its page and exact total in one statement so the
 complete-round aggregate is materialized once per request. Admission happens

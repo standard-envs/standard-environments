@@ -141,11 +141,17 @@ const runWireSchema = z.object({
     digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
     model_provider: z.string(),
     model_name: z.string(),
+    model_quantization: z.string().nullable().default(null),
     harness: z.string(),
     harness_version: z.string(),
     reasoning_effort: z.string(),
     agent_options: z.record(z.string(), z.unknown()),
-    judge: z.object({ backend: z.string(), model: z.string(), effort: z.string() }),
+    judge: z.object({
+      backend: z.string(),
+      model: z.string(),
+      effort: z.string(),
+      model_quantization: z.string().nullable().default(null),
+    }),
   })).default([]),
   evaluation_configuration_unresolved_count: z.number().int().nonnegative().default(0),
 });
@@ -213,11 +219,17 @@ export interface EvaluationConfiguration {
   readonly digest: string;
   readonly modelProvider: string;
   readonly modelName: string;
+  readonly modelQuantization: string | null;
   readonly harness: string;
   readonly harnessVersion: string;
   readonly reasoningEffort: string;
   readonly agentOptions: Readonly<Record<string, unknown>>;
-  readonly judge: { readonly backend: string; readonly model: string; readonly effort: string };
+  readonly judge: {
+    readonly backend: string;
+    readonly model: string;
+    readonly effort: string;
+    readonly modelQuantization: string | null;
+  };
 }
 
 export interface RunPage {
@@ -354,11 +366,17 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
       digest: configuration.digest,
       modelProvider: configuration.model_provider,
       modelName: configuration.model_name,
+      modelQuantization: configuration.model_quantization,
       harness: configuration.harness,
       harnessVersion: configuration.harness_version,
       reasoningEffort: configuration.reasoning_effort,
       agentOptions: configuration.agent_options,
-      judge: configuration.judge,
+      judge: {
+        backend: configuration.judge.backend,
+        model: configuration.judge.model,
+        effort: configuration.judge.effort,
+        modelQuantization: configuration.judge.model_quantization,
+      },
     })),
     evaluationConfigurationUnresolvedCount: wire.evaluation_configuration_unresolved_count,
   };

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { UnavailablePanel } from "@/components/unavailable-panel";
+import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { knownLicense, type DatasetSummary } from "@/data/dataset-client";
@@ -205,7 +206,14 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
 
 function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
-  const leaderboard = useDatasetLeaderboard(datasetId, identity.userId);
+  const [offset, setOffset] = useState(0);
+  const pageSize = 20;
+  const leaderboard = useDatasetLeaderboard(
+    datasetId,
+    identity.userId,
+    true,
+    { limit: pageSize, offset },
+  );
   if (leaderboard.isPending) {
     return <p className="border-t border-border-soft px-6 py-4 font-mono text-[11px] text-faint">loading leaderboard…</p>;
   }
@@ -215,9 +223,16 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   if (!leaderboard.data) {
     return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">Leaderboard unavailable.</p>;
   }
-  if (leaderboard.data.items.length === 0) {
+  const page = leaderboard.data;
+  if (page.total === 0) {
     return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">No complete comparable rounds yet.</p>;
   }
+  const shown = page.items.length;
+  const first = shown === 0 ? 0 : page.offset + 1;
+  const last = page.offset + shown;
+  const pageSummary = shown === 0
+    ? `0 of ${page.total} complete snapshots`
+    : `${first}–${last} of ${page.total} complete snapshots`;
   return (
     <div className="overflow-x-auto border-t border-border-soft px-5 py-4">
       <table aria-label="Benchmark leaderboard" className="w-full text-left font-mono text-[11px]">
@@ -225,7 +240,7 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
           <tr>{["Score", "Model", "Harness", "Reasoning", "Judge", "Options", "Snapshot", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => <th key={heading} className="px-2 py-1 font-normal">{heading}</th>)}</tr>
         </thead>
         <tbody>
-          {leaderboard.data.items.map((row) => {
+          {page.items.map((row, index) => {
             const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
             const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
             const regrades = row.attemptCount - row.taskCount;
@@ -234,12 +249,19 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
               .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
               .join(", ") || "default";
             return (
-              <tr key={`${row.configuration.digest}-${row.roundNumber}`} className="border-t border-border-soft" title={row.configuration.digest}>
+              <tr key={`${row.configuration.digest}-${row.roundNumber}-${page.offset + index}`} className="border-t border-border-soft" title={row.configuration.digest}>
                 <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
-                <td className="px-2 py-2">{row.configuration.modelProvider}/{row.configuration.modelName}</td>
+                <td className="px-2 py-2">
+                  {row.configuration.modelProvider}/{row.configuration.modelName}
+                  {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
+                </td>
                 <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
                 <td className="px-2 py-2">{row.configuration.reasoningEffort}</td>
-                <td className="px-2 py-2">{row.configuration.judge.backend}/{row.configuration.judge.model} · {row.configuration.judge.effort}</td>
+                <td className="px-2 py-2">
+                  {row.configuration.judge.backend}/{row.configuration.judge.model}
+                  {row.configuration.judge.modelQuantization ? ` · ${row.configuration.judge.modelQuantization}` : ""}
+                  {` · ${row.configuration.judge.effort}`}
+                </td>
                 <td className="px-2 py-2">{options}</td>
                 <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
                 <td className="px-2 py-2">{regrades > 0 ? `${row.attemptCount} (${regrades} regrades)` : row.attemptCount}</td>
@@ -256,11 +278,26 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
           })}
         </tbody>
       </table>
-      {leaderboard.data.total > leaderboard.data.items.length ? (
-        <p className="px-2 pt-3 font-mono text-[11px] text-faint">
-          Top {leaderboard.data.items.length} of {leaderboard.data.total} complete snapshots.
-        </p>
-      ) : null}
+      <nav
+        aria-label="Leaderboard pages"
+        className="flex items-center justify-end gap-2 px-2 pt-3 font-mono text-[11px] text-faint"
+      >
+        <span>{pageSummary}</span>
+        <Button
+          size="sm"
+          disabled={page.offset === 0}
+          onClick={() => setOffset(Math.max(0, page.offset - page.limit))}
+        >
+          Previous
+        </Button>
+        <Button
+          size="sm"
+          disabled={shown === 0 || last >= page.total}
+          onClick={() => setOffset(page.offset + page.limit)}
+        >
+          Next
+        </Button>
+      </nav>
     </div>
   );
 }

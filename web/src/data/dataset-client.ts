@@ -172,11 +172,17 @@ export interface DatasetLeaderboardRow {
     readonly digest: string;
     readonly modelProvider: string;
     readonly modelName: string;
+    readonly modelQuantization: string | null;
     readonly harness: string;
     readonly harnessVersion: string;
     readonly reasoningEffort: string;
     readonly agentOptions: Readonly<Record<string, unknown>>;
-    readonly judge: { readonly backend: string; readonly model: string; readonly effort: string };
+    readonly judge: {
+      readonly backend: string;
+      readonly model: string;
+      readonly effort: string;
+      readonly modelQuantization: string | null;
+    };
   };
   readonly roundNumber: number;
   readonly score: number;
@@ -196,6 +202,11 @@ export interface DatasetLeaderboardPage {
   readonly limit: number;
   readonly offset: number;
   readonly taskCount: number;
+}
+
+export interface DatasetLeaderboardQuery {
+  readonly limit?: number;
+  readonly offset?: number;
 }
 
 /** `UNKNOWN` is a real wire value meaning "no license was found," not a license. */
@@ -248,11 +259,17 @@ const evaluationConfigurationWireSchema = z.object({
   digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   model_provider: z.string(),
   model_name: z.string(),
+  model_quantization: z.string().nullable().default(null),
   harness: z.string(),
   harness_version: z.string(),
   reasoning_effort: z.string(),
   agent_options: z.record(z.string(), z.unknown()),
-  judge: z.object({ backend: z.string(), model: z.string(), effort: z.string() }),
+  judge: z.object({
+    backend: z.string(),
+    model: z.string(),
+    effort: z.string(),
+    model_quantization: z.string().nullable().default(null),
+  }),
 });
 
 const datasetLeaderboardWireSchema = z.object({
@@ -538,10 +555,15 @@ export async function fetchDataset(
 export async function fetchDatasetLeaderboard(
   datasetId: string,
   signal?: AbortSignal,
+  query: DatasetLeaderboardQuery = {},
 ): Promise<DatasetLeaderboardPage | undefined> {
   if (datasetId === DERIVED_CORPUS_ID) return undefined;
+  const params = new URLSearchParams({
+    limit: String(query.limit ?? 20),
+    offset: String(query.offset ?? 0),
+  });
   const payload = await proposedJson(
-    `/datasets/${encodeURIComponent(datasetId)}/leaderboard`,
+    `/datasets/${encodeURIComponent(datasetId)}/leaderboard?${params}`,
     signal,
   );
   if (payload === undefined) return undefined;
@@ -556,11 +578,17 @@ export async function fetchDatasetLeaderboard(
         digest: row.configuration.digest,
         modelProvider: row.configuration.model_provider,
         modelName: row.configuration.model_name,
+        modelQuantization: row.configuration.model_quantization,
         harness: row.configuration.harness,
         harnessVersion: row.configuration.harness_version,
         reasoningEffort: row.configuration.reasoning_effort,
         agentOptions: row.configuration.agent_options,
-        judge: row.configuration.judge,
+        judge: {
+          backend: row.configuration.judge.backend,
+          model: row.configuration.judge.model,
+          effort: row.configuration.judge.effort,
+          modelQuantization: row.configuration.judge.model_quantization,
+        },
       },
       roundNumber: row.round_number,
       score: row.score,

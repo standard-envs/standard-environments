@@ -847,7 +847,8 @@ function TaskRunExpansion({
                 const model = configurationLabel(
                   configurations,
                   unresolved,
-                  (configuration) => `${configuration.modelProvider}/${configuration.modelName}`,
+                  (configuration) =>
+                    `${configuration.modelProvider}/${configuration.modelName}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
                 );
                 const harness = configurationLabel(
                   configurations,

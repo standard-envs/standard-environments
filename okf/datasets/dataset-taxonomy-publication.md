@@ -203,11 +203,15 @@ Rows are separated by the persisted evaluation-configuration identity, including
 reasoning effort and judge selectors, so catalog metadata is not used to guess
 whether two historical evaluations are comparable. Snapshot sequencing is also
 scoped to one submitter, so a contributor's failed trials cannot shift another
-contributor's complete round. The public response projects
-only display-safe model, harness, reasoning, option, and judge selectors; it does
-not expose credential or funding-route fields from that persisted identity.
+contributor's complete round; unattributed lineages are isolated by root job so
+unrelated nullable submitters cannot assemble a synthetic round. The public
+response projects only display-safe model, quantization, harness, reasoning,
+option, and judge selectors; it does not expose credential or funding-route
+fields from that persisted identity.
 Attempt totals include both agent-job retries and grader regrades, while imported
 evidence remains classified as imported after a regrade replaces its root trial.
+The inline table pages through the endpoint's complete-round total so rows after
+the first bounded response remain reachable from the benchmark card.
 
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. The response groups

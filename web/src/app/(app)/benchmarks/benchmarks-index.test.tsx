@@ -152,8 +152,8 @@ describe("BenchmarksPage", () => {
   it("opens a complete-round leaderboard inline with reasoning and coverage", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
-      total: 2,
+    const leaderboardPage: datasetApi.DatasetLeaderboardPage = {
+      total: 22,
       limit: 20,
       offset: 0,
       taskCount: 480,
@@ -162,11 +162,17 @@ describe("BenchmarksPage", () => {
           digest: `sha256:${"a".repeat(64)}`,
           modelProvider: "openai",
           modelName: "gpt-5.5",
+          modelQuantization: "fp8",
           harness: "codex",
           harnessVersion: "1.2.3",
           reasoningEffort: "xhigh",
           agentOptions: { max_turns: 12 },
-          judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+          judge: {
+            backend: "codex",
+            model: "gpt-5.2",
+            effort: "high",
+            modelQuantization: "int8",
+          },
         },
         roundNumber: 1,
         score: 0.73,
@@ -183,11 +189,17 @@ describe("BenchmarksPage", () => {
           digest: `sha256:${"b".repeat(64)}`,
           modelProvider: "openai",
           modelName: "gpt-5.5",
+          modelQuantization: null,
           harness: "codex",
           harnessVersion: "1.2.3",
           reasoningEffort: "xhigh",
           agentOptions: { max_turns: 24 },
-          judge: { backend: "claude-code", model: "claude-opus-5", effort: "max" },
+          judge: {
+            backend: "claude-code",
+            model: "claude-opus-5",
+            effort: "max",
+            modelQuantization: null,
+          },
         },
         roundNumber: 1,
         score: 0.72,
@@ -200,14 +212,21 @@ describe("BenchmarksPage", () => {
         attemptCount: 480,
         importedTaskCount: 12,
       }],
-    });
+    };
+    const leaderboard = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(
+      async (_datasetId, _signal, query) => ({
+        ...leaderboardPage,
+        offset: query?.offset ?? 0,
+      }),
+    );
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
     expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
     expect(screen.getAllByText("xhigh")).toHaveLength(2);
-    expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
+    expect(screen.getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
+    expect(screen.getByText("codex/gpt-5.2 · int8 · high")).toBeInTheDocument();
     expect(screen.getByText("claude-code/claude-opus-5 · max")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
     expect(screen.getByText("max_turns=24")).toBeInTheDocument();
@@ -216,6 +235,15 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("482 (2 regrades)")).toBeInTheDocument();
     expect(screen.getByText("attested")).toBeInTheDocument();
     expect(screen.getByText("12/480 imported")).toBeInTheDocument();
+    expect(screen.getByText("1–2 of 22 complete snapshots")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await vi.waitFor(() => expect(leaderboard).toHaveBeenLastCalledWith(
+      APEX_AGENTS.id,
+      expect.anything(),
+      { limit: 20, offset: 20 },
+    ));
+    expect(await screen.findByText("21–22 of 22 complete snapshots")).toBeInTheDocument();
   });
 
   it("shows the compatibility fallback when the leaderboard route is absent", async () => {

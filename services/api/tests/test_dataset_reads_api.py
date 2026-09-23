@@ -234,7 +234,7 @@ async def _run(
     *,
     status: RunStatus,
     kind: str = "harbor_run",
-    submitted_by: str = READER,
+    submitted_by: str | None = READER,
 ) -> JobSubmission:
     job = JobSubmission(
         job_id=uuid4(),
@@ -969,8 +969,52 @@ async def test_leaderboard_failures_do_not_shift_another_submitters_round(
     assert "submitted_by" not in page["items"][0]
 
 
+async def test_leaderboard_does_not_combine_unattributed_jobs_into_one_round(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.SUCCEEDED,
+            submitted_by=None,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"anonymous-job-{index}",
+            config_version="1.0.0",
+            finished_at=finished_at,
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
 @pytest.mark.parametrize(
-    "malformation", ("unexpected_field", "missing_credential_source")
+    "malformation",
+    (
+        "unexpected_field",
+        "missing_credential_source",
+        "empty_model_name",
+        "empty_quantization",
+    ),
 )
 async def test_leaderboard_skips_malformed_complete_configuration(
     client, session, two_publications, malformation
@@ -996,8 +1040,12 @@ async def test_leaderboard_skips_malformed_complete_configuration(
         configuration = dict(trial.evaluation_config)
         if malformation == "unexpected_field":
             configuration["unexpected_future_field"] = True
-        else:
+        elif malformation == "missing_credential_source":
             configuration.pop("credential_source")
+        elif malformation == "empty_model_name":
+            configuration["model_name"] = "  "
+        else:
+            configuration["model_quantization"] = " "
         trial.evaluation_config = configuration
     await session.flush()
 

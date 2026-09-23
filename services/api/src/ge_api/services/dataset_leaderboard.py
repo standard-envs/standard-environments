@@ -74,7 +74,18 @@ def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement
 
 def _json_optional_string(value: Any) -> sa.ColumnElement[bool]:
     kind = sa.func.jsonb_typeof(value)
-    return sa.or_(kind.is_(None), kind.in_(("string", "null")))
+    return sa.or_(
+        kind.is_(None),
+        kind == "null",
+        sa.and_(kind == "string", sa.func.btrim(value.astext) != ""),
+    )
+
+
+def _json_nonempty_string(value: Any) -> sa.ColumnElement[bool]:
+    return sa.and_(
+        sa.func.jsonb_typeof(value) == "string",
+        sa.func.btrim(value.astext) != "",
+    )
 
 
 def _json_optional_credential_source(value: Any) -> sa.ColumnElement[bool]:
@@ -99,12 +110,12 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
     judge = value["judge"]
     return sa.and_(
         _json_object_has_only(value, _CONFIGURATION_KEYS),
-        sa.func.jsonb_typeof(value["model_provider"]) == "string",
-        sa.func.jsonb_typeof(value["model_name"]) == "string",
+        _json_nonempty_string(value["model_provider"]),
+        _json_nonempty_string(value["model_name"]),
         _json_optional_string(value["model_quantization"]),
-        sa.func.jsonb_typeof(value["harness"]) == "string",
-        sa.func.jsonb_typeof(value["harness_version"]) == "string",
-        sa.func.jsonb_typeof(value["reasoning_effort"]) == "string",
+        _json_nonempty_string(value["harness"]),
+        _json_nonempty_string(value["harness_version"]),
+        _json_nonempty_string(value["reasoning_effort"]),
         sa.func.jsonb_typeof(value["agent_options"]) == "object",
         sa.func.jsonb_typeof(value["environment"]) == "object",
         sa.and_(
@@ -112,9 +123,9 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
             value["credential_source"].astext.in_(_CREDENTIAL_SOURCES),
         ),
         _json_object_has_only(judge, _JUDGE_KEYS),
-        sa.func.jsonb_typeof(judge["backend"]) == "string",
-        sa.func.jsonb_typeof(judge["model"]) == "string",
-        sa.func.jsonb_typeof(judge["effort"]) == "string",
+        _json_nonempty_string(judge["backend"]),
+        _json_nonempty_string(judge["model"]),
+        _json_nonempty_string(judge["effort"]),
         _json_optional_string(judge["model_quantization"]),
         _json_optional_credential_source(judge["credential_source"]),
         _json_optional_credential_provider(judge["credential_provider"]),
@@ -246,10 +257,19 @@ async def dataset_leaderboard(
         .cte("regrade_attempt_counts")
     )
     root_trial = sa.orm.aliased(Trial, name="root_trial")
+    # NULL submitters would share a partition and synthesize rounds across jobs.
+    # Preserve user grouping; isolate unattributed history by lineage-root job.
+    round_submitter = sa.case(
+        (
+            root_trial.submitted_by.is_not(None),
+            sa.literal("user:").concat(root_trial.submitted_by),
+        ),
+        else_=sa.literal("job:").concat(sa.cast(root_trial.job_id, sa.Text)),
+    )
     ordinal = sa.func.row_number().over(
         partition_by=(
             Trial.evaluation_config_digest,
-            root_trial.submitted_by,
+            round_submitter,
             Trial.task_id,
         ),
         order_by=(root_trial.finished_at, root_trial.trial_id),
@@ -260,7 +280,7 @@ async def dataset_leaderboard(
             roots.c.root_trial_id,
             Trial.evaluation_config_digest.label("config_digest"),
             Trial.evaluation_config.label("config"),
-            root_trial.submitted_by.label("round_submitter"),
+            round_submitter.label("round_submitter"),
             Trial.task_id.label("task_id"),
             ordinal.label("round_number"),
         )

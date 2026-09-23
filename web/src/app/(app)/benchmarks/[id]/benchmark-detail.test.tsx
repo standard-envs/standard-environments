@@ -906,11 +906,17 @@ describe("BenchmarkDetail", () => {
                   digest: `sha256:${"a".repeat(64)}`,
                   modelProvider: "openai",
                   modelName: "gpt-5.5",
+                  modelQuantization: "fp8",
                   harness: "codex",
                   harnessVersion: "1.2.3",
                   reasoningEffort: "xhigh",
                   agentOptions: { reasoning_effort: "xhigh" },
-                  judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+                  judge: {
+                    backend: "codex",
+                    model: "gpt-5.2",
+                    effort: "high",
+                    modelQuantization: null,
+                  },
                 }],
               }),
               run({
@@ -948,6 +954,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByRole("columnheader", { name: "Harness" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Reasoning" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Runtime" })).toBeInTheDocument();
+    expect(within(table).getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3")).toBeInTheDocument();
     expect(within(table).getByText("xhigh")).toBeInTheDocument();
     const rows = within(table).getAllByRole("row");
@@ -1129,15 +1136,15 @@ describe("BenchmarkDetail", () => {
           evaluationConfigurations: [
             {
               digest: `sha256:${"a".repeat(64)}`,
-              modelProvider: "openai", modelName: "gpt-5.5",
+              modelProvider: "openai", modelName: "gpt-5.5", modelQuantization: null,
               harness: "codex", harnessVersion: "1.2.3", reasoningEffort: "xhigh",
-              agentOptions: {}, judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+              agentOptions: {}, judge: { backend: "codex", model: "gpt-5.2", effort: "high", modelQuantization: null },
             },
             {
               digest: `sha256:${"b".repeat(64)}`,
-              modelProvider: "anthropic", modelName: "claude-opus-5",
+              modelProvider: "anthropic", modelName: "claude-opus-5", modelQuantization: null,
               harness: "claude-code", harnessVersion: "2.0.0", reasoningEffort: "high",
-              agentOptions: {}, judge: { backend: "codex", model: "gpt-5.2", effort: "high" },
+              agentOptions: {}, judge: { backend: "codex", model: "gpt-5.2", effort: "high", modelQuantization: null },
             },
           ],
         }),
