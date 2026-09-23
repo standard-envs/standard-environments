@@ -531,6 +531,15 @@ def gateway_only_credential_providers(
     }
 
 
+def judge_billed_by_platform_gateway(provider: ModelProvider) -> bool:
+    """A gateway-routed judge the platform pays per token (425); self-hosted
+    judges run on the caller's own endpoint and cost the gateway nothing."""
+    return (
+        provider.judge_via_platform_gateway
+        and provider.id in PLATFORM_GATEWAY_PROVIDERS
+    )
+
+
 def litellm_byok_provider(
     credential_provider: CredentialProvider,
     providers: Iterable[ModelProvider] | None = None,
