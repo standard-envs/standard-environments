@@ -260,6 +260,7 @@ const catalogReasonWireSchema = z.enum([
   "connector_replaced",
   "cache_expired",
   "platform_key_missing",
+  "listing_unsupported",
   "platform_key_unusable",
 ]);
 const nullableDecimal = z.string().nullable();

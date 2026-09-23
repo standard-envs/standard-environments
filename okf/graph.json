@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T16:38:33.567715+00:00",
+    "extracted_at": "2026-09-23T19:53:20.876448+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -132,12 +132,12 @@
       ],
       "description": "Architectural Decision Record defining the provider-neutral model routing contract, separating OAuth subscription tokens from API keys and enforcing static gate verification.",
       "resource": "packages/ge-core/src/ge_core/ports/model_gateway.py",
-      "timestamp": "2026-09-23T14:02:03Z",
+      "timestamp": "2026-09-23T18:12:54Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "639266aa444dc63405942f2378656fe90c958c7b895e9d75ebcec4de33617857",
+        "sha256": "b8362e15c9815aeeedf6bacefb8c7682b1ff34a28494323f9262a778cf5e8ea4",
         "word_count": 509,
         "verified_count": 1
       }
@@ -215,12 +215,12 @@
       ],
       "description": "Architectural Decision Record: a user's own model server (LM Studio, Ollama, vLLM, LiteLLM) is reached through a platform-owned frp relay with allocated ports, or a public-HTTPS-only pasted URL, and every harness reaches it through the platform LiteLLM gateway under a slash-free alias.",
       "resource": "packages/ge-core/src/ge_core/models/self_hosted.py",
-      "timestamp": "2026-09-17T15:32:02Z",
+      "timestamp": "2026-09-23T18:12:54Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "019e13eac249ff0c77f6ffc4ca1272757f39f0bc4f89da1c2b3eaa5dbd34b959",
+        "sha256": "d430483507b7cf1130e755f4f78073cf3d2ef30ee7849594c11e8dfe7c3e9c2d",
         "word_count": 1001,
         "verified_count": 1
       }
@@ -615,13 +615,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-23T11:43:49Z",
+      "timestamp": "2026-09-23T18:31:07Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e1079002aaadd41883818fc52328628919fed68b32b1c499a224d1287b4f1a24",
-        "word_count": 2819,
+        "sha256": "0b55fb48378b10854898540422c7bde6fa5835d58aabbcee47c381c085307022",
+        "word_count": 2856,
         "verified_count": 1
       }
     },
@@ -697,13 +697,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-23T14:02:03Z",
+      "timestamp": "2026-09-23T18:12:54Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "48cac0015c7363dfe661d98b754dcc1072f7e7e8074dac223ced1e5a6cabdfdf",
-        "word_count": 3146,
+        "sha256": "8c39caee58f6011bae5faab406800c2779e7d1a33f50a0508aaf2fffaf231c72",
+        "word_count": 3207,
         "verified_count": 1
       }
     },
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-23T16:19:29Z",
+      "timestamp": "2026-09-23T18:31:07Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d0b93c12645768efe8212c3024e32206c00ede427013ba70e08727997deb85ab",
-        "word_count": 6683,
+        "sha256": "e5ee789fdca4ba82a42d2d022f9a2331832ec889c8a023516b253f1e288c645e",
+        "word_count": 6750,
         "verified_count": 1
       }
     },
@@ -12590,7 +12590,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 150,
+        "line_number": 153,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -12605,7 +12605,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 150,
+        "line_number": 153,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -13187,7 +13187,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 378,
+        "line_number": 383,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13201,7 +13201,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 378,
+        "line_number": 383,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13215,7 +13215,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 417,
+        "line_number": 422,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13445,7 +13445,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 480,
+        "line_number": 485,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13459,7 +13459,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 481,
+        "line_number": 486,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13474,7 +13474,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 482,
+        "line_number": 487,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13488,7 +13488,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 482,
+        "line_number": 487,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13502,7 +13502,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 492,
+        "line_number": 497,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13516,7 +13516,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 591,
+        "line_number": 596,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
