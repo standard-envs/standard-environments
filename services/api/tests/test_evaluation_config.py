@@ -11,6 +11,7 @@ from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
 )
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import gateway_protocol_definition
 
@@ -130,6 +131,79 @@ def test_non_default_environment_controls_leave_configuration_unresolved() -> No
     assert resolved_config(trial) is None
 
 
+def test_source_build_environment_projects_no_private_values() -> None:
+    trial = retained_config_payload()
+    job_id = uuid4()
+    trial["config"]["environment"] = {
+        "type": "docker",
+        "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+        "kwargs": {
+            "source_build_state": f"/var/lib/ge/.image-builds/{job_id}",
+            "source_build_images": {"base": "registry.example/base@sha256:abc"},
+            "source_build_registry_hosts": ["registry.example"],
+            "source_build_gcp_registry_host": None,
+            "source_build_registry_token_path": "/tmp/private-token",
+        },
+    }
+
+    projected = resolved_config(trial)
+
+    assert projected is not None
+    assert projected[0]["environment"] == {"type": "docker", "source_build": True}
+    assert "/var/lib/ge/jobs" not in str(projected[0])
+    assert "registry.example" not in str(projected[0])
+    assert "private-token" not in str(projected[0])
+
+
+def test_default_environment_is_projected_and_unsafe_source_build_is_rejected() -> None:
+    trial = retained_config_payload()
+    projected = resolved_config(trial)
+    assert projected is not None
+    assert projected[0]["environment"] == {"type": "docker", "source_build": False}
+
+    trial["config"]["environment"] = {"type": "gke"}
+    non_docker = resolved_config(trial)
+    assert non_docker is not None
+    assert non_docker[0]["environment"] == {"type": "gke", "source_build": False}
+    assert non_docker[1] != projected[1]
+
+    unsafe_environments = (
+        {"type": "docker", "force_build": True},
+        {"type": "docker", "import_path": "contributor.module:Environment"},
+        {
+            "type": "docker",
+            "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+            "kwargs": {"source_build_state": "/tmp/state"},
+        },
+        {
+            "type": "docker",
+            "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+            "kwargs": {
+                "source_build_state": "relative/state",
+                "source_build_images": {},
+                "source_build_registry_hosts": [],
+                "source_build_gcp_registry_host": None,
+                "source_build_registry_token_path": None,
+            },
+        },
+        {
+            "type": "docker",
+            "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+            "kwargs": {
+                "source_build_state": "/tmp/state",
+                "source_build_images": {},
+                "source_build_registry_hosts": [],
+                "source_build_gcp_registry_host": None,
+                "source_build_registry_token_path": None,
+                "extra": "unsafe",
+            },
+        },
+    )
+    for environment in unsafe_environments:
+        trial["config"]["environment"] = environment
+        assert resolved_config(trial) is None
+
+
 def test_platform_gateway_route_env_is_admitted_without_becoming_identity() -> None:
     trial = retained_config_payload()
     trial["config"]["agent"]["env"] = {
@@ -156,10 +230,47 @@ def test_platform_gateway_route_env_is_admitted_without_becoming_identity() -> N
     assert "gateway.example.test" not in str(projected[0])
 
     assert resolved_config(trial) is None
-    trial["config"]["agent"]["env"]["ARBITRARY_BASE_URL"] = (
-        "https://gateway.example.test"
-    )
-    assert evaluation_config(trial, credential_source=CredentialSource.PLATFORM) is None
+
+
+@pytest.mark.parametrize("harness", ("kimi-code", "grok-build", "openclaw", "vibe"))
+def test_platform_gateway_env_requires_the_complete_channel_shape(harness: str) -> None:
+    channel = gateway_channel_for(harness)
+    gateway_model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[channel.api_key_env] = f"${{{channel.api_key_env}}}"
+    trial = {
+        "agent_info": {
+            "name": harness,
+            "version": "0.22.0",
+            "model_info": {
+                "provider": channel.harbor_provider,
+                "name": channel.reported_model(gateway_model),
+            },
+        },
+        "config": {
+            "agent": {
+                "name": harness,
+                "model_name": channel.harbor_model(gateway_model),
+                "env": agent_env,
+                "kwargs": channel.agent_kwargs_for(
+                    base_url="https://gateway.test", gateway_model=gateway_model
+                ),
+            }
+        },
+    }
+    assert evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+
+    required_keys = [channel.base_url_env, channel.api_key_env]
+    if channel.extra_env:
+        required_keys.append(next(iter(channel.extra_env)))
+    for key in required_keys:
+        incomplete = {**agent_env}
+        incomplete.pop(key)
+        trial["config"]["agent"]["env"] = incomplete
+        assert (
+            evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+            is None
+        )
 
 
 @pytest.mark.parametrize("harness", ("kimi-code", "grok-build", "openclaw", "vibe"))
@@ -420,6 +531,32 @@ def test_missing_observed_version_is_not_comparable() -> None:
     assert resolved_config(payload(version=None)) is None
 
 
+@pytest.mark.parametrize("version", ("unknown", " Unknown ", "UNKNOWN"))
+def test_unknown_observed_version_is_not_comparable(version: str) -> None:
+    assert resolved_config(payload(version=version)) is None
+
+
+def test_task_default_judge_credential_provider_changes_identity() -> None:
+    common = {"judge_credential_source": CredentialSource.BYO_API_KEY}
+    openai = resolved_config(
+        payload(),
+        judge_credential_provider=CredentialProvider.OPENAI,
+        **common,
+    )
+    anthropic = resolved_config(
+        payload(),
+        judge_credential_provider=CredentialProvider.ANTHROPIC,
+        **common,
+    )
+    missing = resolved_config(payload(), **common)
+
+    assert openai is not None and anthropic is not None
+    assert openai[0]["judge"]["credential_provider"] == "openai"
+    assert anthropic[0]["judge"]["credential_provider"] == "anthropic"
+    assert openai[1] != anthropic[1]
+    assert missing is None
+
+
 def test_self_hosted_agent_identity_is_unresolved_without_content_fingerprint() -> None:
     alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
     trial = payload()
@@ -571,10 +708,14 @@ def test_task_default_judge_funding_source_changes_configuration_identity() -> N
         payload(), judge_credential_source=CredentialSource.UNKNOWN
     )
     oauth = resolved_config(
-        payload(), judge_credential_source=CredentialSource.BYO_OAUTH
+        payload(),
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+        judge_credential_provider=CredentialProvider.OPENAI,
     )
     api_key = resolved_config(
-        payload(), judge_credential_source=CredentialSource.BYO_API_KEY
+        payload(),
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+        judge_credential_provider=CredentialProvider.OPENAI,
     )
 
     assert unresolved is None

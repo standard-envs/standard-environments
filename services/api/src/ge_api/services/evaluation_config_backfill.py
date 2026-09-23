@@ -21,7 +21,11 @@ from ge_api.services.evaluation_config import (
     evaluation_config,
     judge_credential_exposed_to_agent,
 )
-from ge_core.models.credential import CredentialRole, credential_source_for
+from ge_core.models.credential import (
+    CredentialProvider,
+    CredentialRole,
+    credential_source_for,
+)
 from ge_core.models.market import CredentialSource
 
 
@@ -70,6 +74,7 @@ async def backfill_evaluation_configs(
     execution_by_job: dict[UUID, tuple[str, dict[str, object]]] = {}
     source_quantizations_by_job: dict[UUID, str | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
+    judge_providers_by_job: dict[UUID, CredentialProvider] = {}
     if job_ids:
         job_query = (
             sa.select(
@@ -141,7 +146,11 @@ async def backfill_evaluation_configs(
             for route_job_id, model_quantization, judge_model_quantization in route_rows
         }
         judge_rows = await session.execute(
-            sa.select(JobCredential.job_id, UserCredential.kind)
+            sa.select(
+                JobCredential.job_id,
+                UserCredential.kind,
+                UserCredential.provider,
+            )
             .join(
                 UserCredential,
                 UserCredential.credential_id == JobCredential.credential_id,
@@ -151,10 +160,9 @@ async def backfill_evaluation_configs(
                 JobCredential.role == CredentialRole.JUDGE,
             )
         )
-        judge_sources_by_job = {
-            source_job_id: credential_source_for(kind)
-            for source_job_id, kind in judge_rows
-        }
+        for source_job_id, kind, provider in judge_rows:
+            judge_sources_by_job[source_job_id] = credential_source_for(kind)
+            judge_providers_by_job[source_job_id] = provider
 
     projected: list[UUID] = []
     unresolved: list[UUID] = []
@@ -197,6 +205,11 @@ async def backfill_evaluation_configs(
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
                 judge_credential_source=judge_credential_source,
+                judge_credential_provider=(
+                    judge_providers_by_job.get(trial.job_id)
+                    if trial.job_id is not None
+                    else None
+                ),
                 judge_credential_exposed=(
                     judge_credential_exposed_to_agent(
                         execution[0],

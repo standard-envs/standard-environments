@@ -129,7 +129,11 @@ from ge_core.harbor.verifier_details import (
     InvalidVerifierDetails,
     collect_verifier_details,
 )
-from ge_core.models.credential import CredentialRole, credential_source_for
+from ge_core.models.credential import (
+    CredentialProvider,
+    CredentialRole,
+    credential_source_for,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.gateway_route import GatewayUsage
@@ -140,6 +144,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
+_JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_EXPOSURE_UNSET = object()
 
 
@@ -967,16 +972,21 @@ async def ingest_job_result(
         if gateway_quantizations_row is not None
         else (None, None)
     )
-    judge_kind = await session.scalar(
-        sa.select(UserCredential.kind)
-        .join(
-            JobCredential,
-            JobCredential.credential_id == UserCredential.credential_id,
+    judge_credential = (
+        await session.execute(
+            sa.select(UserCredential.kind, UserCredential.provider)
+            .join(
+                JobCredential,
+                JobCredential.credential_id == UserCredential.credential_id,
+            )
+            .where(
+                JobCredential.job_id == job_id,
+                JobCredential.role == CredentialRole.JUDGE,
+            )
         )
-        .where(
-            JobCredential.job_id == job_id,
-            JobCredential.role == CredentialRole.JUDGE,
-        )
+    ).one_or_none()
+    judge_kind, judge_credential_provider = (
+        judge_credential if judge_credential is not None else (None, None)
     )
     judge_credential_source = (
         credential_source_for(judge_kind) if judge_kind is not None else None
@@ -1025,6 +1035,7 @@ async def ingest_job_result(
                     _judge_env=judge_env,
                     _gateway_quantizations=gateway_quantizations,
                     _judge_credential_source=judge_credential_source,
+                    _judge_credential_provider=judge_credential_provider,
                     _judge_credential_exposed=judge_credential_exposed,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
@@ -1104,6 +1115,9 @@ async def ingest_trial_result(
     _gateway_quantizations: tuple[str | None, str | None] | None = None,
     _judge_credential_source: CredentialSource | None | object = (
         _JUDGE_CREDENTIAL_SOURCE_UNSET
+    ),
+    _judge_credential_provider: CredentialProvider | None | object = (
+        _JUDGE_CREDENTIAL_PROVIDER_UNSET
     ),
     _judge_credential_exposed: bool | object = _JUDGE_CREDENTIAL_EXPOSURE_UNSET,
 ) -> tuple[int, bool]:
@@ -1305,6 +1319,9 @@ async def ingest_trial_result(
     judge_credential_source_loaded = (
         _judge_credential_source is not _JUDGE_CREDENTIAL_SOURCE_UNSET
     )
+    judge_credential_provider_loaded = (
+        _judge_credential_provider is not _JUDGE_CREDENTIAL_PROVIDER_UNSET
+    )
     judge_credential_exposure_loaded = (
         _judge_credential_exposed is not _JUDGE_CREDENTIAL_EXPOSURE_UNSET
     )
@@ -1313,10 +1330,16 @@ async def ingest_trial_result(
         if judge_credential_source_loaded
         else None
     )
+    judge_credential_provider = (
+        cast(CredentialProvider | None, _judge_credential_provider)
+        if judge_credential_provider_loaded
+        else None
+    )
     if job_id is not None and (
         _judge_env is None
         or _gateway_quantizations is None
         or not judge_credential_source_loaded
+        or not judge_credential_provider_loaded
         or not judge_credential_exposure_loaded
     ):
         await session.scalar(
@@ -1376,22 +1399,32 @@ async def ingest_trial_result(
                 source_quantization.value,
                 judge_model_quantization,
             )
-    if not judge_credential_source_loaded and job_id is not None:
-        judge_kind = await session.scalar(
-            sa.select(UserCredential.kind)
-            .join(
-                JobCredential,
-                JobCredential.credential_id == UserCredential.credential_id,
+    if (
+        not judge_credential_source_loaded or not judge_credential_provider_loaded
+    ) and job_id is not None:
+        judge_credential = (
+            await session.execute(
+                sa.select(UserCredential.kind, UserCredential.provider)
+                .join(
+                    JobCredential,
+                    JobCredential.credential_id == UserCredential.credential_id,
+                )
+                .where(
+                    JobCredential.job_id == job_id,
+                    JobCredential.role == CredentialRole.JUDGE,
+                )
             )
-            .where(
-                JobCredential.job_id == job_id,
-                JobCredential.role == CredentialRole.JUDGE,
+        ).one_or_none()
+        judge_kind, loaded_provider = (
+            judge_credential if judge_credential is not None else (None, None)
+        )
+        if not judge_credential_source_loaded:
+            judge_credential_source = (
+                credential_source_for(judge_kind) if judge_kind is not None else None
             )
-        )
-        judge_credential_source = (
-            credential_source_for(judge_kind) if judge_kind is not None else None
-        )
-        judge_credential_source_loaded = True
+            judge_credential_source_loaded = True
+        judge_credential_provider = loaded_provider
+        judge_credential_provider_loaded = True
     judge_credential_exposed = (
         bool(_judge_credential_exposed) if judge_credential_exposure_loaded else False
     )
@@ -1435,6 +1468,7 @@ async def ingest_trial_result(
             model_quantization=model_quantization,
             judge_model_quantization=judge_model_quantization,
             judge_credential_source=judge_credential_source,
+            judge_credential_provider=judge_credential_provider,
             judge_credential_exposed=judge_credential_exposed,
         )
         if source_quantization_proven
@@ -1501,6 +1535,7 @@ async def ingest_trial_result(
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
                 judge_credential_source=judge_credential_source,
+                judge_credential_provider=judge_credential_provider,
                 judge_credential_exposed=judge_credential_exposed,
             )
             if source_quantization_proven

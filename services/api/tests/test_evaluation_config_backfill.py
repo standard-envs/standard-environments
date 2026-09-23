@@ -27,10 +27,14 @@ from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
 
-async def _bind_judge_credential(session, job_id: UUID) -> None:
+async def _bind_judge_credential(
+    session,
+    job_id: UUID,
+    provider: CredentialProvider = CredentialProvider.OPENAI,
+) -> None:
     credential = UserCredential(
         user_id="dev-admin",
-        provider=CredentialProvider.OPENAI,
+        provider=provider,
         kind=CredentialKind.API_KEY,
         label=f"judge-{job_id}",
         secret_ref=f"test:judge-{job_id}",
@@ -136,6 +140,38 @@ async def test_backfill_projects_safe_config_and_judge_selectors(
     }
     assert trial.evaluation_config_digest.startswith("sha256:")
     assert (await backfill_evaluation_configs(session)).considered == 0
+
+
+async def test_backfill_carries_task_default_judge_credential_provider(
+    session, users
+) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    await _bind_judge_credential(session, job_id, CredentialProvider.ANTHROPIC)
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected_trial_ids == [trial.trial_id]
+    await session.refresh(trial)
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["judge"]["backend"] == "task_default"
+    assert trial.evaluation_config["judge"]["credential_provider"] == "anthropic"
 
 
 async def test_backfill_refuses_gcp_agent_phase_with_judge_credential(
