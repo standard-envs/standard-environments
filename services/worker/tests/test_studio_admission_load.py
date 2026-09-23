@@ -14,12 +14,15 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_studio_lane_admission import _endpoint, _job
 
+from ge_api.db.tables.endpoints import ModelEndpoint
 from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import Settings
+from ge_core.models.self_hosted import EndpointStatus
 from ge_core.ports.runner import RunStatus
 from ge_worker.studio_admission import _studio_load_outcome, studio_admission_for_tick
 
@@ -997,6 +1000,52 @@ async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drift
         "UD-Q4_K_XL; submit a new run",
         False,
     )
+
+
+async def test_a_recovered_studio_endpoint_still_marked_disconnected_admits(
+    session, users
+) -> None:
+    """PR 479 round 2 (Codex P2): a prior full probe marked the endpoint
+    DISCONNECTED, the server is back, and this tick's live refresh proved the
+    model; the frozen-route check must not fail the job on the stale status."""
+    alias = "sh-00000143-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-t",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    first = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    assert first.blocked_job_ids == [job_id]
+    await load_jobs[endpoint.endpoint_id].task
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+        .values(status=EndpointStatus.DISCONNECTED)
+    )
+    session.expire_all()
+
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    assert second.load_failures == {}
+    assert job_id in second.reservations
 
 
 async def test_a_matching_route_on_an_auto_loaded_alias_admits_past_probe_freshness(

@@ -1268,11 +1268,12 @@ async def owned_alias_facts(
     require_live: bool = True,
 ) -> dict[str, SelfHostedAliasFacts]:
     """Aliases among *aliases* the caller may run right now (connected, listed).
-    `require_live=False` skips probe freshness for a caller that probes live itself."""
+    `require_live=False` skips connection status and probe freshness for a caller
+    that probes live itself; a revoked endpoint is never runnable."""
     wanted = sorted(set(aliases))
     if not wanted:
         return {}
-    rows = await session.execute(
+    query = (
         sa.select(EndpointModel, ModelEndpoint)
         .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
         .where(
@@ -1280,9 +1281,11 @@ async def owned_alias_facts(
             EndpointModel.disappeared_at.is_(None),
             ModelEndpoint.user_id == user_id,
             ModelEndpoint.revoked_at.is_(None),
-            ModelEndpoint.status == EndpointStatus.CONNECTED,
         )
     )
+    if require_live:
+        query = query.where(ModelEndpoint.status == EndpointStatus.CONNECTED)
+    rows = await session.execute(query)
     now = datetime.now(UTC)
     return {
         model.gateway_alias: SelfHostedAliasFacts(
