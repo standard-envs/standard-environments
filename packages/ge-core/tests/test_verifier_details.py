@@ -14,7 +14,9 @@ from ge_core.harbor.reward_details import parse_reward_details
 from ge_core.harbor.verifier_details import (
     VERIFIER_DETAIL_FORMATS,
     InvalidVerifierDetails,
+    VerifierDetailFormat,
     collect_verifier_details,
+    detail_format,
 )
 from ge_core.models.trial import RewardStatus
 
@@ -247,3 +249,132 @@ def test_an_unreadable_or_oversized_companion_is_logged_not_silent(
     with caplog.at_level("WARNING"):
         collect_verifier_details(verifier, task_dir=task)
     assert "unreadable verifier document" in caplog.text
+
+
+# 480: `automationbench.rubric` partial_credit wrote this for job 727bd36c,
+# trial sha256-a30e70839dcd2dc7091ed0e33__6vboEKU (reward.json reward 1.0).
+_ASSERTIONS = (
+    Path(__file__).parent / "fixtures/automationbench-assertion-results-2026-09-22.json"
+)
+
+
+def _assertions() -> list[dict]:
+    return json.loads(_ASSERTIONS.read_text())
+
+
+def test_automationbench_assertions_become_criteria_on_the_reward_dimension(
+    tmp_path: Path,
+) -> None:
+    verifier = _trial(tmp_path, "assertion_results.json", _assertions())
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details is not None
+    rows = parse_reward_details(details)
+    assert len(rows) == 29 and {row.dimension for row in rows} == {"reward"}
+    assert len({row.criterion_id for row in rows}) == 29
+    assert rows[0].criterion_name != rows[1].criterion_name
+    assert rows[0].criterion_name is not None
+    assert rows[0].criterion_name.startswith("zendesk_ticket_has_tag")
+    assert "tkt_q01" in rows[0].criterion_name
+    assert rows[0].description is not None and "tkt_q01" in rows[0].description
+    excluded = [row for row in rows if row.weight == 0.0]
+    assert len(excluded) == 14
+    assert all(row.raw == "pass, excluded" for row in excluded)
+    assert all(row.raw == "pass" for row in rows if row.weight == 1.0)
+    assert rows[0].kind == "programmatic"
+    assert details["reward"]["score"] == 1.0
+
+
+def test_a_verifier_dir_with_only_assertion_results_picks_its_row(
+    tmp_path: Path,
+) -> None:
+    verifier = _trial(tmp_path, "assertion_results.json", _assertions())
+
+    row = detail_format(verifier)
+
+    assert row is not None and row.filename == "assertion_results.json"
+
+
+def test_a_failed_counted_check_lowers_the_score_and_an_excluded_one_does_not(
+    tmp_path: Path,
+) -> None:
+    entries = _assertions()
+    entries[0]["passed"] = False
+    assert entries[9]["excluded"] is True
+    entries[9]["passed"] = False
+    verifier = _trial(tmp_path, "assertion_results.json", entries)
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details is not None
+    assert details["reward"]["score"] == pytest.approx(14 / 15)
+    rows = parse_reward_details(details)
+    assert rows[0].passed is False and rows[0].raw == "fail"
+    assert rows[9].raw == "fail, excluded" and rows[9].weight == 0.0
+
+
+def test_a_second_check_list_row_with_other_field_names_needs_no_new_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.harbor import verifier_details
+    from ge_core.harbor.verifier_details import CheckListFields, _check_list
+
+    row = VerifierDetailFormat(
+        "checks.json",
+        None,
+        _check_list(
+            CheckListFields(name="check", passed="ok", excluded="skip", detail="args")
+        ),
+    )
+    monkeypatch.setattr(
+        verifier_details, "VERIFIER_DETAIL_FORMATS", (*VERIFIER_DETAIL_FORMATS, row)
+    )
+    checks = [
+        {"check": "file_exists", "ok": True, "skip": False, "args": {"path": "/a"}},
+        {"check": "file_exists", "ok": False, "skip": False, "args": {"path": "/b"}},
+        {"check": "no_network", "ok": True, "skip": True, "args": {}},
+    ]
+    verifier = _trial(tmp_path, "checks.json", checks)
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details is not None
+    rows = parse_reward_details(details)
+    assert [row.criterion_id for row in rows] == [
+        "1:file_exists",
+        "2:file_exists",
+        "3:no_network",
+    ]
+    assert [row.raw for row in rows] == ["pass", "fail", "pass, excluded"]
+    assert details["reward"]["score"] == 0.5
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"type": "not a list"},
+        ["not an object"],
+        [{"passed": True}],
+        [{"type": "t", "passed": "yes"}],
+        [{"type": "t", "passed": 1.5}],
+        [{"type": "t", "passed": True, "excluded": "no"}],
+    ],
+)
+def test_a_check_list_with_the_wrong_shape_is_refused(
+    tmp_path: Path, document: object
+) -> None:
+    verifier = _trial(tmp_path, "assertion_results.json", document)
+
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(verifier, task_dir=None)
+
+
+@pytest.mark.parametrize("name", ["reward-details.json", "grade_details.json"])
+def test_a_top_level_array_is_refused_by_the_object_formats(
+    tmp_path: Path, name: str
+) -> None:
+    verifier = _trial(tmp_path, name, [{"reward": {"score": 1.0}}])
+
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(verifier, task_dir=None)
