@@ -116,6 +116,13 @@ when every reachable benchmark task has v1 assignments and each task's latest at
 Schema migration, deployed code, completed classification coverage, and browser acceptance are
 separate evidence states.
 
+The journal records assignment classification IDs before calls, so crash recovery distinguishes a
+new committed correction from the assignment that existed before it. Only accepted or concurrently
+assigned tasks consume the resumable task budget; any unresolved batch stops the invocation and is
+eligible on an operator-initiated resume. Evidence materialization uses the requested concurrency,
+while budgeted classifier work admits at most two simultaneous paid requests so overshoot is bounded
+to one request already in flight.
+
 ## Goals
 
 1. Make the local progress list and selected dataset directory the runtime import source of truth.

@@ -90,6 +90,20 @@ class _SuccessThenRateLimitClassifier:
         return ClassifierResponse(error=ClassificationError.RATE_LIMIT)
 
 
+class _ConcurrentCostClassifier:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.two_started = asyncio.Event()
+
+    async def classify(self, request):
+        del request
+        self.calls += 1
+        if self.calls == 2:
+            self.two_started.set()
+        await self.two_started.wait()
+        return _controlled_response(cost_usd="0.01")
+
+
 def _controlled_response(
     *,
     capability: str = "workflow_execution",
@@ -376,6 +390,13 @@ async def test_controlled_backfill_dry_run_apply_and_resume(
     assert dry.input_tokens == 321
     assert dry.output_tokens == 12
     assert dry.tasks[0].request_ids == ("request-1",)
+    assert {
+        (assignment.axis, assignment.key, assignment.primary)
+        for assignment in dry.tasks[0].assignments
+    } >= {
+        ("domain", "business_operations", True),
+        ("capability", "workflow_execution", True),
+    }
     assert task.domain is None
     assert "business workflow" in primary.requests[0].instructions
     assert "retained application environment" in primary.requests[0].readme
@@ -664,6 +685,85 @@ async def test_controlled_backfill_stops_scheduling_after_cost_limit(
         limit=5,
         concurrency=1,
         max_cost_usd=Decimal("0.015"),
+        include_remaining=False,
+    )
+
+    assert primary.calls == 2
+    assert report.selected == 2
+    assert report.cost_usd == Decimal("0.02")
+
+
+async def test_controlled_backfill_materializes_evidence_concurrently(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(2):
+        task = await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/evidence-concurrency-{index}-{uuid4().hex}",
+        )
+        task.title = f"Evidence concurrency task {index}"
+    await session.flush()
+
+    class ConcurrentStorage:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.both_started = asyncio.Event()
+
+        async def materialise_dir(self, digest, target):
+            self.calls += 1
+            if self.calls == 2:
+                self.both_started.set()
+            await self.both_started.wait()
+            await bundle_storage.materialise_dir(digest, target)
+
+    storage = ConcurrentStorage()
+    report = await asyncio.wait_for(
+        backfill_controlled_taxonomy(
+            session,
+            storage=storage,
+            bundle_root=tmp_path / "cache",
+            primary=_Classifier(_controlled_response()),
+            fallback=_Classifier(_controlled_response()),
+            apply=False,
+            limit=2,
+            concurrency=2,
+            include_remaining=False,
+        ),
+        timeout=2,
+    )
+
+    assert storage.calls == 2
+    assert report.selected == 2
+
+
+async def test_controlled_backfill_limits_budgeted_inflight_requests(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(5):
+        task = await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/concurrent-budget-{index}-{uuid4().hex}",
+        )
+        task.title = f"Unique concurrent budget task {index}"
+    await session.flush()
+    primary = _ConcurrentCostClassifier()
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=5,
+        concurrency=4,
+        max_cost_usd=Decimal("0.005"),
         include_remaining=False,
     )
 

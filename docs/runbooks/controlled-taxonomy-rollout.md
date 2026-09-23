@@ -34,9 +34,10 @@ live acceptance result is retained.
 
 Use a dedicated `GE_API_TAXONOMY_OPENROUTER_API_KEY`. Its OpenRouter key must
 have a non-null hard spend limit and enough remaining allowance for the next
-stage. The CLI calls `GET /api/v1/key` before storage or database work, records
-the key label, cap, remaining allowance, reset policy, and starting usage, and
-never records the secret. Missing, uncapped, or exhausted keys are refused.
+stage. After authorizing the admin and taking the database lock, the CLI calls
+`GET /api/v1/key` before storage or model work. It records the key label, cap,
+remaining allowance, reset policy, and starting usage, and never records the
+secret. Missing, uncapped, or exhausted keys are refused.
 
 The report path is part of the operation. Keep using the same path to resume a
 stage. Do not copy a report between modes, commits, scopes, limits, keys, or
@@ -53,6 +54,61 @@ uv run ge-ingest controlled-taxonomy-status \
 The dated planning snapshot was 100,045 current tasks and 111,998 reachable
 tasks with no `v1` assignments. Those figures are context only. The live status
 output is authoritative.
+
+Before the canary, export the legacy scalar values for every benchmark task.
+Keep this file access-controlled beside the rollout evidence and retain its
+digest. Use a PostgreSQL-compatible URL, not the async application URL.
+
+```bash
+export TAXONOMY_DATABASE_URL="postgresql://<rollout-operator-connection>"
+psql "$TAXONOMY_DATABASE_URL" --csv -c \
+  "SELECT task_id, domain, category FROM tasks
+   WHERE provenance = 'benchmark_reference'" \
+  >"$TAXONOMY_EVIDENCE_DIR/legacy-scalars.csv"
+chmod 600 "$TAXONOMY_EVIDENCE_DIR/legacy-scalars.csv"
+shasum -a 256 "$TAXONOMY_EVIDENCE_DIR/legacy-scalars.csv" \
+  >"$TAXONOMY_EVIDENCE_DIR/legacy-scalars.sha256"
+```
+
+This restore recipe assumes the baseline status reports zero `v1` assignments.
+If it does not, export the assignment rows too and extend the transaction to
+restore them. Do not delete pre-existing assignments.
+
+If the canary must be rolled back, derive its exact task IDs from the journal.
+Load those IDs and the scalar backup into temporary tables in one transaction,
+delete current `v1` assignments only for that cohort, and restore its saved
+`domain` and `category` values. Preserve classification runs as audit history.
+Re-run status, API, and browser checks against staging before using the same
+procedure for a larger cohort.
+
+```bash
+jq -r \
+  'select(.type == "batch_started") | .task_ids[] | [.] | @csv' \
+  "$TAXONOMY_EVIDENCE_DIR/canary.jsonl" \
+  >"$TAXONOMY_EVIDENCE_DIR/canary-task-ids.csv"
+```
+
+```sql
+BEGIN;
+CREATE TEMP TABLE taxonomy_rollback_ids (task_id uuid PRIMARY KEY);
+CREATE TEMP TABLE taxonomy_legacy_restore (
+  task_id uuid PRIMARY KEY,
+  domain text,
+  category text
+);
+\copy taxonomy_rollback_ids FROM '<canary-task-ids.csv>' CSV
+\copy taxonomy_legacy_restore FROM '<legacy-scalars.csv>' CSV HEADER
+DELETE FROM task_taxonomy_assignments AS assignment
+USING taxonomy_rollback_ids AS rollback
+WHERE assignment.task_id = rollback.task_id
+  AND assignment.taxonomy_version = 'v1';
+UPDATE tasks AS task
+SET domain = restore.domain, category = restore.category
+FROM taxonomy_legacy_restore AS restore, taxonomy_rollback_ids AS rollback
+WHERE task.task_id = restore.task_id
+  AND task.task_id = rollback.task_id;
+COMMIT;
+```
 
 ## Deterministic dry run
 
@@ -80,6 +136,10 @@ against the retained task evidence. Stop unless at least 95% of reviewed
 primary domains and 95% of reviewed primary capabilities are correct and no
 systematic error remains. Use the measured per-task cost to set the canary and
 full-rollout caps.
+
+`--concurrency` bounds evidence materialization. When a spend stop is active,
+the classifier admits at most two simultaneous paid requests, so reaching the
+observed cost stop can finish at most one already in-flight request beyond it.
 
 ## Applied canary
 
@@ -139,9 +199,16 @@ retryable provider-wide failure. Honor the journal's `retry_after_seconds`
 value, then fix shared evidence, storage, accounting, or classifier failures
 before retrying unresolved work.
 
+An apply invocation stops after any unresolved batch so it cannot immediately
+pay for the same failed tasks again. Accepted and concurrently assigned tasks
+consume `--max-tasks`; unresolved attempts do not. After correcting the shared
+cause, rerun the exact command and report path to retry them.
+
 The journal atomically records `batch_started` before model calls and a terminal
 record after commit. A restart reconciles an open batch from current assignments
-and the dedicated key's usage delta. It exits `7` when provider metadata is
+relative to the assignment IDs captured before its model calls, plus the
+dedicated key's usage delta. The transaction-scoped advisory lock releases on
+commit or rollback. The command exits `7` when provider metadata is
 unavailable, usage moved backwards, the reset epoch changed, or cost cannot be
 proved. Do not delete or recreate the report to bypass that block.
 

@@ -8,7 +8,6 @@ import json
 import tarfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
@@ -55,6 +54,14 @@ from ge_core.taxonomy_evidence import (
 
 
 @dataclass(frozen=True, slots=True)
+class ControlledBackfillAssignmentReport:
+    axis: str
+    key: str
+    confidence: float
+    primary: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ControlledBackfillTaskReport:
     task_id: str
     evidence_digest: str
@@ -68,6 +75,7 @@ class ControlledBackfillTaskReport:
     cost_usd: Decimal
     cost_complete: bool
     request_ids: tuple[str, ...]
+    assignments: tuple[ControlledBackfillAssignmentReport, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +220,15 @@ def _task_report(
         cost_usd=Decimal(0) if reused else decision.cost_usd,
         cost_complete=True if reused else decision.cost_complete,
         request_ids=() if reused else decision.request_ids,
+        assignments=tuple(
+            ControlledBackfillAssignmentReport(
+                assignment.axis.value,
+                assignment.key,
+                assignment.confidence,
+                assignment.primary,
+            )
+            for assignment in resolution.assignments
+        ),
     )
 
 
@@ -638,38 +655,50 @@ async def backfill_controlled_taxonomy(
     ).all()
     if task_ids is not None and {task.task_id for task, _, _ in rows} != set(task_ids):
         raise ValueError("correction tasks must be reachable benchmark references")
-    candidates: list[_Candidate] = []
-    for task, membership, dataset_name in rows:
-        try:
-            evidence = await _evidence(
-                task,
-                membership,
-                dataset_name,
-                storage=storage,
-                bundle_root=bundle_root,
-            )
-        except TaxonomyEvidenceError:
-            evidence = None
-            evidence_digest = _digest(
-                {
-                    "archive_digest": task.archive_digest,
-                    "reason": FallbackReason.EVIDENCE_UNAVAILABLE.value,
-                    "task_digest": task.digest,
-                }
-            )
-        else:
-            assert evidence is not None
-            evidence_digest = taxonomy_evidence_digest(evidence)
-        candidates.append(
-            _Candidate(
+    evidence_semaphore = asyncio.Semaphore(concurrency)
+
+    async def build_candidate(task, membership, dataset_name: str) -> _Candidate:
+        async with evidence_semaphore:
+            try:
+                evidence = await _evidence(
+                    task,
+                    membership,
+                    dataset_name,
+                    storage=storage,
+                    bundle_root=bundle_root,
+                )
+            except TaxonomyEvidenceError:
+                evidence = None
+                evidence_digest = _digest(
+                    {
+                        "archive_digest": task.archive_digest,
+                        "reason": FallbackReason.EVIDENCE_UNAVAILABLE.value,
+                        "task_digest": task.digest,
+                    }
+                )
+            else:
+                assert evidence is not None
+                evidence_digest = taxonomy_evidence_digest(evidence)
+            return _Candidate(
                 task,
                 membership,
                 dataset_name,
                 evidence,
                 evidence_digest,
             )
+
+    candidates = list(
+        await asyncio.gather(
+            *(
+                build_candidate(task, membership, dataset_name)
+                for task, membership, dataset_name in rows
+            )
         )
-    semaphore = asyncio.Semaphore(concurrency)
+    )
+    classifier_concurrency = (
+        min(concurrency, 2) if max_cost_usd is not None else concurrency
+    )
+    semaphore = asyncio.Semaphore(classifier_concurrency)
     pending: dict[
         str,
         asyncio.Task[_ResolvedDecision | None],
@@ -980,7 +1009,7 @@ async def backfill_controlled_taxonomy(
                         ),
                         cost_usd=(task_cost if cost_complete else None),
                         report_digest=_digest(unresolved_document),
-                        created_at=datetime.now(UTC),
+                        created_at=sa.func.clock_timestamp(),
                     )
                 )
             continue
@@ -1067,6 +1096,7 @@ async def backfill_controlled_taxonomy(
 
 
 __all__ = [
+    "ControlledBackfillAssignmentReport",
     "ControlledBackfillReport",
     "ControlledBackfillRetryableError",
     "ControlledBackfillTaskReport",
