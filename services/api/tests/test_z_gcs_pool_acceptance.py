@@ -221,6 +221,7 @@ async def test_the_pooled_upload_publishes_to_the_real_bucket(
                 principal=principal,
                 storage=storage,
                 session_scope=scope,
+                allow_legacy_unclassified=True,
             ),
             limits=ImportLimits(),
         )

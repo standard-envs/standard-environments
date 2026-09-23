@@ -41,7 +41,6 @@ from ge_api.schemas import (
     SubmissionCreate,
     SubmissionDetail,
     SubmissionRead,
-    TaskRead,
 )
 from ge_api.services.authoring import (
     AuthoringNotFound,
@@ -60,6 +59,7 @@ from ge_api.services.submission_eligibility import (
     SubmissionEligibilityError,
     read_credential_provenance,
 )
+from ge_api.services.task_reads import task_read
 from ge_core.models.review import ReviewState, SubmissionTargetError
 from ge_core.ports.identity import Capability
 
@@ -251,7 +251,7 @@ async def get_submission(
         .order_by(Review.created_at.asc())
     )
     detail = SubmissionDetail.model_validate(submission)
-    detail.task = TaskRead.model_validate(task) if task is not None else None
+    detail.task = await task_read(session, task) if task is not None else None
     if submission.draft_revision_id is not None:
         revision = await session.get(DraftRevision, submission.draft_revision_id)
         if revision is not None:

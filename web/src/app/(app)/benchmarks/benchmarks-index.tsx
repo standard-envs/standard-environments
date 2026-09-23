@@ -29,7 +29,7 @@ export function BenchmarksIndex() {
   const { filters, update } = useBenchmarkFilters();
   const benchmarks = useDatasets(identity.userId, filters);
   const facets = useDatasetFacets(identity.userId, filters);
-  const filtered = Boolean(filters.q || filters.domain || filters.category);
+  const filtered = Boolean(filters.q || filters.domain?.length || filters.capability?.length || filters.category);
   const rows = benchmarks.data?.items;
   const derived = rows?.some((row) => row.derived) ?? false;
 
@@ -49,13 +49,13 @@ export function BenchmarksIndex() {
 
       <div className="mx-auto max-w-5xl p-5">
         <p className="max-w-2xl text-[13px] leading-relaxed text-muted">
-          Every published benchmark. Open one to see its domain and category breakdown and
+          Every published benchmark. Open one to see its domain and capability breakdown and
           every task in it; open a task to see what it is comprised of and
           every run recorded against it.
         </p>
 
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
-        {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and category options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
+        {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
         {benchmarks.error ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">

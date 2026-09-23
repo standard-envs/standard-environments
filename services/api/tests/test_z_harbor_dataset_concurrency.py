@@ -163,7 +163,10 @@ class BarrieredPublisher(PostgresDatasetPublisher):
         session_scope: SessionScope,
     ) -> None:
         super().__init__(
-            principal=principal, storage=storage, session_scope=session_scope
+            principal=principal,
+            storage=storage,
+            session_scope=session_scope,
+            allow_legacy_unclassified=True,
         )
         self._barrier = barrier
 

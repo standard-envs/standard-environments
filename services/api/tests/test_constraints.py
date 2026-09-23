@@ -42,15 +42,24 @@ from ge_api.db.tables import (
     Rfq,
     Task,
     TaskTaxonomyAlias,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyClassificationRun,
+    TaskTaxonomyRegistryTerm,
     TaskTaxonomySuggestion,
     TaskTaxonomyTerm,
     Trial,
     TrialReward,
 )
+from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.market import CredentialSource, LedgerEntryKind, LicenseKind
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Role
+from ge_core.task_taxonomy import (
+    TAXONOMY_CLASSIFIER_VERSION,
+    TAXONOMY_REGISTRY,
+    TaxonomyAxis,
+)
 
 
 @asynccontextmanager
@@ -181,6 +190,79 @@ async def test_task_taxonomy_is_nullable_and_namespaces_are_independent(
     assert task.category is None
 
 
+async def test_controlled_taxonomy_publication_is_atomic_with_legacy_projection(
+    session, users
+) -> None:
+    task = Task(
+        org="example",
+        name=f"controlled-taxonomy-{uuid4()}",
+        version=1,
+        digest="sha256:" + "2" * 64,
+        contributor_id=users["admin"],
+        title="Controlled taxonomy",
+    )
+    session.add(task)
+    await session.flush()
+    report = {
+        "format_version": "ge.task-taxonomy-classification/v1",
+        "taxonomy_version": "v1",
+        "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+        "tasks": [
+            {
+                "harbor_name": f"{task.org}/{task.name}",
+                "source_task_id": task.name,
+                "evidence_digest": "sha256:" + "3" * 64,
+                "provider": "openrouter",
+                "requested_model": "typesafe/jev-1.13",
+                "resolved_model": "typesafe/jev-1.13",
+                "fallback_reason": None,
+                "assignments": [
+                    {
+                        "axis": "domain",
+                        "key": "business_operations",
+                        "confidence": 0.98,
+                        "primary": True,
+                    },
+                    {
+                        "axis": "capability",
+                        "key": "workflow_execution",
+                        "confidence": 0.97,
+                        "primary": True,
+                    },
+                    {
+                        "axis": "environment",
+                        "key": "web_browser",
+                        "confidence": 0.96,
+                        "primary": False,
+                    },
+                ],
+            }
+        ],
+    }
+
+    await persist_controlled_taxonomy(
+        session,
+        tasks=[(f"{task.org}/{task.name}", task)],
+        report=report,
+        report_digest="sha256:" + "4" * 64,
+    )
+
+    assignments = (
+        await session.scalars(
+            sa.select(TaskTaxonomyAssignment).where(
+                TaskTaxonomyAssignment.task_id == task.task_id
+            )
+        )
+    ).all()
+    assert {(item.axis, item.term_key) for item in assignments} == {
+        ("domain", "business_operations"),
+        ("capability", "workflow_execution"),
+        ("environment", "web_browser"),
+    }
+    assert task.domain == "Business & Operations"
+    assert task.category == "Workflow Execution"
+
+
 async def test_task_taxonomy_rejects_an_invalid_kind(session) -> None:
     async with rejects(session, match="kind_closed"):
         session.add(
@@ -258,6 +340,158 @@ async def test_task_taxonomy_suggestion_identity_is_unique(session) -> None:
 
     async with rejects(session, match="duplicate key"):
         session.add(TaskTaxonomySuggestion(**suggestion))
+
+
+async def test_controlled_taxonomy_registry_matches_core_v1(session) -> None:
+    rows = (
+        await session.execute(
+            sa.select(TaskTaxonomyRegistryTerm).order_by(
+                TaskTaxonomyRegistryTerm.axis,
+                TaskTaxonomyRegistryTerm.sort_order,
+            )
+        )
+    ).scalars()
+    actual = {
+        (row.taxonomy_version, row.axis, row.term_key, row.label, row.definition)
+        for row in rows
+    }
+    expected = {
+        (
+            TAXONOMY_REGISTRY.version,
+            term.axis.value,
+            term.key,
+            term.label,
+            term.definition,
+        )
+        for term in TAXONOMY_REGISTRY.terms
+    }
+    assert actual == expected
+
+
+async def _classification_run(
+    session, users
+) -> tuple[Task, TaskTaxonomyClassificationRun]:
+    marker = uuid4().hex
+    task = Task(
+        org="example",
+        name=f"controlled-taxonomy-{marker}",
+        version=1,
+        digest="sha256:" + marker * 2,
+        contributor_id=users["admin"],
+        title="Controlled taxonomy",
+    )
+    session.add(task)
+    await session.flush()
+    run = TaskTaxonomyClassificationRun(
+        task_id=task.task_id,
+        evidence_digest="sha256:" + "3" * 64,
+        taxonomy_version=TAXONOMY_REGISTRY.version,
+        classifier_version="test-v1",
+        provider="test",
+        requested_model="test/model",
+        resolved_model="test/model",
+        status="accepted",
+        decision="{}",
+        cost_usd=0,
+        report_digest="sha256:" + "4" * 64,
+    )
+    session.add(run)
+    await session.flush()
+    return task, run
+
+
+async def test_controlled_taxonomy_assignment_constraints(session, users) -> None:
+    task, run = await _classification_run(session, users)
+    assignment = {
+        "task_id": task.task_id,
+        "taxonomy_version": TAXONOMY_REGISTRY.version,
+        "axis": TaxonomyAxis.DOMAIN.value,
+        "classification_id": run.classification_id,
+        "confidence": 0.99,
+        "is_primary": True,
+    }
+    session.add(TaskTaxonomyAssignment(term_key="mathematics", **assignment))
+    await session.flush()
+
+    async with rejects(session, match="confidence_probability"):
+        session.add(
+            TaskTaxonomyAssignment(
+                term_key="natural_sciences",
+                **(assignment | {"confidence": 1.1, "is_primary": False}),
+            )
+        )
+    async with rejects(session, match="primary_assignment"):
+        session.add(TaskTaxonomyAssignment(term_key="natural_sciences", **assignment))
+
+
+async def test_assignment_rejects_another_tasks_classification(session, users) -> None:
+    task, _ = await _classification_run(session, users)
+    _, other_run = await _classification_run(session, users)
+
+    async with rejects(session, match="foreign key"):
+        session.add(
+            TaskTaxonomyAssignment(
+                task_id=task.task_id,
+                taxonomy_version=TAXONOMY_REGISTRY.version,
+                axis=TaxonomyAxis.DOMAIN.value,
+                term_key="mathematics",
+                classification_id=other_run.classification_id,
+                confidence=0.99,
+                is_primary=True,
+            )
+        )
+
+
+async def test_classification_runs_are_immutable(session, users) -> None:
+    task, run = await _classification_run(session, users)
+
+    async with rejects(session, match="append-only"):
+        await session.execute(
+            sa.update(TaskTaxonomyClassificationRun)
+            .where(
+                TaskTaxonomyClassificationRun.classification_id == run.classification_id
+            )
+            .values(status="unresolved")
+        )
+
+    async with rejects(session, match="append-only"):
+        await session.execute(
+            sa.delete(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.classification_id == run.classification_id
+            )
+        )
+
+    assignment = TaskTaxonomyAssignment(
+        task_id=task.task_id,
+        taxonomy_version=TAXONOMY_REGISTRY.version,
+        axis=TaxonomyAxis.DOMAIN.value,
+        term_key="mathematics",
+        classification_id=run.classification_id,
+        confidence=0.99,
+        is_primary=True,
+    )
+    session.add(assignment)
+    await session.flush()
+    await session.execute(sa.delete(Task).where(Task.task_id == task.task_id))
+    await session.flush()
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskTaxonomyClassificationRun)
+            .where(
+                TaskTaxonomyClassificationRun.classification_id == run.classification_id
+            )
+        )
+        == 0
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskTaxonomyAssignment)
+            .where(TaskTaxonomyAssignment.task_id == task.task_id)
+        )
+        == 0
+    )
 
 
 async def test_gt_grade_requires_a_real_trial(session, users) -> None:

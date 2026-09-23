@@ -185,6 +185,7 @@ class CanonicalDatasetTask(Base):
             "environment_type IN ('docker','non_docker')",
             name="environment_type_closed",
         ),
+        sa.Index("ix_canonical_dataset_tasks_task_dataset", "task_id", "dataset_id"),
         digest_check("task_digest"),
         digest_check("bundle_manifest_digest"),
     )
