@@ -238,8 +238,15 @@ async def _refresh_lane_facts(
                 model.parallel_slots = live.parallel_slots
                 # The active build too, so a reload from Studio's own UI to
                 # another variant is visible to the frozen-route check (PR 479).
-                if live.gguf_variant:
+                if live.gguf_variant and live.gguf_variant != model.quantization:
+                    changed_build = live.gguf_variant != model.effective_quantization
                     model.quantization = live.gguf_variant
+                    # The full refresh's invariant: a changed build voids the cert.
+                    if changed_build and model.judge_certified_at is not None:
+                        model.judge_certified_at = None
+                        model.judge_certification_reason = (
+                            "the served model changed; certify again"
+                        )
     await session.flush()
 
 
