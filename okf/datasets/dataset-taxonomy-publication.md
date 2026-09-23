@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-23T11:43:49Z"
+timestamp: "2026-09-23T20:35:54Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -18,15 +18,17 @@ sources:
   - "packages/ge-core/src/ge_core/taxonomy_evidence.py"
   - "packages/ge-core/src/ge_core/taxonomy_report.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
+  - "docs/runbooks/controlled-taxonomy-rollout.md"
   - ".notes/planning/117-beast-native-publish-spec.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
-  by: "lane-442 codex"
-  at: "2026-09-23T13:30:55Z"
-  details: "Rebased after PR 484, PR 479, and PR 473 merged; taxonomy migration 456 follows evaluation-configuration migration 211 and the API-suite sharding change is preserved. Final review fixes make controlled assignments authoritative over stale compatibility scalars and preserve the union of capability and legacy category URL selections."
-  method: "ticket 442 (2026-09-23): schemas.py/openapi.json gained one nullable field on UserCredentialRead; re-read -- dataset taxonomy and publication unaffected. Earlier: Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles while preserving retryable storage and provider-wide failures, freeze and enforce an aggregate classification task budget before model calls, cascade immutable classification history only when its owning task is deleted, cancel and await every in-flight classifier task whenever a concurrent batch fails, suppress legacy filter scalars on classified axes, and merge and deduplicate capability and compatibility-category URL values. Validation evidence is recorded in the PR."
+  by: "taxonomy-live-rollout codex"
+  at: "2026-09-23T20:35:54Z"
+  details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, and benchmark filters while adding provider cost retention, deterministic dry-run sampling, bounded committed rollout batches, crash-safe cost journals, explicit correction, strict status, and the operator runbook."
+  method: "Focused adapter, API service, CLI, constraint, dataset-read, and complete web suites pass in the isolated worktree. The merged deployment, live model-backed data operation, strict completion snapshot, and live browser acceptance remain separate post-merge evidence gates."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -40,6 +42,7 @@ covers:
   - "services/api/src/ge_api/services/dataset_reads.py"
   - "services/api/src/ge_api/services/controlled_taxonomy.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
   - "services/api/migrations/versions/20260922_456_controlled_task_taxonomy.py"
   - "services/api/src/ge_api/routers/datasets.py"
   - "services/api/src/ge_api/schemas.py"
@@ -55,6 +58,7 @@ covers:
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "docs/runbooks/controlled-taxonomy-rollout.md"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes:
@@ -134,6 +138,26 @@ reference a classification run for the same task and taxonomy version.
 Classification runs reject direct updates and deletes. Deleting the owning task
 cascades its assignments and classification history so existing task cleanup
 paths remain usable without weakening append-only behavior for live tasks.
+
+The finite existing-corpus rollout is an explicit operator workflow. OpenRouter
+responses retain exact decimal cost, token counts, resolved model, and request
+identity at the adapter boundary. The rollout CLI requires a dedicated key with
+a provider-side hard cap plus a positive application budget. Dry runs select a
+deterministic sample across current benchmarks and leave runs, assignments, and
+compatibility projections unchanged. Apply opens and commits one bounded batch
+per session, prioritizes current publications, then historical reachable tasks,
+and resumes from missing v1 assignments.
+
+An atomic JSONL journal records batch intent and the provider usage checkpoint
+before calls. A restart restores cumulative spend and reconciles an open batch
+against immutable database state and dedicated-key usage; unknown spend or a
+changed reset epoch blocks new scheduling. One taxonomy-version advisory lock
+prevents concurrent apply or correction operations. Explicit correction always
+appends a new run and repoints assignments only after acceptance. Strict status
+requires zero reachable pending tasks and zero unresolved latest attempts, so a
+failed correction remains visible even while its prior accepted assignment is
+still serving reads. The exact commands and acceptance evidence are defined in
+[`controlled-taxonomy-rollout.md`](../../docs/runbooks/controlled-taxonomy-rollout.md).
 
 Every pipeline activity reloads the requesting user's current database role
 before reading curated task data or using the platform taxonomy credential. A
