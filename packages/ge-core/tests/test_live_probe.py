@@ -143,3 +143,21 @@ def test_every_litellm_byok_row_has_a_live_probe() -> None:
     for row in MODEL_PROVIDERS.values():
         if row.delivery is DeliveryMode.LITELLM_BYOK and row.credential_kinds:
             assert (row.credential_provider, CredentialKind.API_KEY) in LIVE_PROBES
+
+
+async def test_bearer_probe_never_follows_a_redirect_to_an_accepting_page() -> None:
+    """PR 476 round 4 (CodeRabbit): a 3xx is inconclusive even when the injected
+    client would follow it to a 200."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/models":
+            return httpx.Response(302, headers={"location": "/landing"})
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), follow_redirects=True
+    ) as http:
+        result = await probe_credential(
+            CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, "ds-key", http=http
+        )
+    assert result is not None and result.verdict is ProbeVerdict.UNAVAILABLE

@@ -86,6 +86,7 @@ def _bearer_catalog_probe(url: str) -> Probe:
                 url,
                 headers={"Authorization": f"Bearer {secret}"},
                 timeout=PROBE_TIMEOUT_SECONDS,
+                follow_redirects=False,
             )
         except httpx.HTTPError as exc:
             return ProbeResult(ProbeVerdict.UNAVAILABLE, type(exc).__name__)
