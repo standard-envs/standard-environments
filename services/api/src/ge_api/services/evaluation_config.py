@@ -182,13 +182,21 @@ def _model_identity(
         if not requested.startswith(expected_prefix):
             return None
         gateway_model = requested.removeprefix(expected_prefix)
+    provider_name, separator, requested_model = gateway_model.partition("/")
+    if (
+        resolved_model_name is None
+        and separator
+        and provider_name == "anthropic"
+        and not requested_model.startswith("claude-")
+    ):
+        return None
     if observed_name != channel.reported_model(gateway_model) or model_info.get(
         "provider"
     ) not in channel.reported_providers(gateway_model):
         return None
 
     if is_self_hosted_alias(gateway_model):
-        return "self-hosted", gateway_model
+        return None
     if is_platform_gateway_model(gateway_model):
         gateway_provider = gateway_provider_for_model(gateway_model)
         model_name = _provider_model_name(
@@ -256,6 +264,8 @@ def evaluation_config(
         return None
     judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
     judge_model = env.get("REWARDKIT_MODEL", TASK_DEFAULT)
+    if is_self_hosted_judge_route(judge_backend):
+        return None
     judge_provider = judge_provider_for_selector(judge_backend)
     if (
         judge_provider is not None
@@ -288,10 +298,6 @@ def evaluation_config(
     )
     model_quantization = _text(model_quantization)
     judge_model_quantization = _text(judge_model_quantization)
-    if model_provider == "self-hosted" and model_quantization is None:
-        return None
-    if is_self_hosted_judge_route(judge_backend) and judge_model_quantization is None:
-        return None
     judge: dict[str, object] = {
         "backend": judge_backend,
         "model": judge_model,

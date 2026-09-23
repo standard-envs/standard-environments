@@ -1333,6 +1333,23 @@ async def ingest_trial_result(
             if gateway_quantizations_row is not None
             else (None, None)
         )
+    if job_id is not None:
+        retry_of_trial_id = await session.scalar(
+            sa.select(JobSubmission.retry_of_trial_id).where(
+                JobSubmission.job_id == job_id
+            )
+        )
+        if retry_of_trial_id is not None:
+            source_model_quantization = await session.scalar(
+                sa.select(JobGatewayRoute.model_quantization)
+                .join(Trial, Trial.job_id == JobGatewayRoute.job_id)
+                .where(Trial.trial_id == retry_of_trial_id)
+            )
+            _, judge_model_quantization = gateway_quantizations or (None, None)
+            gateway_quantizations = (
+                source_model_quantization,
+                judge_model_quantization,
+            )
     if judge_credential_source is None and job_id is not None:
         judge_kind = await session.scalar(
             sa.select(UserCredential.kind)

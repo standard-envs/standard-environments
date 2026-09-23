@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import Trial, TrialReward
+from ge_api.db.tables import Job, JobGatewayRoute, JobSubmission, Trial, TrialReward
+from ge_api.services import results as results_service
 from ge_api.services.results import ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
@@ -149,7 +151,7 @@ async def test_evaluation_identity_keeps_first_persisted_funding_source(
 
 
 async def test_funding_source_recomputation_preserves_self_hosted_quantization(
-    session, users
+    session, users, monkeypatch
 ) -> None:
     trial_id = uuid4()
     alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
@@ -157,6 +159,15 @@ async def test_funding_source_recomputation_preserves_self_hosted_quantization(
     result["agent_info"]["name"] = "kimi-code"
     result["agent_info"]["model_info"] = {"name": alias, "provider": None}
     result["config"] = {"agent": {"model_name": alias, "kwargs": {}}}
+    captured: list[dict[str, object]] = []
+
+    def capture_evaluation_config(_payload, **kwargs):
+        captured.append(dict(kwargs))
+        return {"credential_source": kwargs["credential_source"].value}, (
+            "sha256:" + "0" * 64
+        )
+
+    monkeypatch.setattr(results_service, "evaluation_config", capture_evaluation_config)
 
     await ingest_trial_result(
         session,
@@ -176,9 +187,96 @@ async def test_funding_source_recomputation_preserves_self_hosted_quantization(
     trial = await session.get(Trial, trial_id)
     assert trial is not None
     assert trial.credential_source is CredentialSource.BYO_OAUTH
-    assert trial.evaluation_config is not None
-    assert trial.evaluation_config["credential_source"] == "byo_oauth"
+    assert captured[-1]["credential_source"] is CredentialSource.BYO_OAUTH
+    assert captured[-1]["model_quantization"] == "Q4_K_M"
+
+
+@pytest.mark.parametrize("replacement_has_gateway_route", [True, False])
+async def test_regrade_keeps_source_agent_quantization_and_uses_replacement_judge(
+    session, users, monkeypatch, replacement_has_gateway_route
+) -> None:
+    trial_id = uuid4()
+    source_job_id = uuid4()
+    regrade_job_id = uuid4()
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    captured_quantizations = []
+
+    def capture_evaluation_config(_payload, **kwargs):
+        quantizations = {
+            "model_quantization": kwargs["model_quantization"],
+            "judge_model_quantization": kwargs["judge_model_quantization"],
+        }
+        captured_quantizations.append(quantizations)
+        return quantizations, "sha256:" + "0" * 64
+
+    monkeypatch.setattr(results_service, "evaluation_config", capture_evaluation_config)
+    source = JobSubmission(
+        job_id=source_job_id,
+        submitted_by=users["contributor"],
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"source-{source_job_id}",
+            model=alias,
+            model_quantization="Q4_K_M",
+            secret_ref=f"secret:source:{source_job_id}",
+        ),
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source_job_id, harbor_payload={}))
+    await session.flush()
+
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"]["name"] = "kimi-code"
+    result["agent_info"]["model_info"] = {"name": alias, "provider": None}
+    result["config"] = {"agent": {"model_name": alias, "kwargs": {}}}
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=source_job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    replacement = JobSubmission(
+        job_id=regrade_job_id,
+        submitted_by=users["contributor"],
+        harbor_job_config={},
+        retry_of_trial_id=trial_id,
+        gateway_route=(
+            JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"regrade-{regrade_job_id}",
+                model="judge-model",
+                judge_model_quantization="Q8_0",
+                secret_ref=f"secret:regrade:{regrade_job_id}",
+            )
+            if replacement_has_gateway_route
+            else None
+        ),
+    )
+    session.add(replacement)
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, harbor_payload={}))
+    await session.flush()
+
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=regrade_job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_OAUTH,
+        _judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.evaluation_config is not None
     assert trial.evaluation_config["model_quantization"] == "Q4_K_M"
+    assert trial.evaluation_config["judge_model_quantization"] == (
+        "Q8_0" if replacement_has_gateway_route else None
+    )
+    assert captured_quantizations[-1] == trial.evaluation_config
 
 
 async def test_untrusted_trajectory_steps_cannot_clear_no_model_call_failure(

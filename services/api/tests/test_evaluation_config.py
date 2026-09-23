@@ -239,7 +239,7 @@ def test_missing_observed_version_is_not_comparable() -> None:
     assert resolved_config(payload(version=None)) is None
 
 
-def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None:
+def test_self_hosted_agent_identity_is_unresolved_without_content_fingerprint() -> None:
     alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
     trial = payload()
     trial["agent_info"] = {
@@ -250,12 +250,7 @@ def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None
     trial["config"]["agent"]["model_name"] = alias
     trial["config"]["agent"]["kwargs"] = {}
 
-    projected = resolved_config(trial, model_quantization="Q4_K_M")
-
-    assert projected is not None
-    assert projected[0]["model_provider"] == "self-hosted"
-    assert projected[0]["model_name"] == alias
-    assert projected[0]["model_quantization"] == "Q4_K_M"
+    assert resolved_config(trial, model_quantization="Q4_K_M") is None
 
 
 def test_requested_route_must_match_observed_model_evidence() -> None:
@@ -396,9 +391,22 @@ def test_resolved_model_identity_replaces_a_moving_alias() -> None:
     trial["config"]["agent"]["model_name"] = "anthropic/sonnet"
     trial["agent_info"]["model_info"]["name"] = "sonnet"
 
+    assert resolved_config(trial) is None
+
     projected = resolved_config(trial, resolved_model_name="claude-sonnet-5")
 
     assert projected is not None
+    assert projected[0]["model_name"] == "claude-sonnet-5"
+
+
+def test_pinned_anthropic_model_identity_needs_no_resolution_evidence() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+
+    projected = resolved_config(trial)
+
+    assert projected is not None
+    assert projected[0]["model_provider"] == "anthropic"
     assert projected[0]["model_name"] == "claude-sonnet-5"
 
 
@@ -416,7 +424,7 @@ def test_resolved_model_identity_rejects_an_empty_model_component() -> None:
     assert resolved_config(trial, resolved_model_name="anthropic/") is None
 
 
-def test_self_hosted_quantization_changes_configuration_identity() -> None:
+def test_self_hosted_agent_quantization_does_not_make_identity_comparable() -> None:
     alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
     trial = payload()
     trial["agent_info"] = {
@@ -428,25 +436,21 @@ def test_self_hosted_quantization_changes_configuration_identity() -> None:
     trial["config"]["agent"]["kwargs"] = {}
 
     assert resolved_config(trial) is None
-    q4 = resolved_config(trial, model_quantization="Q4_K_M")
-    bf16 = resolved_config(trial, model_quantization="BF16")
-
-    assert q4 is not None and bf16 is not None
-    assert q4[0]["model_quantization"] == "Q4_K_M"
-    assert q4[1] != bf16[1]
+    assert resolved_config(trial, model_quantization="Q4_K_M") is None
+    assert resolved_config(trial, model_quantization="BF16") is None
 
 
-def test_self_hosted_judge_quantization_changes_configuration_identity() -> None:
+def test_self_hosted_judge_quantization_does_not_make_identity_comparable() -> None:
     judge_env = {"REWARDKIT_JUDGE": "openai/sh-a08ef901-judge-model"}
 
     assert resolved_config(payload(), judge_env=judge_env) is None
-    q4 = resolved_config(
-        payload(), judge_env=judge_env, judge_model_quantization="Q4_K_M"
+    assert (
+        resolved_config(
+            payload(), judge_env=judge_env, judge_model_quantization="Q4_K_M"
+        )
+        is None
     )
-    bf16 = resolved_config(
-        payload(), judge_env=judge_env, judge_model_quantization="BF16"
+    assert (
+        resolved_config(payload(), judge_env=judge_env, judge_model_quantization="BF16")
+        is None
     )
-
-    assert q4 is not None and bf16 is not None
-    assert q4[0]["judge"]["model_quantization"] == "Q4_K_M"
-    assert q4[1] != bf16[1]
