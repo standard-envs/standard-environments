@@ -55,6 +55,7 @@ import shutil
 import socket
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -105,6 +106,67 @@ class ResolvedImage:
             self.resolved_digest is not None
             and self.digest_source is ImageDigestSource.REGISTRY_DIGEST
         )
+
+
+class ImageOriginRequired(ValueError):
+    """Creating an `environment_images` row needs an origin; reusing one does not."""
+
+
+async def record_image(
+    session: AsyncSession,
+    resolved: ResolvedImage,
+    *,
+    origin: ImageOrigin | None,
+    build_context_component_id: UUID | None = None,
+    make_current: bool = False,
+) -> EnvironmentImage:
+    """The one writer of `environment_images`: insert on first sight of
+    (reference, digest), else promote portability and fill blanks, never demote."""
+    row = await session.scalar(
+        sa.select(EnvironmentImage).where(
+            EnvironmentImage.reference == resolved.reference,
+            EnvironmentImage.resolved_digest == resolved.resolved_digest,
+        )
+    )
+    if row is None:
+        if origin is None:
+            raise ImageOriginRequired(resolved.reference)
+        row = EnvironmentImage(
+            reference=resolved.reference,
+            repository=resolved.repository,
+            tag=resolved.tag,
+            registry_host=resolved.registry_host,
+            resolved_digest=resolved.resolved_digest,
+            digest_source=resolved.digest_source,
+            size_bytes=resolved.size_bytes,
+            image_origin=origin,
+            build_context_component_id=build_context_component_id,
+            resolved_on_host=resolved.resolved_on_host,
+            resolution_error=resolved.resolution_error,
+        )
+        session.add(row)
+    else:
+        # A containerd host resolves a local build to the manifest digest the
+        # push later reports, so the pushed image lands on its local-only row (484).
+        if resolved.registry_host is not None and row.registry_host is None:
+            row.registry_host = resolved.registry_host
+            row.repository = resolved.repository
+            row.tag = resolved.tag
+        if (
+            resolved.digest_source is ImageDigestSource.REGISTRY_DIGEST
+            and row.digest_source is not ImageDigestSource.REGISTRY_DIGEST
+        ):
+            row.digest_source = ImageDigestSource.REGISTRY_DIGEST
+        if row.size_bytes is None and resolved.size_bytes is not None:
+            row.size_bytes = resolved.size_bytes
+        if row.build_context_component_id is None and build_context_component_id:
+            row.build_context_component_id = build_context_component_id
+    if make_current:
+        # `registry_image_map` picks the newest `resolved_at`, so a re-recorded
+        # digest must become current again for readiness to converge (179).
+        row.resolved_at = datetime.now(UTC)
+    await session.flush()
+    return row
 
 
 def parse_reference(reference: str) -> tuple[str, str, str | None]:

@@ -22,10 +22,12 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ge_api.db.tables import Dataset, EnvironmentImage, TaskEnvironmentImage
 from ge_api.services.images import (
+    ImageOriginRequired,
     ResolvedImage,
     images_for_dataset,
     parse_reference,
     patchable_images,
+    record_image,
     resolve_image,
 )
 from ge_api.services.ingest import ImageCache
@@ -460,6 +462,85 @@ async def test_origin_and_certification_are_independent_axes(session) -> None:
     assert image.contract_ok is True
     assert image.image_origin is ImageOrigin.IMPORTED
     assert image not in await patchable_images(session)
+
+
+def _registry_resolution(digest: str) -> ResolvedImage:
+    return ResolvedImage(
+        reference="ds-env:1",
+        repository="us-east1-docker.pkg.dev/p/ge/ds-env",
+        tag="1",
+        registry_host="us-east1-docker.pkg.dev",
+        resolved_digest=digest,
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+    )
+
+
+def _local_resolution(digest: str) -> ResolvedImage:
+    # What `resolve_image` returns on a containerd host: the manifest digest,
+    # marked local because the reference names no registry.
+    return ResolvedImage(
+        reference="ds-env:1",
+        repository="ds-env",
+        tag="1",
+        registry_host=None,
+        resolved_digest=digest,
+        digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+        size_bytes=1234,
+    )
+
+
+async def test_record_image_promotes_portability_and_never_demotes_it(session) -> None:
+    digest = "sha256:" + "e" * 64
+    row = await record_image(
+        session, _local_resolution(digest), origin=ImageOrigin.IMPORTED
+    )
+    assert row.registry_host is None
+
+    promoted = await record_image(session, _registry_resolution(digest), origin=None)
+    assert promoted.image_id == row.image_id
+    assert promoted.registry_host == "us-east1-docker.pkg.dev"
+    assert promoted.repository == "us-east1-docker.pkg.dev/p/ge/ds-env"
+    assert promoted.digest_source is ImageDigestSource.REGISTRY_DIGEST
+    assert promoted.size_bytes == 1234, "a blank is filled, a value is kept"
+
+    again = await record_image(
+        session, _local_resolution(digest), origin=ImageOrigin.IMPORTED
+    )
+    assert again.image_id == row.image_id
+    assert again.registry_host == "us-east1-docker.pkg.dev"
+    assert again.digest_source is ImageDigestSource.REGISTRY_DIGEST
+
+
+async def test_record_image_needs_an_origin_only_to_create_a_row(session) -> None:
+    digest = "sha256:" + "f" * 64
+    with pytest.raises(ImageOriginRequired):
+        await record_image(session, _local_resolution(digest), origin=None)
+    await record_image(session, _local_resolution(digest), origin=ImageOrigin.PLATFORM)
+    row = await record_image(session, _local_resolution(digest), origin=None)
+    assert row.image_origin is ImageOrigin.PLATFORM
+
+
+async def test_ingest_reuses_a_registry_backed_row_without_demoting_it(
+    session, monkeypatch
+) -> None:
+    import ge_api.services.ingest as ingest
+
+    digest = "sha256:" + "a" * 64
+    await record_image(
+        session, _registry_resolution(digest), origin=ImageOrigin.PLATFORM
+    )
+
+    async def resolve(reference: str) -> ResolvedImage:
+        return _local_resolution(digest)
+
+    monkeypatch.setattr(ingest, "resolve_image", resolve)
+    cache = ImageCache(session, origin=ImageOrigin.IMPORTED)
+    row = await cache.intern("ds-env:1")
+
+    assert row is not None
+    assert row.digest_source is ImageDigestSource.REGISTRY_DIGEST
+    assert row.registry_host == "us-east1-docker.pkg.dev"
+    assert row.image_origin is ImageOrigin.PLATFORM, "the row keeps its lineage"
 
 
 async def test_ingest_attributes_its_images_to_the_corpus_after_the_fact(
