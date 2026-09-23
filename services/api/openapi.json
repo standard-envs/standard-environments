@@ -3325,7 +3325,7 @@
       },
       "DatasetLeaderboardConfigurationRead": {
         "additionalProperties": false,
-        "description": "Public compatibility identity with credential-routing metadata removed.",
+        "description": "Public compatibility identity with a digest over only these public fields.",
         "properties": {
           "agent_options": {
             "additionalProperties": true,

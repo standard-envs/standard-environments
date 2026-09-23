@@ -616,6 +616,8 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert first["score"] == pytest.approx(0.8)
     assert first["configuration"]["harness_version"] == "1.0.0"
     assert first["configuration"]["reasoning_effort"] == "high"
+    assert first["configuration"]["digest"].startswith("sha256:")
+    assert first["configuration"]["digest"] != _digest("evaluation-1.0.0")
     assert "credential_source" not in first["configuration"]
     assert "environment" not in first["configuration"]
     assert "credential_source" not in first["configuration"]["judge"]
@@ -628,6 +630,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert (first["attempt_count"], first["imported_task_count"]) == (6, 1)
     assert second["round_number"] == 2
     assert second["score"] == pytest.approx(0.2)
+    assert second["configuration"]["digest"] == first["configuration"]["digest"]
     assert (second["cost_usd"], second["cost_covered_tasks"]) == (None, 0)
     assert (second["runtime_seconds"], second["runtime_covered_tasks"]) == (None, 0)
     assert third["round_number"] == 3

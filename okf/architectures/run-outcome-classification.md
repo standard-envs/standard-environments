@@ -460,9 +460,10 @@ Rows rank by mean primary `reward`, then completion time. They expose model,
 provider, model and judge quantization, harness/version, reasoning effort, judge
 selectors, snapshot number, full-lineage attempt/regrade count, imported-evidence
 count, and completion time. The library also renders every admitted agent option
-and exposes
-the configuration digest on the row, so identities that differ only by judge or
-option never look identical. Cost and runtime are summed from the trials that
+and exposes a domain-separated digest of that public projection on the row, so
+identities that differ only by a public judge or option field never look
+identical while omitted credential and environment categories cannot be tested
+against the persisted digest. Cost and runtime are summed from the trials that
 report them and carry explicit coverage counts, so missing optional telemetry does
 not erase a valid score or masquerade as complete metadata. Submitter identity,
 credentials, funding route, and worker lane are absent. The benchmark library

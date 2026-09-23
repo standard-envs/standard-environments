@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -54,6 +56,7 @@ _JUDGE_KEYS = (
 )
 _CREDENTIAL_SOURCES = tuple(source.value for source in CredentialSource)
 _CREDENTIAL_PROVIDERS = tuple(provider.value for provider in CredentialProvider)
+_PUBLIC_CONFIGURATION_DIGEST_DOMAIN = b"ge.leaderboard.public-configuration.v1\0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +134,18 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
         _json_optional_credential_source(judge["credential_source"]),
         _json_optional_credential_provider(judge["credential_provider"]),
     )
+
+
+def _public_configuration_digest(document: dict[str, Any]) -> str:
+    encoded = json.dumps(
+        document,
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    digest = hashlib.sha256(_PUBLIC_CONFIGURATION_DIGEST_DOMAIN + encoded).hexdigest()
+    return f"sha256:{digest}"
 
 
 async def dataset_leaderboard(
@@ -466,22 +481,25 @@ async def dataset_leaderboard(
             continue
         document = row["config"]
         judge = document["judge"]
+        public_document: dict[str, Any] = {
+            "model_provider": document["model_provider"],
+            "model_name": document["model_name"],
+            "model_quantization": document.get("model_quantization"),
+            "harness": document["harness"],
+            "harness_version": document["harness_version"],
+            "reasoning_effort": document["reasoning_effort"],
+            "agent_options": document["agent_options"],
+            "judge": {
+                "backend": judge["backend"],
+                "model": judge["model"],
+                "effort": judge["effort"],
+                "model_quantization": judge.get("model_quantization"),
+            },
+        }
         configuration = DatasetLeaderboardConfigurationRead.model_validate(
             {
-                "digest": row["config_digest"],
-                "model_provider": document["model_provider"],
-                "model_name": document["model_name"],
-                "model_quantization": document.get("model_quantization"),
-                "harness": document["harness"],
-                "harness_version": document["harness_version"],
-                "reasoning_effort": document["reasoning_effort"],
-                "agent_options": document["agent_options"],
-                "judge": {
-                    "backend": judge["backend"],
-                    "model": judge["model"],
-                    "effort": judge["effort"],
-                    "model_quantization": judge.get("model_quantization"),
-                },
+                "digest": _public_configuration_digest(public_document),
+                **public_document,
             }
         )
         rows.append(

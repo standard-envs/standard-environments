@@ -2500,7 +2500,7 @@ class DatasetLeaderboardJudgeConfigurationRead(BaseModel):
 
 
 class DatasetLeaderboardConfigurationRead(BaseModel):
-    """Public compatibility identity with credential-routing metadata removed."""
+    """Public compatibility identity with a digest over only these public fields."""
 
     model_config = ConfigDict(extra="forbid")
 
