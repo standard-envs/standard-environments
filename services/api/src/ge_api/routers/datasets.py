@@ -41,6 +41,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.dataset_filters import (
     PublicationFilters,
+    controlled_filter_keys,
     matching_members,
     publication_conditions,
 )
@@ -244,7 +245,7 @@ async def dataset_facets(
         (TaxonomyAxis.CAPABILITY, filters.capabilities),
     ):
         present = {item.key for item in values[axis.value]}
-        for key in selected:
+        for key in controlled_filter_keys(axis, selected):
             term = TAXONOMY_REGISTRY.term(axis, key)
             if term is not None and key not in present:
                 values[axis.value].append(

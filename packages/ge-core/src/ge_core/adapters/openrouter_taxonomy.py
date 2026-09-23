@@ -162,8 +162,10 @@ class _OpenRouterTaxonomyClassifier:
                     error=ClassificationError.RATE_LIMIT,
                     retry_after_seconds=_retry_after_seconds(exc.response),
                 )
-            if 400 <= status_code < 500 and status_code != 408:
+            if status_code in (401, 403):
                 return ClassifierResponse(error=ClassificationError.PERMANENT)
+            if 400 <= status_code < 500 and status_code not in (402, 408):
+                return ClassifierResponse(error=ClassificationError.SCHEMA)
             return ClassifierResponse(error=ClassificationError.TRANSPORT)
         except (TimeoutError, httpx.HTTPError):
             return ClassifierResponse(error=ClassificationError.TRANSPORT)

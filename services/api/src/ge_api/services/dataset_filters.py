@@ -44,7 +44,9 @@ def _assignment_match(axis: str, keys: tuple[str, ...]) -> sa.ColumnElement[bool
     )
 
 
-def _controlled_keys(axis: TaxonomyAxis, values: tuple[str, ...]) -> tuple[str, ...]:
+def controlled_filter_keys(
+    axis: TaxonomyAxis, values: tuple[str, ...]
+) -> tuple[str, ...]:
     label_keys = {term.label: term.key for term in TAXONOMY_REGISTRY.terms_for(axis)}
     return tuple(dict.fromkeys(label_keys.get(value, value) for value in values))
 
@@ -86,24 +88,28 @@ def matching_members(
 ) -> sa.Select[tuple[UUID, UUID]]:
     conditions = [visible_to(principal)]
     if filters.domains:
+        domain_keys = controlled_filter_keys(TaxonomyAxis.DOMAIN, filters.domains)
         conditions.append(
             sa.or_(
                 _assignment_match(
                     TaxonomyAxis.DOMAIN.value,
-                    _controlled_keys(TaxonomyAxis.DOMAIN, filters.domains),
+                    domain_keys,
                 ),
-                Task.domain.in_(_legacy_values(TaxonomyAxis.DOMAIN, filters.domains)),
+                Task.domain.in_(_legacy_values(TaxonomyAxis.DOMAIN, domain_keys)),
             )
         )
     if filters.capabilities:
+        capability_keys = controlled_filter_keys(
+            TaxonomyAxis.CAPABILITY, filters.capabilities
+        )
         conditions.append(
             sa.or_(
                 _assignment_match(
                     TaxonomyAxis.CAPABILITY.value,
-                    _controlled_keys(TaxonomyAxis.CAPABILITY, filters.capabilities),
+                    capability_keys,
                 ),
                 Task.category.in_(
-                    _legacy_values(TaxonomyAxis.CAPABILITY, filters.capabilities)
+                    _legacy_values(TaxonomyAxis.CAPABILITY, capability_keys)
                 ),
             )
         )

@@ -283,7 +283,7 @@ async def test_rate_limit_preserves_retry_after_without_reading_as_transport() -
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status_code", [400, 401, 403, 404])
+@pytest.mark.parametrize("status_code", [401, 403])
 @pytest.mark.parametrize(
     "classifier_type",
     [OpenRouterJevTaxonomyClassifier, OpenRouterStructuredTaxonomyClassifier],
@@ -302,6 +302,43 @@ async def test_permanent_provider_rejections_are_not_transport_failures(
 
     assert result.error is ClassificationError.PERMANENT
     assert API_KEY not in repr(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [400, 404, 413, 422])
+@pytest.mark.parametrize(
+    "classifier_type",
+    [OpenRouterJevTaxonomyClassifier, OpenRouterStructuredTaxonomyClassifier],
+)
+async def test_route_rejections_allow_structured_fallback(
+    classifier_type: type[
+        OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
+    ],
+    status_code: int,
+) -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code)
+
+    async with _client(respond) as http:
+        result = await classifier_type(http, api_key=API_KEY).classify(_evidence())
+
+    assert result.error is ClassificationError.SCHEMA
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [402, 408])
+async def test_retryable_provider_statuses_are_transport_failures(
+    status_code: int,
+) -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code)
+
+    async with _client(respond) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence()
+        )
+
+    assert result.error is ClassificationError.TRANSPORT
 
 
 @pytest.mark.asyncio

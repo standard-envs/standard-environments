@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import stat
 import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -36,7 +37,7 @@ from ge_core.taxonomy_report import (
 )
 
 REPORT_NAME = "taxonomy-classification.v1.json"
-PROGRESS_NAME = ".taxonomy-classification.v1.progress.json"
+PROGRESS_NAME = ".taxonomy-classification.v1.progress"
 CLASSIFIER_VERSION = TAXONOMY_CLASSIFIER_VERSION
 JEV_MODEL = OPENROUTER_JEV_MODEL
 FALLBACK_MODEL = OPENROUTER_FALLBACK_MODEL
@@ -192,6 +193,17 @@ async def _classify_batch(
         *(classify_evidence(evidence, primary, fallback) for _, evidence in rows),
         return_exceptions=True,
     )
+    permanent = next(
+        (
+            outcome
+            for outcome in outcomes
+            if isinstance(outcome, TaxonomyClassificationRefused)
+            and outcome.code == "taxonomy_provider_rejected"
+        ),
+        None,
+    )
+    if permanent is not None:
+        raise TaxonomyClassificationRefused(permanent.code) from permanent
     retryable = next(
         (
             outcome
@@ -229,7 +241,8 @@ async def build_report(
     fallback: TaxonomyClassifier,
     *,
     resume: TaxonomyReport | None = None,
-    checkpoint: Callable[[TaxonomyReport], Awaitable[None]] | None = None,
+    checkpoint: Callable[[int, TaxonomyReport], Awaitable[None]] | None = None,
+    reset_checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> TaxonomyReport:
     dataset = manifest.get("dataset")
     tasks = manifest.get("tasks")
@@ -242,13 +255,18 @@ async def build_report(
     ] = {}
     results: list[TaskTaxonomyResult] = []
     if resume is not None:
+        resume_valid = True
         try:
             resume = taxonomy_report_from_document(resume.document)
-        except TaxonomyReportInvalid as exc:
-            raise TaxonomyClassificationRefused("taxonomy_progress_invalid") from exc
+        except TaxonomyReportInvalid:
+            resume_valid = False
         if len(resume.tasks) > len(tasks):
-            raise TaxonomyClassificationRefused("taxonomy_progress_invalid")
-        for offset in range(0, len(resume.tasks), _CLASSIFICATION_CONCURRENCY):
+            resume_valid = False
+        for offset in range(
+            0,
+            len(resume.tasks) if resume_valid else 0,
+            _CLASSIFICATION_CONCURRENCY,
+        ):
             stored_batch = resume.tasks[offset : offset + _CLASSIFICATION_CONCURRENCY]
             raw_batch = tasks[offset : offset + len(stored_batch)]
             evidence_batch = await asyncio.gather(
@@ -266,7 +284,8 @@ async def build_report(
                     or evidence.task_id != stored.source_task_id
                     or digest != stored.evidence_digest
                 ):
-                    raise TaxonomyClassificationRefused("taxonomy_progress_invalid")
+                    resume_valid = False
+                    break
                 fallback_reason = (
                     None
                     if stored.fallback_reason is None
@@ -278,6 +297,13 @@ async def build_report(
                 )
                 results.append(stored)
             del evidence_batch
+            if not resume_valid:
+                break
+        if not resume_valid:
+            cache.clear()
+            results.clear()
+            if reset_checkpoint is not None:
+                await reset_checkpoint()
     for offset in range(len(results), len(tasks), _CLASSIFICATION_CONCURRENCY):
         batch = tasks[offset : offset + _CLASSIFICATION_CONCURRENCY]
         evidence_batch = await asyncio.gather(
@@ -312,11 +338,12 @@ async def build_report(
             )
         if checkpoint is not None:
             await checkpoint(
+                offset,
                 TaxonomyReport(
                     taxonomy_version=TAXONOMY_REGISTRY.version,
                     classifier_version=CLASSIFIER_VERSION,
-                    tasks=tuple(results),
-                )
+                    tasks=tuple(results[offset:]),
+                ),
             )
         del evidence_batch, unique, evidence
     return TaxonomyReport(
@@ -349,6 +376,40 @@ def read_report(path: Path) -> TaxonomyReport:
     return report
 
 
+def read_progress(path: Path) -> TaxonomyReport:
+    try:
+        entries = sorted(
+            entry for entry in path.iterdir() if not entry.name.startswith(".")
+        )
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise TaxonomyClassificationRefused("taxonomy_report_invalid") from exc
+    if not entries:
+        raise FileNotFoundError(path)
+    tasks: list[TaskTaxonomyResult] = []
+    expected_start = 0
+    for entry in entries:
+        parts = entry.stem.split("-")
+        if (
+            len(parts) != 2
+            or not all(part.isdigit() for part in parts)
+            or int(parts[0]) != expected_start
+        ):
+            raise TaxonomyClassificationRefused("taxonomy_report_invalid")
+        stop = int(parts[1])
+        batch = read_report(entry)
+        if stop <= expected_start or len(batch.tasks) != stop - expected_start:
+            raise TaxonomyClassificationRefused("taxonomy_report_invalid")
+        tasks.extend(batch.tasks)
+        expected_start = stop
+    return TaxonomyReport(
+        taxonomy_version=TAXONOMY_REGISTRY.version,
+        classifier_version=CLASSIFIER_VERSION,
+        tasks=tuple(tasks),
+    )
+
+
 def write_report(path: Path, report: TaxonomyReport) -> None:
     descriptor, temporary_name = tempfile.mkstemp(
         dir=path.parent,
@@ -378,32 +439,24 @@ def write_report(path: Path, report: TaxonomyReport) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def write_progress(path: Path, report: TaxonomyReport) -> None:
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-    )
-    temporary = Path(temporary_name)
+def write_progress(path: Path, start: int, report: TaxonomyReport) -> None:
+    path.mkdir(exist_ok=True)
+    batch_path = path / f"{start:08d}-{start + len(report.tasks):08d}.json"
     try:
-        try:
-            view = memoryview(report.report_bytes)
-            while view:
-                written = os.write(descriptor, view)
-                if written <= 0:
-                    raise OSError("incomplete taxonomy progress write")
-                view = view[written:]
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-        os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_CLOEXEC)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        temporary.unlink(missing_ok=True)
+        write_report(batch_path, report)
+    except FileExistsError:
+        if read_report(batch_path).digest != report.digest:
+            raise OSError("conflicting taxonomy progress batch") from None
+
+
+def remove_progress(path: Path) -> None:
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except FileNotFoundError:
+        pass
 
 
 def require_report_matches_manifest(
@@ -426,7 +479,9 @@ __all__ = [
     "TaxonomyClassificationRetryable",
     "TaxonomyReport",
     "build_report",
+    "read_progress",
     "read_report",
+    "remove_progress",
     "require_report_matches_manifest",
     "write_report",
     "write_progress",

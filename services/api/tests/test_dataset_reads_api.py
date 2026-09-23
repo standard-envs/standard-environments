@@ -1933,6 +1933,23 @@ async def test_benchmark_filters_preserve_legacy_scalar_values(
         "benchmark_count": 1,
     } in facets["capabilities"]
 
+    task.domain = "law_public_policy"
+    task.category = "data_analysis_modeling"
+    await session.commit()
+    page = (
+        await client.get(
+            "/datasets",
+            params={
+                "domain": "Law & Public Policy",
+                "capability": "Data Analysis & Modeling",
+            },
+            headers=as_user(READER),
+        )
+    ).json()
+    assert page["total"] == 1
+    assert page["items"][0]["dataset_id"] == str(alpha)
+    assert page["items"][0]["matching_task_count"] == 1
+
 
 async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
     client, filter_corpus
@@ -1991,6 +2008,32 @@ async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
         next(item for item in empty["domains"] if item["key"] == "finance_accounting")[
             "benchmark_count"
         ]
+        == 0
+    )
+    empty_labels = (
+        await client.get(
+            "/datasets/facets",
+            params={
+                "domain": "Finance & Accounting",
+                "capability": "Coding & Software Maintenance",
+            },
+            headers=as_user(READER),
+        )
+    ).json()
+    assert (
+        next(
+            item
+            for item in empty_labels["domains"]
+            if item["key"] == "finance_accounting"
+        )["benchmark_count"]
+        == 0
+    )
+    assert (
+        next(
+            item
+            for item in empty_labels["capabilities"]
+            if item["key"] == "coding_software_maintenance"
+        )["benchmark_count"]
         == 0
     )
     assert (

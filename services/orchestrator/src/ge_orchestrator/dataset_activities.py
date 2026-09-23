@@ -85,7 +85,9 @@ from .taxonomy_classification import (
     TaxonomyClassificationRetryable,
     TaxonomyReport,
     build_report,
+    read_progress,
     read_report,
+    remove_progress,
     require_report_matches_manifest,
     write_progress,
     write_report,
@@ -735,14 +737,22 @@ class DatasetActivities:
                 report = await asyncio.to_thread(read_report, report_path)
             except FileNotFoundError:
                 try:
-                    resume = await asyncio.to_thread(read_report, progress_path)
+                    resume = await asyncio.to_thread(read_progress, progress_path)
                 except FileNotFoundError:
                     resume = None
+                except TaxonomyClassificationRefused:
+                    await asyncio.to_thread(remove_progress, progress_path)
+                    resume = None
 
-                def checkpoint(partial_report: TaxonomyReport) -> Awaitable[None]:
+                def checkpoint(
+                    start: int, partial_report: TaxonomyReport
+                ) -> Awaitable[None]:
                     return asyncio.to_thread(
-                        write_progress, progress_path, partial_report
+                        write_progress, progress_path, start, partial_report
                     )
+
+                def reset_checkpoint() -> Awaitable[None]:
+                    return asyncio.to_thread(remove_progress, progress_path)
 
                 if self._taxonomy_primary is not None:
                     assert self._taxonomy_fallback is not None
@@ -753,6 +763,7 @@ class DatasetActivities:
                         self._taxonomy_fallback,
                         resume=resume,
                         checkpoint=checkpoint,
+                        reset_checkpoint=reset_checkpoint,
                     )
                 else:
                     key = self._settings.taxonomy_openrouter_api_key
@@ -771,14 +782,15 @@ class DatasetActivities:
                             ),
                             resume=resume,
                             checkpoint=checkpoint,
+                            reset_checkpoint=reset_checkpoint,
                         )
                 await asyncio.to_thread(write_report, report_path, report)
             require_report_matches_manifest(report, manifest)
-            await asyncio.to_thread(progress_path.unlink, missing_ok=True)
+            await asyncio.to_thread(remove_progress, progress_path)
         except FileExistsError:
             report = await asyncio.to_thread(read_report, report_path)
             require_report_matches_manifest(report, manifest)
-            await asyncio.to_thread(progress_path.unlink, missing_ok=True)
+            await asyncio.to_thread(remove_progress, progress_path)
         except TaxonomyClassificationRetryable as exc:
             raise ApplicationError(
                 str(exc),

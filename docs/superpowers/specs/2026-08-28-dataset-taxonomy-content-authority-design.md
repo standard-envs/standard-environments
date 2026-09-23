@@ -66,11 +66,14 @@ publication. Permanent provider rejections such as invalid credentials stop with
 fallback or consuming the activity's outage retries.
 
 The activity writes canonical `taxonomy-classification.v1.json` bytes once inside the retained
-envelope. After each completed classifier batch it atomically replaces a separate partial progress
-report. A retry re-extracts and validates that report's task prefix and evidence digests before it
-resumes, bounding replay after a later transport or rate-limit failure to the current batch. The
-final report supersedes and removes the progress file; retries validate and reuse those exact final
-bytes. Publication reconstructs evidence from the validated task snapshots and checks every task
+envelope. Each completed classifier batch is stored as its own immutable progress record. These
+records grow linearly with the task count, and concurrent attempts can add batches without
+replacing a longer saved prefix. A retry re-extracts and validates the saved task prefix and
+evidence digests before it resumes, bounding replay after a later transport or rate-limit failure
+to the current batch. A stale classifier version or changed evidence discards the progress cache
+and rebuilds it. The final report supersedes and removes the progress directory; retries validate
+and reuse those exact final bytes. Publication reconstructs evidence from the validated task
+snapshots and checks every task
 identity and digest before object upload. It then writes the immutable classifier run and current
 assignments in the same transaction as the dataset membership. The database seeds
 the v1 registry, enforces its foreign keys, permits one primary per task/axis, and rejects updates

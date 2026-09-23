@@ -27,9 +27,12 @@ from ge_orchestrator.taxonomy_classification import (
     PROGRESS_NAME,
     TaxonomyClassificationRefused,
     TaxonomyClassificationRetryable,
+    TaxonomyReport,
     build_report,
+    read_progress,
     read_report,
     require_report_matches_manifest,
+    write_progress,
     write_report,
 )
 
@@ -52,6 +55,36 @@ class RoutingClassifier:
     async def classify(self, request):
         self.calls.append(request.task_id)
         return self.responses[request.task_id]
+
+
+def _retrying_activity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[DatasetActivities, RoutingClassifier, DatasetWorkflowInput]:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    monkeypatch.setattr(taxonomy_module, "_CLASSIFICATION_CONCURRENCY", 1)
+    primary = RoutingClassifier(
+        {
+            "incident-1": _accepted_response(),
+            "incident-2": ClassifierResponse(error=ClassificationError.RATE_LIMIT),
+        }
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(run_id=str(uuid4()), definition_id=str(uuid4()))
+    return activities, primary, request
 
 
 def _accepted_response() -> ClassifierResponse:
@@ -294,6 +327,32 @@ async def test_report_prioritizes_retryable_error_from_a_mixed_batch(
 
 
 @pytest.mark.asyncio
+async def test_report_prioritizes_permanent_error_from_a_mixed_batch(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "tasks" / "incident-2" / "README.md").write_text(
+        "A distinct task so both outcomes share one batch."
+    )
+    primary = RoutingClassifier(
+        {
+            "incident-1": ClassifierResponse(error=ClassificationError.PERMANENT),
+            "incident-2": ClassifierResponse(error=ClassificationError.RATE_LIMIT),
+        }
+    )
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            primary,
+            FakeClassifier(_accepted_response()),
+        )
+
+    assert caught.value.code == "taxonomy_provider_rejected"
+
+
+@pytest.mark.asyncio
 async def test_report_accepts_non_utf8_readme_bytes(tmp_path: Path) -> None:
     _write_bundles(tmp_path)
     for task_id in ("incident-1", "incident-2"):
@@ -519,42 +578,18 @@ async def test_activity_honors_provider_retry_after(
 async def test_activity_resumes_completed_batches_after_rate_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _write_bundles(tmp_path)
-    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
-    monkeypatch.setattr(taxonomy_module, "_CLASSIFICATION_CONCURRENCY", 1)
-    primary = RoutingClassifier(
-        {
-            "incident-1": _accepted_response(),
-            "incident-2": ClassifierResponse(
-                error=ClassificationError.RATE_LIMIT,
-                retry_after_seconds=1,
-            ),
-        }
-    )
-    activities = DatasetActivities(
-        SimpleNamespace(taxonomy_openrouter_api_key=None),
-        taxonomy_primary=primary,
-        taxonomy_fallback=FakeClassifier(_accepted_response()),
-    )
-
-    async def context(request):
-        return SimpleNamespace(envelope_root=tmp_path)
-
-    async def update(run_id, **values):
-        return None
-
-    monkeypatch.setattr(activities, "_context", context)
-    monkeypatch.setattr(activities, "_update", update)
-    request = DatasetWorkflowInput(
-        run_id=str(uuid4()),
-        definition_id=str(uuid4()),
+    activities, primary, request = _retrying_activity(tmp_path, monkeypatch)
+    primary.responses["incident-2"] = ClassifierResponse(
+        error=ClassificationError.RATE_LIMIT,
+        retry_after_seconds=1,
     )
 
     with pytest.raises(ApplicationError):
         await activities.classify(request)
 
     progress_path = tmp_path / PROGRESS_NAME
-    assert read_report(progress_path).tasks[0].source_task_id == "incident-1"
+    assert read_progress(progress_path).tasks[0].source_task_id == "incident-1"
+    assert len(read_report(next(progress_path.iterdir())).tasks) == 1
     primary.responses["incident-2"] = _accepted_response()
 
     result = await activities.classify(request)
@@ -562,6 +597,93 @@ async def test_activity_resumes_completed_batches_after_rate_limit(
     assert result.task_total == 2
     assert primary.calls == ["incident-1", "incident-2", "incident-2"]
     assert not progress_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_activity_discards_progress_after_evidence_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activities, primary, request = _retrying_activity(tmp_path, monkeypatch)
+
+    with pytest.raises(ApplicationError):
+        await activities.classify(request)
+
+    (tmp_path / "tasks" / "incident-1" / "README.md").write_text(
+        "The retained evidence changed between retry attempts."
+    )
+    primary.responses["incident-2"] = _accepted_response()
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+    assert primary.calls == [
+        "incident-1",
+        "incident-2",
+        "incident-1",
+        "incident-2",
+    ]
+    assert not (tmp_path / PROGRESS_NAME).exists()
+
+
+@pytest.mark.asyncio
+async def test_progress_batches_are_append_only_and_assemble_in_order(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+    progress_path = tmp_path / PROGRESS_NAME
+    second = TaxonomyReport(
+        taxonomy_version=report.taxonomy_version,
+        classifier_version=report.classifier_version,
+        tasks=report.tasks[1:],
+    )
+    first = TaxonomyReport(
+        taxonomy_version=report.taxonomy_version,
+        classifier_version=report.classifier_version,
+        tasks=report.tasks[:1],
+    )
+
+    write_progress(progress_path, 1, second)
+    write_progress(progress_path, 0, first)
+    write_progress(progress_path, 0, first)
+
+    resumed = read_progress(progress_path)
+    assert resumed.tasks == report.tasks
+    assert len(list(progress_path.glob("*.json"))) == 2
+
+
+@pytest.mark.asyncio
+async def test_activity_discards_progress_from_an_older_classifier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activities, primary, request = _retrying_activity(tmp_path, monkeypatch)
+
+    with pytest.raises(ApplicationError):
+        await activities.classify(request)
+
+    batch_path = next((tmp_path / PROGRESS_NAME).glob("*.json"))
+    document = json.loads(batch_path.read_bytes())
+    document["classifier_version"] = "older-classifier"
+    batch_path.write_bytes(
+        json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+    )
+    primary.responses["incident-2"] = _accepted_response()
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+    assert primary.calls == [
+        "incident-1",
+        "incident-2",
+        "incident-1",
+        "incident-2",
+    ]
+    assert not (tmp_path / PROGRESS_NAME).exists()
 
 
 @pytest.mark.asyncio
