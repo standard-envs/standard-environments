@@ -160,8 +160,7 @@ async def test_jev_response_preserves_exact_usage_metadata() -> None:
             }
         )
         content = payload[:-1] + (
-            ', "usage": {"input_tokens": 321, "output_tokens": 12, '
-            '"cost": 0.0000042}}'
+            ', "usage": {"input_tokens": 321, "output_tokens": 12, "cost": 0.0000042}}'
         )
         return httpx.Response(200, content=content)
 
@@ -287,8 +286,7 @@ async def test_invalid_provider_cost_is_a_schema_failure(cost: str) -> None:
         request_body = json.loads(request.content)
         payload = json.dumps({"answers": _jev_answers(request_body)})
         content = payload[:-1] + (
-            ', "usage": {"input_tokens": 1, "output_tokens": 2, '
-            f'"cost": {cost}}}}}'
+            f', "usage": {{"input_tokens": 1, "output_tokens": 2, "cost": {cost}}}}}'
         )
         return httpx.Response(200, content=content)
 

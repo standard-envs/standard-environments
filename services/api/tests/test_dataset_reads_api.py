@@ -2026,12 +2026,8 @@ async def test_mixed_rollout_facets_expose_legacy_values_only_for_pending_tasks(
 
     facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
     assert "pending-only-domain" in {item["key"] for item in facets["domains"]}
-    assert "pending-only-capability" in {
-        item["key"] for item in facets["capabilities"]
-    }
-    assert "assigned-only-domain" not in {
-        item["key"] for item in facets["domains"]
-    }
+    assert "pending-only-capability" in {item["key"] for item in facets["capabilities"]}
+    assert "assigned-only-domain" not in {item["key"] for item in facets["domains"]}
     assert "assigned-only-capability" not in {
         item["key"] for item in facets["capabilities"]
     }
