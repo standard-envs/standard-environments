@@ -79,6 +79,7 @@ from ge_api.services.harbor_dataset_publish import read_import_attempts
 #: a writer that widened it -- a path, a provider URL, a credential value --
 #: would still produce a well-formed array and would fail only this.
 DIAGNOSTIC_KEYS = {"code", "record_kind", "record_identity", "detail"}
+TAXONOMY_REPORT = Path(__file__).parent / "data/taxonomy-classification.v1.json"
 
 
 @pytest.mark.parametrize(
@@ -423,6 +424,8 @@ async def test_an_importer_stage_refusal_through_the_cli_leaves_a_receipt(
             str(canonical_fixture.root),
             "--expected-digest",
             f"sha256:{'0' * 64}",
+            "--taxonomy-report",
+            str(TAXONOMY_REPORT),
             "--as-user",
             users["admin"],
         ]
@@ -477,6 +480,8 @@ async def test_a_refusal_decided_before_the_hash_files_no_receipt(
             str(tmp_path / "no-such-dataset"),
             "--expected-digest",
             f"sha256:{'0' * 64}",
+            "--taxonomy-report",
+            str(TAXONOMY_REPORT),
             "--as-user",
             users["admin"],
         ]

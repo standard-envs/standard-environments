@@ -76,7 +76,7 @@ authoring itself refuses to build.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -108,6 +108,11 @@ from ge_api.services.bundles import (
     lock_task_identity,
     prepare_bundle,
 )
+from ge_api.services.controlled_taxonomy import (
+    ControlledTaxonomyReportInvalid,
+    persist_controlled_taxonomy,
+    require_controlled_taxonomy_evidence,
+)
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     DatasetIdentity,
@@ -122,6 +127,11 @@ from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.taxonomy_evidence import (
+    TaxonomyEvidenceError,
+    taxonomy_evidence_digest,
+    taxonomy_evidence_from_bundle,
+)
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -261,6 +271,40 @@ def _legacy_content_hash(validated: ValidatedDatasetImport) -> str:
         ManifestEntry(task.record.harbor_name, task.record.bundle_digest)
         for task in validated.tasks
     )
+
+
+def _taxonomy_evidence_expectations(
+    validated: ValidatedDatasetImport,
+) -> dict[str, tuple[str, str]]:
+    dataset = validated.manifest.dataset
+    expected: dict[str, tuple[str, str]] = {}
+    for task in validated.tasks:
+        topology = task.record.topology
+        runtime_shape = [
+            ("environment_type", topology.environment_type),
+            ("verifier_environment_mode", topology.verifier_environment_mode),
+            ("step_count", str(topology.step_count)),
+        ]
+        if topology.dimensions:
+            runtime_shape.append(("dimensions", ",".join(topology.dimensions)))
+        evidence = taxonomy_evidence_from_bundle(
+            task.snapshot,
+            task_id=task.record.source_task_id,
+            benchmark_id=dataset.name,
+            title=task.record.harbor_name,
+            summary=dataset.description or "",
+            source_labels=(
+                ("dataset_name", dataset.name),
+                ("dataset_version", dataset.version),
+            ),
+            declared_tools=task.record.app_identities,
+            runtime_shape=runtime_shape,
+        )
+        expected[task.record.harbor_name] = (
+            task.record.source_task_id,
+            taxonomy_evidence_digest(evidence),
+        )
+    return expected
 
 
 async def _lock_publication_identities(
@@ -849,10 +893,19 @@ class PostgresDatasetPublisher:
         principal: Principal,
         storage: ObjectStorage,
         session_scope: SessionScope,
+        taxonomy_report: Mapping[str, object] | None = None,
+        taxonomy_report_digest: str | None = None,
+        allow_legacy_unclassified: bool = False,
     ) -> None:
         self._principal = principal
         self._storage = storage
         self._session_scope = session_scope
+        if (taxonomy_report is None) != (taxonomy_report_digest is None):
+            raise ValueError("taxonomy report and digest must be provided together")
+        if taxonomy_report is None and not allow_legacy_unclassified:
+            raise ValueError("controlled taxonomy report is required")
+        self._taxonomy_report = taxonomy_report
+        self._taxonomy_report_digest = taxonomy_report_digest
         #: Whether `publish` was ever entered on this publisher. Every report
         #: `publish` returns is recorded before it returns, so this is how a
         #: caller tells a report the publisher has already made durable from
@@ -873,6 +926,19 @@ class PostgresDatasetPublisher:
         distinguish a wait from a hang. A bounded wait surfaces as a driver
         error the operator can retry.
         """
+        if self._taxonomy_report is not None:
+            try:
+                expectations = await asyncio.to_thread(
+                    _taxonomy_evidence_expectations, validated
+                )
+                require_controlled_taxonomy_evidence(
+                    self._taxonomy_report,
+                    expectations,
+                )
+            except (ControlledTaxonomyReportInvalid, TaxonomyEvidenceError) as exc:
+                raise PublicationRefused(
+                    "taxonomy_report_invalid", kind="task"
+                ) from exc
         async with self._session_scope() as session:
             await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             await _lock_publication_identities(session, validated)
@@ -1076,6 +1142,22 @@ class PostgresDatasetPublisher:
                 # state discovered late, not a crash. The scope rolls the
                 # transaction back on the way out.
                 raise PublicationRefused("task_identity_conflict", kind="task") from exc
+        if self._taxonomy_report is not None:
+            assert self._taxonomy_report_digest is not None
+            try:
+                await persist_controlled_taxonomy(
+                    session,
+                    tasks=[
+                        (member.record.harbor_name, result.task)
+                        for member, result in zip(validated.tasks, results, strict=True)
+                    ],
+                    report=self._taxonomy_report,
+                    report_digest=self._taxonomy_report_digest,
+                )
+            except ControlledTaxonomyReportInvalid as exc:
+                raise PublicationRefused(
+                    "taxonomy_report_invalid", kind="task"
+                ) from exc
         dataset = Dataset(
             name=manifest.dataset.name,
             org=manifest.dataset.name.partition("/")[0],

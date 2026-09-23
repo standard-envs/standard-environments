@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import time
+from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from queue import Queue
@@ -28,15 +29,15 @@ from alembic import command
 from alembic.config import Config
 
 from ge_api.db.schema_revision import ALEMBIC_HEAD
-from ge_api.testing import API_ROOT
+from ge_api.testing import API_ROOT, temporary_migrated_database
 
 
 def _alembic_config(database_url: str) -> Config:
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
-    config.set_main_option(
-        "sqlalchemy.url", database_url.replace("+asyncpg", "+psycopg")
-    )
+    sync_url = database_url.replace("+asyncpg", "+psycopg")
+    config.set_main_option("sqlalchemy.url", sync_url)
+    config.cmd_opts = Namespace(x=[f"url={sync_url}"])
     return config
 
 
@@ -81,6 +82,58 @@ def test_schema_matches_models(migrated_database: str) -> None:
     which is precisely the failure this test exists to catch.
     """
     command.check(_alembic_config(migrated_database))
+
+
+def test_taxonomy_downgrade_refuses_to_delete_classifier_evidence(
+    database_url: str,
+) -> None:
+    with temporary_migrated_database(database_url, purpose="taxonomy-downgrade") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        task_id = uuid4()
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES "
+                    "('taxonomy-migration', 'admin'::role)"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, state, provenance, "
+                    "contributor_id, title) VALUES "
+                    "(:task_id, 'migration', 'taxonomy', 1, :digest, "
+                    "'draft'::review_state, 'benchmark_reference'::task_provenance, "
+                    "'taxonomy-migration', 'Taxonomy migration')"
+                ),
+                {"task_id": task_id, "digest": "sha256:" + "a" * 64},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO task_taxonomy_classification_runs "
+                    "(task_id, evidence_digest, taxonomy_version, classifier_version, "
+                    "provider, requested_model, resolved_model, status, decision, "
+                    "report_digest) VALUES "
+                    "(:task_id, :evidence, 'v1', 'test', 'test', 'test', 'test', "
+                    "'accepted', '{}', :report)"
+                ),
+                {
+                    "task_id": task_id,
+                    "evidence": "sha256:" + "b" * 64,
+                    "report": "sha256:" + "c" * 64,
+                },
+            )
+            assert (
+                connection.scalar(
+                    sa.text("SELECT count(*) FROM task_taxonomy_classification_runs")
+                )
+                == 1
+            )
+        engine.dispose()
+
+        with pytest.raises(RuntimeError, match="taxonomy evidence"):
+            command.downgrade(config, "-1")
 
 
 def test_alembic_commands_share_a_session_advisory_lock(

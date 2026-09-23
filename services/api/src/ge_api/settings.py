@@ -111,6 +111,8 @@ class ApiSettings(BaseSettings):
     dataset_import_snapshot_parent: Path = (
         Path.home() / "HDD14TB/envelopes/.import-snapshots"
     )
+    #: Dedicated catalog-classification credential; never serialized or reused by jobs.
+    taxonomy_openrouter_api_key: SecretStr | None = Field(default=None, exclude=True)
     #: Bound each cold imported-trial restore and the host-local shared cache.
     #: Optional override for retained CLI originals; defaults to existing storage.
     #: Agent access is determined by sandbox mounts and injected credentials.

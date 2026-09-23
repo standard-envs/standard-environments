@@ -20,7 +20,14 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from ge_api.db.tables import CanonicalDatasetPublication, CanonicalDatasetTask, Dataset
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyRegistryTerm,
+)
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import (
     DatasetComponentRead,
@@ -31,10 +38,10 @@ from ge_api.schemas import (
     DatasetRead,
     DatasetTaskRead,
     Page,
-    TaskRead,
 )
 from ge_api.services.dataset_filters import (
     PublicationFilters,
+    controlled_filter_keys,
     matching_members,
     publication_conditions,
 )
@@ -45,6 +52,8 @@ from ge_api.services.dataset_reads import (
     list_publications,
     publication_exists,
 )
+from ge_api.services.task_reads import task_reads
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -76,11 +85,27 @@ def _summary(row: PublicationRow) -> DatasetRead:
 
 def publication_filters(
     q: str = "",
-    domain: str = "",
-    category: str = "",
+    domain: Annotated[str | list[str] | None, Query()] = None,
+    capability: Annotated[str | list[str] | None, Query()] = None,
+    category: Annotated[str | list[str] | None, Query(deprecated=True)] = None,
     search_tasks: bool = False,
 ) -> PublicationFilters:
-    return PublicationFilters(q.strip(), domain.strip(), category.strip(), search_tasks)
+    def values(value: str | list[str] | None) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        return (value,) if isinstance(value, str) else tuple(value)
+
+    domains = tuple(
+        dict.fromkeys(value.strip() for value in values(domain) if value.strip())
+    )
+    capabilities = tuple(
+        dict.fromkeys(
+            value.strip()
+            for value in (*values(capability), *values(category))
+            if value.strip()
+        )
+    )
+    return PublicationFilters(q.strip(), domains, capabilities, search_tasks)
 
 
 Filters = Annotated[PublicationFilters, Depends(publication_filters)]
@@ -122,43 +147,146 @@ async def dataset_facets(
     session: DbSession,
     filters: Filters,
 ) -> DatasetFacets:
-    scoped = replace(filters, domain="", category="")
-    members = (
-        matching_members(principal, scoped)
-        .join(
-            CanonicalDatasetPublication,
-            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
-        )
-        .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
-        .where(*publication_conditions(principal, scoped, membership_joined=True))
-        .cte("visible_benchmark_members")
-    )
     queries = []
-    for field, other, selected in (
-        ("domain", "category", filters.category),
-        ("category", "domain", filters.domain),
-    ):
-        column = members.c[field]
-        count = sa.func.count(sa.distinct(members.c.dataset_id))
-        query = sa.select(
-            sa.literal(field).label("field"),
-            column.label("value"),
-            count.label("benchmark_count"),
-        ).where(column.is_not(None), sa.func.trim(column) != "")
-        if selected:
-            query = query.where(members.c[other] == selected)
-        queries.append(query.group_by(column))
+    for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY):
+        scoped = replace(
+            filters,
+            domains=() if axis is TaxonomyAxis.DOMAIN else filters.domains,
+            capabilities=()
+            if axis is TaxonomyAxis.CAPABILITY
+            else filters.capabilities,
+        )
+        members = (
+            matching_members(principal, scoped)
+            .join(
+                CanonicalDatasetPublication,
+                CanonicalDatasetPublication.dataset_id
+                == CanonicalDatasetTask.dataset_id,
+            )
+            .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
+            .where(*publication_conditions(principal, scoped, membership_joined=True))
+            .cte(f"visible_{axis.value}_benchmark_members")
+        )
+        controlled_rows = sa.select(
+            sa.literal(axis.value).label("axis"),
+            TaskTaxonomyRegistryTerm.term_key,
+            TaskTaxonomyRegistryTerm.label,
+            members.c.dataset_id,
+        ).select_from(members)
+        controlled_rows = controlled_rows.join(
+            TaskTaxonomyAssignment,
+            TaskTaxonomyAssignment.task_id == members.c.task_id,
+        ).join(
+            TaskTaxonomyRegistryTerm,
+            sa.and_(
+                TaskTaxonomyRegistryTerm.taxonomy_version
+                == TaskTaxonomyAssignment.taxonomy_version,
+                TaskTaxonomyRegistryTerm.axis == TaskTaxonomyAssignment.axis,
+                TaskTaxonomyRegistryTerm.term_key == TaskTaxonomyAssignment.term_key,
+            ),
+        )
+        controlled_rows = controlled_rows.where(
+            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyAssignment.axis == axis.value,
+        )
+        terms = TAXONOMY_REGISTRY.terms_for(axis)
+        legacy_value = Task.domain if axis is TaxonomyAxis.DOMAIN else Task.category
+        legacy_key = sa.case(
+            *(
+                (sa.or_(legacy_value == term.key, legacy_value == term.label), term.key)
+                for term in terms
+            ),
+            else_=sa.cast(legacy_value, sa.String),
+        )
+        legacy_label = sa.case(
+            *(
+                (
+                    sa.or_(legacy_value == term.key, legacy_value == term.label),
+                    term.label,
+                )
+                for term in terms
+            ),
+            else_=sa.cast(legacy_value, sa.String),
+        )
+        legacy_rows = (
+            sa.select(
+                sa.literal(axis.value).label("axis"),
+                legacy_key.label("term_key"),
+                legacy_label.label("label"),
+                members.c.dataset_id,
+            )
+            .select_from(members)
+            .join(Task, Task.task_id == members.c.task_id)
+            .where(
+                legacy_value.is_not(None),
+                sa.func.btrim(legacy_value) != "",
+                ~sa.exists().where(
+                    TaskTaxonomyAssignment.task_id == Task.task_id,
+                    TaskTaxonomyAssignment.taxonomy_version
+                    == TAXONOMY_REGISTRY.version,
+                    TaskTaxonomyAssignment.axis == axis.value,
+                ),
+            )
+        )
+        facet_rows = sa.union_all(controlled_rows, legacy_rows).subquery(
+            f"{axis.value}_facet_rows"
+        )
+        queries.append(
+            sa.select(
+                facet_rows.c.axis,
+                facet_rows.c.term_key,
+                facet_rows.c.label,
+                sa.func.count(sa.distinct(facet_rows.c.dataset_id)).label(
+                    "benchmark_count"
+                ),
+            ).group_by(
+                facet_rows.c.axis,
+                facet_rows.c.term_key,
+                facet_rows.c.label,
+            )
+        )
     rows = await session.execute(
         sa.union_all(*queries).order_by(
-            "field",
+            "axis",
             sa.desc("benchmark_count"),
-            "value",
+            "label",
         )
     )
-    values: dict[str, list[DatasetFacetValue]] = {"domain": [], "category": []}
-    for field, value, total in rows:
-        values[field].append(DatasetFacetValue(value=value, benchmark_count=total))
-    return DatasetFacets(domains=values["domain"], categories=values["category"])
+    values: dict[str, list[DatasetFacetValue]] = {
+        "domain": [],
+        "capability": [],
+    }
+    for axis, key, label, total in rows:
+        values[axis].append(
+            DatasetFacetValue(
+                key=key,
+                label=label,
+                value=label,
+                benchmark_count=total,
+            )
+        )
+    for axis, selected in (
+        (TaxonomyAxis.DOMAIN, filters.domains),
+        (TaxonomyAxis.CAPABILITY, filters.capabilities),
+    ):
+        present = {item.key for item in values[axis.value]}
+        for key in controlled_filter_keys(axis, selected):
+            term = TAXONOMY_REGISTRY.term(axis, key)
+            if term is not None and key not in present:
+                values[axis.value].append(
+                    DatasetFacetValue(
+                        key=key,
+                        label=term.label,
+                        value=term.label,
+                        benchmark_count=0,
+                    )
+                )
+                present.add(key)
+    return DatasetFacets(
+        domains=values["domain"],
+        capabilities=values["capability"],
+        categories=values["capability"],
+    )
 
 
 @router.get(
@@ -250,6 +378,7 @@ async def list_dataset_tasks(
     rows, total = await list_publication_tasks(
         session, principal, dataset_id, limit=limit, offset=offset
     )
+    reads = await task_reads(session, (row.task for row in rows))
     return Page(
         items=[
             DatasetTaskRead(
@@ -265,9 +394,9 @@ async def list_dataset_tasks(
                 environment_type=row.membership.environment_type,
                 verifier_environment_mode=row.membership.verifier_environment_mode,
                 run_count=row.run_count,
-                task=TaskRead.model_validate(row.task),
+                task=read,
             )
-            for row in rows
+            for row, read in zip(rows, reads, strict=True)
         ],
         total=total,
         limit=limit,
