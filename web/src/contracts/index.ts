@@ -903,6 +903,12 @@ export interface Transcript {
   readonly model: string;
   /** The model the CLI actually ran, from its trajectory (191); null when unattested. */
   readonly resolvedModel?: string | null;
+  /** Harbor's agent version: the pinned release, else the one it detected. */
+  readonly agentVersion?: string | null;
+  /** The CLI's own trajectory report; null where it only echoes a pin. */
+  readonly reportedAgentVersion?: string | null;
+  /** A pinned release checked against that report; null when unpinned. */
+  readonly agentVersionCheck?: "match" | "mismatch" | "unverified" | null;
   readonly modelProvider: string | null;
   /** The launch snapshot's credential tier (430); `unknown` when unrecorded. */
   readonly credentialSource: CredentialSource;

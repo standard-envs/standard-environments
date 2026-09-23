@@ -171,6 +171,15 @@ export const trialWireSchema = z.object({
   model_name: z.string().nullable(),
   /* 191: the model the CLI actually ran, read from its trajectory at ingest. */
   resolved_model_name: z.string().nullable().optional().default(null),
+  /* Harbor's agent_info.version: a pinned release, else the version it detected. */
+  agent_version: z.string().nullable().optional().default(null),
+  /* The CLI's own trajectory report, checked against a pinned release. */
+  reported_agent_version: z.string().nullable().optional().default(null),
+  agent_version_check: z
+    .enum(["match", "mismatch", "unverified"])
+    .nullable()
+    .optional()
+    .default(null),
   model_provider: z.string().nullable().default(null),
   /* 430: the launch snapshot's credential tier; `unknown` when unrecorded. */
   credential_source: credentialSourceWireSchema.optional().default("unknown"),
@@ -1294,6 +1303,9 @@ export async function fetchTranscript(
     agent: trial.agent_name,
     model: trial.model_name ?? trial.resolved_model_name ?? "runtime default",
     resolvedModel: trial.resolved_model_name,
+    agentVersion: trial.agent_version,
+    reportedAgentVersion: trial.reported_agent_version,
+    agentVersionCheck: trial.agent_version_check,
     modelProvider: trial.model_provider,
     credentialSource: trial.credential_source,
     judge: trial.judge,

@@ -115,6 +115,11 @@ from ge_core.harbor.evidence import (
     reconcile_completed_runs,
     strip_reserved_fields,
 )
+from ge_core.harbor.harness_releases import (
+    check_reported_version,
+    harness_release,
+    pinned_version,
+)
 from ge_core.harbor.reward_details import (
     CriterionResult,
     InvalidRewardDetails,
@@ -252,6 +257,8 @@ class _TrialEvidence:
     atif_final_metrics: Mapping[str, Any] | None = None
     #: The CLI's own resolved model name from `trajectory.json` (191).
     resolved_model_name: str | None = None
+    #: The CLI's own ``agent.version`` from `trajectory.json`, unvalidated.
+    reported_agent_version: str | None = None
     #: Last trajectory step text, bounded; detail for a failed attempt (166).
     agent_final_message: str | None = None
     #: Typed ATIF agent steps that prove a subscription CLI called its model.
@@ -464,6 +471,7 @@ def _read_trial_results(
         reward_details = None
         atif_final_metrics = None
         resolved_model_name = None
+        reported_agent_version = None
         agent_final_message = None
         agent_model_calls = None
         agent_model_calls_digest = None
@@ -484,6 +492,7 @@ def _read_trial_results(
             reward_details = collected_details or {}
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
             resolved_model_name = collect_resolved_model_name(result_path.parent)
+            reported_agent_version = collect_reported_agent_version(result_path.parent)
             agent_final_message = collect_agent_final_message(result_path.parent)
             model_call_trial = (
                 agent_phase_trial_dir(result_path.parent)
@@ -509,6 +518,7 @@ def _read_trial_results(
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
                     resolved_model_name=resolved_model_name,
+                    reported_agent_version=reported_agent_version,
                     agent_final_message=agent_final_message,
                     agent_model_calls=agent_model_calls,
                     agent_model_calls_digest=agent_model_calls_digest,
@@ -606,9 +616,7 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
     return value
 
 
-def collect_resolved_model_name(trial_dir: Path) -> str | None:
-    """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
-    model it actually ran, distinct from the requested alias in `ModelInfo`."""
+def _trajectory_agent(trial_dir: Path) -> Mapping[str, Any] | None:
     path = trial_dir / "agent" / "trajectory.json"
     try:
         if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
@@ -619,7 +627,21 @@ def collect_resolved_model_name(trial_dir: Path) -> str | None:
     if not isinstance(document, Mapping):
         return None
     agent = document.get("agent")
-    if not isinstance(agent, Mapping):
+    return agent if isinstance(agent, Mapping) else None
+
+
+def collect_reported_agent_version(trial_dir: Path) -> str | None:
+    """The trajectory's ``agent.version``; its release row decides admission."""
+    agent = _trajectory_agent(trial_dir)
+    version = agent.get("version") if agent is not None else None
+    return version if isinstance(version, str) and len(version) <= 64 else None
+
+
+def collect_resolved_model_name(trial_dir: Path) -> str | None:
+    """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
+    model it actually ran, distinct from the requested alias in `ModelInfo`."""
+    agent = _trajectory_agent(trial_dir)
+    if agent is None:
         return None
     name = agent.get("model_name")
     if not isinstance(name, str) or not _RESOLVED_MODEL_NAME.fullmatch(name):
@@ -1512,6 +1534,29 @@ async def ingest_trial_result(
     resolved_model_name = _canonical_model_name or _credential_free(
         evidence.resolved_model_name, scrub
     )
+    agent_name = agent_info.get("name") or "unknown"
+    agent_config = scrubbed_trial.get("config")
+    agent_config = (
+        agent_config.get("agent") if isinstance(agent_config, Mapping) else None
+    )
+    harness = agent_name if isinstance(agent_name, str) else ""
+    release = harness_release(harness)
+    reported_agent_version = _credential_free(evidence.reported_agent_version, scrub)
+    if not (
+        release is not None
+        and release.self_reports_version
+        and reported_agent_version is not None
+        and release.admits(reported_agent_version)
+    ):
+        reported_agent_version = None
+    agent_version_check = check_reported_version(
+        harness,
+        pinned=pinned_version(
+            harness,
+            agent_config.get("kwargs") if isinstance(agent_config, Mapping) else None,
+        ),
+        reported=reported_agent_version,
+    )
     existing_source = await session.scalar(
         sa.select(Trial.credential_source)
         .where(Trial.trial_id == trial_id)
@@ -1547,12 +1592,14 @@ async def ingest_trial_result(
         "task_digest": task_digest,
         "dataset_source": scrubbed_trial.get("source"),
         "agent_id": agent_id,
-        "agent_name": agent_info.get("name") or "unknown",
+        "agent_name": agent_name,
         "agent_version": agent_info.get("version"),
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
         "resolved_model_name": resolved_model_name,
+        "reported_agent_version": reported_agent_version,
+        "agent_version_check": agent_version_check,
         "evaluation_config": evaluated[0] if evaluated is not None else None,
         "evaluation_config_digest": evaluated[1] if evaluated is not None else None,
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),

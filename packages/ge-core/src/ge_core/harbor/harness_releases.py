@@ -4,6 +4,7 @@ A harness with no row installs whatever its installer resolves, as before."""
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -11,7 +12,10 @@ __all__ = [
     "HARNESS_RELEASES",
     "HarnessRelease",
     "ReleaseSource",
+    "VersionCheck",
+    "check_reported_version",
     "harness_release",
+    "pinned_version",
 ]
 
 #: Installers splice the version into shell unquoted; never trust a shape alone.
@@ -22,6 +26,13 @@ _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 
 class ReleaseSource(StrEnum):
     NPM = "npm"
+
+
+class VersionCheck(StrEnum):
+    MATCH = "match"
+    MISMATCH = "mismatch"
+    #: The trajectory only echoes the request, or carried no admissible report.
+    UNVERIFIED = "unverified"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,3 +105,28 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
 def harness_release(harness: str) -> HarnessRelease | None:
     """The release row for ``harness``; ``None`` when its version cannot be picked."""
     return HARNESS_RELEASES.get(harness)
+
+
+def pinned_version(harness: str, agent_kwargs: object) -> str | None:
+    """The release a trial's ``config.agent.kwargs`` pinned; ``None`` when unpinned."""
+    release = harness_release(harness)
+    if release is None or not isinstance(agent_kwargs, Mapping):
+        return None
+    pinned = agent_kwargs.get(release.version_kwarg)
+    return pinned if isinstance(pinned, str) else None
+
+
+def check_reported_version(
+    harness: str, *, pinned: str | None, reported: str | None
+) -> VersionCheck | None:
+    """A pin against the CLI's own trajectory report; ``None`` when unpinned."""
+    release = harness_release(harness)
+    if release is None or pinned is None:
+        return None
+    if (
+        not release.self_reports_version
+        or reported is None
+        or not release.admits(reported)
+    ):
+        return VersionCheck.UNVERIFIED
+    return VersionCheck.MATCH if reported == pinned else VersionCheck.MISMATCH

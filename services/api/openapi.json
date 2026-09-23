@@ -13586,6 +13586,16 @@
             ],
             "title": "Agent Version"
           },
+          "agent_version_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "artifacts_digest": {
             "anyOf": [
               {
@@ -13830,6 +13840,17 @@
             "default": false,
             "title": "Redacted",
             "type": "boolean"
+          },
+          "reported_agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Agent Version"
           },
           "resolved_model_name": {
             "anyOf": [
@@ -14186,6 +14207,16 @@
             ],
             "title": "Agent Version"
           },
+          "agent_version_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "artifacts_digest": {
             "anyOf": [
               {
@@ -14402,6 +14433,17 @@
             "default": false,
             "title": "Redacted",
             "type": "boolean"
+          },
+          "reported_agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Agent Version"
           },
           "resolved_model_name": {
             "anyOf": [
@@ -15101,6 +15143,15 @@
         ],
         "title": "ValidityGateRungRead",
         "type": "object"
+      },
+      "VersionCheck": {
+        "enum": [
+          "match",
+          "mismatch",
+          "unverified"
+        ],
+        "title": "VersionCheck",
+        "type": "string"
       },
       "VisibilityUpdate": {
         "description": "Move a task along D17's ladder.\n\nTyped as the full `TaskVisibility` rather than a restricted subset so the\nthree curation-only values produce a *reasoned* 403 -- \"that value records\nan accepted review, not a preference\" -- instead of an enum validation\nerror listing three values with no explanation of why they are missing.",

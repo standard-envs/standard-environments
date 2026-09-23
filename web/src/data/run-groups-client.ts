@@ -109,6 +109,7 @@ const groupWireSchema = z.object({
   targets: z.array(
     z.object({
       harness: z.string(),
+      harness_version: z.string().nullable().optional().default(null),
       model_name: z.string().nullable(),
       reasoning_effort: z.string().nullable().default(null),
       model_provider: z.string().nullable().default(null),
@@ -321,6 +322,8 @@ export interface RunGroup {
   readonly maxConcurrency?: number | null;
   readonly targets: readonly {
     readonly harness: string;
+    /** The CLI release frozen at launch; null for an unpinned target. */
+    readonly harnessVersion?: string | null;
     readonly modelName: string | null;
     /** Harbor's agent kwarg for this target's effort option (430). */
     readonly reasoningEffort: string | null;
@@ -518,6 +521,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     maxConcurrency: wire.max_concurrency,
     targets: wire.targets.map((target) => ({
       harness: target.harness,
+      harnessVersion: target.harness_version,
       modelName: target.model_name,
       reasoningEffort: target.reasoning_effort,
       modelProvider: target.model_provider,

@@ -1635,6 +1635,35 @@ describe("fetchTranscript / fetchGrade", () => {
     expect(transcript.resolvedModel).toBe("claude-sonnet-5");
   });
 
+  it("carries a pinned trial's requested and reported CLI versions and their check", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              apiTrialWire({
+                agent_version: "2.1.280",
+                reported_agent_version: "2.1.279",
+                agent_version_check: "mismatch",
+              }),
+            ),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        ),
+      ),
+    );
+
+    const transcript = await client.fetchTranscript(trialId, "dev-contributor");
+
+    expect(transcript).toMatchObject({
+      agentVersion: "2.1.280",
+      reportedAgentVersion: "2.1.279",
+      agentVersionCheck: "mismatch",
+    });
+  });
+
   it("loads an API trial UUID from the authoritative endpoint, never the replay", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
     const fetch = vi.fn().mockImplementation(() =>
