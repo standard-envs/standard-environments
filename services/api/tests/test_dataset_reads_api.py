@@ -850,6 +850,24 @@ async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
     assert caught.value.headers == {"Retry-After": "1"}
 
 
+async def test_leaderboard_deadline_includes_slot_wait(monkeypatch) -> None:
+    principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
+    occupied_slot = asyncio.Semaphore(0)
+    datasets_router._LEADERBOARD_PRINCIPAL_SLOTS[principal.user_id] = occupied_slot
+    monkeypatch.setattr(datasets_router, "_LEADERBOARD_DEADLINE_SECONDS", 0.01)
+
+    with pytest.raises(HTTPException) as caught:
+        await datasets_router.get_dataset_leaderboard(
+            principal,
+            object(),
+            SimpleNamespace(max_page_size=100),
+            uuid4(),
+        )
+
+    assert caught.value.status_code == 503
+    assert caught.value.headers == {"Retry-After": "1"}
+
+
 async def test_leaderboard_does_not_backfill_failed_attempt_ordinals(
     client, session, two_publications
 ) -> None:

@@ -370,9 +370,9 @@ async def get_dataset_leaderboard(
         principal.user_id, asyncio.Semaphore(1)
     )
     try:
-        # Queue before the first read so waiting requests hold no DB connection.
-        async with principal_slot, _LEADERBOARD_PROCESS_SLOTS:
-            async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS):
+        async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS):
+            # Queue before the first read so waiting requests hold no DB connection.
+            async with principal_slot, _LEADERBOARD_PROCESS_SLOTS:
                 if not await publication_exists(session, dataset_id):
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,

@@ -114,9 +114,15 @@ def test_python_gate_retains_runtime_and_diagnostic_headroom():
     match = re.search(r"timeout .*? (\d+)s uv run pytest", step["run"])
     assert match is not None
     process_seconds = int(match.group(1))
+    kill_match = re.search(r"--kill-after=(\d+)s", step["run"])
+    assert kill_match is not None
+    kill_grace_seconds = int(kill_match.group(1))
+    shard_preparation_seconds = 60
 
     assert process_seconds >= 480
-    assert step["timeout-minutes"] * 60 >= process_seconds + 30
+    assert step["timeout-minutes"] * 60 >= (
+        process_seconds + kill_grace_seconds + shard_preparation_seconds
+    )
     assert job["timeout-minutes"] >= step["timeout-minutes"] + 2
 
 
