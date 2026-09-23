@@ -1013,6 +1013,36 @@ describe("BenchmarkDetail", () => {
     expect(await screen.findByText("1–1+ graded runs")).toBeInTheDocument();
   });
 
+  it("checks visible tasks omitted from a truncated run-count walk", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const visibleTask = task(2001);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [visibleTask], total: 2001, limit: 50, offset: 2000,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set<string>(),
+      names: new Set<string>(),
+      runCounts: new Map<string, number>(),
+      truncated: true,
+    });
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[
+      visibleTask.id,
+      {
+        items: [run({ taskId: visibleTask.id })],
+        hasMore: false,
+        limit: 5,
+        offset: 0,
+      },
+    ]]));
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+
+    expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
+    expect(batch).toHaveBeenCalledWith([visibleTask.id], 5, expect.anything());
+  });
+
   it("falls back to the task query when an expanded batch row loses its grade count", async () => {
     vi.useFakeTimers();
     const visibleTask = task(1);

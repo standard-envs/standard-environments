@@ -179,7 +179,10 @@ function BenchmarkDetailForDataset({
 
   const pageTaskIds = page?.items.map((task) => task.id) ?? [];
   const pageGradedTaskIds = page?.items
-    .filter((task) => (runCounts.get(qualifiedTaskName(task)) ?? 0) > 0)
+    .filter((task) => {
+      const count = runCounts.get(qualifiedTaskName(task));
+      return count === undefined ? membership.data?.truncated === true : count > 0;
+    })
     .map((task) => task.id) ?? [];
   const allPageRunsExpanded =
     pageGradedTaskIds.length > 0 &&
