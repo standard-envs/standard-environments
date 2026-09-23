@@ -149,6 +149,13 @@ class PrincipalRead(BaseModel):
 # --------------------------------------------------------------------------
 
 
+class TaskTaxonomyAssignmentRead(BaseModel):
+    key: str
+    label: str
+    primary: bool
+    confidence: float = Field(ge=0, le=1)
+
+
 class TaskRead(ORMModel):
     task_id: UUID
     org: str
@@ -177,6 +184,9 @@ class TaskRead(ORMModel):
     summary: str | None
     domain: str | None
     category: str | None
+    domains: list[TaskTaxonomyAssignmentRead] = Field(default_factory=list)
+    capabilities: list[TaskTaxonomyAssignmentRead] = Field(default_factory=list)
+    environments: list[TaskTaxonomyAssignmentRead] = Field(default_factory=list)
     difficulty: str | None
     tags: list[str]
     profile_version: str | None
@@ -1324,12 +1334,15 @@ class TaskFileRead(ORMModel):
 
 
 class DatasetFacetValue(ORMModel):
+    key: str
+    label: str
     value: str
     benchmark_count: int
 
 
 class DatasetFacets(ORMModel):
     domains: list[DatasetFacetValue]
+    capabilities: list[DatasetFacetValue]
     categories: list[DatasetFacetValue]
 
 
@@ -1468,9 +1481,12 @@ class DatasetPipelineRunRead(ORMModel):
     force_add: bool
     conversion_identity: str
     manifest_digest: str | None
+    taxonomy_report_digest: str | None
     publication_dataset_id: UUID | None
     task_total: int | None
     failure_total: int | None
+    classification_total: int | None
+    classification_unresolved_total: int | None
     logical_bytes: int | None
     unique_bytes: int | None
     dedup_ratio: float | None

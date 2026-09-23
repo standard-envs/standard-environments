@@ -40,6 +40,8 @@ from ge_api.db.tables import (
     JobSubmission,
     RegistryComponent,
     Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyClassificationRun,
     Trial,
     TrialReward,
 )
@@ -50,6 +52,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 CURATOR = "dev-admin"
 READER = "dev-contributor"
@@ -176,6 +179,46 @@ async def _member(
     )
     await session.flush()
     return task
+
+
+async def _classify(
+    session: AsyncSession,
+    task: Task,
+    *,
+    domain: str,
+    capability: str,
+) -> None:
+    run = TaskTaxonomyClassificationRun(
+        task_id=task.task_id,
+        evidence_digest=_digest(f"evidence-{task.name}"),
+        taxonomy_version=TAXONOMY_REGISTRY.version,
+        classifier_version="test-v1",
+        provider="test",
+        requested_model="test/model",
+        resolved_model="test/model",
+        status="accepted",
+        decision="{}",
+        cost_usd=0,
+        report_digest=_digest(f"report-{task.name}"),
+    )
+    session.add(run)
+    await session.flush()
+    for axis, key in (
+        (TaxonomyAxis.DOMAIN, domain),
+        (TaxonomyAxis.CAPABILITY, capability),
+    ):
+        session.add(
+            TaskTaxonomyAssignment(
+                task_id=task.task_id,
+                taxonomy_version=TAXONOMY_REGISTRY.version,
+                axis=axis.value,
+                term_key=key,
+                classification_id=run.classification_id,
+                confidence=0.99,
+                is_primary=True,
+            )
+        )
+    await session.flush()
 
 
 async def _run(
@@ -1735,17 +1778,52 @@ async def filter_corpus(session, users):
         session, name="beta-health", seed="filter-b", task_count=1
     )
     for ordinal, domain, category, summary in (
-        (0, "Finance", "Research", "health economics 100% growth"),
-        (1, "Health", "Code", "clinical systems"),
-        (2, "Finance", "Research", "annual outlook"),
+        (
+            0,
+            "finance_accounting",
+            "research_information_retrieval",
+            "health economics 100% growth",
+        ),
+        (1, "health_medicine", "coding_software_maintenance", "clinical systems"),
+        (
+            2,
+            "finance_accounting",
+            "research_information_retrieval",
+            "annual outlook",
+        ),
     ):
         task = await _member(session, alpha, ordinal=ordinal, seed="filter-a")
-        task.domain, task.category, task.summary = domain, category, summary
+        task.summary = summary
         task.tags = ["special-tag"]
+        await _classify(session, task, domain=domain, capability=category)
     task = await _member(session, beta, ordinal=0, seed="filter-b")
-    task.domain, task.category = "Health", "Research"
+    await _classify(
+        session,
+        task,
+        domain="health_medicine",
+        capability="research_information_retrieval",
+    )
     await session.commit()
     return alpha, beta
+
+
+async def test_dataset_filter_openapi_accepts_scalar_and_repeated_values(client):
+    schema = (await client.get("/openapi.json")).json()
+    parameters = {
+        item["name"]: item["schema"]
+        for item in schema["paths"]["/datasets"]["get"]["parameters"]
+    }
+    for name in ("domain", "capability", "category"):
+        alternatives = parameters[name]["anyOf"]
+        assert {item["type"] for item in alternatives} == {
+            "string",
+            "array",
+            "null",
+        }
+        assert next(item for item in alternatives if item["type"] == "array") == {
+            "type": "array",
+            "items": {"type": "string"},
+        }
 
 
 async def test_benchmark_keywords_are_metadata_only_until_opted_in(
@@ -1786,7 +1864,8 @@ async def test_benchmark_filters_require_same_member_and_count_without_duplicate
     alpha, _ = filter_corpus
     page = (
         await client.get(
-            "/datasets?domain=Finance&category=Research", headers=as_user(READER)
+            "/datasets?domain=finance_accounting&capability=research_information_retrieval",
+            headers=as_user(READER),
         )
     ).json()
     assert page["total"] == 1
@@ -1794,19 +1873,120 @@ async def test_benchmark_filters_require_same_member_and_count_without_duplicate
     assert page["items"][0]["task_count"] == 3
     assert page["items"][0]["matching_task_count"] == 2
     for query in (
-        "domain=Finance&category=Code",
-        "domain=Finance&q=clinical&search_tasks=true",
+        "domain=finance_accounting&capability=coding_software_maintenance",
+        "domain=finance_accounting&q=clinical&search_tasks=true",
     ):
         empty = (await client.get(f"/datasets?{query}", headers=as_user(READER))).json()
         assert empty["items"] == []
         assert empty["total"] == 0
     narrowed = (
         await client.get(
-            "/datasets?domain=Finance&q=health&search_tasks=true",
+            "/datasets?domain=finance_accounting&q=health&search_tasks=true",
             headers=as_user(READER),
         )
     ).json()
     assert narrowed["items"][0]["matching_task_count"] == 1
+
+
+async def test_benchmark_filters_preserve_legacy_scalar_values(
+    client, session, filter_corpus
+) -> None:
+    alpha, _ = filter_corpus
+    task = await session.scalar(sa.select(Task).where(Task.summary == "annual outlook"))
+    assert task is not None
+    task.domain = "Finance & Accounting"
+    task.category = "Research & Information Retrieval"
+    await session.execute(
+        sa.delete(TaskTaxonomyAssignment).where(
+            TaskTaxonomyAssignment.task_id == task.task_id
+        )
+    )
+    await session.commit()
+
+    for params in (
+        {
+            "domain": "Finance & Accounting",
+            "category": "Research & Information Retrieval",
+        },
+        {
+            "domain": "finance_accounting",
+            "capability": "research_information_retrieval",
+        },
+    ):
+        page = (
+            await client.get("/datasets", params=params, headers=as_user(READER))
+        ).json()
+        assert page["total"] == 1
+        assert page["items"][0]["dataset_id"] == str(alpha)
+
+    facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    assert {
+        "key": "finance_accounting",
+        "label": "Finance & Accounting",
+        "value": "Finance & Accounting",
+        "benchmark_count": 1,
+    } in facets["domains"]
+    assert {
+        "key": "research_information_retrieval",
+        "label": "Research & Information Retrieval",
+        "value": "Research & Information Retrieval",
+        "benchmark_count": 2,
+    } in facets["capabilities"]
+    assert len({item["key"] for item in facets["domains"]}) == len(facets["domains"])
+    assert len({item["key"] for item in facets["capabilities"]}) == len(
+        facets["capabilities"]
+    )
+
+    task.domain = "law_public_policy"
+    task.category = "data_analysis_modeling"
+    await session.commit()
+    page = (
+        await client.get(
+            "/datasets",
+            params={
+                "domain": "Law & Public Policy",
+                "capability": "Data Analysis & Modeling",
+            },
+            headers=as_user(READER),
+        )
+    ).json()
+    assert page["total"] == 1
+    assert page["items"][0]["dataset_id"] == str(alpha)
+    assert page["items"][0]["matching_task_count"] == 1
+
+
+async def test_controlled_assignments_override_stale_legacy_filter_scalars(
+    client, session, filter_corpus
+) -> None:
+    task = await session.scalar(sa.select(Task).where(Task.summary == "annual outlook"))
+    assert task is not None
+    task.domain = "stale-domain"
+    task.category = "stale-capability"
+    await session.commit()
+
+    for params in (
+        {"domain": "stale-domain"},
+        {"capability": "stale-capability"},
+        {"category": "stale-capability"},
+    ):
+        page = (
+            await client.get("/datasets", params=params, headers=as_user(READER))
+        ).json()
+        assert page["items"] == []
+        assert page["total"] == 0
+
+    controlled = (
+        await client.get(
+            "/datasets",
+            params={
+                "domain": "finance_accounting",
+                "capability": "research_information_retrieval",
+            },
+            headers=as_user(READER),
+        )
+    ).json()
+    assert controlled["total"] == 1
+    assert controlled["items"][0]["matching_task_count"] == 2
 
 
 async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
@@ -1814,26 +1994,180 @@ async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
 ):
     all_facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
     assert all_facets["domains"] == [
-        {"value": "Health", "benchmark_count": 2},
-        {"value": "Finance", "benchmark_count": 1},
+        {
+            "key": "health_medicine",
+            "label": "Health & Medicine",
+            "value": "Health & Medicine",
+            "benchmark_count": 2,
+        },
+        {
+            "key": "finance_accounting",
+            "label": "Finance & Accounting",
+            "value": "Finance & Accounting",
+            "benchmark_count": 1,
+        },
     ]
     scoped = (
         await client.get(
-            "/datasets/facets?domain=Finance&category=Research", headers=as_user(READER)
+            "/datasets/facets?domain=finance_accounting&capability=research_information_retrieval",
+            headers=as_user(READER),
         )
     ).json()
     assert scoped["domains"] == [
-        {"value": "Finance", "benchmark_count": 1},
-        {"value": "Health", "benchmark_count": 1},
+        {
+            "key": "finance_accounting",
+            "label": "Finance & Accounting",
+            "value": "Finance & Accounting",
+            "benchmark_count": 1,
+        },
+        {
+            "key": "health_medicine",
+            "label": "Health & Medicine",
+            "value": "Health & Medicine",
+            "benchmark_count": 1,
+        },
     ]
-    assert scoped["categories"] == [{"value": "Research", "benchmark_count": 1}]
+    assert scoped["capabilities"] == [
+        {
+            "key": "research_information_retrieval",
+            "label": "Research & Information Retrieval",
+            "value": "Research & Information Retrieval",
+            "benchmark_count": 1,
+        }
+    ]
+    assert scoped["categories"] == scoped["capabilities"]
+    empty = (
+        await client.get(
+            "/datasets/facets?domain=finance_accounting&capability=coding_software_maintenance",
+            headers=as_user(READER),
+        )
+    ).json()
+    assert (
+        next(item for item in empty["domains"] if item["key"] == "finance_accounting")[
+            "benchmark_count"
+        ]
+        == 0
+    )
+    empty_labels = (
+        await client.get(
+            "/datasets/facets",
+            params={
+                "domain": "Finance & Accounting",
+                "capability": "Coding & Software Maintenance",
+            },
+            headers=as_user(READER),
+        )
+    ).json()
+    assert (
+        next(
+            item
+            for item in empty_labels["domains"]
+            if item["key"] == "finance_accounting"
+        )["benchmark_count"]
+        == 0
+    )
+    assert (
+        next(
+            item
+            for item in empty_labels["capabilities"]
+            if item["key"] == "coding_software_maintenance"
+        )["benchmark_count"]
+        == 0
+    )
+    assert (
+        next(
+            item
+            for item in empty["capabilities"]
+            if item["key"] == "coding_software_maintenance"
+        )["benchmark_count"]
+        == 0
+    )
     searched = (
         await client.get(
             "/datasets/facets?q=clinical&search_tasks=true", headers=as_user(READER)
         )
     ).json()
-    assert searched["domains"] == [{"value": "Health", "benchmark_count": 1}]
-    assert searched["categories"] == [{"value": "Code", "benchmark_count": 1}]
+    assert searched["domains"] == [
+        {
+            "key": "health_medicine",
+            "label": "Health & Medicine",
+            "value": "Health & Medicine",
+            "benchmark_count": 1,
+        }
+    ]
+    assert searched["capabilities"] == [
+        {
+            "key": "coding_software_maintenance",
+            "label": "Coding & Software Maintenance",
+            "value": "Coding & Software Maintenance",
+            "benchmark_count": 1,
+        }
+    ]
+
+
+async def test_controlled_facet_values_round_trip_through_compatibility_filters(
+    client, filter_corpus
+) -> None:
+    _, beta = filter_corpus
+    facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    domain = next(
+        item["value"] for item in facets["domains"] if item["key"] == "health_medicine"
+    )
+    category = next(
+        item["value"]
+        for item in facets["categories"]
+        if item["key"] == "research_information_retrieval"
+    )
+
+    page = (
+        await client.get(
+            "/datasets",
+            params={"domain": domain, "category": category},
+            headers=as_user(READER),
+        )
+    ).json()
+
+    assert page["total"] == 1
+    assert page["items"][0]["dataset_id"] == str(beta)
+
+
+async def test_benchmark_taxonomy_filters_repeat_with_or_inside_each_axis(
+    client, filter_corpus
+):
+    page = (
+        await client.get(
+            "/datasets",
+            params=[
+                ("domain", "finance_accounting"),
+                ("domain", "health_medicine"),
+                ("capability", "coding_software_maintenance"),
+                ("capability", "research_information_retrieval"),
+            ],
+            headers=as_user(READER),
+        )
+    ).json()
+    assert page["total"] == 2
+    assert {item["matching_task_count"] for item in page["items"]} == {1, 3}
+
+
+async def test_dataset_task_reads_include_controlled_taxonomy_assignments(
+    client, filter_corpus
+):
+    alpha, _ = filter_corpus
+    page = (
+        await client.get(f"/datasets/{alpha}/tasks", headers=as_user(READER))
+    ).json()
+    task = page["items"][0]["task"]
+    assert task["domains"] == [
+        {
+            "key": "finance_accounting",
+            "label": "Finance & Accounting",
+            "primary": True,
+            "confidence": 0.99,
+        }
+    ]
+    assert task["capabilities"][0]["key"] == "research_information_retrieval"
+    assert task["environments"] == []
 
 
 async def test_filtered_pagination_digest_and_empty_queries(client, filter_corpus):
@@ -1841,11 +2175,14 @@ async def test_filtered_pagination_digest_and_empty_queries(client, filter_corpu
     blank = (await client.get("/datasets?q=   ", headers=as_user(READER))).json()
     assert blank == all_rows
     first = (
-        await client.get("/datasets?domain=Health&limit=1", headers=as_user(READER))
+        await client.get(
+            "/datasets?domain=health_medicine&limit=1", headers=as_user(READER)
+        )
     ).json()
     second = (
         await client.get(
-            "/datasets?domain=Health&limit=1&offset=1", headers=as_user(READER)
+            "/datasets?domain=health_medicine&limit=1&offset=1",
+            headers=as_user(READER),
         )
     ).json()
     assert first["total"] == second["total"] == 2
@@ -1854,7 +2191,7 @@ async def test_filtered_pagination_digest_and_empty_queries(client, filter_corpu
     assert first["order_digest"] == second["order_digest"]
     assert first["items"][0]["dataset_id"] != second["items"][0]["dataset_id"]
     finance = (
-        await client.get("/datasets?domain=Finance", headers=as_user(READER))
+        await client.get("/datasets?domain=finance_accounting", headers=as_user(READER))
     ).json()
     assert finance["order_digest"] != first["order_digest"]
 
@@ -1864,7 +2201,12 @@ async def test_filters_and_facets_exclude_old_publications_and_private_members(
 ):
     old = await _publication(session, name="editions", seed="old-filter", task_count=1)
     task = await _member(session, old, ordinal=0, seed="old-filter")
-    task.domain = "Retired"
+    await _classify(
+        session,
+        task,
+        domain="finance_accounting",
+        capability="research_information_retrieval",
+    )
     await session.execute(
         sa.update(CanonicalDatasetPublication)
         .where(CanonicalDatasetPublication.dataset_id == old)
@@ -1882,11 +2224,17 @@ async def test_filters_and_facets_exclude_old_publications_and_private_members(
         visibility=TaskVisibility.PRIVATE,
         provenance=TaskProvenance.CONTRIBUTED,
     )
-    private.domain, private.summary = "Secret", "hidden-keyword"
+    private.summary = "hidden-keyword"
+    await _classify(
+        session,
+        private,
+        domain="health_medicine",
+        capability="research_information_retrieval",
+    )
     await session.commit()
     for query in (
-        "domain=Retired",
-        "domain=Secret",
+        "domain=finance_accounting",
+        "domain=health_medicine",
         "q=hidden-keyword&search_tasks=true",
     ):
         result = (
@@ -1894,9 +2242,9 @@ async def test_filters_and_facets_exclude_old_publications_and_private_members(
         ).json()
         assert result["total"] == 0, (query, result)
     facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
-    assert facets == {"domains": [], "categories": []}
+    assert facets == {"domains": [], "capabilities": [], "categories": []}
     owner = (
-        await client.get("/datasets?domain=Secret", headers=as_user(CURATOR))
+        await client.get("/datasets?domain=health_medicine", headers=as_user(CURATOR))
     ).json()
     assert owner["total"] == 1
 
@@ -1909,16 +2257,36 @@ async def test_benchmark_filters_keep_the_published_task_version(
     replacement = await _member(
         session, dataset_id, ordinal=1, seed="replacement-filter"
     )
-    pinned.domain, pinned.category = "Finance", "Research"
+    await _classify(
+        session,
+        pinned,
+        domain="finance_accounting",
+        capability="research_information_retrieval",
+    )
     pinned.superseded_by_task_id = replacement.task_id
-    replacement.domain = "Health"
+    await _classify(
+        session,
+        replacement,
+        domain="health_medicine",
+        capability="coding_software_maintenance",
+    )
     await session.flush()
     page = (
-        await client.get("/datasets?domain=Finance", headers=as_user(READER))
+        await client.get("/datasets?domain=finance_accounting", headers=as_user(READER))
     ).json()
     assert page["total"] == 1
     assert page["items"][0]["matching_task_count"] == 1
     facets = (
-        await client.get("/datasets/facets?category=Research", headers=as_user(READER))
+        await client.get(
+            "/datasets/facets?category=research_information_retrieval",
+            headers=as_user(READER),
+        )
     ).json()
-    assert facets["domains"] == [{"value": "Finance", "benchmark_count": 1}]
+    assert facets["domains"] == [
+        {
+            "key": "finance_accounting",
+            "label": "Finance & Accounting",
+            "value": "Finance & Accounting",
+            "benchmark_count": 1,
+        }
+    ]

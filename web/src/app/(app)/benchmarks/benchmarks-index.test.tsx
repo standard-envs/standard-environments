@@ -67,7 +67,7 @@ function collection(...items: DatasetSummary[]) {
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/benchmarks");
-  vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], categories: [] });
+  vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 

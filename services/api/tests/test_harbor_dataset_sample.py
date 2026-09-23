@@ -325,6 +325,7 @@ async def publish(root: Path, digest: str, scope: SessionScope) -> ImportReport:
             principal=principal,
             storage=valid_storage(),
             session_scope=scope,
+            allow_legacy_unclassified=True,
         ),
         limits=ImportLimits(),
     )

@@ -22,6 +22,7 @@ from ge_core.ports.queue import JobQueue, QueuedJob
 from ge_core.ports.runner import JobRunner, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 
 __all__ = [
     "CostMeter",
@@ -40,4 +41,5 @@ __all__ = [
     "SecretStore",
     "SpendCeiling",
     "StoredObject",
+    "TaxonomyClassifier",
 ]

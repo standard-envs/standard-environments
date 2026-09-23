@@ -1,0 +1,767 @@
+from __future__ import annotations
+
+import gc
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from temporalio.exceptions import ApplicationError
+
+import ge_orchestrator.taxonomy_classification as taxonomy_module
+from ge_core.task_taxonomy import (
+    AxisDecision,
+    ClassificationError,
+    ClassifierResponse,
+    PrimaryChoice,
+    SecondaryScore,
+    TaxonomyAxis,
+)
+from ge_orchestrator.dataset_activities import DatasetActivities
+from ge_orchestrator.dataset_workflow import DatasetWorkflowInput
+from ge_orchestrator.taxonomy_classification import (
+    FALLBACK_MODEL,
+    JEV_MODEL,
+    PROGRESS_NAME,
+    TaxonomyClassificationRefused,
+    TaxonomyClassificationRetryable,
+    TaxonomyReport,
+    build_report,
+    read_progress,
+    read_report,
+    require_report_matches_manifest,
+    write_progress,
+    write_report,
+)
+
+
+class FakeClassifier:
+    def __init__(self, response: ClassifierResponse) -> None:
+        self.response = response
+        self.calls = 0
+
+    async def classify(self, request):
+        self.calls += 1
+        return self.response
+
+
+class RoutingClassifier:
+    def __init__(self, responses: dict[str, ClassifierResponse]) -> None:
+        self.responses = responses
+        self.calls: list[str] = []
+
+    async def classify(self, request):
+        self.calls.append(request.task_id)
+        return self.responses[request.task_id]
+
+
+def _retrying_activity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[DatasetActivities, RoutingClassifier, DatasetWorkflowInput]:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    monkeypatch.setattr(taxonomy_module, "_CLASSIFICATION_CONCURRENCY", 1)
+    primary = RoutingClassifier(
+        {
+            "incident-1": _accepted_response(),
+            "incident-2": ClassifierResponse(error=ClassificationError.RATE_LIMIT),
+        }
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
+    return activities, primary, request
+
+
+def _accepted_response() -> ClassifierResponse:
+    return ClassifierResponse(
+        decisions=(
+            AxisDecision(
+                TaxonomyAxis.DOMAIN,
+                primary=PrimaryChoice("business_operations", 0.98),
+                secondary=(SecondaryScore("software_computing", 0.10),),
+            ),
+            AxisDecision(
+                TaxonomyAxis.CAPABILITY,
+                primary=PrimaryChoice("workflow_execution", 0.97),
+                secondary=(SecondaryScore("tool_api_use", 0.93),),
+            ),
+            AxisDecision(
+                TaxonomyAxis.ENVIRONMENT,
+                secondary=(SecondaryScore("web_browser", 0.96),),
+            ),
+        )
+    )
+
+
+def _manifest() -> dict[str, object]:
+    task = {
+        "source_task_id": "incident-1",
+        "harbor_name": "enterpriseops/incident-1",
+        "bundle_path": "tasks/incident-1",
+        "app_identities": ["servicenow"],
+        "topology": {
+            "environment_type": "non_docker",
+            "verifier_environment_mode": "separate",
+            "step_count": 3,
+            "dimensions": ["resolution"],
+        },
+    }
+    duplicate = dict(task)
+    duplicate.update(
+        source_task_id="incident-2",
+        harbor_name="enterpriseops/incident-2",
+        bundle_path="tasks/incident-2",
+    )
+    return {
+        "dataset": {
+            "name": "enterpriseops/enterpriseops",
+            "version": "1.0.0",
+            "description": "Operational browser workflows.",
+        },
+        "tasks": [task, duplicate],
+    }
+
+
+def _write_bundles(root: Path) -> None:
+    for task_id in ("incident-1", "incident-2"):
+        bundle = root / "tasks" / task_id
+        bundle.mkdir(parents=True)
+        (bundle / "instruction.md").write_text("Resolve the assigned incident.")
+        (bundle / "README.md").write_text("Use the service management browser.")
+        (bundle / "task.toml").write_text(
+            '[environment]\nsubtype = "browser"\ninteractive = true\n'
+        )
+
+
+@pytest.mark.asyncio
+async def test_report_keeps_model_visible_titles_distinct_and_round_trips(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(_accepted_response())
+    fallback = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+
+    report = await build_report(tmp_path, _manifest(), primary, fallback)
+
+    assert primary.calls == 2
+    assert fallback.calls == 0
+    assert len(report.tasks) == 2
+    assert report.tasks[0].evidence_digest != report.tasks[1].evidence_digest
+    assert report.tasks[0].resolved_model == JEV_MODEL
+    path = tmp_path / "taxonomy-classification.v1.json"
+    write_report(path, report)
+    loaded = read_report(path)
+    require_report_matches_manifest(loaded, _manifest())
+    assert loaded == report
+    assert path.read_bytes() == report.report_bytes
+
+
+@pytest.mark.asyncio
+async def test_report_refuses_a_task_without_instructions(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "tasks" / "incident-1" / "instruction.md").unlink()
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(_accepted_response()),
+            FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+        )
+
+    assert caught.value.code == "taxonomy_evidence_missing"
+
+
+@pytest.mark.asyncio
+async def test_report_classifies_oversized_instructions_from_a_bounded_prefix(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    for task_id in ("incident-1", "incident-2"):
+        (tmp_path / "tasks" / task_id / "instruction.md").write_text("x" * 40_000)
+    primary = FakeClassifier(_accepted_response())
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        primary,
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+
+    assert len(report.tasks) == 2
+    assert primary.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_report_uses_structured_fallback_for_transport_failure(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(ClassifierResponse(error=ClassificationError.TRANSPORT))
+    fallback = FakeClassifier(_accepted_response())
+
+    report = await build_report(tmp_path, _manifest(), primary, fallback)
+
+    assert primary.calls == 2
+    assert fallback.calls == 2
+    assert report.tasks[0].fallback_reason == "transport_error"
+    assert report.tasks[0].resolved_model == FALLBACK_MODEL
+
+
+@pytest.mark.asyncio
+async def test_report_refuses_when_both_classifiers_are_unresolved(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    failed = ClassifierResponse(error=ClassificationError.SCHEMA)
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(failed),
+            FakeClassifier(failed),
+        )
+
+    assert caught.value.code == "taxonomy_classification_unresolved"
+
+
+@pytest.mark.asyncio
+async def test_report_retries_when_both_classifiers_have_transport_failures(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    failed = ClassifierResponse(error=ClassificationError.TRANSPORT)
+
+    with pytest.raises(TaxonomyClassificationRetryable):
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(failed),
+            FakeClassifier(failed),
+        )
+
+
+@pytest.mark.asyncio
+async def test_report_rate_limit_does_not_call_fallback(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(
+        ClassifierResponse(
+            error=ClassificationError.RATE_LIMIT,
+            retry_after_seconds=37,
+        )
+    )
+    fallback = FakeClassifier(_accepted_response())
+
+    with pytest.raises(TaxonomyClassificationRetryable) as caught:
+        await build_report(tmp_path, _manifest(), primary, fallback)
+
+    assert caught.value.code == "taxonomy_provider_rate_limited"
+    assert caught.value.retry_after_seconds == 37
+    assert fallback.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_report_refuses_permanent_provider_error_without_fallback(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    primary = FakeClassifier(ClassifierResponse(error=ClassificationError.PERMANENT))
+    fallback = FakeClassifier(_accepted_response())
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(tmp_path, _manifest(), primary, fallback)
+
+    assert caught.value.code == "taxonomy_provider_rejected"
+    assert fallback.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_report_retries_when_fallback_transport_fails_after_schema_failure(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+
+    with pytest.raises(TaxonomyClassificationRetryable):
+        await build_report(
+            tmp_path,
+            _manifest(),
+            FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+            FakeClassifier(ClassifierResponse(error=ClassificationError.TRANSPORT)),
+        )
+
+
+@pytest.mark.asyncio
+async def test_report_prioritizes_retryable_error_from_a_mixed_batch(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "tasks" / "incident-2" / "README.md").write_text(
+        "A distinct task so both outcomes share one batch."
+    )
+    primary = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    fallback = RoutingClassifier(
+        {
+            "incident-1": ClassifierResponse(error=ClassificationError.SCHEMA),
+            "incident-2": ClassifierResponse(error=ClassificationError.TRANSPORT),
+        }
+    )
+
+    with pytest.raises(TaxonomyClassificationRetryable):
+        await build_report(tmp_path, _manifest(), primary, fallback)
+
+
+@pytest.mark.asyncio
+async def test_report_prioritizes_permanent_error_from_a_mixed_batch(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "tasks" / "incident-2" / "README.md").write_text(
+        "A distinct task so both outcomes share one batch."
+    )
+    primary = RoutingClassifier(
+        {
+            "incident-1": ClassifierResponse(error=ClassificationError.PERMANENT),
+            "incident-2": ClassifierResponse(error=ClassificationError.RATE_LIMIT),
+        }
+    )
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        await build_report(
+            tmp_path,
+            _manifest(),
+            primary,
+            FakeClassifier(_accepted_response()),
+        )
+
+    assert caught.value.code == "taxonomy_provider_rejected"
+
+
+@pytest.mark.asyncio
+async def test_report_accepts_non_utf8_readme_bytes(tmp_path: Path) -> None:
+    _write_bundles(tmp_path)
+    for task_id in ("incident-1", "incident-2"):
+        (tmp_path / "tasks" / task_id / "README.md").write_bytes(b"guide:\xff\n")
+
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+
+    assert len(report.tasks) == 2
+
+
+@pytest.mark.asyncio
+async def test_report_releases_each_evidence_batch_before_extracting_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counters = {"alive": 0, "maximum": 0}
+
+    class TrackedEvidence:
+        def __init__(self, task_id: str) -> None:
+            self.task_id = task_id
+            self.title = f"example/{task_id}"
+            counters["alive"] += 1
+            counters["maximum"] = max(counters["maximum"], counters["alive"])
+
+        def __del__(self) -> None:
+            counters["alive"] -= 1
+
+    def extract(root, dataset, task):
+        del root, dataset
+        return TrackedEvidence(task["source_task_id"])
+
+    def digest(evidence):
+        return f"sha256:{evidence.task_id:0>64}"
+
+    monkeypatch.setattr(taxonomy_module, "evidence_from_task", extract)
+    monkeypatch.setattr(taxonomy_module, "evidence_digest", digest)
+    manifest = {
+        "dataset": {"name": "example/many"},
+        "tasks": [
+            {
+                "source_task_id": str(index),
+                "harbor_name": f"example/{index}",
+                "bundle_path": f"tasks/{index}",
+            }
+            for index in range(24)
+        ],
+    }
+
+    report = await build_report(
+        tmp_path,
+        manifest,
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+    gc.collect()
+
+    assert len(report.tasks) == 24
+    assert counters["maximum"] <= taxonomy_module._CLASSIFICATION_CONCURRENCY
+
+
+def test_report_reader_rejects_noncanonical_or_open_vocabulary_data(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "taxonomy-classification.v1.json"
+    path.write_text(json.dumps({"format_version": "invented"}))
+
+    with pytest.raises(TaxonomyClassificationRefused) as caught:
+        read_report(path)
+
+    assert caught.value.code == "taxonomy_report_invalid"
+
+
+@pytest.mark.asyncio
+async def test_report_reader_rejects_assignment_capacity_violation(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+    document = report.document
+    first = document["tasks"][0]
+    first["assignments"].extend(
+        [
+            {
+                "axis": "domain",
+                "key": "engineering",
+                "confidence": 0.99,
+                "primary": False,
+            },
+            {
+                "axis": "domain",
+                "key": "mathematics",
+                "confidence": 0.98,
+                "primary": False,
+            },
+            {
+                "axis": "domain",
+                "key": "health_medicine",
+                "confidence": 0.97,
+                "primary": False,
+            },
+        ]
+    )
+    path = tmp_path / "taxonomy-classification.v1.json"
+    path.write_bytes(
+        json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+    )
+
+    with pytest.raises(TaxonomyClassificationRefused):
+        read_report(path)
+
+
+@pytest.mark.asyncio
+async def test_failed_report_write_leaves_no_authoritative_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+    path = tmp_path / "taxonomy-classification.v1.json"
+
+    def fail_write(descriptor: int, data: object) -> int:
+        raise OSError("injected write failure")
+
+    monkeypatch.setattr(os, "write", fail_write)
+    with pytest.raises(OSError, match="injected"):
+        write_report(path, report)
+
+    assert not path.exists()
+    assert list(tmp_path.glob(".taxonomy-classification.v1.json.*.tmp")) == []
+
+
+@pytest.mark.asyncio
+async def test_activity_persists_and_reuses_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    manifest = _manifest()
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(manifest))
+    primary = FakeClassifier(_accepted_response())
+    fallback = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=fallback,
+    )
+    updates: list[dict[str, object]] = []
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        updates.append(values)
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+        taxonomy_task_budget=2,
+    )
+
+    first = await activities.classify(request)
+    second = await activities.classify(request)
+
+    assert first == second
+    assert first.task_total == 2
+    assert primary.calls == 2
+    assert updates[-1] == {
+        "stage": "classify",
+        "taxonomy_report_digest": first.report_digest,
+        "classification_total": 2,
+        "classification_unresolved_total": 0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_activity_honors_provider_retry_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=FakeClassifier(
+            ClassifierResponse(
+                error=ClassificationError.RATE_LIMIT,
+                retry_after_seconds=37,
+            )
+        ),
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    monkeypatch.setattr(activities, "_context", context)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+        taxonomy_task_budget=2,
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.classify(request)
+
+    assert caught.value.type == "taxonomy_provider_rate_limited"
+    assert caught.value.next_retry_delay is not None
+    assert caught.value.next_retry_delay.total_seconds() == 37
+
+
+@pytest.mark.asyncio
+async def test_activity_refuses_manifest_over_reserved_task_budget_before_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    primary = FakeClassifier(_accepted_response())
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    monkeypatch.setattr(activities, "_context", context)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+        taxonomy_task_budget=1,
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.classify(request)
+
+    assert caught.value.type == "taxonomy_task_budget_exceeded"
+    assert primary.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_activity_resumes_completed_batches_after_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activities, primary, request = _retrying_activity(tmp_path, monkeypatch)
+    primary.responses["incident-2"] = ClassifierResponse(
+        error=ClassificationError.RATE_LIMIT,
+        retry_after_seconds=1,
+    )
+
+    with pytest.raises(ApplicationError):
+        await activities.classify(request)
+
+    progress_path = tmp_path / PROGRESS_NAME
+    assert read_progress(progress_path).tasks[0].source_task_id == "incident-1"
+    assert len(read_report(next(progress_path.iterdir())).tasks) == 1
+    primary.responses["incident-2"] = _accepted_response()
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+    assert primary.calls == ["incident-1", "incident-2", "incident-2"]
+    assert not progress_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_activity_discards_progress_after_evidence_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activities, primary, request = _retrying_activity(tmp_path, monkeypatch)
+
+    with pytest.raises(ApplicationError):
+        await activities.classify(request)
+
+    (tmp_path / "tasks" / "incident-1" / "README.md").write_text(
+        "The retained evidence changed between retry attempts."
+    )
+    primary.responses["incident-2"] = _accepted_response()
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+    assert primary.calls == [
+        "incident-1",
+        "incident-2",
+        "incident-1",
+        "incident-2",
+    ]
+    assert not (tmp_path / PROGRESS_NAME).exists()
+
+
+@pytest.mark.asyncio
+async def test_progress_batches_are_append_only_and_assemble_in_order(
+    tmp_path: Path,
+) -> None:
+    _write_bundles(tmp_path)
+    report = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+    )
+    progress_path = tmp_path / PROGRESS_NAME
+    second = TaxonomyReport(
+        taxonomy_version=report.taxonomy_version,
+        classifier_version=report.classifier_version,
+        tasks=report.tasks[1:],
+    )
+    first = TaxonomyReport(
+        taxonomy_version=report.taxonomy_version,
+        classifier_version=report.classifier_version,
+        tasks=report.tasks[:1],
+    )
+
+    write_progress(progress_path, 1, second)
+    write_progress(progress_path, 0, first)
+    write_progress(progress_path, 0, first)
+
+    resumed = read_progress(progress_path)
+    assert resumed.tasks == report.tasks
+    assert len(list(progress_path.glob("*.json"))) == 2
+
+
+@pytest.mark.asyncio
+async def test_activity_discards_progress_from_an_older_classifier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activities, primary, request = _retrying_activity(tmp_path, monkeypatch)
+
+    with pytest.raises(ApplicationError):
+        await activities.classify(request)
+
+    batch_path = next((tmp_path / PROGRESS_NAME).glob("*.json"))
+    document = json.loads(batch_path.read_bytes())
+    document["classifier_version"] = "older-classifier"
+    batch_path.write_bytes(
+        json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+    )
+    primary.responses["incident-2"] = _accepted_response()
+
+    result = await activities.classify(request)
+
+    assert result.task_total == 2
+    assert primary.calls == [
+        "incident-1",
+        "incident-2",
+        "incident-1",
+        "incident-2",
+    ]
+    assert not (tmp_path / PROGRESS_NAME).exists()
+
+
+@pytest.mark.asyncio
+async def test_activity_adopts_report_installed_by_a_concurrent_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    manifest = _manifest()
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(manifest))
+    primary = FakeClassifier(_accepted_response())
+    fallback = FakeClassifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=fallback,
+    )
+    original_write = write_report
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    async def update(run_id, **values):
+        return None
+
+    def concurrent_write(path, report):
+        original_write(path, report)
+        raise FileExistsError(path)
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.write_report", concurrent_write
+    )
+
+    result = await activities.classify(
+        DatasetWorkflowInput(
+            run_id=str(uuid4()),
+            definition_id=str(uuid4()),
+            taxonomy_task_budget=2,
+        )
+    )
+
+    assert result.task_total == 2
+    assert primary.calls == 2
+    assert read_report(tmp_path / "taxonomy-classification.v1.json").digest == (
+        result.report_digest
+    )

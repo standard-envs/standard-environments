@@ -99,7 +99,8 @@ class DatasetPipelineRun(Base):
             name="status_closed",
         ),
         sa.CheckConstraint(
-            "stage IN ('queued','prepare','convert','curate','publish','verify',"
+            "stage IN ('queued','prepare','convert','curate','classify','publish',"
+            "'verify',"
             "'replay','cleanup','complete')",
             name="stage_closed",
         ),
@@ -107,6 +108,7 @@ class DatasetPipelineRun(Base):
         digest_check("manifest_digest"),
         digest_check("admission_report_digest"),
         digest_check("admission_report_body_digest"),
+        digest_check("taxonomy_report_digest"),
         sa.CheckConstraint(
             "(admission_report IS NULL AND admission_report_digest IS NULL "
             "AND admission_report_body_digest IS NULL) OR "
@@ -123,6 +125,12 @@ class DatasetPipelineRun(Base):
             "AND (walk_seconds IS NULL OR walk_seconds >= 0) "
             "AND (upload_seconds IS NULL OR upload_seconds >= 0)",
             name="metrics_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "(classification_total IS NULL OR classification_total >= 0) AND "
+            "(classification_unresolved_total IS NULL OR "
+            "classification_unresolved_total >= 0)",
+            name="classification_metrics_nonnegative",
         ),
     )
 
@@ -153,12 +161,15 @@ class DatasetPipelineRun(Base):
     admission_report: Mapped[str | None] = mapped_column(sa.Text)
     admission_report_digest: Mapped[str | None] = mapped_column(sa.Text)
     admission_report_body_digest: Mapped[str | None] = mapped_column(sa.Text)
+    taxonomy_report_digest: Mapped[str | None] = mapped_column(sa.Text)
     publication_dataset_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="RESTRICT"),
     )
     task_total: Mapped[int | None] = mapped_column(sa.Integer)
     failure_total: Mapped[int | None] = mapped_column(sa.Integer)
+    classification_total: Mapped[int | None] = mapped_column(sa.Integer)
+    classification_unresolved_total: Mapped[int | None] = mapped_column(sa.Integer)
     logical_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
     unique_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
     dedup_ratio: Mapped[float | None] = mapped_column(sa.Float)

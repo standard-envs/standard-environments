@@ -168,6 +168,7 @@ async def test_start_serializes_the_exact_host_path_free_definition() -> None:
                 "definition_id": str(definition_id),
                 "definition": definition.model_dump(mode="json"),
                 "auto_publish_images": False,
+                "taxonomy_task_budget": definition.task_count,
             },
             {"id": workflow_id, "task_queue": "dataset-tests"},
         )
