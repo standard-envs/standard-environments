@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T11:47:43.202929+00:00",
+    "extracted_at": "2026-09-23T12:54:41.239024+00:00",
     "root_path": ".",
     "node_count": 379,
     "edge_count": 916,
@@ -640,13 +640,13 @@
       ],
       "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
       "resource": "packages/ge-okf/src/ge_okf/impact.py",
-      "timestamp": "2026-09-11T00:12:12Z",
+      "timestamp": "2026-09-23T12:46:55Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8fe824e94be93d345d54007f4b13175c0576f03133a974067a0b52270c89942e",
-        "word_count": 819,
+        "sha256": "dd73da32b22894d56afb8be77cb22bbcf037284fc70884ea4c68d6a16ec32830",
+        "word_count": 934,
         "verified_count": 1
       }
     },

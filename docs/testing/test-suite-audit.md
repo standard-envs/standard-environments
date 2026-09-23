@@ -39,8 +39,9 @@ retry, persistence, cancellation or concurrency guarantee was retired for speed.
 
 ## CI behavior
 
-The complete matrix has five Python jobs: two deterministic API file shards,
-worker, core, and remaining packages plus orchestrator/CLI. PR CI selects only
+The complete matrix has seven Python jobs: three API file shards balanced by
+pytest-collected case count (483), worker, gateway-runtime, core, and remaining
+packages plus orchestrator/CLI. PR CI selects only
 touched owners; main and manual runs select all. A coverage check requires every
 configured Python test file to occur exactly once across the complete matrix.
 Each selected job uses two xdist workers and its own PostgreSQL service;
@@ -109,7 +110,7 @@ at the production process-lifecycle boundary rather than removed.
 
 PR CI reuses the local path-to-surface classifier and computes changes from the
 PR merge base through its head, including both sides of renames and deleted tests.
-It runs each touched Python owner suite (API retains two file shards) and Vitest
+It runs each touched Python owner suite (API retains three file shards) and Vitest
 only when web is touched. The tools job narrows to the selected packages instead
 of running all five tools roots. Python-only changes omit Node installation and
 web static checks; web-only changes omit Python static checks. OKF integrity,
