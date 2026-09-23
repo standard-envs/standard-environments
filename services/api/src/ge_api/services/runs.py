@@ -572,38 +572,43 @@ async def list_runs(
     )
 
 
-async def list_graded_runs_by_tasks(
-    session: AsyncSession,
+def _graded_runs_by_tasks_statement(
     principal: Principal,
     *,
     task_ids: Sequence[UUID],
     limit: int,
-) -> dict[UUID, tuple[list[RunRow], bool]]:
-    """The newest completed graded runs per task in one bounded query."""
-    requested = list(task_ids)
-    if not requested:
-        return {}
-
+) -> Select:
+    """Materialize completion checks once, then take each task's bounded page."""
     requested_tasks = (
         sa.values(
             sa.column("task_id", sa.Uuid),
             name="requested_tasks",
         )
-        .data([(task_id,) for task_id in requested])
+        .data([(task_id,) for task_id in task_ids])
         .alias()
     )
-    candidates = (
-        sa.select(JobSubmission.job_id.label("job_id"))
+    eligible_runs = (
+        sa.select(
+            JobSubmission.job_id.label("job_id"),
+            JobSubmission.task_id.label("task_id"),
+            JobSubmission.submitted_at.label("submitted_at"),
+        )
         .where(
-            JobSubmission.task_id == requested_tasks.c.task_id,
+            JobSubmission.task_id.in_(sa.select(requested_tasks.c.task_id)),
             JobSubmission.kind == HARBOR_RUN_KIND,
             job_visible_to(principal),
             completed_graded_run(),
             JobSubmission.purged_at.is_(None),
         )
+        .cte("eligible_runs")
+        .prefix_with("MATERIALIZED")
+    )
+    candidates = (
+        sa.select(eligible_runs.c.job_id)
+        .where(eligible_runs.c.task_id == requested_tasks.c.task_id)
         .order_by(
-            JobSubmission.submitted_at.desc().nullslast(),
-            JobSubmission.job_id.desc(),
+            eligible_runs.c.submitted_at.desc().nullslast(),
+            eligible_runs.c.job_id.desc(),
         )
         .limit(limit + 1)
         .correlate(requested_tasks)
@@ -655,6 +660,26 @@ async def list_graded_runs_by_tasks(
             sa.orm.noload(JobSubmission.sandbox_images),
             sa.orm.noload(JobSubmission.provider_phases),
         )
+    )
+    return statement
+
+
+async def list_graded_runs_by_tasks(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    task_ids: Sequence[UUID],
+    limit: int,
+) -> dict[UUID, tuple[list[RunRow], bool]]:
+    """The newest completed graded runs per task in one bounded query."""
+    requested = list(task_ids)
+    if not requested:
+        return {}
+
+    statement = _graded_runs_by_tasks_statement(
+        principal,
+        task_ids=requested,
+        limit=limit,
     )
     fetched = (await session.execute(statement)).all()
     grouped: dict[UUID, list[RunRowSeed]] = {task_id: [] for task_id in requested}

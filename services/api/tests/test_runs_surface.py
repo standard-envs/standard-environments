@@ -32,12 +32,14 @@ one is not a licence to widen the other.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +54,8 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.routers import runs as runs_router
+from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.runs import HARBOR_RUN_KIND, config_agents, pick_reward
@@ -59,6 +63,7 @@ from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 RUNNER = "dev-contributor"
@@ -875,6 +880,96 @@ async def test_batch_rejects_an_unbounded_hydration_product(client) -> None:
 
     assert response.status_code == 422
     assert "must not exceed 2500" in response.text
+
+
+def test_batch_materializes_completion_checks_before_per_task_limits() -> None:
+    statement = runs_service._graded_runs_by_tasks_statement(
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        task_ids=[uuid4(), uuid4()],
+        limit=20,
+    )
+
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+
+    assert "eligible_runs AS MATERIALIZED" in sql
+    assert "FROM eligible_runs" in sql
+    assert sql.count("job_submissions.status =") == 1
+
+
+async def test_batch_serializes_reads_for_one_principal(monkeypatch) -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    active = 0
+    maximum_active = 0
+    task_id = uuid4()
+
+    async def list_runs(_session, _principal, *, task_ids, limit):
+        nonlocal calls, active, maximum_active
+        assert (task_ids, limit) == ([task_id], 20)
+        calls += 1
+        active += 1
+        maximum_active = max(maximum_active, active)
+        entered.set()
+        await release.wait()
+        active -= 1
+        return {task_id: ([], False)}
+
+    monkeypatch.setattr(runs_router, "list_graded_runs_by_tasks", list_runs)
+    principal = Principal(user_id=f"runs-batch-{uuid4()}", role=Role.CONTRIBUTOR)
+    body = TaskRunBatchRequest(task_ids=[task_id])
+
+    first = asyncio.create_task(
+        runs_router.list_graded_runs_by_tasks_route(body, principal, object())
+    )
+    await entered.wait()
+    second = asyncio.create_task(
+        runs_router.list_graded_runs_by_tasks_route(body, principal, object())
+    )
+    await asyncio.sleep(0)
+    assert calls == 1
+
+    release.set()
+    await asyncio.gather(first, second)
+    assert calls == 2
+    assert maximum_active == 1
+
+
+async def test_batch_deadline_includes_slot_wait(monkeypatch) -> None:
+    principal = Principal(user_id=f"runs-batch-{uuid4()}", role=Role.CONTRIBUTOR)
+    occupied_slot = asyncio.Semaphore(0)
+    runs_router._GRADED_RUN_BATCH_PRINCIPAL_SLOTS[principal.user_id] = occupied_slot
+    monkeypatch.setattr(runs_router, "_GRADED_RUN_BATCH_DEADLINE_SECONDS", 0.01)
+
+    with pytest.raises(HTTPException) as caught:
+        await runs_router.list_graded_runs_by_tasks_route(
+            TaskRunBatchRequest(task_ids=[uuid4()]),
+            principal,
+            object(),
+        )
+
+    assert caught.value.status_code == 503
+    assert caught.value.headers == {"Retry-After": "1"}
+
+
+async def test_batch_query_has_a_deadline(monkeypatch) -> None:
+    task_id = uuid4()
+
+    async def list_runs(_session, _principal, *, task_ids, limit):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(runs_router, "list_graded_runs_by_tasks", list_runs)
+    monkeypatch.setattr(runs_router, "_GRADED_RUN_BATCH_DEADLINE_SECONDS", 0.01)
+
+    with pytest.raises(HTTPException) as caught:
+        await runs_router.list_graded_runs_by_tasks_route(
+            TaskRunBatchRequest(task_ids=[task_id]),
+            Principal(user_id=f"runs-batch-{uuid4()}", role=Role.CONTRIBUTOR),
+            object(),
+        )
+
+    assert caught.value.status_code == 503
+    assert caught.value.headers == {"Retry-After": "1"}
 
 
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:

@@ -27,11 +27,13 @@ order is total and pagination cannot drop or repeat a row.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
+from weakref import WeakValueDictionary
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import (
@@ -51,6 +53,12 @@ from ge_api.services.runs import (
 from ge_core.ports.runner import RunStatus
 
 router = APIRouter(prefix="/runs", tags=["runs"])
+
+_GRADED_RUN_BATCH_PROCESS_SLOTS = asyncio.Semaphore(4)
+_GRADED_RUN_BATCH_PRINCIPAL_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
+    WeakValueDictionary()
+)
+_GRADED_RUN_BATCH_DEADLINE_SECONDS = 10.0
 
 #: What `/runs/active` means. `pending` is in it deliberately: a queued run is
 #: something the user asked for and is waiting on, and a strip that shows only
@@ -171,12 +179,25 @@ async def list_graded_runs_by_tasks_route(
     principal: CurrentUser,
     session: DbSession,
 ) -> TaskRunBatchRead:
-    pages = await list_graded_runs_by_tasks(
-        session,
-        principal,
-        task_ids=body.task_ids,
-        limit=body.limit,
+    principal_slot = _GRADED_RUN_BATCH_PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
     )
+    try:
+        async with asyncio.timeout(_GRADED_RUN_BATCH_DEADLINE_SECONDS):
+            # Queue before the first read so waiting requests hold no DB connection.
+            async with principal_slot, _GRADED_RUN_BATCH_PROCESS_SLOTS:
+                pages = await list_graded_runs_by_tasks(
+                    session,
+                    principal,
+                    task_ids=body.task_ids,
+                    limit=body.limit,
+                )
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="graded run batch query exceeded its deadline",
+            headers={"Retry-After": "1"},
+        ) from exc
     return TaskRunBatchRead(
         tasks=[
             TaskRunPage(

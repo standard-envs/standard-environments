@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T21:51:31.207885+00:00",
+    "extracted_at": "2026-09-23T22:23:12.916843+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -724,13 +724,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-23T12:02:32Z",
+      "timestamp": "2026-09-23T22:22:35Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fe82299f3bbcfeeebe3daa597a1cd647c5ed025589d56456c4700ac1e5bbd82b",
-        "word_count": 5848,
+        "sha256": "065eedcef18f3e7529eed7be099aa8ef480eaa85c0aa3d709da4a271f2c23b9b",
+        "word_count": 5894,
         "verified_count": 1
       }
     },
