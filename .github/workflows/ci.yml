@@ -104,9 +104,12 @@ jobs:
           set -euo pipefail
           mkdir -p test-results
           echo "::notice::docker, apex, gcs and live suites are explicit opt-in gates"
+          MARKS="not docker and not apex and not gcs and not live"
           if [ -n "${{ matrix.shard }}" ]; then
-            uv run python scripts/ci_test_paths.py --index '${{ matrix.shard }}' --count 2 \
-              ${{ matrix.paths }} > test-results/selected-paths.txt
+            uv run pytest -c pyproject.toml --collect-only -q ${{ matrix.paths }} \
+              -m "$MARKS" > test-results/collected.txt
+            uv run python scripts/ci_test_paths.py --index '${{ matrix.shard }}' --count '${{ matrix.shard_count }}' \
+              --collected test-results/collected.txt ${{ matrix.paths }} > test-results/selected-paths.txt
             mapfile -t test_paths < test-results/selected-paths.txt
           else
             read -r -a test_paths <<< '${{ matrix.paths }}'
@@ -115,7 +118,7 @@ jobs:
             -vv -n 2 --dist loadfile --timeout=60 --timeout-method=thread \
             --max-worker-restart=0 --durations=30 \
             --junitxml=test-results/python.xml \
-            -m "not docker and not apex and not gcs and not live" \
+            -m "$MARKS" \
             2>&1 | tee test-results/python.log
       - name: Retain Python diagnostics
         if: always()
