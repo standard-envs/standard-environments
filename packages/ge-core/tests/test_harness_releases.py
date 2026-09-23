@@ -135,6 +135,12 @@ def test_the_pin_is_read_from_the_rows_kwarg_only() -> None:
     assert pinned_version("aider", {"version": "1.0.0"}) is None
 
 
+@pytest.mark.parametrize("selector", ["latest", "2.1.280-beta.1", "2.1.280; id"])
+def test_a_selector_the_row_does_not_admit_is_not_a_pin(selector: str) -> None:
+    """Codex, PR 492: an npm tag or prerelease is not an exact release pin."""
+    assert pinned_version("claude-code", {"version": selector}) is None
+
+
 @pytest.mark.parametrize(
     ("harness", "pinned", "reported", "expected"),
     (

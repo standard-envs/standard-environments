@@ -494,7 +494,12 @@ def _read_trial_results(
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
             trajectory_agent = _trajectory_agent(result_path.parent)
             resolved_model_name = _resolved_model_name(trajectory_agent)
-            reported_agent = _reported_agent(trajectory_agent)
+            # A batch grader trial's trajectory is not the agent CLI's own.
+            reported_agent = _reported_agent(
+                _trajectory_agent(agent_trial)
+                if agent_trial is not None
+                else trajectory_agent
+            )
             agent_final_message = collect_agent_final_message(result_path.parent)
             model_call_trial = (
                 agent_phase_trial_dir(result_path.parent)
