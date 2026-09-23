@@ -167,14 +167,13 @@ async def dataset_facets(
             .where(*publication_conditions(principal, scoped, membership_joined=True))
             .cte(f"visible_{axis.value}_benchmark_members")
         )
-        count = sa.func.count(sa.distinct(members.c.dataset_id))
-        query = sa.select(
+        controlled_rows = sa.select(
             sa.literal(axis.value).label("axis"),
             TaskTaxonomyRegistryTerm.term_key,
             TaskTaxonomyRegistryTerm.label,
-            count.label("benchmark_count"),
+            members.c.dataset_id,
         ).select_from(members)
-        query = query.join(
+        controlled_rows = controlled_rows.join(
             TaskTaxonomyAssignment,
             TaskTaxonomyAssignment.task_id == members.c.task_id,
         ).join(
@@ -186,24 +185,35 @@ async def dataset_facets(
                 TaskTaxonomyRegistryTerm.term_key == TaskTaxonomyAssignment.term_key,
             ),
         )
-        query = query.where(
+        controlled_rows = controlled_rows.where(
             TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
             TaskTaxonomyAssignment.axis == axis.value,
         )
-        queries.append(
-            query.group_by(
-                TaskTaxonomyRegistryTerm.term_key,
-                TaskTaxonomyRegistryTerm.label,
-            )
-        )
+        terms = TAXONOMY_REGISTRY.terms_for(axis)
         legacy_value = Task.domain if axis is TaxonomyAxis.DOMAIN else Task.category
-        legacy_text = sa.cast(legacy_value, sa.String)
-        legacy_query = (
+        legacy_key = sa.case(
+            *(
+                (sa.or_(legacy_value == term.key, legacy_value == term.label), term.key)
+                for term in terms
+            ),
+            else_=sa.cast(legacy_value, sa.String),
+        )
+        legacy_label = sa.case(
+            *(
+                (
+                    sa.or_(legacy_value == term.key, legacy_value == term.label),
+                    term.label,
+                )
+                for term in terms
+            ),
+            else_=sa.cast(legacy_value, sa.String),
+        )
+        legacy_rows = (
             sa.select(
                 sa.literal(axis.value).label("axis"),
-                legacy_text.label("term_key"),
-                legacy_text.label("label"),
-                count.label("benchmark_count"),
+                legacy_key.label("term_key"),
+                legacy_label.label("label"),
+                members.c.dataset_id,
             )
             .select_from(members)
             .join(Task, Task.task_id == members.c.task_id)
@@ -217,9 +227,24 @@ async def dataset_facets(
                     TaskTaxonomyAssignment.axis == axis.value,
                 ),
             )
-            .group_by(legacy_value)
         )
-        queries.append(legacy_query)
+        facet_rows = sa.union_all(controlled_rows, legacy_rows).subquery(
+            f"{axis.value}_facet_rows"
+        )
+        queries.append(
+            sa.select(
+                facet_rows.c.axis,
+                facet_rows.c.term_key,
+                facet_rows.c.label,
+                sa.func.count(sa.distinct(facet_rows.c.dataset_id)).label(
+                    "benchmark_count"
+                ),
+            ).group_by(
+                facet_rows.c.axis,
+                facet_rows.c.term_key,
+                facet_rows.c.label,
+            )
+        )
     rows = await session.execute(
         sa.union_all(*queries).order_by(
             "axis",

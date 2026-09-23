@@ -1921,17 +1921,21 @@ async def test_benchmark_filters_preserve_legacy_scalar_values(
 
     facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
     assert {
-        "key": "Finance & Accounting",
+        "key": "finance_accounting",
         "label": "Finance & Accounting",
         "value": "Finance & Accounting",
         "benchmark_count": 1,
     } in facets["domains"]
     assert {
-        "key": "Research & Information Retrieval",
+        "key": "research_information_retrieval",
         "label": "Research & Information Retrieval",
         "value": "Research & Information Retrieval",
-        "benchmark_count": 1,
+        "benchmark_count": 2,
     } in facets["capabilities"]
+    assert len({item["key"] for item in facets["domains"]}) == len(facets["domains"])
+    assert len({item["key"] for item in facets["capabilities"]}) == len(
+        facets["capabilities"]
+    )
 
     task.domain = "law_public_policy"
     task.category = "data_analysis_modeling"

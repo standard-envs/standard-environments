@@ -24,8 +24,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-23T00:13:32Z"
-  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip facet keys and labels across controlled and legacy rows, enforce assignment-to-run task identity, and select indexed backfill candidates before membership ranking. Validation evidence is recorded in the PR."
+  at: "2026-09-23T00:38:18Z"
+  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, and select indexed backfill candidates before membership ranking. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -82,7 +82,8 @@ fallback or outage retries; route-specific request failures can use the fallback
 The envelope retains the canonical report.
 Publication reconstructs the same evidence from the validated task snapshots and
 requires each report row's task identity and evidence digest to match before any
-object upload. It then writes the classifier run and assignments atomically.
+object upload. The filesystem scan runs off the async worker loop. Publication
+then writes the classifier run and assignments atomically.
 
 Both the Temporal workflow and direct canonical CLI require that report for a
 new write. They use the same strict parser and reject unknown fields, malformed
@@ -109,6 +110,8 @@ Filters accept stable keys and exact controlled labels so the compatibility
 `value` returned by facets round-trips for existing clients.
 During rollout, dataset filters also match the legacy scalar values so existing
 benchmarks remain discoverable before the controlled backfill reaches them.
+Facet aggregation maps recognized legacy keys and labels onto the controlled
+term and counts each benchmark once, while preserving unmatched legacy strings.
 The backfill records unresolved attempts and orders never-attempted tasks first,
 then the oldest unresolved attempt. An indexed candidate query applies the batch
 limit before ranking memberships, so a large catalog does not rank the entire

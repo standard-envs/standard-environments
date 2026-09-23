@@ -1269,6 +1269,7 @@ async def test_taxonomy_report_must_match_validated_task_evidence_before_upload(
     canonical_import: ValidatedDatasetImport,
     session: AsyncSession,
     users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     storage = RecordingStorage(valid_storage())
     report = {
@@ -1296,12 +1297,21 @@ async def test_taxonomy_report_must_match_validated_task_evidence_before_upload(
         taxonomy_report=report,
         taxonomy_report_digest="sha256:" + "1" * 64,
     )
+    original_to_thread = asyncio.to_thread
+    offloaded: list[object] = []
+
+    async def recording_to_thread(function, /, *args, **kwargs):
+        offloaded.append(function)
+        return await original_to_thread(function, *args, **kwargs)
+
+    monkeypatch.setattr(publisher_module.asyncio, "to_thread", recording_to_thread)
 
     result = await publisher.publish(canonical_import)
 
     assert result.status == "refused"
     assert [item.code for item in result.diagnostics] == ["taxonomy_report_invalid"]
     assert storage.calls == []
+    assert publisher_module._taxonomy_evidence_expectations in offloaded
 
 
 async def test_canonical_publication_registers_dataset_taxonomy(

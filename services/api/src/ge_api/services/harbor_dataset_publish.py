@@ -928,9 +928,12 @@ class PostgresDatasetPublisher:
         """
         if self._taxonomy_report is not None:
             try:
+                expectations = await asyncio.to_thread(
+                    _taxonomy_evidence_expectations, validated
+                )
                 require_controlled_taxonomy_evidence(
                     self._taxonomy_report,
-                    _taxonomy_evidence_expectations(validated),
+                    expectations,
                 )
             except (ControlledTaxonomyReportInvalid, TaxonomyEvidenceError) as exc:
                 raise PublicationRefused(
