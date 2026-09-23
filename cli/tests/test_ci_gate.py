@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.ci_test_paths import shard_paths
+from scripts.ci_test_paths import collected_weights, shard_paths
 from scripts.ci_test_plan import plan
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,11 +40,71 @@ def test_python_shards_cover_every_configured_suite_exactly_once():
             shard_paths(
                 shard["paths"].split(),
                 shard.get("shard", 0),
-                2 if "shard" in shard else 1,
+                shard.get("shard_count", 1),
             )
         )
     assert set(selected) == expected
     assert len(selected) == len(set(selected))
+
+
+def test_shards_are_balanced_by_test_count_not_by_file_position(tmp_path):
+    weights = {"test_a.py": 9, "test_b.py": 1, "test_c.py": 1, "test_d.py": 1}
+    for name, count in weights.items():
+        body = "".join(f"def test_{i}(): pass\n" for i in range(count))
+        (tmp_path / name).write_text(body)
+
+    shards = [shard_paths([str(tmp_path)], index, 2) for index in range(2)]
+
+    loads = [sum(weights[Path(f).name] for f in shard) for shard in shards]
+    assert sorted(loads) == [3, 9]
+    assert sorted(f for shard in shards for f in shard) == sorted(
+        str(tmp_path / name) for name in weights
+    )
+    assert shards == [shard_paths([str(tmp_path)], index, 2) for index in range(2)]
+
+
+def test_shard_weights_come_from_pytest_collection_when_given(tmp_path):
+    # Static fallback counts nested (class) tests; a collection listing wins over it.
+    (tmp_path / "test_class.py").write_text(
+        "class TestOne:\n    def test_a(self): pass\n    def test_b(self): pass\n"
+    )
+    (tmp_path / "test_params.py").write_text("def test_p(): pass\n")
+    (tmp_path / "test_plain.py").write_text("def test_x(): pass\ndef test_y(): pass\n")
+
+    static = [shard_paths([str(tmp_path)], index, 2) for index in range(2)]
+    assert sorted(len(s) for s in static) == [1, 2]
+    assert str(tmp_path / "test_class.py") not in static[1]  # two nested tests
+
+    listing = "".join(f"{tmp_path}/test_params.py::test_p[{i}]\n" for i in range(9))
+    listing += f"{tmp_path}/test_plain.py::test_x\n"
+    listing += f"{tmp_path}/test_class.py::TestOne::test_a\n"
+    listing += "9 deselected in 0.1s\n"
+    weights = collected_weights(listing)
+    assert weights == {
+        f"{tmp_path}/test_params.py": 9,
+        f"{tmp_path}/test_plain.py": 1,
+        f"{tmp_path}/test_class.py": 1,
+    }
+    weighted = [
+        shard_paths([str(tmp_path)], index, 2, weights=weights) for index in range(2)
+    ]
+    assert weighted[0] == [str(tmp_path / "test_params.py")]
+    assert len(weighted[1]) == 2
+
+
+def test_the_workflow_takes_the_shard_count_from_the_plan():
+    job = workflow()["jobs"]["python-tests"]
+    command = next(
+        step["run"] for step in job["steps"] if step.get("name") == "Python tests"
+    )
+    assert "--count '${{ matrix.shard_count }}'" in command
+    assert "--collect-only -q" in command
+    assert "--collected test-results/collected.txt" in command
+    assert command.count('-m "$MARKS"') == 2
+    api = [row for row in plan([], full=True)["matrix"]["include"] if "shard" in row]
+    assert [row["shard"] for row in api] == list(range(len(api)))
+    assert {row["shard_count"] for row in api} == {len(api)}
+    assert len(api) == 3
 
 
 def test_python_type_gate_covers_every_workspace_source_root():
@@ -124,7 +184,7 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
 @pytest.mark.parametrize(
     ("paths", "surfaces", "web"),
     [
-        (["services/api/src/ge_api/main.py"], {"api-1", "api-2"}, False),
+        (["services/api/src/ge_api/main.py"], {"api-1", "api-2", "api-3"}, False),
         (
             ["services/gateway-runtime/src/ge_gateway_runtime/main.py"],
             {"gateway-runtime"},
@@ -140,7 +200,7 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
         (["web/src/components/example.tsx"], set(), True),
         (
             ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
-            {"api-1", "api-2"},
+            {"api-1", "api-2", "api-3"},
             True,
         ),
         (["cli/src/ge_cli/main.py"], {"tools"}, False),
@@ -159,7 +219,7 @@ def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
 
 def test_shared_python_configuration_selects_all_python_but_not_web():
     selected = plan(["pyproject.toml"])
-    assert len(selected["matrix"]["include"]) == 6
+    assert len(selected["matrix"]["include"]) == 7
     assert not selected["web"]
 
 
@@ -208,7 +268,7 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
     main()
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     rows = json.loads(values["matrix"])["include"]
-    assert {row["surface"] for row in rows} == {"api-1", "api-2", "worker"}
+    assert {row["surface"] for row in rows} == {"api-1", "api-2", "api-3", "worker"}
     assert values["web"] == "false"
 
     for event_name in ("push", "workflow_dispatch"):
