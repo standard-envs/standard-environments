@@ -788,8 +788,7 @@ function TaskRunExpansion({
   };
 }) {
   const [offset, setOffset] = useState(0);
-  const usesBatchPage =
-    batchResult !== undefined && !batchResult.unavailable && offset === 0;
+  const usesBatchPage = batchResult !== undefined && offset === 0;
   const runs = useRuns(devUserId, {
     taskId,
     gradedOnly: true,
@@ -802,7 +801,11 @@ function TaskRunExpansion({
     refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
   });
   const error = usesBatchPage ? batchResult.error : runs.error;
-  const page = usesBatchPage ? batchResult.page : runs.data;
+  const page = usesBatchPage
+    ? batchResult.unavailable
+      ? null
+      : batchResult.page
+    : runs.data;
   const isFetching = usesBatchPage ? batchResult.isFetching : runs.isFetching;
   if (error) return <p role="alert" className="text-err">{error.message}</p>;
   if (page === undefined) return <p className="text-faint">loading…</p>;

@@ -1056,7 +1056,7 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByText("completed graded runs")).not.toBeInTheDocument();
   });
 
-  it("falls back to individual task queries while the batch route is unavailable", async () => {
+  it("does not fan out individual queries while the batch route is unavailable", async () => {
     const visibleTask = task(1);
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -1077,12 +1077,8 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
     await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
-    expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
-    expect(individual).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: visibleTask.id, offset: 0 }),
-      expect.anything(),
-    );
-    expect(screen.queryByText("Batch graded runs unavailable.")).not.toBeInTheDocument();
+    expect(await screen.findByText("Graded runs unavailable.")).toBeInTheDocument();
+    expect(individual).not.toHaveBeenCalled();
   });
 
   it("distinguishes unresolved configurations and lists every mixed identity", async () => {
