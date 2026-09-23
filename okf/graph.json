@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T05:07:23.833757+00:00",
+    "extracted_at": "2026-09-23T11:44:31.879692+00:00",
     "root_path": ".",
     "node_count": 379,
     "edge_count": 916,
@@ -132,13 +132,13 @@
       ],
       "description": "Architectural Decision Record defining the provider-neutral model routing contract, separating OAuth subscription tokens from API keys and enforcing static gate verification.",
       "resource": "packages/ge-core/src/ge_core/ports/model_gateway.py",
-      "timestamp": "2026-09-22T20:03:44Z",
+      "timestamp": "2026-09-23T11:44:27Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3bb6ff5ff6880f6d5ae90471d66c562d3d7f09cb52b73240b6ae174c2b334b05",
-        "word_count": 452,
+        "sha256": "5558b8b2f6cc24e0e247847bdcd0eefcc9b5275f2e013a5821e7d4c85d49a64e",
+        "word_count": 476,
         "verified_count": 1
       }
     },
@@ -697,13 +697,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-23T04:05:40Z",
+      "timestamp": "2026-09-23T11:44:27Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3130e2061542b631475cdacdf8454744604f81eb018b7f19449c15180d21e0eb",
-        "word_count": 2989,
+        "sha256": "84a22c8605fb7eea4692c1a243af038fbff3087c171c7b50989833d3e2d2ed20",
+        "word_count": 3031,
         "verified_count": 1
       }
     },
@@ -9399,7 +9399,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway architecture",
-        "line_number": 89,
+        "line_number": 93,
         "raw_target": "../architectures/platform-gateway.md"
       }
     },
@@ -9413,7 +9413,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness matrix",
-        "line_number": 89,
+        "line_number": 93,
         "raw_target": "../architectures/harbor-harness-matrix.md"
       }
     },
@@ -9427,7 +9427,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "credential architecture",
-        "line_number": 89,
+        "line_number": 93,
         "raw_target": "../architectures/oidc-byok-vaulting.md"
       }
     },
@@ -13061,7 +13061,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 364,
+        "line_number": 368,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13075,7 +13075,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 364,
+        "line_number": 368,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13089,7 +13089,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 403,
+        "line_number": 407,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

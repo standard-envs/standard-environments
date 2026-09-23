@@ -17,6 +17,9 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import SpendCeiling
 
+#: The route columns' scale (`Numeric(30, 18)`); every price is bounded to it.
+PRICE_FRACTIONAL_DIGITS = 18
+
 
 class FreshnessRequirement(StrEnum):
     DISPLAY_ALLOW_STALE = "display_allow_stale"
@@ -90,8 +93,11 @@ class ModelPrice:
                     "model prices must be finite, nonnegative, and bounded"
                 )
             exponent = cast(int, value.as_tuple().exponent)
-            if max(0, -exponent) > 18:
-                raise ValueError("model prices may have at most 18 fractional digits")
+            if max(0, -exponent) > PRICE_FRACTIONAL_DIGITS:
+                raise ValueError(
+                    f"model prices may have at most {PRICE_FRACTIONAL_DIGITS} "
+                    "fractional digits"
+                )
 
     @property
     def applicable_charges(self) -> tuple[Decimal, ...]:
