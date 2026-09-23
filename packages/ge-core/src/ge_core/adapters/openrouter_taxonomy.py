@@ -7,6 +7,7 @@ import json
 import math
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -18,6 +19,7 @@ from ge_core.task_taxonomy import (
     AxisDecision,
     ClassificationError,
     ClassifierResponse,
+    ClassifierUsage,
     PrimaryChoice,
     SecondaryScore,
     TaxonomyAxis,
@@ -47,7 +49,7 @@ def _build_state(evidence: TaxonomyEvidence) -> dict[str, object]:
 
 
 def _probability(value: object) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         raise _SchemaFailure
     result = float(value)
     if not math.isfinite(result) or not 0 <= result <= 1:
@@ -76,10 +78,62 @@ def _json_object(body: bytes) -> Mapping[str, object]:
     if len(body) > _MAX_RESPONSE_BODY:
         raise _SchemaFailure
     try:
-        value = json.loads(body)
+        value = json.loads(body, parse_float=Decimal)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise _SchemaFailure from exc
     return _mapping(value)
+
+
+def _optional_identifier(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise _SchemaFailure
+    return value
+
+
+def _token_count(usage: Mapping[str, object], name: str) -> int | None:
+    value = usage.get(name)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise _SchemaFailure
+    return value
+
+
+def _cost_usd(usage: Mapping[str, object]) -> Decimal | None:
+    value = usage.get("cost")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
+        raise _SchemaFailure
+    result = Decimal(value)
+    if not result.is_finite() or result < 0:
+        raise _SchemaFailure
+    return result
+
+
+def _usage_metadata(
+    payload: Mapping[str, object],
+    *,
+    input_name: str,
+    output_name: str,
+) -> ClassifierUsage | None:
+    raw_usage = payload.get("usage")
+    model = _optional_identifier(payload.get("model"))
+    request_id = _optional_identifier(payload.get("id"))
+    if raw_usage is None:
+        if model is None and request_id is None:
+            return None
+        return ClassifierUsage(model=model, request_id=request_id)
+    usage = _mapping(raw_usage)
+    return ClassifierUsage(
+        input_tokens=_token_count(usage, input_name),
+        output_tokens=_token_count(usage, output_name),
+        cost_usd=_cost_usd(usage),
+        model=model,
+        request_id=request_id,
+    )
 
 
 def _retry_after_seconds(response: httpx.Response) -> float | None:
@@ -103,6 +157,8 @@ def _retry_after_seconds(response: httpx.Response) -> float | None:
 
 class _OpenRouterTaxonomyClassifier:
     _path: str
+    _input_tokens_name: str
+    _output_tokens_name: str
 
     def __init__(
         self,
@@ -152,7 +208,14 @@ class _OpenRouterTaxonomyClassifier:
         try:
             body = self._body(request)
             payload = await self._request(body)
-            return ClassifierResponse(decisions=self._parse(payload))
+            return ClassifierResponse(
+                decisions=self._parse(payload),
+                usage=_usage_metadata(
+                    payload,
+                    input_name=self._input_tokens_name,
+                    output_name=self._output_tokens_name,
+                ),
+            )
         except _SchemaFailure:
             return ClassifierResponse(error=ClassificationError.SCHEMA)
         except httpx.HTTPStatusError as exc:
@@ -181,6 +244,8 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
     """Classify through OpenRouter's typed Jev decisions endpoint."""
 
     _path = _JEV_PATH
+    _input_tokens_name = "input_tokens"
+    _output_tokens_name = "output_tokens"
 
     def __init__(
         self,
@@ -325,6 +390,8 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
     """Classify with a chat model constrained to the closed registry schema."""
 
     _path = _CHAT_PATH
+    _input_tokens_name = "prompt_tokens"
+    _output_tokens_name = "completion_tokens"
 
     def __init__(
         self,
@@ -380,6 +447,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             },
             "temperature": 0,
             "max_tokens": 4_096,
+            "usage": {"include": True},
         }
 
     def _parse_axis(
