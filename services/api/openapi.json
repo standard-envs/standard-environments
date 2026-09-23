@@ -734,6 +734,16 @@
               }
             ]
           },
+          "harness_versions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessVersionsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "launch_options": {
             "items": {
               "$ref": "#/components/schemas/LaunchOptionRead"
@@ -6677,6 +6687,43 @@
           "evidence_error"
         ],
         "title": "HarnessRoutingRead",
+        "type": "object"
+      },
+      "HarnessVersionsRead": {
+        "description": "The releases a harness card may pick, newest first; `newest_version` is the\none a launch with no pick freezes.",
+        "properties": {
+          "newest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Version"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "title": "HarnessVersionsRead",
         "type": "object"
       },
       "HealthRead": {

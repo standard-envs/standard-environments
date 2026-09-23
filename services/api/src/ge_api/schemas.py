@@ -2393,6 +2393,15 @@ class LaunchOptionRead(BaseModel):
     catalog_field: str | None = None
 
 
+class HarnessVersionsRead(BaseModel):
+    """The releases a harness card may pick, newest first; `newest_version` is the
+    one a launch with no pick freezes."""
+
+    versions: list[str] = Field(default_factory=list)
+    newest_version: str | None = None
+    synced_at: datetime | None = None
+
+
 class AgentRosterRead(BaseModel):
     """One native agent resolved against the caller's credential metadata."""
 
@@ -2421,6 +2430,8 @@ class AgentRosterRead(BaseModel):
     #: the platform gateway; None when unproven or none are connected.
     self_hosted_models: AgentModelCatalogRead | None = None
     model_routes: list[AgentModelRouteRead] = Field(default_factory=list)
+    #: None while the feature is off or the harness's installer ignores a version.
+    harness_versions: HarnessVersionsRead | None = None
 
 
 class AgentModelRouteRead(BaseModel):
