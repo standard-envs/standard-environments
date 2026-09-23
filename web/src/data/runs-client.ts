@@ -87,6 +87,23 @@ export const MAX_RUN_PAGE = 200;
 /* Reconciled against the landed RunRead (integration, 2026-08-27): the API
    serves task_org / dataset_id+dataset_name / agents[] / models[] /
    best_reward; this seam folds them onto the page-facing Run shape. */
+export const evaluationConfigurationWireSchema = z.object({
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  model_provider: z.string(),
+  model_name: z.string(),
+  model_quantization: z.string().nullable().default(null),
+  harness: z.string(),
+  harness_version: z.string(),
+  reasoning_effort: z.string(),
+  agent_options: z.record(z.string(), z.unknown()),
+  judge: z.object({
+    backend: z.string(),
+    model: z.string(),
+    effort: z.string(),
+    model_quantization: z.string().nullable().default(null),
+  }),
+});
+
 const runWireSchema = z.object({
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
@@ -137,22 +154,7 @@ const runWireSchema = z.object({
   finished_at: z.string().datetime({ offset: true }).nullable().default(null),
   submitted_by: z.string().nullable().default(null),
   trial_ids: z.array(z.string().uuid()).default([]),
-  evaluation_configurations: z.array(z.object({
-    digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-    model_provider: z.string(),
-    model_name: z.string(),
-    model_quantization: z.string().nullable().default(null),
-    harness: z.string(),
-    harness_version: z.string(),
-    reasoning_effort: z.string(),
-    agent_options: z.record(z.string(), z.unknown()),
-    judge: z.object({
-      backend: z.string(),
-      model: z.string(),
-      effort: z.string(),
-      model_quantization: z.string().nullable().default(null),
-    }),
-  })).default([]),
+  evaluation_configurations: z.array(evaluationConfigurationWireSchema).default([]),
   evaluation_configuration_unresolved_count: z.number().int().nonnegative().default(0),
 });
 
@@ -229,6 +231,27 @@ export interface EvaluationConfiguration {
     readonly model: string;
     readonly effort: string;
     readonly modelQuantization: string | null;
+  };
+}
+
+export function evaluationConfigurationFromWire(
+  wire: z.infer<typeof evaluationConfigurationWireSchema>,
+): EvaluationConfiguration {
+  return {
+    digest: wire.digest,
+    modelProvider: wire.model_provider,
+    modelName: wire.model_name,
+    modelQuantization: wire.model_quantization,
+    harness: wire.harness,
+    harnessVersion: wire.harness_version,
+    reasoningEffort: wire.reasoning_effort,
+    agentOptions: wire.agent_options,
+    judge: {
+      backend: wire.judge.backend,
+      model: wire.judge.model,
+      effort: wire.judge.effort,
+      modelQuantization: wire.judge.model_quantization,
+    },
   };
 }
 
@@ -362,22 +385,9 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     finishedAt: wire.finished_at,
     submittedBy: wire.submitted_by,
     trialIds: wire.trial_ids,
-    evaluationConfigurations: wire.evaluation_configurations.map((configuration) => ({
-      digest: configuration.digest,
-      modelProvider: configuration.model_provider,
-      modelName: configuration.model_name,
-      modelQuantization: configuration.model_quantization,
-      harness: configuration.harness,
-      harnessVersion: configuration.harness_version,
-      reasoningEffort: configuration.reasoning_effort,
-      agentOptions: configuration.agent_options,
-      judge: {
-        backend: configuration.judge.backend,
-        model: configuration.judge.model,
-        effort: configuration.judge.effort,
-        modelQuantization: configuration.judge.model_quantization,
-      },
-    })),
+    evaluationConfigurations: wire.evaluation_configurations.map(
+      evaluationConfigurationFromWire,
+    ),
     evaluationConfigurationUnresolvedCount: wire.evaluation_configuration_unresolved_count,
   };
 }

@@ -30,6 +30,7 @@ from ge_api.services.visibility import public_task_trial_clause
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.runner import RunStatus
 
 _CONFIGURATION_KEYS = (
     "model_provider",
@@ -222,6 +223,28 @@ async def dataset_leaderboard(
             parent_job.retry_of_job_id,
         ).join(parent_job, parent_job.job_id == agent_lineage.c.parent_job_id)
     )
+    agent_roots = (
+        sa.select(
+            agent_lineage.c.root_trial_id,
+            agent_lineage.c.lineage_job_id.label("root_job_id"),
+        )
+        .where(agent_lineage.c.parent_job_id.is_(None))
+        .cte("agent_retry_roots")
+    )
+    root_agent_trial = sa.orm.aliased(Trial, name="root_agent_trial")
+    agent_root_order = (
+        sa.select(
+            agent_roots.c.root_trial_id,
+            sa.func.min(root_agent_trial.finished_at).label("finished_at"),
+        )
+        .select_from(agent_roots)
+        .outerjoin(
+            root_agent_trial,
+            root_agent_trial.job_id == agent_roots.c.root_job_id,
+        )
+        .group_by(agent_roots.c.root_trial_id)
+        .cte("agent_retry_root_order")
+    )
     agent_attempt_counts = (
         sa.select(
             agent_lineage.c.root_trial_id,
@@ -257,14 +280,34 @@ async def dataset_leaderboard(
         .cte("regrade_attempt_counts")
     )
     root_trial = sa.orm.aliased(Trial, name="root_trial")
+    root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
     # NULL submitters would share a partition and synthesize rounds across jobs.
-    # Preserve user grouping; isolate unattributed history by lineage-root job.
+    # Preserve user grouping; isolate unattributed history by agent-lineage root.
     round_submitter = sa.case(
         (
-            root_trial.submitted_by.is_not(None),
-            sa.literal("user:").concat(root_trial.submitted_by),
+            root_agent_job.submitted_by.is_not(None),
+            sa.literal("user:").concat(root_agent_job.submitted_by),
         ),
-        else_=sa.literal("job:").concat(sa.cast(root_trial.job_id, sa.Text)),
+        else_=sa.literal("job:").concat(sa.cast(root_agent_job.job_id, sa.Text)),
+    )
+    successor_lineage = agent_lineage.alias("successful_retry_lineage")
+    successor_roots = root_jobs.alias("successful_retry_roots")
+    successor_job = sa.orm.aliased(JobSubmission, name="successful_retry_job")
+    superseded_by_successful_retry = (
+        sa.select(1)
+        .select_from(successor_lineage)
+        .join(
+            successor_roots,
+            successor_roots.c.root_trial_id == successor_lineage.c.root_trial_id,
+        )
+        .join(successor_job, successor_job.job_id == successor_roots.c.root_job_id)
+        .where(
+            successor_lineage.c.lineage_job_id == root_trial.job_id,
+            successor_job.job_id != root_trial.job_id,
+            successor_job.status == RunStatus.SUCCEEDED,
+        )
+        .correlate(root_trial)
+        .exists()
     )
     ordinal = sa.func.row_number().over(
         partition_by=(
@@ -272,7 +315,12 @@ async def dataset_leaderboard(
             round_submitter,
             Trial.task_id,
         ),
-        order_by=(root_trial.finished_at, root_trial.trial_id),
+        order_by=(
+            sa.func.coalesce(agent_root_order.c.finished_at, root_trial.finished_at),
+            root_agent_job.job_id,
+            root_trial.finished_at,
+            root_trial.trial_id,
+        ),
     )
     numbered = (
         sa.select(
@@ -296,8 +344,15 @@ async def dataset_leaderboard(
         )
         .join(roots, roots.c.leaf_trial_id == Trial.trial_id)
         .join(root_trial, root_trial.trial_id == roots.c.root_trial_id)
+        .join(agent_roots, agent_roots.c.root_trial_id == roots.c.root_trial_id)
+        .join(
+            agent_root_order,
+            agent_root_order.c.root_trial_id == roots.c.root_trial_id,
+        )
+        .join(root_agent_job, root_agent_job.job_id == agent_roots.c.root_job_id)
         .where(
             authoritative_trial(Trial),
+            ~superseded_by_successful_retry,
             public_task_trial_clause(),
             JobSubmission.kind == HARBOR_RUN_KIND,
             Trial.evaluation_config.is_not(None),

@@ -682,6 +682,14 @@ async def test_leaderboard_counts_agent_retry_jobs_as_attempts(
     finished_at = datetime(2026, 9, 20, tzinfo=UTC)
 
     failed = await _run(session, tasks[0], status=RunStatus.FAILED)
+    await _score(
+        session,
+        failed,
+        tasks[0],
+        seed="agent-retry-failed",
+        config_version="1.0.0",
+        finished_at=finished_at - timedelta(minutes=1),
+    )
     replacement = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
     replacement.retry_of_job_id = failed.job_id
     await session.flush()
@@ -710,7 +718,10 @@ async def test_leaderboard_counts_agent_retry_jobs_as_attempts(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["items"][0]["attempt_count"] == 4
+    page = response.json()
+    assert page["total"] == 1
+    assert page["items"][0]["round_number"] == 1
+    assert page["items"][0]["attempt_count"] == 4
 
 
 async def test_leaderboard_preserves_import_provenance_after_regrade(

@@ -441,13 +441,15 @@ completed-grade and authoritative-retry policy, match the publication's exact
 task id and digest, belong to a public task, and carry a resolved
 evaluation-configuration digest. The board is therefore the same public view for
 every authenticated caller; ownership and admin access do not admit private
-trials. Round ordinals are assigned per lineage-root submitter before
+trials. Round ordinals are assigned per agent-lineage-root submitter before
 completed-grade filtering across that submitter's public, authoritative,
-resolved-configuration history. Ordering uses each trial's lineage-root finish
-time and trial id, so a regrade keeps the original attempt's submitter and
-position. A lineage whose submitter has been removed is isolated to its root job
+resolved-configuration history. Ordering anchors an agent retry chain to its
+root job's earliest trial finish, so a successful retry replaces a failed
+trial at that chain's position instead of consuming the next ordinal. A regrade
+likewise keeps the original attempt's submitter and position. A lineage whose
+submitter has been removed is isolated to its agent root job
 instead of sharing one nullable-submitter partition with unrelated history.
-Failed or otherwise ineligible trials consume positions only for their submitter,
+Unretried failed or otherwise ineligible trials consume positions only for their submitter,
 while importing older history can still shift that submitter's later ordinals. At
 each ordinal, only completed graded trials feed the aggregate. A
 snapshot is returned only when one root submitter's ordinal covers every

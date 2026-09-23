@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T21:06:06.730102+00:00",
+    "extracted_at": "2026-09-23T21:27:22.586754+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -729,8 +729,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "885ef4a1b2e73a0819539ee77dee8b698671b33cf63debd033ff593b23bf39d4",
-        "word_count": 5805,
+        "sha256": "7d0ea3a3459c87995db770398f0d0ee2239f7601c0ff68a609ab29203ce938e2",
+        "word_count": 5828,
         "verified_count": 1
       }
     },
@@ -983,8 +983,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ed213c04733d582277b1a63201fcdb2dfa98eedb3083b475bb8076e4986dddf6",
-        "word_count": 1674,
+        "sha256": "c02c4736407794fe9f96d76b4d9a11d05dd97812551e4353301a5b0a9850c6ca",
+        "word_count": 1701,
         "verified_count": 1
       }
     },
@@ -15349,7 +15349,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 252,
+        "line_number": 255,
         "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }

@@ -204,7 +204,10 @@ reasoning effort and judge selectors, so catalog metadata is not used to guess
 whether two historical evaluations are comparable. Snapshot sequencing is also
 scoped to one submitter, so a contributor's failed trials cannot shift another
 contributor's complete round; unattributed lineages are isolated by root job so
-unrelated nullable submitters cannot assemble a synthetic round. The public
+unrelated nullable submitters cannot assemble a synthetic round. A successful
+agent retry retains its retry chain's root ordering and replaces the failed
+trial before ordinals are assigned, so the retry can still complete that
+snapshot. The public
 response projects only display-safe model, quantization, harness, reasoning,
 option, and judge selectors; it does not expose credential or funding-route
 fields from that persisted identity.
