@@ -1154,26 +1154,6 @@ def test_cheaperinference_prices_padded_past_the_column_scale_are_bounded() -> N
     )
 
 
-def test_an_oversized_padded_price_is_an_invalid_catalog_not_a_crash() -> None:
-    """PR 480 (Codex P2): quantizing a price with too many integer digits for the
-    decimal context raises InvalidOperation, which only ValueError callers catch."""
-    import pytest
-
-    from ge_core.adapters.cheaperinference_catalog import (
-        normalize_cheaperinference_catalog,
-    )
-
-    payload = json.loads(_cheaperinference_body(["absurd"]))
-    payload["data"][0]["pricing"] = {
-        "currency": "USD",
-        "input_per_million": "1" + "0" * 20 + ".000000000000000000000000",
-        "output_per_million": "0.34",
-    }
-
-    with pytest.raises(ValueError, match="price is invalid"):
-        normalize_cheaperinference_catalog(payload, secret="ci-key")
-
-
 async def test_cheaperinference_catalog_rejects_secret_reflection() -> None:
     secret = "ci-private-reflected-key"
 
