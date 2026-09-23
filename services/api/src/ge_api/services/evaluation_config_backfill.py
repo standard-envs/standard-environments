@@ -149,7 +149,10 @@ async def backfill_evaluation_configs(
                 Trial.trial_id == trial.trial_id,
                 Trial.evaluation_config.is_(None),
                 Trial.evaluation_config_digest.is_(None),
+                Trial.job_id == trial.job_id,
                 Trial.harbor_payload == payload,
+                Trial.credential_source == trial.credential_source,
+                Trial.resolved_model_name == trial.resolved_model_name,
             )
             .values(evaluation_config=config, evaluation_config_digest=digest)
             .returning(Trial.trial_id)

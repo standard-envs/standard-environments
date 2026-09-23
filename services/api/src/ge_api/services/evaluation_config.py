@@ -44,6 +44,51 @@ _AGENT_CONTROL_DEFAULTS: dict[str, object] = {
     "extra_allowed_hosts": [],
     "mcp_servers": [],
 }
+_TOP_LEVEL_CONTROL_DEFAULTS: dict[str, object] = {
+    "install_only": False,
+    "timeout_multiplier": 1.0,
+    "agent_timeout_multiplier": None,
+    "verifier_timeout_multiplier": None,
+    "agent_setup_timeout_multiplier": None,
+    "environment_build_timeout_multiplier": None,
+    "artifacts": [],
+    "extra_instruction_paths": [],
+    "extra_instructions": [],
+    "user_agent": None,
+}
+_ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
+    "type": "docker",
+    "import_path": None,
+    "force_build": False,
+    "delete": True,
+    "cpu_enforcement_policy": "auto",
+    "memory_enforcement_policy": "auto",
+    "override_cpus": None,
+    "override_memory_mb": None,
+    "override_storage_mb": None,
+    "override_gpus": None,
+    "override_tpu": None,
+    "mounts": None,
+    "extra_docker_compose": [],
+    "kwargs": {},
+    "extra_allowed_hosts": [],
+}
+_VERIFIER_CONTROL_DEFAULTS: dict[str, object] = {
+    "override_timeout_sec": None,
+    "max_timeout_sec": None,
+    "disable": False,
+}
+_CONFIG_METADATA_KEYS = {
+    "agent",
+    "environment",
+    "verifier",
+    "task",
+    "trial_name",
+    "trials_dir",
+    "job_id",
+    "source_trial",
+    *_TOP_LEVEL_CONTROL_DEFAULTS,
+}
 _REDACTED_VALUE = re.compile(r"\[redacted:[a-z0-9-]+\]")
 
 
@@ -51,7 +96,85 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] | None:
+def _uses_only_defaults(value: object, defaults: Mapping[str, object]) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    if any(not isinstance(name, str) or name not in defaults for name in value):
+        return False
+    return all(
+        name not in value
+        or (type(value[name]) is type(default) and value[name] == default)
+        for name, default in defaults.items()
+    )
+
+
+def _safe_retained_env(
+    value: object, *, platform_route_env_names: frozenset[str]
+) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    return not any(
+        not isinstance(name, str)
+        or not isinstance(item, str)
+        or (
+            name in PROVIDER_CREDENTIAL_ENV_NAMES
+            and item != f"${{{name}}}"
+            and _REDACTED_VALUE.fullmatch(item) is None
+        )
+        or (
+            name not in PROVIDER_CREDENTIAL_ENV_NAMES
+            and (
+                name not in platform_route_env_names
+                or not item.strip()
+                or len(item) > 2048
+            )
+        )
+        for name, item in value.items()
+    )
+
+
+def _safe_options(
+    harness: str,
+    config: Mapping[str, Any],
+    credential_source: CredentialSource,
+) -> dict[str, object] | None:
+    if any(
+        not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
+        for name in config
+    ):
+        return None
+    for name, default in _TOP_LEVEL_CONTROL_DEFAULTS.items():
+        if name in config and (
+            type(config[name]) is not type(default) or config[name] != default
+        ):
+            return None
+    if "environment" in config and not _uses_only_defaults(
+        config["environment"], _ENVIRONMENT_CONTROL_DEFAULTS
+    ):
+        return None
+    platform_route_env_names: frozenset[str] = frozenset()
+    if credential_source is CredentialSource.PLATFORM:
+        try:
+            platform_route_env_names = frozenset(
+                {gateway_channel_for(harness).base_url_env}
+            )
+        except ValueError:
+            return None
+    if "verifier" in config:
+        verifier = config["verifier"]
+        if not isinstance(verifier, Mapping):
+            return None
+        verifier_controls = {
+            name: value for name, value in verifier.items() if name != "env"
+        }
+        if not _uses_only_defaults(verifier_controls, _VERIFIER_CONTROL_DEFAULTS) or (
+            "env" in verifier
+            and not _safe_retained_env(
+                verifier["env"],
+                platform_route_env_names=platform_route_env_names,
+            )
+        ):
+            return None
     if "agent" not in config:
         return {}
     agent = config["agent"]
@@ -68,8 +191,12 @@ def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] 
         not isinstance(name, str) or name not in allowed_agent_keys for name in agent
     ):
         return None
-    name = agent.get("name")
-    if name is not None and (name != harness or len(name) > 128):
+    agent_name = agent.get("name")
+    if agent_name is not None and (
+        not isinstance(agent_name, str)
+        or agent_name != harness
+        or len(agent_name) > 128
+    ):
         return None
     requested_model = agent.get("model_name")
     if requested_model is not None and (
@@ -84,15 +211,9 @@ def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] 
             if type(value) is not type(default) or value != default:
                 return None
     env = agent.get("env")
-    if env is not None and (
-        not isinstance(env, Mapping)
-        or any(
-            not isinstance(name, str)
-            or name not in PROVIDER_CREDENTIAL_ENV_NAMES
-            or not isinstance(value, str)
-            or (value != f"${{{name}}}" and _REDACTED_VALUE.fullmatch(value) is None)
-            for name, value in env.items()
-        )
+    if env is not None and not _safe_retained_env(
+        env,
+        platform_route_env_names=platform_route_env_names,
     ):
         return None
     if "kwargs" not in agent:
@@ -147,7 +268,15 @@ def _model_identity(
         model_name = _provider_model_name(
             observed_provider, resolved_model_name, observed_name
         )
-        return (observed_provider, model_name) if model_name is not None else None
+        if model_name is None or is_self_hosted_alias(model_name):
+            return None
+        if (
+            resolved_model_name is None
+            and observed_provider == "anthropic"
+            and not model_name.startswith("claude-")
+        ):
+            return None
+        return observed_provider, model_name
     if resolved_model_name is not None and resolved_model_name == observed_name:
         provider_name, separator, model_name = resolved_model_name.partition("/")
         if separator and observed_provider == provider_name:
@@ -246,7 +375,7 @@ def evaluation_config(
     if identity is None:
         return None
     model_provider, model_name = identity
-    options = _safe_options(harness, config)
+    options = _safe_options(harness, config, credential_source)
     if options is None:
         return None
     provider = provider_row_for_harness(harness)

@@ -430,3 +430,72 @@ async def test_backfill_does_not_overwrite_payload_changed_after_its_read(
             sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
         )
         await verify.commit()
+
+
+async def test_backfill_does_not_overwrite_resolved_model_changed_after_its_read(
+    engine, monkeypatch
+) -> None:
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    job_id = uuid4()
+    trial = _trial(job_id=job_id)
+    trial.submitted_by = None
+    trial.resolved_model_name = "gpt-5.5"
+    async with maker() as setup:
+        setup.add(
+            JobSubmission(
+                job_id=job_id,
+                env=[],
+                credentials=[],
+                submitted_by=None,
+                status=RunStatus.SUCCEEDED,
+                environment="docker",
+                harbor_job_config={},
+            )
+        )
+        await setup.flush()
+        setup.add(Job(job_id=job_id, n_total_trials=1))
+        await setup.flush()
+        setup.add(trial)
+        await setup.commit()
+
+    original_execute = AsyncSession.execute
+    original_scalar = AsyncSession.scalar
+    raced = False
+
+    async with maker() as backfill_session, maker() as ingest_session:
+
+        async def scalar_with_race(self, statement, *args, **kwargs):
+            nonlocal raced
+            if (
+                self is backfill_session
+                and isinstance(statement, sa.sql.dml.Update)
+                and not raced
+            ):
+                raced = True
+                await original_execute(
+                    ingest_session,
+                    sa.update(Trial)
+                    .where(Trial.trial_id == trial.trial_id)
+                    .values(resolved_model_name=None),
+                )
+                await ingest_session.commit()
+            return await original_scalar(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(AsyncSession, "scalar", scalar_with_race)
+        report = await backfill_evaluation_configs(backfill_session)
+        await backfill_session.commit()
+
+    assert report.projected == 0
+    assert report.raced_trial_ids == [trial.trial_id]
+    async with maker() as verify:
+        stored = await verify.get(Trial, trial.trial_id)
+        assert stored is not None
+        assert stored.resolved_model_name is None
+        assert stored.evaluation_config is None
+        assert stored.evaluation_config_digest is None
+        await verify.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
+        await verify.execute(sa.delete(Job).where(Job.job_id == job_id))
+        await verify.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+        )
+        await verify.commit()

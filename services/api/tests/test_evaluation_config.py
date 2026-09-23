@@ -92,6 +92,64 @@ def test_non_default_agent_controls_leave_configuration_unresolved() -> None:
         assert resolved_config(trial) is None
 
 
+def test_non_default_top_level_controls_leave_configuration_unresolved() -> None:
+    controls = (
+        ("extra_instruction_paths", ["instructions.md"]),
+        ("extra_instructions", ["change the task"]),
+        ("agent_timeout_multiplier", 2.0),
+        ("timeout_multiplier", 2.0),
+        ("artifacts", ["secret.txt"]),
+        ("user_agent", "custom-runner"),
+    )
+    for name, value in controls:
+        trial = retained_config_payload()
+        trial["config"][name] = value
+
+        assert resolved_config(trial) is None
+
+
+def test_non_default_environment_controls_leave_configuration_unresolved() -> None:
+    trial = retained_config_payload()
+    trial["config"]["environment"] = {
+        "type": "docker",
+        "override_cpus": 8,
+    }
+
+    assert resolved_config(trial) is None
+
+
+def test_platform_gateway_route_env_is_admitted_without_becoming_identity() -> None:
+    trial = retained_config_payload()
+    trial["config"]["agent"]["env"] = {
+        "ANTHROPIC_API_KEY": "[redacted:anthropic-api-key]",
+        "ANTHROPIC_BASE_URL": "https://gateway.example.test",
+    }
+    trial["config"]["verifier"] = {
+        "override_timeout_sec": None,
+        "max_timeout_sec": None,
+        "disable": False,
+        "env": {
+            "ANTHROPIC_API_KEY": "[redacted:anthropic-api-key]",
+            "ANTHROPIC_BASE_URL": "https://gateway.example.test",
+        },
+    }
+
+    projected = evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+    )
+
+    assert projected is not None
+    assert "ANTHROPIC_BASE_URL" not in str(projected[0])
+    assert "gateway.example.test" not in str(projected[0])
+
+    assert resolved_config(trial) is None
+    trial["config"]["agent"]["env"]["ARBITRARY_BASE_URL"] = (
+        "https://gateway.example.test"
+    )
+    assert evaluation_config(trial, credential_source=CredentialSource.PLATFORM) is None
+
+
 def test_unknown_agent_controls_and_non_placeholder_env_are_unresolved() -> None:
     unknown = retained_config_payload()
     unknown["config"]["agent"]["execution_mode"] = "custom"
@@ -397,6 +455,30 @@ def test_resolved_model_identity_replaces_a_moving_alias() -> None:
 
     assert projected is not None
     assert projected[0]["model_name"] == "claude-sonnet-5"
+
+
+def test_observed_only_moving_alias_needs_resolution_evidence() -> None:
+    trial = payload()
+    trial["agent_info"]["model_info"] = {
+        "provider": "anthropic",
+        "name": "sonnet",
+    }
+
+    assert resolved_config(trial) is None
+    projected = resolved_config(trial, resolved_model_name="claude-sonnet-5")
+    assert projected is not None
+    assert projected[0]["model_name"] == "claude-sonnet-5"
+
+
+def test_observed_only_self_hosted_alias_is_unresolved() -> None:
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    trial = payload()
+    trial["agent_info"]["model_info"] = {
+        "provider": "openai",
+        "name": alias,
+    }
+
+    assert resolved_config(trial) is None
 
 
 def test_pinned_anthropic_model_identity_needs_no_resolution_evidence() -> None:
