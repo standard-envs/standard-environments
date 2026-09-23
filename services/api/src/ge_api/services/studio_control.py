@@ -237,10 +237,13 @@ async def begin_load(
         load_sent = False
         try:
             try:
+                # Validate before marking sent: after the request goes out, any
+                # failure may follow a swap Studio already made (440).
+                options.to_request(model_id, load_request_id)
+                load_sent = True
                 await load_model(
                     resolved_transport, target, options, model_id, load_request_id
                 )
-                load_sent = True
             except StudioControlError as exc:
                 job.state = "failed"
                 job.error = _truncate_error(exc.message, sent_secrets)
