@@ -19,6 +19,7 @@ import httpx
 from ge_core.adapters.cheaperinference_catalog import (
     PRICE_MAX_AGE,
     cheaperinference_price_is_fresh,
+    contains_secret,
     normalize_cheaperinference_catalog,
 )
 from ge_core.models.credential import CredentialKind
@@ -26,6 +27,7 @@ from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
     DeliveryMode,
     ModelProvider,
+    ProviderPrice,
 )
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -66,6 +68,18 @@ _SAFETY_CEILING = 4096
 STATIC_PRICE_MAX_AGE = timedelta(days=30)
 _MAX_PAGES = 20
 _MAX_CREDENTIAL_CACHE_ENTRIES = 256
+
+
+def static_price_is_expired(price: ProviderPrice, now: datetime) -> bool:
+    return now >= price.verified_at + STATIC_PRICE_MAX_AGE
+
+
+def static_price_observed_at(price: ProviderPrice, now: datetime) -> datetime:
+    """When a row price counts as observed (460): now, bounded so no 24-hour
+    grant outlives the verification window; its verified day once past it."""
+    if static_price_is_expired(price, now):
+        return price.verified_at
+    return min(now, price.verified_at + STATIC_PRICE_MAX_AGE - PRICE_MAX_AGE)
 
 
 class _Failure(Exception):
@@ -311,21 +325,14 @@ class _CachedHttpCatalog:
         price = self._provider.price_for_model(model.provider_model_id)
         if model.price is not None or price is None:
             return model
-        cutoff = (
-            self._provider.static_prices_by_slug[model.provider_model_id].verified_at
-            + STATIC_PRICE_MAX_AGE
-        )
-        # Re-attested only up to the cutoff, so no 24-hour grant outlives it
-        # (Codex round 2); past it the model is listed but unavailable.
-        expired = now >= cutoff
+        verified = self._provider.static_prices_by_slug[model.provider_model_id]
+        expired = static_price_is_expired(verified, now)
         return replace(
             model,
             price=ModelPrice(
                 input_usd_per_token=price[0],
                 output_usd_per_token=price[1],
-                observed_at=cutoff - STATIC_PRICE_MAX_AGE
-                if expired
-                else min(now, cutoff - PRICE_MAX_AGE),
+                observed_at=static_price_observed_at(verified, now),
             ),
             availability_reason=(
                 CatalogUnavailableReason.CACHE_EXPIRED
@@ -524,6 +531,8 @@ class OpenAICompatibleModelsCatalog(_CachedHttpCatalog):
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
         document = _parse_json(body)
+        if contains_secret(document, secret):
+            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
         openai_shaped_model_ids(document)
         models: list[CatalogModel] = []
         for item in document["data"]:

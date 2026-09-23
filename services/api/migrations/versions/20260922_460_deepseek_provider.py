@@ -1,8 +1,5 @@
 """460: a DeepSeek key is a credential, and its route passes the funding CHECK.
-
-Revision ID: 460a1b2c3d4e
-Revises: 462a1b2c3d4e
-"""
+Revision ID: 460a1b2c3d4e. Revises: 462a1b2c3d4e."""
 
 from __future__ import annotations
 

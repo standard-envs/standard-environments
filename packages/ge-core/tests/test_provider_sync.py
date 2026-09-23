@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -167,11 +168,15 @@ async def test_deepseek_sync_stamps_each_registration_with_its_price_verificatio
 ):
     """Codex, PR 476: the proxy loader reads `pricing_checked_at` and marks a
     row without one CACHE_EXPIRED; a static price carries its verified day."""
+    before = datetime.now(UTC)
     _result, writes = await _run_deepseek_sync(DEEPSEEK_MODELS)
 
     for write in writes:
         info = json.loads(write.read())["model_info"]
-        assert info["pricing_checked_at"] == "2026-09-22T00:00:00+00:00"
+        # Round 5 (Codex): the proxy loader applies the 24-hour rule to this
+        # stamp, so it is the bounded observation, not the verified midnight.
+        checked = datetime.fromisoformat(info["pricing_checked_at"])
+        assert before <= checked <= datetime.now(UTC)
         assert info["pricing_version"] == "static:2026-09-22"
 
 

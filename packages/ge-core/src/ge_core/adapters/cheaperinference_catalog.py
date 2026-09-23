@@ -67,16 +67,16 @@ def cheaperinference_price_is_fresh(
     return -PRICE_MAX_FUTURE_SKEW <= age < PRICE_MAX_AGE
 
 
-def _contains_secret(value: object, secret: str) -> bool:
+def contains_secret(value: object, secret: str) -> bool:
     if isinstance(value, str):
         return secret in value
     if isinstance(value, dict):
         return any(
-            _contains_secret(key, secret) or _contains_secret(item, secret)
+            contains_secret(key, secret) or contains_secret(item, secret)
             for key, item in value.items()
         )
     if isinstance(value, list):
-        return any(_contains_secret(item, secret) for item in value)
+        return any(contains_secret(item, secret) for item in value)
     return False
 
 
@@ -95,7 +95,7 @@ def _per_token(value: str | None) -> Decimal | None:
 def normalize_cheaperinference_catalog(
     payload: object, *, secret: str
 ) -> CheaperInferenceCatalog:
-    if _contains_secret(payload, secret):
+    if contains_secret(payload, secret):
         raise ValueError("CheaperInference catalog reflected a credential")
     try:
         document = _Catalog.model_validate(payload)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+
 import httpx
 import pytest
 
@@ -7,6 +9,7 @@ from ge_core.credentials.live_probe import (
     ANTHROPIC_OAUTH_BETA,
     LIVE_PROBES,
     ProbeVerdict,
+    _byok_catalog_probes,
     probe_credential,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -161,3 +164,24 @@ async def test_bearer_probe_never_follows_a_redirect_to_an_accepting_page() -> N
             CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, "ds-key", http=http
         )
     assert result is not None and result.verdict is ProbeVerdict.UNAVAILABLE
+
+
+async def test_the_next_byok_row_gets_a_probe_from_its_own_endpoint() -> None:
+    """PR 476 round 5 (Codex): the row carries the endpoint; no second registry."""
+    row = dataclasses.replace(
+        MODEL_PROVIDERS["deepseek"],
+        id="nextvendor",
+        api_base="https://api.nextvendor.example/v1",
+        catalog_path="/models",
+    )
+    probes = _byok_catalog_probes([row])
+    seen: list[httpx.Request] = []
+    async with _client(200, seen) as http:
+        result = await probes[(row.credential_provider, CredentialKind.API_KEY)](
+            "nv-key", http
+        )
+    assert result.verdict is ProbeVerdict.ACCEPTED
+    assert seen[0].url == "https://api.nextvendor.example/v1/models"
+    assert not _byok_catalog_probes(
+        [dataclasses.replace(row, api_base=None, catalog_path=None)]
+    )

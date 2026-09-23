@@ -376,6 +376,29 @@ async def test_deepseek_catalog_reads_the_recorded_models_body() -> None:
     assert all(m.default_effort == "high" for m in result.models)
 
 
+async def test_deepseek_catalog_rejects_secret_reflection() -> None:
+    """PR 476 round 5 (Codex): a 200 that echoes the key must not reach the
+    roster, as the CheaperInference normalizer already refuses."""
+    secret = "sk-deepseek-reflected-key"
+    document = json.loads(DEEPSEEK_MODELS_BODY)
+    document["data"][0]["name"] = secret
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=document)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"], _SecretStore(secret), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert result.models == ()
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert secret not in repr(result)
+
+
 async def test_deepseek_catalog_prices_each_model_from_the_row() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)

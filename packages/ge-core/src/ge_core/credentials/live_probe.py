@@ -5,15 +5,18 @@ the probe asks the provider before a run spends a VM on the answer."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
 import httpx
 
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    DeliveryMode,
+    ModelProvider,
+)
 
 ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"
 ANTHROPIC_VERSION = "2023-06-01"
@@ -95,15 +98,21 @@ def _bearer_catalog_probe(url: str) -> Probe:
     return probe
 
 
-def _byok_catalog_probes() -> dict[tuple[CredentialProvider, CredentialKind], Probe]:
-    """One probe per ``LITELLM_BYOK`` row, from the gateway table's endpoint."""
+def _byok_catalog_probes(
+    providers: Iterable[ModelProvider] | None = None,
+) -> dict[tuple[CredentialProvider, CredentialKind], Probe]:
+    """One probe per ``LITELLM_BYOK`` row from the row's own catalog endpoint."""
     probes: dict[tuple[CredentialProvider, CredentialKind], Probe] = {}
-    for row in MODEL_PROVIDERS.values():
-        if row.delivery is not DeliveryMode.LITELLM_BYOK or not row.credential_kinds:
+    for row in providers if providers is not None else MODEL_PROVIDERS.values():
+        if (
+            row.delivery is not DeliveryMode.LITELLM_BYOK
+            or not row.credential_kinds
+            or row.api_base is None
+            or row.catalog_path is None
+        ):
             continue
-        gateway = PLATFORM_GATEWAY_PROVIDERS[row.id]
         probes[(row.credential_provider, CredentialKind.API_KEY)] = (
-            _bearer_catalog_probe(f"{gateway.api_base}{gateway.catalog_path}")
+            _bearer_catalog_probe(f"{row.api_base}{row.catalog_path}")
         )
     return probes
 

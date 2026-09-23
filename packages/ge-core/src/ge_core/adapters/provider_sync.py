@@ -4,6 +4,7 @@ keeps its own priced path; a static-priced row registers only what it prices."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 
@@ -12,7 +13,10 @@ from ge_core.adapters.cheaperinference_sync import (
     sync_cheaperinference_catalog,
 )
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.adapters.provider_http_catalogs import openai_shaped_model_ids
+from ge_core.adapters.provider_http_catalogs import (
+    openai_shaped_model_ids,
+    static_price_observed_at,
+)
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.models.platform_gateway_providers import (
     PLATFORM_GATEWAY_PROVIDERS,
@@ -43,8 +47,11 @@ def _static_registration(
         "display_name": model_id,
         "input_cost_per_token": float(input_price),
         "output_cost_per_token": float(output_price),
-        # The proxy loader reads these for admission freshness (420).
-        "pricing_checked_at": verified.verified_at.isoformat(),
+        # The proxy loader applies the 24-hour freshness rule to this (420), so
+        # it is the catalog's bounded observation, not the verified day.
+        "pricing_checked_at": static_price_observed_at(
+            verified, datetime.now(UTC)
+        ).isoformat(),
         "pricing_version": f"static:{verified.verified_on.isoformat()}",
     }
     return {
