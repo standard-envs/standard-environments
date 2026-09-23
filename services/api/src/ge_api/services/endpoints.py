@@ -1261,9 +1261,14 @@ async def declare_model_quantization(
 
 
 async def owned_alias_facts(
-    session: AsyncSession, *, user_id: str, aliases: Iterable[str]
+    session: AsyncSession,
+    *,
+    user_id: str,
+    aliases: Iterable[str],
+    require_live: bool = True,
 ) -> dict[str, SelfHostedAliasFacts]:
-    """Aliases among *aliases* the caller may run right now (connected, listed)."""
+    """Aliases among *aliases* the caller may run right now (connected, listed).
+    `require_live=False` skips probe freshness for a caller that probes live itself."""
     wanted = sorted(set(aliases))
     if not wanted:
         return {}
@@ -1293,7 +1298,7 @@ async def owned_alias_facts(
             worker_loadable=endpoint.server_kind is ServerKind.UNSLOTH_STUDIO,
         )
         for model, endpoint in rows.all()
-        if endpoint_is_live(endpoint, now)
+        if not require_live or endpoint_is_live(endpoint, now)
     }
 
 
@@ -1306,6 +1311,7 @@ async def self_hosted_route_refusal(
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
     require_snapshot_match: bool = False,
+    require_live: bool = True,
 ) -> str | None:
     """Why a frozen route's self-hosted aliases may not run now; None when they may."""
     aliases = {
@@ -1313,7 +1319,9 @@ async def self_hosted_route_refusal(
     }
     if not aliases:
         return None
-    facts = await owned_alias_facts(session, user_id=user_id, aliases=aliases)
+    facts = await owned_alias_facts(
+        session, user_id=user_id, aliases=aliases, require_live=require_live
+    )
     if is_self_hosted_alias(model) and model not in facts:
         return (
             "self-hosted model is no longer served by one of your connected endpoints"
@@ -1357,7 +1365,8 @@ async def self_hosted_route_refusal(
                 and facts[alias].quantization != expected
             ):
                 return (
-                    f"self-hosted model {alias} quantization changed; submit a new run"
+                    f"self-hosted model {alias} quantization changed from "
+                    f"{expected} to {facts[alias].quantization}; submit a new run"
                 )
     return None
 
