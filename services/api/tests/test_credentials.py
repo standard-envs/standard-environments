@@ -48,6 +48,7 @@ from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
     env_for,
+    subscription_max_concurrency_default,
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.models.trial import CostMeasurementSource
@@ -594,6 +595,32 @@ async def test_a_user_can_designate_and_replace_one_default_per_provider_path(
     assert by_id[first.json()["credential_id"]]["is_default"] is False
     assert by_id[same_path.json()["credential_id"]]["is_default"] is True
     assert by_id[second.json()["credential_id"]]["is_default"] is True
+
+
+async def test_a_subscription_credential_carries_the_registry_concurrency_default(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """442: a subscription judge prefills the launcher's cap from its own row."""
+    headers = as_user(users["contributor"])
+    subscription = await client.post(
+        "/settings/credentials", json=_body(label="judge sub"), headers=headers
+    )
+    api_key = await client.post(
+        "/settings/credentials",
+        json=_body(label="judge key", secret=FAKE_ANTHROPIC_KEY, kind="api_key"),
+        headers=headers,
+    )
+    assert subscription.status_code == 201, subscription.text
+    assert api_key.status_code == 201, api_key.text
+
+    listed = await client.get("/settings/credentials", headers=headers)
+    by_id = {row["credential_id"]: row for row in listed.json()}
+    assert by_id[subscription.json()["credential_id"]][
+        "default_max_concurrency"
+    ] == subscription_max_concurrency_default(
+        CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION
+    )
+    assert by_id[api_key.json()["credential_id"]]["default_max_concurrency"] is None
 
 
 async def test_revoking_a_default_clears_it_and_it_cannot_be_redesignated(
