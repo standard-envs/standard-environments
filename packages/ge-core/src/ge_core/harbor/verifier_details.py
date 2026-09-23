@@ -17,7 +17,9 @@ logger = logging.getLogger(__name__)
 MAX_DETAILS_BYTES = 8 * 1024 * 1024
 MAX_COMPANION_BYTES = 2 * 1024 * 1024
 
-Converter = Callable[[Mapping[str, Any], Mapping[str, Any] | None], dict[str, Any]]
+MAX_CHECK_NAME_CHARS = 120
+
+Converter = Callable[[object, Mapping[str, Any] | None], dict[str, Any]]
 
 
 class InvalidVerifierDetails(ValueError):
@@ -32,10 +34,16 @@ class VerifierDetailFormat:
     convert: Converter
 
 
+def _object(document: object) -> Mapping[str, Any]:
+    if not isinstance(document, Mapping):
+        raise InvalidVerifierDetails("details must be an object")
+    return document
+
+
 def _rewardkit(
-    document: Mapping[str, Any], _companion: Mapping[str, Any] | None
+    document: object, _companion: Mapping[str, Any] | None
 ) -> dict[str, Any]:
-    return dict(document)
+    return dict(_object(document))
 
 
 def _text(value: object) -> str | None:
@@ -58,8 +66,9 @@ def _asked(companion: Mapping[str, Any] | None) -> dict[str, str]:
 
 
 def _grade_details(
-    document: Mapping[str, Any], companion: Mapping[str, Any] | None
+    document: object, companion: Mapping[str, Any] | None
 ) -> dict[str, Any]:
+    document = _object(document)
     results = document.get("verifier_results")
     if not isinstance(results, list):
         raise InvalidVerifierDetails("verifier_results must be an array")
@@ -106,11 +115,99 @@ def _grade_details(
     }
 
 
+@dataclass(frozen=True, slots=True)
+class CheckListFields:
+    """Which fields of a grader's flat list of checks carry each part (480)."""
+
+    name: str
+    #: A bool, or a numeric score in [0, 1].
+    passed: str
+    excluded: str | None = None
+    weight: str | None = None
+    detail: str | None = None
+    dimension: str = "reward"
+
+
+def _verdict(value: object) -> float:
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, (int, float)) and 0.0 <= value <= 1.0:
+        return float(value)
+    raise InvalidVerifierDetails("a check's verdict must be a bool or a 0-1 score")
+
+
+def _summary(detail: object) -> str:
+    values = detail.values() if isinstance(detail, Mapping) else [detail]
+    return ", ".join(str(value) for value in values if value is not None)
+
+
+def _check(fields: CheckListFields, index: int, item: object) -> dict[str, Any]:
+    if not isinstance(item, Mapping):
+        raise InvalidVerifierDetails("a check must be an object")
+    name = _text(item.get(fields.name))
+    if name is None:
+        raise InvalidVerifierDetails(f"a check needs a string {fields.name!r}")
+    value = _verdict(item.get(fields.passed))
+    excluded = item.get(fields.excluded) if fields.excluded else False
+    if excluded is None:
+        excluded = False
+    if not isinstance(excluded, bool):
+        raise InvalidVerifierDetails(f"{fields.excluded!r} must be a bool")
+    weight: object = item.get(fields.weight, 1.0) if fields.weight else 1.0
+    if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+        raise InvalidVerifierDetails(f"{fields.weight!r} must be numeric")
+    detail = item.get(fields.detail) if fields.detail else None
+    summary = _summary(detail) if detail not in (None, {}, []) else ""
+    label = f"{name} {summary}" if summary else name
+    verdict = "pass" if value >= 1.0 else "fail" if value <= 0.0 else f"{value:g}"
+    return {
+        "id": f"{index}:{name}",
+        "name": label[:MAX_CHECK_NAME_CHARS],
+        "value": value,
+        "weight": 0.0 if excluded else float(weight),
+        "raw": f"{verdict}, excluded" if excluded else verdict,
+        "description": detail,
+    }
+
+
+def _check_list(fields: CheckListFields) -> Converter:
+    """A converter for any top-level JSON array of checks named by `fields`."""
+
+    def convert(
+        document: object, _companion: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        if not isinstance(document, list):
+            raise InvalidVerifierDetails("a check list must be an array")
+        criteria = [
+            _check(fields, index, item) for index, item in enumerate(document, 1)
+        ]
+        total = sum(criterion["weight"] for criterion in criteria)
+        earned = sum(c["value"] * c["weight"] for c in criteria)
+        return {
+            fields.dimension: {
+                "score": earned / total if total > 0 else 0.0,
+                "kind": "programmatic",
+                "criteria": criteria,
+            }
+        }
+
+    return convert
+
+
 #: Order is precedence: the first file present in a verifier directory is read.
 VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
     VerifierDetailFormat("reward-details.json", None, _rewardkit),
     VerifierDetailFormat(
         "grade_details.json", "tests/grading_config.json", _grade_details
+    ),
+    VerifierDetailFormat(
+        "assertion_results.json",
+        None,
+        _check_list(
+            CheckListFields(
+                name="type", passed="passed", excluded="excluded", detail="params"
+            )
+        ),
     ),
 )
 
@@ -124,17 +221,21 @@ def _inside(task_dir: Path, relative: str) -> Path | None:
         return None
 
 
-def _read_object(path: Path | None, limit: int) -> Mapping[str, Any] | None:
+def _read_json(path: Path | None, limit: int) -> object | None:
     if path is None:
         return None
     try:
         if path.stat().st_size > limit:
             logger.warning("verifier document over %d bytes at %s", limit, path)
             return None
-        document = json.loads(path.read_text())
+        return json.loads(path.read_text())
     except (OSError, ValueError, RecursionError):
         logger.warning("unreadable verifier document at %s", path)
         return None
+
+
+def _read_object(path: Path | None, limit: int) -> Mapping[str, Any] | None:
+    document = _read_json(path, limit)
     return document if isinstance(document, Mapping) else None
 
 
@@ -157,7 +258,7 @@ def collect_verifier_details(
     if row is None:
         return None
     path = verifier_dir / row.filename
-    document = _read_object(path, MAX_DETAILS_BYTES)
+    document = _read_json(path, MAX_DETAILS_BYTES)
     if document is None:
         raise InvalidVerifierDetails(f"unreadable verifier details at {path}")
     companion = (
@@ -170,6 +271,7 @@ def collect_verifier_details(
 
 __all__ = [
     "VERIFIER_DETAIL_FORMATS",
+    "CheckListFields",
     "InvalidVerifierDetails",
     "VerifierDetailFormat",
     "collect_verifier_details",
