@@ -56,6 +56,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import EvaluationConfigurationRead, JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
+from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.sandbox_stage import sandbox_stage
@@ -809,7 +810,14 @@ async def _trial_evidence_by_job(
         except ValidationError:
             unresolved[job_id] = unresolved.get(job_id, 0) + count
             continue
-        configurations.setdefault(job_id, {}).setdefault(digest, configuration)
+        public_document = configuration.model_dump(mode="json", exclude={"digest"})
+        public_digest = public_evaluation_configuration_digest(public_document)
+        public_configuration = configuration.model_copy(
+            update={"digest": public_digest}
+        )
+        configurations.setdefault(job_id, {}).setdefault(
+            public_digest, public_configuration
+        )
     return (
         {job_id: tuple(ids) for job_id, ids in trials.items()},
         {job_id: tuple(configs.values()) for job_id, configs in configurations.items()},

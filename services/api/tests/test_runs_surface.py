@@ -57,6 +57,7 @@ from ge_api.db.tables import (
 from ge_api.routers import runs as runs_router
 from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
+from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.runs import HARBOR_RUN_KIND, config_agents, pick_reward
 from ge_api.testing import as_user
@@ -83,6 +84,29 @@ NOW = datetime(2026, 8, 27, 12, 0, tzinfo=UTC)
 
 def _digest(seed: str) -> str:
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+def _public_config_digest(document: dict) -> str:
+    judge = document["judge"]
+    return public_evaluation_configuration_digest(
+        {
+            "model_provider": document["model_provider"],
+            "model_name": document["model_name"],
+            "model_quantization": document.get("model_quantization"),
+            "harness": document["harness"],
+            "harness_version": document["harness_version"],
+            "reasoning_effort": document["reasoning_effort"],
+            "agent_options": document["agent_options"],
+            "credential_source": document["credential_source"],
+            "judge": {
+                "backend": judge["backend"],
+                "model": judge["model"],
+                "effort": judge["effort"],
+                "model_quantization": judge.get("model_quantization"),
+                "credential_source": judge.get("credential_source"),
+            },
+        }
+    )
 
 
 def _config(*, agents: list[str], models: list[str] | None = None) -> dict:
@@ -712,9 +736,11 @@ async def test_ingested_trials_are_listed_as_ids(client, corpus) -> None:
 
 async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> None:
     row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    persisted_digest = corpus["succeeded_trial"].evaluation_config_digest
+    public_digest = _public_config_digest(corpus["succeeded_trial"].evaluation_config)
     assert row["evaluation_configurations"] == [
         {
-            "digest": _digest("evaluation-config"),
+            "digest": public_digest,
             "model_provider": "anthropic",
             "model_name": "claude-sonnet-5",
             "model_quantization": None,
@@ -732,6 +758,7 @@ async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> 
             },
         }
     ]
+    assert public_digest != persisted_digest
     assert row["evaluation_configuration_unresolved_count"] == 0
 
 
@@ -759,6 +786,22 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
         "harness_version": "2.0.0",
     }
     second.evaluation_config_digest = _digest("evaluation-config-2")
+    private_variant = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.55},
+    )
+    private_variant.evaluation_config = {
+        **private_variant.evaluation_config,
+        "environment": {"type": "gcpbatch", "source_build": True},
+        "judge": {
+            **private_variant.evaluation_config["judge"],
+            "credential_provider": "anthropic",
+        },
+    }
+    private_variant.evaluation_config_digest = _digest("private-variant")
     await _trial(
         session,
         job=job,
@@ -782,8 +825,11 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
     row = _row(await _page(client, RUNNER), job)
     assert len(row["evaluation_configurations"]) == 2
     assert {config["digest"] for config in row["evaluation_configurations"]} == {
-        _digest("evaluation-config"),
-        _digest("evaluation-config-2"),
+        _public_config_digest(corpus["succeeded_trial"].evaluation_config),
+        _public_config_digest(second.evaluation_config),
+    }
+    assert _digest("private-variant") not in {
+        config["digest"] for config in row["evaluation_configurations"]
     }
     assert row["evaluation_configuration_unresolved_count"] == 2
 
@@ -852,6 +898,9 @@ async def test_batch_lists_one_graded_run_page_per_task(
         benchmark_page["items"][0]["evaluation_configurations"][0]["reasoning_effort"]
         == "high"
     )
+    public_digest = benchmark_page["items"][0]["evaluation_configurations"][0]["digest"]
+    assert public_digest == _public_config_digest(third_trial.evaluation_config)
+    assert public_digest != third_trial.evaluation_config_digest
     assert benchmark_page["items"][0]["evaluation_configuration_unresolved_count"] == 0
 
     hidden = await client.post(
@@ -869,6 +918,17 @@ async def test_batch_lists_one_graded_run_page_per_task(
             "offset": 0,
         }
     ]
+
+    public = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(STRANGER),
+        json={"task_ids": [str(corpus["benchmark_task"].task_id)], "limit": 1},
+    )
+    stranger_digest = public.json()["tasks"][0]["items"][0][
+        "evaluation_configurations"
+    ][0]["digest"]
+    assert stranger_digest == _public_config_digest(third_trial.evaluation_config)
+    assert stranger_digest != third_trial.evaluation_config_digest
 
 
 async def test_batch_rejects_an_unbounded_hydration_product(client) -> None:

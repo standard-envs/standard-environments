@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -25,6 +23,7 @@ from ge_api.schemas import (
     DatasetLeaderboardConfigurationRead,
     DatasetLeaderboardRow,
 )
+from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
@@ -56,7 +55,6 @@ _JUDGE_KEYS = (
 )
 _CREDENTIAL_SOURCES = tuple(source.value for source in CredentialSource)
 _CREDENTIAL_PROVIDERS = tuple(provider.value for provider in CredentialProvider)
-_PUBLIC_CONFIGURATION_DIGEST_DOMAIN = b"ge.leaderboard.public-configuration.v1\0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,18 +132,6 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
         _json_optional_credential_source(judge["credential_source"]),
         _json_optional_credential_provider(judge["credential_provider"]),
     )
-
-
-def _public_configuration_digest(document: dict[str, Any]) -> str:
-    encoded = json.dumps(
-        document,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
-    digest = hashlib.sha256(_PUBLIC_CONFIGURATION_DIGEST_DOMAIN + encoded).hexdigest()
-    return f"sha256:{digest}"
 
 
 async def dataset_leaderboard(
@@ -498,7 +484,7 @@ async def dataset_leaderboard(
         }
         configuration = DatasetLeaderboardConfigurationRead.model_validate(
             {
-                "digest": _public_configuration_digest(public_document),
+                "digest": public_evaluation_configuration_digest(public_document),
                 **public_document,
             }
         )
