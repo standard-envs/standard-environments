@@ -33,6 +33,86 @@ def payload(*, effort: str | None = "high", version: str | None = "1.2.3") -> di
     }
 
 
+def retained_config_payload() -> dict:
+    trial = payload()
+    trial["config"]["agent"].update(
+        {
+            "name": "claude-code",
+            "model_name": "anthropic/claude-sonnet-5",
+            "import_path": None,
+            "n_concurrent": None,
+            "concurrency_group": None,
+            "skills": [],
+            "override_timeout_sec": None,
+            "override_setup_timeout_sec": None,
+            "max_timeout_sec": None,
+            "resume_trajectory": False,
+            "load_trajectory": None,
+            "extra_allowed_hosts": [],
+            "env": {"ANTHROPIC_API_KEY": "[redacted:anthropic-api-key]"},
+            "mcp_servers": [],
+        }
+    )
+    return trial
+
+
+def test_default_retained_agent_controls_remain_comparable() -> None:
+    projected = resolved_config(retained_config_payload())
+
+    assert projected is not None
+    assert projected[0]["agent_options"] == {
+        "max_turns": 12,
+        "reasoning_effort": "high",
+    }
+    assert "ANTHROPIC_API_KEY" not in str(projected[0])
+    assert "redacted" not in str(projected[0])
+
+    placeholder = retained_config_payload()
+    placeholder["config"]["agent"]["env"]["ANTHROPIC_API_KEY"] = "${ANTHROPIC_API_KEY}"
+    projected_placeholder = resolved_config(placeholder)
+    assert projected_placeholder is not None
+    assert "ANTHROPIC_API_KEY" not in str(projected_placeholder[0])
+
+
+def test_non_default_agent_controls_leave_configuration_unresolved() -> None:
+    controls = (
+        ("skills", ["reviewer"]),
+        ("mcp_servers", [{"name": "clock"}]),
+        ("extra_allowed_hosts", ["example.com"]),
+        ("resume_trajectory", True),
+        ("load_trajectory", "trajectory.json"),
+        ("override_timeout_sec", 60),
+        ("override_setup_timeout_sec", 60),
+        ("max_timeout_sec", 600),
+    )
+    for name, value in controls:
+        trial = retained_config_payload()
+        trial["config"]["agent"][name] = value
+
+        assert resolved_config(trial) is None
+
+
+def test_unknown_agent_controls_and_non_placeholder_env_are_unresolved() -> None:
+    unknown = retained_config_payload()
+    unknown["config"]["agent"]["execution_mode"] = "custom"
+    assert resolved_config(unknown) is None
+
+    exposed = retained_config_payload()
+    exposed["config"]["agent"]["env"]["ANTHROPIC_API_KEY"] = "secret-value"
+    assert resolved_config(exposed) is None
+
+    mismatched = retained_config_payload()
+    mismatched["config"]["agent"]["env"]["ANTHROPIC_API_KEY"] = "${OPENAI_API_KEY}"
+    assert resolved_config(mismatched) is None
+
+
+def test_agent_name_must_match_the_recorded_harness() -> None:
+    trial = retained_config_payload()
+    trial["config"]["agent"]["name"] = "other-agent"
+
+    assert resolved_config(trial) is None
+
+
 def test_configuration_is_stable_and_keeps_admitted_options() -> None:
     configured = payload()
     first = resolved_config(
@@ -287,6 +367,27 @@ def test_judge_funding_source_changes_configuration_identity() -> None:
     assert oauth is not None and api_key is not None
     assert oauth[0]["judge"]["credential_source"] == "byo_oauth"
     assert api_key[0]["judge"]["credential_source"] == "byo_api_key"
+    assert oauth[1] != api_key[1]
+
+
+def test_task_default_judge_funding_source_changes_configuration_identity() -> None:
+    unbound = resolved_config(payload())
+    unresolved = resolved_config(
+        payload(), judge_credential_source=CredentialSource.UNKNOWN
+    )
+    oauth = resolved_config(
+        payload(), judge_credential_source=CredentialSource.BYO_OAUTH
+    )
+    api_key = resolved_config(
+        payload(), judge_credential_source=CredentialSource.BYO_API_KEY
+    )
+
+    assert unresolved is None
+    assert unbound is not None and oauth is not None and api_key is not None
+    assert "credential_source" not in unbound[0]["judge"]
+    assert oauth[0]["judge"]["credential_source"] == "byo_oauth"
+    assert api_key[0]["judge"]["credential_source"] == "byo_api_key"
+    assert unbound[1] != oauth[1]
     assert oauth[1] != api_key[1]
 
 

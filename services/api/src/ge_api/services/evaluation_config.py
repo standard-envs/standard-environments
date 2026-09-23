@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -13,6 +14,7 @@ from ge_core.harbor.launch_options import (
     user_facing_launch_options,
 )
 from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
     judge_provider_for_selector,
@@ -29,6 +31,20 @@ from ge_core.models.platform_gateway_providers import (
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
 JUDGE_ENV_NAMES = JOB_ENV_SELECTOR_NAMES
+_AGENT_CONTROL_DEFAULTS: dict[str, object] = {
+    "import_path": None,
+    "n_concurrent": None,
+    "concurrency_group": None,
+    "skills": [],
+    "override_timeout_sec": None,
+    "override_setup_timeout_sec": None,
+    "max_timeout_sec": None,
+    "resume_trajectory": False,
+    "load_trajectory": None,
+    "extra_allowed_hosts": [],
+    "mcp_servers": [],
+}
+_REDACTED_VALUE = re.compile(r"\[redacted:[a-z0-9-]+\]")
 
 
 def _text(value: object) -> str | None:
@@ -36,9 +52,49 @@ def _text(value: object) -> str | None:
 
 
 def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] | None:
-    agent = config.get("agent")
-    if not isinstance(agent, Mapping):
+    if "agent" not in config:
         return {}
+    agent = config["agent"]
+    if not isinstance(agent, Mapping):
+        return None
+    allowed_agent_keys = {
+        "name",
+        "model_name",
+        "env",
+        "kwargs",
+        *_AGENT_CONTROL_DEFAULTS,
+    }
+    if any(
+        not isinstance(name, str) or name not in allowed_agent_keys for name in agent
+    ):
+        return None
+    name = agent.get("name")
+    if name is not None and (name != harness or len(name) > 128):
+        return None
+    requested_model = agent.get("model_name")
+    if requested_model is not None and (
+        not isinstance(requested_model, str)
+        or not requested_model.strip()
+        or len(requested_model) > 256
+    ):
+        return None
+    for name, default in _AGENT_CONTROL_DEFAULTS.items():
+        if name in agent:
+            value = agent[name]
+            if type(value) is not type(default) or value != default:
+                return None
+    env = agent.get("env")
+    if env is not None and (
+        not isinstance(env, Mapping)
+        or any(
+            not isinstance(name, str)
+            or name not in PROVIDER_CREDENTIAL_ENV_NAMES
+            or not isinstance(value, str)
+            or (value != f"${{{name}}}" and _REDACTED_VALUE.fullmatch(value) is None)
+            for name, value in env.items()
+        )
+    ):
+        return None
     if "kwargs" not in agent:
         return {}
     kwargs = agent["kwargs"]
@@ -218,6 +274,8 @@ def evaluation_config(
         and bool(judge_provider.credential_kinds)
         and not judge_provider.judge_via_platform_gateway
     )
+    if judge_provider is None and judge_credential_source is CredentialSource.UNKNOWN:
+        return None
     if direct_judge and judge_credential_source in (
         None,
         CredentialSource.UNKNOWN,
@@ -239,8 +297,11 @@ def evaluation_config(
         "model": judge_model,
         "effort": judge_effort,
     }
-    if direct_judge:
-        assert judge_credential_source is not None
+    if (
+        judge_credential_source is not None
+        and judge_credential_source is not CredentialSource.UNKNOWN
+        and (direct_judge or judge_provider is None)
+    ):
         judge["credential_source"] = judge_credential_source.value
     if judge_model_quantization is not None:
         judge["model_quantization"] = judge_model_quantization
