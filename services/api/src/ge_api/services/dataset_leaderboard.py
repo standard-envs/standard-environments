@@ -364,7 +364,6 @@ async def dataset_leaderboard(
     imported = sa.exists().where(
         CliJobImport.source_trial_id == numbered.c.root_trial_id,
         CliJobImport.canonical_task_id == numbered.c.task_id,
-        CliJobImport.dataset_id == dataset_id,
         CliJobImport.projection_kind == CLI_TASK_RUN,
     )
     eligible = (

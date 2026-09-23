@@ -179,11 +179,13 @@ The submitted effort and other admitted performance-affecting options also feed
 the trial's evaluation-configuration projection after result ingestion. That
 projection records the observed harness version and judge selectors alongside
 the submitted agent settings, so later comparisons do not infer configuration
-from mutable catalog state. It contains no credential or funding-route identity;
-incomplete retained evidence is reported as unresolved rather than guessed.
-The community leaderboard is downstream of this persisted identity and is
-strictly read-only. It neither submits replacement work nor changes retry
-lineage; it groups only completed public trials whose configuration and full
+from mutable catalog state. The persisted identity includes coarse agent and
+judge credential-source/provider categories, but never credential identifiers,
+account details, routing endpoints, or secrets. The community leaderboard's
+public projection removes those funding-route categories; incomplete retained
+evidence is reported as unresolved rather than guessed. The leaderboard is
+strictly read-only. It neither submits replacement work nor changes retry lineage;
+it groups only completed public trials whose configuration and full
 publication-task coverage can be proven.
 
 ## Launch options (2026-09-14, layer 2)

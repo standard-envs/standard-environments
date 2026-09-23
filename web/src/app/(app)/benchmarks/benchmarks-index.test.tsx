@@ -232,7 +232,7 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("max_turns=24")).toBeInTheDocument();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
-    expect(screen.getByText("482 (2 regrades)")).toBeInTheDocument();
+    expect(screen.getByText("482 (2 extra attempts)")).toBeInTheDocument();
     expect(screen.getByText("attested")).toBeInTheDocument();
     expect(screen.getByText("12/480 imported")).toBeInTheDocument();
     expect(screen.getByText("1–2 of 22 complete snapshots")).toBeInTheDocument();

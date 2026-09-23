@@ -795,6 +795,41 @@ async def test_leaderboard_preserves_import_provenance_after_regrade(
     assert response.status_code == 200, response.text
     assert response.json()["items"][0]["imported_task_count"] == 1
 
+    mirror = await _publication(
+        session,
+        name="alpha-mirror",
+        seed="alpha-mirror",
+        task_count=len(memberships),
+    )
+    for member in memberships:
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=mirror,
+                ordinal=member.ordinal,
+                source_task_id=f"mirror-{member.source_task_id}",
+                harbor_name=member.harbor_name,
+                bundle_path=member.bundle_path,
+                task_id=member.task_id,
+                task_digest=member.task_digest,
+                bundle_manifest_digest=member.bundle_manifest_digest,
+                step_count=member.step_count,
+                verifier_environment_mode=member.verifier_environment_mode,
+                environment_type=member.environment_type,
+                criterion_count=member.criterion_count,
+                dimensions=member.dimensions,
+                app_identities=member.app_identities,
+            )
+        )
+    await session.flush()
+
+    mirrored = await client.get(
+        f"/datasets/{mirror}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert mirrored.status_code == 200, mirrored.text
+    assert mirrored.json()["items"][0]["imported_task_count"] == 1
+
 
 async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> None:
     entered = asyncio.Event()

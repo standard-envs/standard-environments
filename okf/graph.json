@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T21:27:22.586754+00:00",
+    "extracted_at": "2026-09-23T21:33:45.562573+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -394,7 +394,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a4910d1dc95d9420a222a0c8a1450abfa5efb5012fcfb5646d7d7e34b6ab13a6",
+        "sha256": "3aa4a42241c0cc01a6aa610adefd1eaf3304f2443c6fff9bd92d2225472cbc49",
         "word_count": 4947,
         "verified_count": 1
       }
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "14ee47aba840423e5ef365cae393badf53a1e5ff956ba3a45fc0696fc163898d",
-        "word_count": 6935,
+        "sha256": "c8c890beaf97b77dc80483e79dce643940404c91bd807bd1d3898dbb9bcfd78f",
+        "word_count": 6949,
         "verified_count": 1
       }
     },
@@ -13445,7 +13445,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 496,
+        "line_number": 498,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13459,7 +13459,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 497,
+        "line_number": 499,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13474,7 +13474,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 498,
+        "line_number": 500,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13488,7 +13488,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 498,
+        "line_number": 500,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13502,7 +13502,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 519,
+        "line_number": 521,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13516,7 +13516,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 618,
+        "line_number": 620,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

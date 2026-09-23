@@ -243,7 +243,7 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
           {page.items.map((row, index) => {
             const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
             const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
-            const regrades = row.attemptCount - row.taskCount;
+            const extraAttempts = row.attemptCount - row.taskCount;
             const options = Object.entries(row.configuration.agentOptions)
               .sort(([left], [right]) => left.localeCompare(right))
               .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
@@ -264,7 +264,7 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
                 </td>
                 <td className="px-2 py-2">{options}</td>
                 <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
-                <td className="px-2 py-2">{regrades > 0 ? `${row.attemptCount} (${regrades} regrades)` : row.attemptCount}</td>
+                <td className="px-2 py-2">{extraAttempts > 0 ? `${row.attemptCount} (${extraAttempts} extra attempts)` : row.attemptCount}</td>
                 <td className="px-2 py-2">{row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}</td>
                 <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
                   {row.costUsd === null ? "—" : `$${row.costUsd.toFixed(2)}`} · {costCoverage}
