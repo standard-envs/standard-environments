@@ -587,12 +587,10 @@ async def _trial_evidence_by_job(
     """
     if not job_ids:
         return {}, {}, {}
-    rows = await session.execute(
+    trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
             Trial.trial_id,
-            Trial.evaluation_config_digest,
-            Trial.evaluation_config,
         )
         .where(
             Trial.job_id.in_(list(job_ids)),
@@ -601,21 +599,42 @@ async def _trial_evidence_by_job(
         .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
     )
     trials: dict[UUID, list[UUID]] = {}
+    for job_id, trial_id in trial_rows.all():
+        if job_id is not None:
+            trials.setdefault(job_id, []).append(trial_id)
+
+    configuration_rows = await session.execute(
+        sa.select(
+            Trial.job_id,
+            Trial.evaluation_config_digest,
+            Trial.evaluation_config,
+            sa.func.count(Trial.trial_id),
+        )
+        .where(
+            Trial.job_id.in_(list(job_ids)),
+            authoritative_trial(Trial),
+        )
+        .group_by(
+            Trial.job_id,
+            Trial.evaluation_config_digest,
+            Trial.evaluation_config,
+        )
+        .order_by(Trial.job_id.asc(), Trial.evaluation_config_digest.asc().nullslast())
+    )
     configurations: dict[UUID, dict[str, EvaluationConfigurationRead]] = {}
     unresolved: dict[UUID, int] = {}
-    for job_id, trial_id, digest, document in rows.all():
+    for job_id, digest, document, count in configuration_rows.all():
         if job_id is None:
             continue
-        trials.setdefault(job_id, []).append(trial_id)
         if digest is None or not isinstance(document, dict):
-            unresolved[job_id] = unresolved.get(job_id, 0) + 1
+            unresolved[job_id] = unresolved.get(job_id, 0) + count
             continue
         try:
             configuration = EvaluationConfigurationRead.model_validate(
                 {"digest": digest, **document}
             )
         except ValidationError:
-            unresolved[job_id] = unresolved.get(job_id, 0) + 1
+            unresolved[job_id] = unresolved.get(job_id, 0) + count
             continue
         configurations.setdefault(job_id, {}).setdefault(digest, configuration)
     return (

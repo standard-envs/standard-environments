@@ -19,6 +19,7 @@ def _trial(
     trial_id: UUID | None = None,
     job_id: UUID | None = None,
     version: str | None = "1.2.3",
+    credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
 ) -> Trial:
     return Trial(
         trial_id=trial_id or uuid4(),
@@ -29,7 +30,7 @@ def _trial(
         model_name="gpt-5.5",
         model_provider="openai",
         submitted_by="dev-admin",
-        credential_source=CredentialSource.UNKNOWN,
+        credential_source=credential_source,
         harbor_payload={
             "agent_info": {
                 "name": "codex",
@@ -86,7 +87,7 @@ async def test_backfill_projects_safe_config_and_judge_selectors(
     await session.refresh(trial)
     assert trial.evaluation_config is not None
     assert trial.evaluation_config["reasoning_effort"] == "xhigh"
-    assert trial.evaluation_config["credential_source"] == "unknown"
+    assert trial.evaluation_config["credential_source"] == "byo_api_key"
     assert trial.evaluation_config["agent_options"] == {
         "reasoning_effort": "xhigh",
         "web_search": "live",
@@ -117,6 +118,19 @@ async def test_backfill_pages_past_unresolved_historical_evidence(
     )
     assert second.projected_trial_ids == [resolved.trial_id]
     assert second.page_exhausted is False
+
+
+async def test_backfill_leaves_unknown_funding_source_unresolved(
+    session, users
+) -> None:
+    trial = _trial(credential_source=CredentialSource.UNKNOWN)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is None
 
 
 async def test_backfill_isolates_malformed_historical_payloads(
@@ -284,7 +298,13 @@ async def test_live_ingest_projects_validated_options_and_all_judge_selectors(
     payload["id"] = str(trial_id)
     payload["trial_name"] = "live"
     payload["task_name"] = "org/task"
-    await ingest_trial_result(session, payload, job_id=job_id, submitted_by="dev-admin")
+    await ingest_trial_result(
+        session,
+        payload,
+        job_id=job_id,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
 
     trial = await session.get(Trial, trial_id)
     assert trial is not None

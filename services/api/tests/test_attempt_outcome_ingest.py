@@ -110,6 +110,7 @@ async def test_canonical_model_identity_preserves_the_funding_provider(
         session,
         _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
         submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
         _canonical_model_name="cheaperinference/gpt-4.1-nano",
         _canonical_model_provider="cheaperinference",
     )

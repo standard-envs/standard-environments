@@ -161,6 +161,8 @@ def evaluation_config(
     """Return comparable configuration identity; unresolved input returns None."""
     if not isinstance(trial_payload, Mapping):
         return None
+    if credential_source is CredentialSource.UNKNOWN:
+        return None
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):
         return None
@@ -197,6 +199,12 @@ def evaluation_config(
     judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
     judge_model = env.get("REWARDKIT_MODEL", TASK_DEFAULT)
     judge_provider = judge_provider_for_selector(judge_backend)
+    if (
+        judge_provider is not None
+        and judge_provider.id == "claude-code"
+        and (judge_model == TASK_DEFAULT or not judge_model.startswith("claude-"))
+    ):
+        return None
     judge_effort = (
         env.get(judge_provider.effort_env, PROVIDER_DEFAULT)
         if judge_provider is not None and judge_provider.effort_env is not None

@@ -3,6 +3,14 @@ from ge_api.services.evaluation_config import evaluation_config
 from ge_core.models.market import CredentialSource
 
 
+def resolved_config(trial: dict, **kwargs):
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.BYO_API_KEY,
+        **kwargs,
+    )
+
+
 def test_unresolved_configuration_uses_database_null() -> None:
     assert Trial.__table__.c.evaluation_config.type.none_as_null is True
 
@@ -27,11 +35,11 @@ def payload(*, effort: str | None = "high", version: str | None = "1.2.3") -> di
 
 def test_configuration_is_stable_and_keeps_admitted_options() -> None:
     configured = payload()
-    first = evaluation_config(
+    first = resolved_config(
         configured,
         judge_env={"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.5"},
     )
-    second = evaluation_config(
+    second = resolved_config(
         configured,
         judge_env={"REWARDKIT_MODEL": "gpt-5.5", "REWARDKIT_JUDGE": "codex"},
     )
@@ -48,18 +56,18 @@ def test_untracked_agent_options_leave_configuration_unresolved() -> None:
     trial = payload()
     trial["config"]["agent"]["kwargs"]["permission_mode"] = "dangerously-public-secret"
 
-    assert evaluation_config(trial) is None
+    assert resolved_config(trial) is None
 
 
 def test_malformed_agent_options_leave_configuration_unresolved() -> None:
     malformed = payload()
     malformed["config"]["agent"]["kwargs"] = "invalid"
 
-    assert evaluation_config(malformed) is None
+    assert resolved_config(malformed) is None
 
 
 def test_absent_effort_is_the_provider_default() -> None:
-    projected = evaluation_config(payload(effort=None))
+    projected = resolved_config(payload(effort=None))
 
     assert projected is not None
     assert projected[0]["reasoning_effort"] == "provider_default"
@@ -68,22 +76,22 @@ def test_absent_effort_is_the_provider_default() -> None:
 def test_admitted_options_are_canonicalized_or_rejected() -> None:
     spelled = payload()
     spelled["config"]["agent"]["kwargs"]["max_turns"] = "0012"
-    projected = evaluation_config(spelled)
+    projected = resolved_config(spelled)
 
     assert projected is not None
     assert projected[0]["agent_options"]["max_turns"] == 12
 
     nested = payload()
     nested["config"]["agent"]["kwargs"]["max_turns"] = {"not": "scalar"}
-    assert evaluation_config(nested) is None
+    assert resolved_config(nested) is None
 
     excessive = payload()
     excessive["config"]["agent"]["kwargs"]["max_turns"] = 10_000_001
-    assert evaluation_config(excessive) is None
+    assert resolved_config(excessive) is None
 
 
 def test_codex_judge_effort_changes_the_configuration_identity() -> None:
-    low = evaluation_config(
+    low = resolved_config(
         payload(),
         judge_env={
             "REWARDKIT_JUDGE": "codex",
@@ -91,7 +99,7 @@ def test_codex_judge_effort_changes_the_configuration_identity() -> None:
             "CODEX_MODEL_EFFORT": "low",
         },
     )
-    ultra = evaluation_config(
+    ultra = resolved_config(
         payload(),
         judge_env={
             "REWARDKIT_JUDGE": "codex",
@@ -110,9 +118,9 @@ def test_harness_version_and_judge_change_compatibility() -> None:
     original_payload = payload()
     changed_version_payload = payload(version="1.2.4")
     changed_judge_payload = payload()
-    original = evaluation_config(original_payload)
-    changed_version = evaluation_config(changed_version_payload)
-    changed_judge = evaluation_config(
+    original = resolved_config(original_payload)
+    changed_version = resolved_config(changed_version_payload)
+    changed_judge = resolved_config(
         changed_judge_payload, judge_env={"REWARDKIT_JUDGE": "agy"}
     )
 
@@ -123,7 +131,7 @@ def test_harness_version_and_judge_change_compatibility() -> None:
 
 
 def test_unapproved_historical_judge_values_are_never_projected() -> None:
-    projected = evaluation_config(
+    projected = resolved_config(
         payload(),
         judge_env={
             "REWARDKIT_JUDGE": "secret-token",
@@ -135,11 +143,11 @@ def test_unapproved_historical_judge_values_are_never_projected() -> None:
 
 
 def test_non_mapping_historical_payload_is_unresolved() -> None:
-    assert evaluation_config([]) is None  # type: ignore[arg-type]
+    assert resolved_config([]) is None  # type: ignore[arg-type]
 
 
 def test_missing_observed_version_is_not_comparable() -> None:
-    assert evaluation_config(payload(version=None)) is None
+    assert resolved_config(payload(version=None)) is None
 
 
 def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None:
@@ -153,7 +161,7 @@ def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None
     trial["config"]["agent"]["model_name"] = alias
     trial["config"]["agent"]["kwargs"] = {}
 
-    projected = evaluation_config(trial, model_quantization="Q4_K_M")
+    projected = resolved_config(trial, model_quantization="Q4_K_M")
 
     assert projected is not None
     assert projected[0]["model_provider"] == "self-hosted"
@@ -165,7 +173,7 @@ def test_requested_route_must_match_observed_model_evidence() -> None:
     trial = payload()
     trial["config"]["agent"]["model_name"] = "anthropic/claude-opus-5"
 
-    assert evaluation_config(trial) is None
+    assert resolved_config(trial) is None
 
 
 def test_direct_cli_identity_uses_the_provider_registry() -> None:
@@ -185,7 +193,7 @@ def test_direct_cli_identity_uses_the_provider_registry() -> None:
         },
     }
 
-    projected = evaluation_config(trial)
+    projected = resolved_config(trial)
 
     assert projected is not None
     assert projected[0]["model_provider"] == "antigravity"
@@ -204,12 +212,40 @@ def test_funding_source_changes_configuration_identity() -> None:
     assert oauth[1] != api_key[1]
 
 
+def test_unknown_funding_source_leaves_configuration_unresolved() -> None:
+    assert evaluation_config(payload()) is None
+
+
+def test_moving_claude_judge_alias_leaves_configuration_unresolved() -> None:
+    for alias in ("sonnet", "best", "default"):
+        assert (
+            resolved_config(
+                payload(),
+                judge_env={
+                    "REWARDKIT_JUDGE": "claude-code",
+                    "REWARDKIT_MODEL": alias,
+                },
+            )
+            is None
+        )
+
+    pinned = resolved_config(
+        payload(),
+        judge_env={
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "claude-sonnet-4-6",
+        },
+    )
+    assert pinned is not None
+    assert pinned[0]["judge"]["model"] == "claude-sonnet-4-6"
+
+
 def test_resolved_model_identity_replaces_a_moving_alias() -> None:
     trial = payload()
     trial["config"]["agent"]["model_name"] = "anthropic/sonnet"
     trial["agent_info"]["model_info"]["name"] = "sonnet"
 
-    projected = evaluation_config(trial, resolved_model_name="claude-sonnet-5")
+    projected = resolved_config(trial, resolved_model_name="claude-sonnet-5")
 
     assert projected is not None
     assert projected[0]["model_name"] == "claude-sonnet-5"
@@ -217,8 +253,7 @@ def test_resolved_model_identity_replaces_a_moving_alias() -> None:
 
 def test_resolved_model_identity_rejects_a_different_provider_prefix() -> None:
     assert (
-        evaluation_config(payload(), resolved_model_name="openai/claude-sonnet-5")
-        is None
+        resolved_config(payload(), resolved_model_name="openai/claude-sonnet-5") is None
     )
 
 
@@ -227,7 +262,7 @@ def test_resolved_model_identity_rejects_an_empty_model_component() -> None:
     trial["config"]["agent"]["model_name"] = "anthropic/"
     trial["agent_info"]["model_info"]["name"] = "anthropic/"
 
-    assert evaluation_config(trial, resolved_model_name="anthropic/") is None
+    assert resolved_config(trial, resolved_model_name="anthropic/") is None
 
 
 def test_self_hosted_quantization_changes_configuration_identity() -> None:
@@ -241,9 +276,9 @@ def test_self_hosted_quantization_changes_configuration_identity() -> None:
     trial["config"]["agent"]["model_name"] = alias
     trial["config"]["agent"]["kwargs"] = {}
 
-    assert evaluation_config(trial) is None
-    q4 = evaluation_config(trial, model_quantization="Q4_K_M")
-    bf16 = evaluation_config(trial, model_quantization="BF16")
+    assert resolved_config(trial) is None
+    q4 = resolved_config(trial, model_quantization="Q4_K_M")
+    bf16 = resolved_config(trial, model_quantization="BF16")
 
     assert q4 is not None and bf16 is not None
     assert q4[0]["model_quantization"] == "Q4_K_M"
@@ -253,11 +288,11 @@ def test_self_hosted_quantization_changes_configuration_identity() -> None:
 def test_self_hosted_judge_quantization_changes_configuration_identity() -> None:
     judge_env = {"REWARDKIT_JUDGE": "openai/sh-a08ef901-judge-model"}
 
-    assert evaluation_config(payload(), judge_env=judge_env) is None
-    q4 = evaluation_config(
+    assert resolved_config(payload(), judge_env=judge_env) is None
+    q4 = resolved_config(
         payload(), judge_env=judge_env, judge_model_quantization="Q4_K_M"
     )
-    bf16 = evaluation_config(
+    bf16 = resolved_config(
         payload(), judge_env=judge_env, judge_model_quantization="BF16"
     )
 
