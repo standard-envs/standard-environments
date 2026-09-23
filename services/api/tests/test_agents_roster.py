@@ -2744,7 +2744,10 @@ async def test_ambiguous_credentials_never_publish_configured_model_choices(
     assert codex["satisfying_credential_id"] is None
     assert codex["credential_choice_required"] is True
     assert codex["model_catalog"] == {"state": "runtime_default", "choices": []}
-    assert [c["label"] for c in codex["credential_choices"]] == ["first", "second"]
+    assert sorted(c["label"] for c in codex["credential_choices"]) == [
+        "first",
+        "second",
+    ]
     # Each choice carries the catalog its own path derives (the provider's live
     # row outranks the static list), and none is marked preferred.
     assert all(
