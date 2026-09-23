@@ -105,7 +105,7 @@ jobs:
           mkdir -p test-results
           echo "::notice::docker, apex, gcs and live suites are explicit opt-in gates"
           if [ -n "${{ matrix.shard }}" ]; then
-            uv run python scripts/ci_test_paths.py --index '${{ matrix.shard }}' --count 2 \
+            uv run python scripts/ci_test_paths.py --index '${{ matrix.shard }}' --count '${{ matrix.shard_count }}' \
               ${{ matrix.paths }} > test-results/selected-paths.txt
             mapfile -t test_paths < test-results/selected-paths.txt
           else

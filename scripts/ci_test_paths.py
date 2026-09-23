@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""Partition pytest files deterministically without splitting shared file fixtures."""
+"""Partition pytest files by test count, deterministically, keeping each file whole."""
 
 import argparse
+import re
 from pathlib import Path
+
+_TEST_DEF = re.compile(r"^(?:async )?def test_", re.MULTILINE)
+
+
+def _weight(path: Path) -> int:
+    return len(_TEST_DEF.findall(path.read_text(errors="replace")))
 
 
 def shard_paths(roots: list[str], index: int, count: int) -> list[str]:
@@ -17,7 +24,16 @@ def shard_paths(roots: list[str], index: int, count: int) -> list[str]:
             if path.is_file()
         }
     )
-    selected = files[index::count]
+    weights = {name: _weight(Path(name)) for name in files}
+    # Heaviest file first onto the lightest shard; a new file never reshuffles
+    # the others the way a positional split does.
+    loads = [0] * count
+    shards: list[list[str]] = [[] for _ in range(count)]
+    for name in sorted(files, key=lambda name: (-weights[name], name)):
+        lightest = min(range(count), key=lambda shard: (loads[shard], shard))
+        loads[lightest] += weights[name]
+        shards[lightest].append(name)
+    selected = sorted(shards[index])
     if not selected:
         raise ValueError("test shard selected no files")
     return selected

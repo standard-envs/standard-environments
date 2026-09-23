@@ -8,12 +8,12 @@ covers:
   - "okf/coverage-policy.json"
   - ".github/workflows/ci.yml"
 tags: [okf, documentation, integrity]
-timestamp: "2026-09-11T00:12:12Z"
+timestamp: "2026-09-23T12:36:32Z"
 status: stable
 verified:
   by: "process:okf-integrity-tests"
-  at: "2026-09-11T00:12:12Z"
-  method: "source inspection, focused policy checks, and mocked Terraform tests"
+  at: "2026-09-23T12:36:32Z"
+  method: "ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
   status: pass
 ---
 
@@ -100,7 +100,13 @@ that public documentation or a hosted service rollout is complete.
 
 PR CI runs only touched owner suites using the complete PR diff; shared Python
 config selects all Python suites, while unmapped source paths select everything.
-Main and manual CI retain five complete, disjoint Python partitions and Vitest.
+Main and manual CI retain six complete, disjoint Python partitions and Vitest.
+The API suite is three of them (483): `scripts/ci_test_paths.py` weighs each test
+file by its `def test_` count and places the heaviest file on the lightest shard, so a
+new file lands where there is room instead of reshuffling every file after it the way
+the earlier positional split did (2026-09-23: three new files moved 78 of 133 and left
+one shard at 2,114 tests against 1,609). The shard count is derived from the api rows
+in `scripts/ci_test_plan.py`; the workflow reads it from the matrix.
 The `full-tests` aggregate requires planning and static checks to pass and refuses
 failure, cancellation or an unexpected skip in selected test jobs.
 Nine-minute job limits and bounded test commands leave room for the aggregate
