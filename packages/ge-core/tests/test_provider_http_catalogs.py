@@ -1142,7 +1142,8 @@ def test_cheaperinference_prices_padded_past_the_column_scale_are_bounded() -> N
     assert price.input_usd_per_token == Decimal("0.000007")
     assert price.output_usd_per_token == Decimal("0.000035")
     assert price.input_cache_read_usd_per_token == Decimal("1.75E-7")
-    assert price.input_cache_write_usd_per_token == Decimal("1E-18")  # rounded
+    # Rounded up, never down: a quoted rate is a floor on what we are charged.
+    assert price.input_cache_write_usd_per_token == Decimal("2E-18")
     assert all(
         -value.as_tuple().exponent <= 18
         for value in (

@@ -11,16 +11,17 @@ tags:
   - openrouter
   - cheaperinference
   - oidc
-timestamp: "2026-09-23T11:44:27Z"
+timestamp: "2026-09-23T13:06:06Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/model_gateway.py"
+  - "packages/ge-core/src/ge_core/adapters/cheaperinference_catalog.py"
   - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "lane-460"
-  at: "2026-09-23T11:44:27Z"
-  method: "ticket 481 (2026-09-23): consequences note the 18-digit price bound and that a padded provider price is quantized rather than refused; read against model_gateway.py. Earlier: ticket 460 lane: decision 4's DeepSeek note now says a user's own DeepSeek key funds a run; only the judge route remains unbuilt. Read against model_providers.py and platform_gateway_providers.py. Earlier: ticket 460: deepseek added as a third PLATFORM_GATEWAY_PROVIDERS row (native litellm provider prefix, no openai wrapping); ge-core platform-gateway-providers and model-providers suites green, ruff and mypy clean. Earlier: Added a registry-driven platform provider boundary and verified OpenRouter and CheaperInference admission, live catalog registration, and a paid Cloud Run LiteLLM canary."
+  at: "2026-09-23T13:06:06Z"
+  method: "PR 480 round 2 (2026-09-23): the quantizer rounds up (ROUND_CEILING) and the adapter that implements it, cheaperinference_catalog.py, is now a source; re-read against _per_token there and against PRICE_FRACTIONAL_DIGITS in model_gateway.py. Earlier: ticket 481 (2026-09-23): consequences note the 18-digit price bound and that a padded provider price is quantized rather than refused; read against model_gateway.py. Earlier: ticket 460 lane: decision 4's DeepSeek note now says a user's own DeepSeek key funds a run; only the judge route remains unbuilt. Read against model_providers.py and platform_gateway_providers.py. Earlier: ticket 460: deepseek added as a third PLATFORM_GATEWAY_PROVIDERS row (native litellm provider prefix, no openai wrapping); ge-core platform-gateway-providers and model-providers suites green, ruff and mypy clean. Earlier: Added a registry-driven platform provider boundary and verified OpenRouter and CheaperInference admission, live catalog registration, and a paid Cloud Run LiteLLM canary."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -85,7 +86,8 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
 - New agent harnesses added to Harbor cannot be used immediately without defining an explicit provider gate and credential mapping in `ge-core`.
 
 - Prices carry at most `PRICE_FRACTIONAL_DIGITS` (18) fractional digits, the route
-  columns' scale; a provider that pads past it is quantized, not refused (481).
+  columns' scale; a provider that pads past it is quantized to that scale, rounding up
+  so a stored price never undercounts the quoted one, not refused (481).
 
 
 ## Implementation status — 2026-09-05

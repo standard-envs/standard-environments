@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Annotated, cast
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -94,9 +94,10 @@ def _per_token(value: str | None) -> Decimal | None:
     if not parsed.is_finite() or parsed < 0:
         raise ValueError("CheaperInference catalog price is invalid")
     # The provider pads to 24 fractional digits (2026-09-23); bound the quotient
-    # to the column scale rather than refuse the whole catalog (481).
+    # to the column scale, rounding up so an estimate never undercounts (481).
     if -cast(int, parsed.as_tuple().exponent) > PRICE_FRACTIONAL_DIGITS:
-        parsed = parsed.quantize(Decimal(1).scaleb(-PRICE_FRACTIONAL_DIGITS))
+        quantum = Decimal(1).scaleb(-PRICE_FRACTIONAL_DIGITS)
+        parsed = parsed.quantize(quantum, rounding=ROUND_CEILING)
     return parsed
 
 
