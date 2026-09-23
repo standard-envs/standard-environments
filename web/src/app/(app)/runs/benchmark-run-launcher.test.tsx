@@ -1006,6 +1006,102 @@ describe("BenchmarkRunLauncher", () => {
     });
   });
 
+  it("re-fills an untouched judge prefill when a subscription target with its own default is picked later (442 review)", async () => {
+    const subscriptionCredentialId = "9f6c1a2e-2b5a-4c3f-8e7d-6b1a2c3d4e5f";
+    const subscriptionRoster: AgentRosterEntry = {
+      ...rosterEntry(),
+      name: "claude-code",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: subscriptionCredentialId,
+      satisfyingCredentialSource: "byo_oauth",
+      credentialChoices: [
+        {
+          credentialId: subscriptionCredentialId,
+          kind: "oauth_subscription",
+          source: "byo_oauth",
+          label: "claude subscription",
+          preferred: true,
+          modelCatalog: rosterEntry().modelCatalog,
+          defaultMaxConcurrency: 4,
+        },
+      ],
+    };
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry(), subscriptionRoster],
+      total: 2,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      runCredential(),
+      judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+      judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+      {
+        id: subscriptionCredentialId,
+        provider: "anthropic",
+        kind: "oauth_subscription",
+        label: "claude subscription",
+        fingerprint: `sha256:${subscriptionCredentialId}`,
+        hint: "auth.json",
+        credentialSource: "byo_oauth",
+        health: "valid",
+        usable: true,
+        isDefault: false,
+        createdAt: "2026-08-31T12:00:00Z",
+        defaultMaxConcurrency: 4,
+      },
+    ]);
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup({ nAttempts: 1 }));
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "judge effort" }),
+      "ultra",
+    );
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+    const cap = await screen.findByRole("spinbutton", {
+      name: "Max concurrent trials",
+    });
+    await waitFor(() => expect(cap).toHaveValue(2));
+
+    // The target's registry default takes precedence over the judge's.
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "claude-code",
+    );
+    await waitFor(() => expect(cap).toHaveValue(4));
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({
+      run: { maxConcurrency: 4 },
+    });
+  });
+
   it("does not show stale success or failure after controlled selection changes", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1), task(2), task(3)],
