@@ -161,10 +161,8 @@ async def record_image(
             and row.image_origin is not origin
         ):
             raise ImageOriginConflict(row.image_origin)
-        # A containerd host resolves a local build to the manifest digest the
-        # push later reports, so the pushed image lands on its local-only row (484).
-        # A verified registry replaces coordinates nobody verified (a host that
-        # was only parsed from the name), and a publish replaces them outright.
+        # containerd resolves a local build to the digest the push later reports
+        # (484): a verified registry replaces parsed coordinates, a publish always.
         verified = (
             resolved.registry_host is not None
             and resolved.digest_source is ImageDigestSource.REGISTRY_DIGEST
