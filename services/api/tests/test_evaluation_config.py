@@ -38,10 +38,12 @@ def test_configuration_is_stable_and_keeps_admitted_options() -> None:
     first = resolved_config(
         configured,
         judge_env={"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.5"},
+        judge_credential_source=CredentialSource.BYO_API_KEY,
     )
     second = resolved_config(
         configured,
         judge_env={"REWARDKIT_MODEL": "gpt-5.5", "REWARDKIT_JUDGE": "codex"},
+        judge_credential_source=CredentialSource.BYO_API_KEY,
     )
 
     assert first == second
@@ -98,6 +100,7 @@ def test_codex_judge_effort_changes_the_configuration_identity() -> None:
             "REWARDKIT_MODEL": "gpt-5.2",
             "CODEX_MODEL_EFFORT": "low",
         },
+        judge_credential_source=CredentialSource.BYO_OAUTH,
     )
     ultra = resolved_config(
         payload(),
@@ -106,6 +109,7 @@ def test_codex_judge_effort_changes_the_configuration_identity() -> None:
             "REWARDKIT_MODEL": "gpt-5.2",
             "CODEX_MODEL_EFFORT": "ultra",
         },
+        judge_credential_source=CredentialSource.BYO_OAUTH,
     )
 
     assert low is not None and ultra is not None
@@ -121,7 +125,9 @@ def test_harness_version_and_judge_change_compatibility() -> None:
     original = resolved_config(original_payload)
     changed_version = resolved_config(changed_version_payload)
     changed_judge = resolved_config(
-        changed_judge_payload, judge_env={"REWARDKIT_JUDGE": "agy"}
+        changed_judge_payload,
+        judge_env={"REWARDKIT_JUDGE": "agy"},
+        judge_credential_source=CredentialSource.BYO_OAUTH,
     )
 
     assert original is not None
@@ -225,6 +231,7 @@ def test_moving_claude_judge_alias_leaves_configuration_unresolved() -> None:
                     "REWARDKIT_JUDGE": "claude-code",
                     "REWARDKIT_MODEL": alias,
                 },
+                judge_credential_source=CredentialSource.BYO_OAUTH,
             )
             is None
         )
@@ -235,9 +242,33 @@ def test_moving_claude_judge_alias_leaves_configuration_unresolved() -> None:
             "REWARDKIT_JUDGE": "claude-code",
             "REWARDKIT_MODEL": "claude-sonnet-4-6",
         },
+        judge_credential_source=CredentialSource.BYO_OAUTH,
     )
     assert pinned is not None
     assert pinned[0]["judge"]["model"] == "claude-sonnet-4-6"
+
+
+def test_judge_funding_source_changes_configuration_identity() -> None:
+    judge_env = {
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "gpt-5.5",
+    }
+
+    oauth = resolved_config(
+        payload(),
+        judge_env=judge_env,
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+    api_key = resolved_config(
+        payload(),
+        judge_env=judge_env,
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    assert oauth is not None and api_key is not None
+    assert oauth[0]["judge"]["credential_source"] == "byo_oauth"
+    assert api_key[0]["judge"]["credential_source"] == "byo_api_key"
+    assert oauth[1] != api_key[1]
 
 
 def test_resolved_model_identity_replaces_a_moving_alias() -> None:

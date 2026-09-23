@@ -721,6 +721,7 @@ async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> 
                 "model": "gpt-5.2",
                 "effort": "provider_default",
                 "model_quantization": None,
+                "credential_source": None,
             },
         }
     ]

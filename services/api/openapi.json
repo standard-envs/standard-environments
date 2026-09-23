@@ -5662,6 +5662,16 @@
             "title": "Backend",
             "type": "string"
           },
+          "credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "effort": {
             "title": "Effort",
             "type": "string"

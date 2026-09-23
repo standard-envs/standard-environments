@@ -2447,6 +2447,7 @@ class EvaluationJudgeConfigurationRead(BaseModel):
     model: str
     effort: str
     model_quantization: str | None = None
+    credential_source: CredentialSource | None = None
 
 
 class EvaluationConfigurationRead(BaseModel):

@@ -6,12 +6,46 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
+from ge_api.db.tables import (
+    Job,
+    JobCredential,
+    JobEnv,
+    JobSubmission,
+    Trial,
+    UserCredential,
+)
 from ge_api.services import evaluation_config_backfill as backfill_service
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
 from ge_api.services.results import ingest_trial_result
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
+
+
+async def _bind_judge_credential(session, job_id: UUID) -> None:
+    credential = UserCredential(
+        user_id="dev-admin",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label=f"judge-{job_id}",
+        secret_ref=f"test:judge-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="test judge credential",
+    )
+    session.add(credential)
+    await session.flush()
+    session.add(
+        JobCredential(
+            job_id=job_id,
+            role=CredentialRole.JUDGE,
+            credential_id=credential.credential_id,
+        )
+    )
+    await session.flush()
 
 
 def _trial(
@@ -65,6 +99,7 @@ async def test_backfill_projects_safe_config_and_judge_selectors(
         )
     )
     await session.flush()
+    await _bind_judge_credential(session, job_id)
     session.add(Job(job_id=job_id, n_total_trials=1))
     await session.flush()
     trial = _trial(job_id=job_id)
@@ -96,6 +131,7 @@ async def test_backfill_projects_safe_config_and_judge_selectors(
         "backend": "codex",
         "model": "gpt-5.2",
         "effort": "ultra",
+        "credential_source": "byo_api_key",
     }
     assert trial.evaluation_config_digest.startswith("sha256:")
     assert (await backfill_evaluation_configs(session)).considered == 0
@@ -283,6 +319,7 @@ async def test_live_ingest_projects_validated_options_and_all_judge_selectors(
         )
     )
     await session.flush()
+    await _bind_judge_credential(session, job_id)
     session.add(Job(job_id=job_id, n_total_trials=1))
     await session.flush()
     session.add_all(
@@ -317,6 +354,7 @@ async def test_live_ingest_projects_validated_options_and_all_judge_selectors(
         "backend": "codex",
         "model": "gpt-5.2",
         "effort": "max",
+        "credential_source": "byo_api_key",
     }
     assert "secret" not in str(trial.evaluation_config)
 

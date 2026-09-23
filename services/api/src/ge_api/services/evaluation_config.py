@@ -157,6 +157,7 @@ def evaluation_config(
     resolved_model_name: str | None = None,
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
+    judge_credential_source: CredentialSource | None = None,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None."""
     if not isinstance(trial_payload, Mapping):
@@ -205,6 +206,16 @@ def evaluation_config(
         and (judge_model == TASK_DEFAULT or not judge_model.startswith("claude-"))
     ):
         return None
+    direct_judge = (
+        judge_provider is not None
+        and bool(judge_provider.credential_kinds)
+        and not judge_provider.judge_via_platform_gateway
+    )
+    if direct_judge and judge_credential_source in (
+        None,
+        CredentialSource.UNKNOWN,
+    ):
+        return None
     judge_effort = (
         env.get(judge_provider.effort_env, PROVIDER_DEFAULT)
         if judge_provider is not None and judge_provider.effort_env is not None
@@ -221,6 +232,9 @@ def evaluation_config(
         "model": judge_model,
         "effort": judge_effort,
     }
+    if direct_judge:
+        assert judge_credential_source is not None
+        judge["credential_source"] = judge_credential_source.value
     if judge_model_quantization is not None:
         judge["model_quantization"] = judge_model_quantization
     document: dict[str, object] = {

@@ -8,8 +8,17 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobEnv, JobGatewayRoute, JobSubmission, Trial
+from ge_api.db.tables import (
+    JobCredential,
+    JobEnv,
+    JobGatewayRoute,
+    JobSubmission,
+    Trial,
+    UserCredential,
+)
 from ge_api.services.evaluation_config import JUDGE_ENV_NAMES, evaluation_config
+from ge_core.models.credential import CredentialRole, credential_source_for
+from ge_core.models.market import CredentialSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +62,7 @@ async def backfill_evaluation_configs(
     job_ids = {trial.job_id for trial in trials if trial.job_id is not None}
     env_by_job: dict[UUID, dict[str, str]] = {}
     quantizations_by_job: dict[UUID, tuple[str | None, str | None]] = {}
+    judge_sources_by_job: dict[UUID, CredentialSource] = {}
     if job_ids and not dry_run:
         list(
             await session.scalars(
@@ -82,6 +92,21 @@ async def backfill_evaluation_configs(
             route_job_id: (model_quantization, judge_model_quantization)
             for route_job_id, model_quantization, judge_model_quantization in route_rows
         }
+        judge_rows = await session.execute(
+            sa.select(JobCredential.job_id, UserCredential.kind)
+            .join(
+                UserCredential,
+                UserCredential.credential_id == JobCredential.credential_id,
+            )
+            .where(
+                JobCredential.job_id.in_(job_ids),
+                JobCredential.role == CredentialRole.JUDGE,
+            )
+        )
+        judge_sources_by_job = {
+            source_job_id: credential_source_for(kind)
+            for source_job_id, kind in judge_rows
+        }
 
     projected: list[UUID] = []
     unresolved: list[UUID] = []
@@ -103,6 +128,11 @@ async def backfill_evaluation_configs(
                 resolved_model_name=trial.resolved_model_name,
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
+                judge_credential_source=(
+                    judge_sources_by_job.get(trial.job_id)
+                    if trial.job_id is not None
+                    else None
+                ),
             )
         except (TypeError, ValueError, OverflowError):
             document = None

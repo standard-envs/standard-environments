@@ -68,6 +68,7 @@ from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
     Job,
+    JobCredential,
     JobEnv,
     JobGatewayRoute,
     JobSubmission,
@@ -75,6 +76,7 @@ from ge_api.db.tables import (
     Trial,
     TrialCriterionResult,
     TrialReward,
+    UserCredential,
 )
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
@@ -125,6 +127,7 @@ from ge_core.harbor.verifier_details import (
     InvalidVerifierDetails,
     collect_verifier_details,
 )
+from ge_core.models.credential import CredentialRole, credential_source_for
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.gateway_route import GatewayUsage
@@ -962,6 +965,22 @@ async def ingest_job_result(
         if gateway_quantizations_row is not None
         else (None, None)
     )
+    judge_kind = await session.scalar(
+        sa.select(UserCredential.kind)
+        .join(
+            JobCredential,
+            JobCredential.credential_id == UserCredential.credential_id,
+        )
+        .where(
+            JobCredential.job_id == job_id,
+            JobCredential.role == CredentialRole.JUDGE,
+        )
+    )
+    judge_credential_source = (
+        credential_source_for(judge_kind)
+        if judge_kind is not None
+        else CredentialSource.UNKNOWN
+    )
     if gateway_usage is not None and len(trial_candidates) != 1:
         logger.info(
             "job %s has %s trials; gateway cost stays at the job level",
@@ -1000,6 +1019,7 @@ async def ingest_job_result(
                     _canonical_model_provider=canonical_model_provider,
                     _judge_env=judge_env,
                     _gateway_quantizations=gateway_quantizations,
+                    _judge_credential_source=judge_credential_source,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -1076,6 +1096,7 @@ async def ingest_trial_result(
     _canonical_model_provider: str | None = None,
     _judge_env: Mapping[str, str] | None = None,
     _gateway_quantizations: tuple[str | None, str | None] | None = None,
+    _judge_credential_source: CredentialSource | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -1272,7 +1293,12 @@ async def ingest_trial_result(
 
     judge_env = dict(_judge_env or {})
     gateway_quantizations = _gateway_quantizations
-    if job_id is not None and (_judge_env is None or _gateway_quantizations is None):
+    judge_credential_source = _judge_credential_source
+    if job_id is not None and (
+        _judge_env is None
+        or _gateway_quantizations is None
+        or _judge_credential_source is None
+    ):
         await session.scalar(
             sa.select(JobSubmission.job_id)
             .where(JobSubmission.job_id == job_id)
@@ -1307,6 +1333,23 @@ async def ingest_trial_result(
             if gateway_quantizations_row is not None
             else (None, None)
         )
+    if judge_credential_source is None and job_id is not None:
+        judge_kind = await session.scalar(
+            sa.select(UserCredential.kind)
+            .join(
+                JobCredential,
+                JobCredential.credential_id == UserCredential.credential_id,
+            )
+            .where(
+                JobCredential.job_id == job_id,
+                JobCredential.role == CredentialRole.JUDGE,
+            )
+        )
+        judge_credential_source = (
+            credential_source_for(judge_kind)
+            if judge_kind is not None
+            else CredentialSource.UNKNOWN
+        )
     model_quantization, judge_model_quantization = gateway_quantizations or (
         None,
         None,
@@ -1327,6 +1370,7 @@ async def ingest_trial_result(
         resolved_model_name=resolved_model_name,
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
+        judge_credential_source=judge_credential_source,
     )
 
     values: dict[str, Any] = {
@@ -1387,6 +1431,7 @@ async def ingest_trial_result(
             resolved_model_name=resolved_model_name,
             model_quantization=model_quantization,
             judge_model_quantization=judge_model_quantization,
+            judge_credential_source=judge_credential_source,
         )
         await session.execute(
             sa.update(Trial)
