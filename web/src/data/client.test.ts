@@ -2507,6 +2507,23 @@ describe("credentials", () => {
     expect(apiKey).not.toHaveProperty("defaultMaxConcurrency");
   });
 
+  it("ignores a credential key this bundle does not know, so a newer API does not break a stale tab (442)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify([credentialWire({ added_after_this_bundle: "x" })]),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const [credential] = await client.fetchCredentials();
+
+    expect(credential?.label).toBe(credentialWire().label);
+    expect(credential).not.toHaveProperty("added_after_this_bundle");
+  });
+
   it("registers an OpenRouter API key through the normal credential action without echoing it", async () => {
     const secret = "sk-or-v1-not-a-real-secret";
     const fetch = vi

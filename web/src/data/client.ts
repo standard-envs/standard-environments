@@ -426,6 +426,7 @@ const agentRosterPageWireSchema = z.object({
     .default(() => ({})),
 });
 
+// Not strict: a tab on an older bundle must survive a key a newer API adds (442).
 export const credentialWireSchema = z
   .object({
     credential_id: z.string().uuid(),
@@ -455,8 +456,7 @@ export const credentialWireSchema = z
     last_used_at: z.string().datetime({ offset: true }).nullable(),
     expires_at: z.string().datetime({ offset: true }).nullable(),
     revoked_at: z.string().datetime({ offset: true }).nullable(),
-  })
-  .strict();
+  });
 
 const digestWireSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
