@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
+import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -84,7 +86,14 @@ async def _evidence(
         raise TaxonomyEvidenceError("taxonomy_evidence_unavailable")
     try:
         bundle = await materialise_bundle(storage, task.archive_digest, bundle_root)
-    except Exception as exc:
+    except (
+        EOFError,
+        FileNotFoundError,
+        KeyError,
+        ValueError,
+        gzip.BadGzipFile,
+        tarfile.TarError,
+    ) as exc:
         raise TaxonomyEvidenceError("taxonomy_evidence_unavailable") from exc
     source_labels = [("dataset_name", dataset_name)]
     source_labels.extend(("legacy_tag", tag) for tag in task.tags)

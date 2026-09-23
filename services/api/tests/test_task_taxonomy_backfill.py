@@ -396,6 +396,42 @@ async def test_controlled_backfill_leaves_missing_retained_evidence_unresolved(
     assert run.fallback_reason == "evidence_unavailable"
 
 
+async def test_controlled_backfill_propagates_transient_storage_failures(
+    session, users, tmp_path
+) -> None:
+    task = await _publish_task(
+        session,
+        users["admin"],
+        dataset_name=f"example/transient-evidence-{uuid4().hex}",
+        archive_digest=_digest("transient-archive"),
+    )
+
+    class TransientStorage:
+        async def materialise_dir(self, digest, target):
+            del digest, target
+            raise TimeoutError("object store timeout")
+
+    with pytest.raises(TimeoutError, match="object store timeout"):
+        await backfill_controlled_taxonomy(
+            session,
+            storage=TransientStorage(),
+            bundle_root=tmp_path / "cache",
+            primary=_Classifier(_controlled_response()),
+            fallback=_Classifier(_controlled_response()),
+            apply=True,
+            limit=1,
+        )
+
+    assert (
+        await session.scalar(
+            sa.select(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.task_id == task.task_id
+            )
+        )
+        is None
+    )
+
+
 async def test_controlled_backfill_moves_past_unresolved_tasks(
     session, users, bundle_storage, tmp_path
 ) -> None:

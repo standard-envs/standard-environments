@@ -24,8 +24,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-23T01:07:19Z"
-  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles, and freeze and enforce an aggregate classification task budget before model calls. Validation evidence is recorded in the PR."
+  at: "2026-09-23T01:18:45Z"
+  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles while preserving retryable storage failures, and freeze and enforce an aggregate classification task budget before model calls. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -119,8 +119,10 @@ relation for each batch and a full unresolved batch cannot starve later tasks. A
 task in several canonical publications uses its newest publication, with dataset
 id as the stable tie-breaker, as the authoritative evidence context. Classifier
 evidence is reconstructed from the retained immutable task bundle through the
-same bounded extractor used by new publications. A missing or unreadable bundle
-is recorded as unresolved and is never classified from database metadata alone.
+same bounded extractor used by new publications. A missing or deterministically
+corrupt bundle is recorded as unresolved and is never classified from database
+metadata alone; transient storage and filesystem failures abort the batch so the
+operator can retry.
 Classifier calls run before task-identity locks are taken. Apply then takes the locks,
 rechecks assignments, and persists only still-unassigned tasks in a short
 database phase. Composite database constraints require every assignment to
