@@ -94,7 +94,7 @@ def _model_identity(
     if resolved_model_name is not None and resolved_model_name == observed_name:
         provider_name, separator, model_name = resolved_model_name.partition("/")
         if separator and observed_provider == provider_name:
-            return provider_name, model_name
+            return (provider_name, model_name) if model_name else None
 
     try:
         channel = gateway_channel_for(harness)

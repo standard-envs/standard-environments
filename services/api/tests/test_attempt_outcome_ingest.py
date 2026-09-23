@@ -147,6 +147,39 @@ async def test_evaluation_identity_keeps_first_persisted_funding_source(
     assert trial.evaluation_config["credential_source"] == "byo_oauth"
 
 
+async def test_funding_source_recomputation_preserves_self_hosted_quantization(
+    session, users
+) -> None:
+    trial_id = uuid4()
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"]["name"] = "kimi-code"
+    result["agent_info"]["model_info"] = {"name": alias, "provider": None}
+    result["config"] = {"agent": {"model_name": alias, "kwargs": {}}}
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+        _gateway_quantizations=("Q4_K_M", None),
+    )
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+        _gateway_quantizations=("Q4_K_M", None),
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["credential_source"] == "byo_oauth"
+    assert trial.evaluation_config["model_quantization"] == "Q4_K_M"
+
+
 async def test_untrusted_trajectory_steps_cannot_clear_no_model_call_failure(
     session, users
 ) -> None:

@@ -222,6 +222,14 @@ def test_resolved_model_identity_rejects_a_different_provider_prefix() -> None:
     )
 
 
+def test_resolved_model_identity_rejects_an_empty_model_component() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/"
+    trial["agent_info"]["model_info"]["name"] = "anthropic/"
+
+    assert evaluation_config(trial, resolved_model_name="anthropic/") is None
+
+
 def test_self_hosted_quantization_changes_configuration_identity() -> None:
     alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
     trial = payload()

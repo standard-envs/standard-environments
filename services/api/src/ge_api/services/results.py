@@ -1385,6 +1385,8 @@ async def ingest_trial_result(
             judge_env=judge_env,
             credential_source=persisted_source,
             resolved_model_name=resolved_model_name,
+            model_quantization=model_quantization,
+            judge_model_quantization=judge_model_quantization,
         )
         await session.execute(
             sa.update(Trial)
