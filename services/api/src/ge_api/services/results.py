@@ -82,6 +82,7 @@ from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     evaluation_config,
 )
+from ge_api.services.evaluation_config_lineage import source_agent_quantization
 from ge_core.config import get_settings
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -137,6 +138,7 @@ from ge_core.scrubber import scrub_structure
 logger = logging.getLogger(__name__)
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
+_JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 
 
 def _scrubbed(
@@ -1094,7 +1096,9 @@ async def ingest_trial_result(
     _canonical_model_provider: str | None = None,
     _judge_env: Mapping[str, str] | None = None,
     _gateway_quantizations: tuple[str | None, str | None] | None = None,
-    _judge_credential_source: CredentialSource | None = None,
+    _judge_credential_source: CredentialSource | None | object = (
+        _JUDGE_CREDENTIAL_SOURCE_UNSET
+    ),
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -1291,11 +1295,18 @@ async def ingest_trial_result(
 
     judge_env = dict(_judge_env or {})
     gateway_quantizations = _gateway_quantizations
-    judge_credential_source = _judge_credential_source
+    judge_credential_source_loaded = (
+        _judge_credential_source is not _JUDGE_CREDENTIAL_SOURCE_UNSET
+    )
+    judge_credential_source = (
+        cast(CredentialSource | None, _judge_credential_source)
+        if judge_credential_source_loaded
+        else None
+    )
     if job_id is not None and (
         _judge_env is None
         or _gateway_quantizations is None
-        or _judge_credential_source is None
+        or not judge_credential_source_loaded
     ):
         await session.scalar(
             sa.select(JobSubmission.job_id)
@@ -1331,24 +1342,30 @@ async def ingest_trial_result(
             if gateway_quantizations_row is not None
             else (None, None)
         )
+    source_quantization_proven = True
     if job_id is not None:
-        retry_of_trial_id = await session.scalar(
-            sa.select(JobSubmission.retry_of_trial_id).where(
-                JobSubmission.job_id == job_id
+        lineage = (
+            await session.execute(
+                sa.select(
+                    JobSubmission.retry_of_trial_id,
+                    JobSubmission.source_agent_job_id,
+                ).where(JobSubmission.job_id == job_id)
             )
-        )
-        if retry_of_trial_id is not None:
-            source_model_quantization = await session.scalar(
-                sa.select(JobGatewayRoute.model_quantization)
-                .join(Trial, Trial.job_id == JobGatewayRoute.job_id)
-                .where(Trial.trial_id == retry_of_trial_id)
+        ).one_or_none()
+        if lineage is not None and lineage.retry_of_trial_id is not None:
+            source_quantization = await source_agent_quantization(
+                session,
+                current_job_id=job_id,
+                retry_of_trial_id=lineage.retry_of_trial_id,
+                source_agent_job_id=lineage.source_agent_job_id,
             )
+            source_quantization_proven = source_quantization.proven
             _, judge_model_quantization = gateway_quantizations or (None, None)
             gateway_quantizations = (
-                source_model_quantization,
+                source_quantization.value,
                 judge_model_quantization,
             )
-    if judge_credential_source is None and job_id is not None:
+    if not judge_credential_source_loaded and job_id is not None:
         judge_kind = await session.scalar(
             sa.select(UserCredential.kind)
             .join(
@@ -1363,6 +1380,7 @@ async def ingest_trial_result(
         judge_credential_source = (
             credential_source_for(judge_kind) if judge_kind is not None else None
         )
+        judge_credential_source_loaded = True
     model_quantization, judge_model_quantization = gateway_quantizations or (
         None,
         None,
@@ -1376,14 +1394,18 @@ async def ingest_trial_result(
         .with_for_update()
     )
     configuration_source = existing_source or effective_source
-    evaluated = evaluation_config(
-        scrubbed_trial,
-        judge_env=judge_env,
-        credential_source=configuration_source,
-        resolved_model_name=resolved_model_name,
-        model_quantization=model_quantization,
-        judge_model_quantization=judge_model_quantization,
-        judge_credential_source=judge_credential_source,
+    evaluated = (
+        evaluation_config(
+            scrubbed_trial,
+            judge_env=judge_env,
+            credential_source=configuration_source,
+            resolved_model_name=resolved_model_name,
+            model_quantization=model_quantization,
+            judge_model_quantization=judge_model_quantization,
+            judge_credential_source=judge_credential_source,
+        )
+        if source_quantization_proven
+        else None
     )
 
     values: dict[str, Any] = {
@@ -1437,14 +1459,18 @@ async def ingest_trial_result(
     if persisted_source is None:  # pragma: no cover -- NOT NULL + RETURNING
         raise RuntimeError("trial credential provenance was not persisted")
     if persisted_source != configuration_source:
-        evaluated = evaluation_config(
-            scrubbed_trial,
-            judge_env=judge_env,
-            credential_source=persisted_source,
-            resolved_model_name=resolved_model_name,
-            model_quantization=model_quantization,
-            judge_model_quantization=judge_model_quantization,
-            judge_credential_source=judge_credential_source,
+        evaluated = (
+            evaluation_config(
+                scrubbed_trial,
+                judge_env=judge_env,
+                credential_source=persisted_source,
+                resolved_model_name=resolved_model_name,
+                model_quantization=model_quantization,
+                judge_model_quantization=judge_model_quantization,
+                judge_credential_source=judge_credential_source,
+            )
+            if source_quantization_proven
+            else None
         )
         await session.execute(
             sa.update(Trial)

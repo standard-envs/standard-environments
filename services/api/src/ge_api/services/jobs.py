@@ -1304,7 +1304,9 @@ async def retry_grading_job(
         raise JobSubmissionRefused("retained evidence does not match the task digest")
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
-    source = await session.get(JobSubmission, trial.job_id)
+    source = await session.get(
+        JobSubmission, grading.source_agent_job_id or trial.job_id
+    )
     source_refusal = grading_evidence_refusal(source, trial)
     if source_refusal is not None or source is None:
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)
@@ -1448,6 +1450,7 @@ async def retry_grading_job(
         submitted_by=submitted_by,
         task_id=task.task_id,
         retry_of_trial_id=trial.trial_id,
+        source_agent_job_id=grading.source_agent_job_id or source.job_id,
         source_evidence_digest=evidence_digest,
         status=RunStatus.PENDING,
         environment=source.environment,
@@ -1625,6 +1628,11 @@ async def regrade_root_trial(session: AsyncSession, trial: Trial) -> Trial:
     while current.job_id is not None:
         job = await session.get(JobSubmission, current.job_id)
         if job is None or job.retry_of_trial_id is None:
+            return current
+        if (
+            job.retry_of_trial_id == current.trial_id
+            and job.source_agent_job_id is not None
+        ):
             return current
         if job.retry_of_trial_id in seen:
             raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)

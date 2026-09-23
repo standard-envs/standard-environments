@@ -19,6 +19,20 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.add_column("job_submissions", sa.Column("source_agent_job_id", sa.Uuid()))
+    op.create_foreign_key(
+        op.f("fk_job_submissions_source_agent_job_id_job_submissions"),
+        "job_submissions",
+        "job_submissions",
+        ["source_agent_job_id"],
+        ["job_id"],
+        ondelete="RESTRICT",
+    )
+    op.create_index(
+        op.f("ix_job_submissions_source_agent_job_id"),
+        "job_submissions",
+        ["source_agent_job_id"],
+    )
     op.add_column(
         "trials",
         sa.Column("evaluation_config", postgresql.JSONB(astext_type=sa.Text())),
@@ -55,3 +69,13 @@ def downgrade() -> None:
     )
     op.drop_column("trials", "evaluation_config_digest")
     op.drop_column("trials", "evaluation_config")
+    op.drop_index(
+        op.f("ix_job_submissions_source_agent_job_id"),
+        table_name="job_submissions",
+    )
+    op.drop_constraint(
+        op.f("fk_job_submissions_source_agent_job_id_job_submissions"),
+        "job_submissions",
+        type_="foreignkey",
+    )
+    op.drop_column("job_submissions", "source_agent_job_id")

@@ -62,16 +62,47 @@ async def backfill_evaluation_configs(
     job_ids = {trial.job_id for trial in trials if trial.job_id is not None}
     env_by_job: dict[UUID, dict[str, str]] = {}
     quantizations_by_job: dict[UUID, tuple[str | None, str | None]] = {}
+    lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
+    source_quantizations_by_job: dict[UUID, str | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
-    if job_ids and not dry_run:
-        list(
-            await session.scalars(
-                sa.select(JobSubmission.job_id)
-                .where(JobSubmission.job_id.in_(job_ids))
-                .order_by(JobSubmission.job_id)
-                .with_for_update()
+    if job_ids:
+        job_query = (
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.retry_of_trial_id,
+                JobSubmission.source_agent_job_id,
             )
+            .where(JobSubmission.job_id.in_(job_ids))
+            .order_by(JobSubmission.job_id)
         )
+        if not dry_run:
+            job_query = job_query.with_for_update()
+        job_rows = (await session.execute(job_query)).all()
+        lineage_by_job = {
+            row_job_id: (retry_of_trial_id, source_agent_job_id)
+            for row_job_id, retry_of_trial_id, source_agent_job_id in job_rows
+        }
+        source_job_ids = {
+            source_agent_job_id
+            for _, source_agent_job_id in lineage_by_job.values()
+            if source_agent_job_id is not None
+        }
+        if source_job_ids:
+            source_rows = await session.execute(
+                sa.select(
+                    JobSubmission.job_id,
+                    JobGatewayRoute.model_quantization,
+                )
+                .outerjoin(
+                    JobGatewayRoute,
+                    JobGatewayRoute.job_id == JobSubmission.job_id,
+                )
+                .where(JobSubmission.job_id.in_(source_job_ids))
+            )
+            source_quantizations_by_job = {
+                source_job_id: model_quantization
+                for source_job_id, model_quantization in source_rows
+            }
     if job_ids:
         env_rows = await session.execute(
             sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
@@ -118,6 +149,18 @@ async def backfill_evaluation_configs(
             if trial.job_id is not None
             else (None, None)
         )
+        if trial.job_id is not None:
+            retry_of_trial_id, source_agent_job_id = lineage_by_job.get(
+                trial.job_id, (None, None)
+            )
+            if retry_of_trial_id is not None:
+                if (
+                    source_agent_job_id is None
+                    or source_agent_job_id not in source_quantizations_by_job
+                ):
+                    unresolved.append(trial.trial_id)
+                    continue
+                model_quantization = source_quantizations_by_job[source_agent_job_id]
         try:
             document = evaluation_config(
                 payload,

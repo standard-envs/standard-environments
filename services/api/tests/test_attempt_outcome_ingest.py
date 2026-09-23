@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, JobGatewayRoute, JobSubmission, Trial, TrialReward
 from ge_api.services import results as results_service
@@ -285,6 +286,7 @@ async def test_regrade_keeps_source_agent_quantization_and_uses_replacement_judg
         submitted_by=users["contributor"],
         harbor_job_config={},
         retry_of_trial_id=trial_id,
+        source_agent_job_id=source_job_id,
         gateway_route=(
             JobGatewayRoute(
                 gateway_id="https://gateway.test",
@@ -310,6 +312,14 @@ async def test_regrade_keeps_source_agent_quantization_and_uses_replacement_judg
         credential_source=CredentialSource.BYO_OAUTH,
         _judge_credential_source=CredentialSource.BYO_OAUTH,
     )
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=regrade_job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_OAUTH,
+        _judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
 
     trial = await session.get(Trial, trial_id)
     assert trial is not None and trial.evaluation_config is not None
@@ -318,6 +328,40 @@ async def test_regrade_keeps_source_agent_quantization_and_uses_replacement_judg
         "Q8_0" if replacement_has_gateway_route else None
     )
     assert captured_quantizations[-1] == trial.evaluation_config
+
+
+async def test_cached_absent_judge_credential_is_not_queried_again(
+    session, users, monkeypatch
+) -> None:
+    trial_id = uuid4()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+    original_scalar = AsyncSession.scalar
+
+    async def scalar_without_judge_lookup(self, statement, *args, **kwargs):
+        assert "FROM job_credentials" not in str(statement)
+        return await original_scalar(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "scalar", scalar_without_judge_lookup)
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+        _judge_env={},
+        _gateway_quantizations=(None, None),
+        _judge_credential_source=None,
+    )
 
 
 async def test_untrusted_trajectory_steps_cannot_clear_no_model_call_failure(

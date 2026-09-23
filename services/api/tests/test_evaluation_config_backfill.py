@@ -10,6 +10,7 @@ from ge_api.db.tables import (
     Job,
     JobCredential,
     JobEnv,
+    JobGatewayRoute,
     JobSubmission,
     Trial,
     UserCredential,
@@ -240,6 +241,86 @@ async def test_backfill_uses_the_resolved_cli_model_identity(session, users) -> 
     assert trial.evaluation_config["model_name"] == "gpt-5.5"
 
 
+async def test_backfill_regrade_uses_durable_source_agent_quantization(
+    session, users
+) -> None:
+    source_job_id = uuid4()
+    regrade_job_id = uuid4()
+    trial_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=source_job_id,
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"source-{source_job_id}",
+                model="model",
+                model_quantization="Q4_K_M",
+                secret_ref=f"secret:source:{source_job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=source_job_id, n_total_trials=1))
+    await session.flush()
+    regrade = JobSubmission(
+        job_id=regrade_job_id,
+        submitted_by="dev-admin",
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"regrade-{regrade_job_id}",
+            model="judge",
+            judge_model_quantization="Q8_0",
+            secret_ref=f"secret:regrade:{regrade_job_id}",
+        ),
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(trial_id=trial_id, job_id=regrade_job_id)
+    session.add(trial)
+    await session.flush()
+    regrade.retry_of_trial_id = trial_id
+    regrade.source_agent_job_id = source_job_id
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected_trial_ids == [trial_id]
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_quantization"] == "Q4_K_M"
+    assert trial.evaluation_config["judge"]["model_quantization"] == "Q8_0"
+
+
+async def test_backfill_regrade_without_source_lineage_is_unresolved(
+    session, users
+) -> None:
+    regrade_job_id = uuid4()
+    trial_id = uuid4()
+    regrade = JobSubmission(
+        job_id=regrade_job_id,
+        submitted_by="dev-admin",
+        harbor_job_config={},
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(trial_id=trial_id, job_id=regrade_job_id)
+    session.add(trial)
+    await session.flush()
+    regrade.retry_of_trial_id = trial_id
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial_id]
+    assert trial.evaluation_config is None
+
+
 async def test_backfill_locks_job_before_reading_judge_selectors(
     session, users, monkeypatch
 ) -> None:
@@ -261,22 +342,17 @@ async def test_backfill_locks_job_before_reading_judge_selectors(
     session.add(_trial(job_id=job_id))
     await session.flush()
 
-    original_scalars = AsyncSession.scalars
     original_execute = AsyncSession.execute
     parent_locked = False
 
-    async def scalars_with_lock_check(self, statement, *args, **kwargs):
+    async def execute_after_lock(self, statement, *args, **kwargs):
         nonlocal parent_locked
         if "FROM job_submissions" in str(statement):
             parent_locked = statement._for_update_arg is not None
-        return await original_scalars(self, statement, *args, **kwargs)
-
-    async def execute_after_lock(self, statement, *args, **kwargs):
         if "FROM job_env" in str(statement):
             assert parent_locked
         return await original_execute(self, statement, *args, **kwargs)
 
-    monkeypatch.setattr(AsyncSession, "scalars", scalars_with_lock_check)
     monkeypatch.setattr(AsyncSession, "execute", execute_after_lock)
 
     report = await backfill_evaluation_configs(session)
