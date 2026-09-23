@@ -544,6 +544,7 @@ async def _ingest_pinned(
     harness: str,
     pinned: str | None,
     reported: str,
+    trajectory_agent: str | None = None,
 ) -> dict:
     """Harbor echoes a pin as ``agent_info.version`` and keeps it in
     ``config.agent.kwargs``; the trajectory carries the CLI's own report."""
@@ -555,7 +556,9 @@ async def _ingest_pinned(
     agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
     agent_dir.mkdir()
     agent_dir.joinpath("trajectory.json").write_text(
-        json.dumps({"agent": {"name": harness, "version": reported}}),
+        json.dumps(
+            {"agent": {"name": trajectory_agent or harness, "version": reported}}
+        ),
         encoding="utf-8",
     )
     candidate = _terminal_candidate(tmp_path)
@@ -636,6 +639,49 @@ async def test_an_unusable_report_leaves_a_pinned_trial_unverified(
 
     assert body["reported_agent_version"] is None
     assert body["agent_version_check"] == "unverified"
+
+
+async def test_a_report_from_another_clis_trajectory_is_not_evidence(
+    client, session, users, tmp_path
+) -> None:
+    """Codex, PR 492: a stale or copied trajectory names a different agent."""
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="claude-code",
+        pinned="2.1.280",
+        reported="2.1.279",
+        trajectory_agent="codex",
+    )
+
+    assert body["reported_agent_version"] is None
+    assert body["agent_version_check"] == "unverified"
+
+
+def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
+    """Codex, PR 492: the model name and version come from one parse."""
+    payload = _trial_payload()
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps({"agent": {"name": "codex", "version": "0.156.1"}}),
+        encoding="utf-8",
+    )
+    parse = results._trajectory_agent
+    calls: list[Path] = []
+
+    def counted(trial_dir: Path):
+        calls.append(trial_dir)
+        return parse(trial_dir)
+
+    monkeypatch.setattr(results, "_trajectory_agent", counted)
+
+    candidate = _terminal_candidate(tmp_path)
+
+    assert len(calls) == 1
+    assert candidate.evidence.reported_agent_version == "0.156.1"
 
 
 async def test_an_unpinned_trial_records_its_report_without_a_check(

@@ -257,7 +257,8 @@ class _TrialEvidence:
     atif_final_metrics: Mapping[str, Any] | None = None
     #: The CLI's own resolved model name from `trajectory.json` (191).
     resolved_model_name: str | None = None
-    #: The CLI's own ``agent.version`` from `trajectory.json`, unvalidated.
+    #: The trajectory's ``agent.name`` and ``agent.version``, unvalidated.
+    reported_agent_name: str | None = None
     reported_agent_version: str | None = None
     #: Last trajectory step text, bounded; detail for a failed attempt (166).
     agent_final_message: str | None = None
@@ -471,7 +472,7 @@ def _read_trial_results(
         reward_details = None
         atif_final_metrics = None
         resolved_model_name = None
-        reported_agent_version = None
+        reported_agent = None
         agent_final_message = None
         agent_model_calls = None
         agent_model_calls_digest = None
@@ -491,8 +492,9 @@ def _read_trial_results(
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
-            resolved_model_name = collect_resolved_model_name(result_path.parent)
-            reported_agent_version = collect_reported_agent_version(result_path.parent)
+            trajectory_agent = _trajectory_agent(result_path.parent)
+            resolved_model_name = _resolved_model_name(trajectory_agent)
+            reported_agent = _reported_agent(trajectory_agent)
             agent_final_message = collect_agent_final_message(result_path.parent)
             model_call_trial = (
                 agent_phase_trial_dir(result_path.parent)
@@ -518,7 +520,10 @@ def _read_trial_results(
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
                     resolved_model_name=resolved_model_name,
-                    reported_agent_version=reported_agent_version,
+                    reported_agent_name=reported_agent[0] if reported_agent else None,
+                    reported_agent_version=reported_agent[1]
+                    if reported_agent
+                    else None,
                     agent_final_message=agent_final_message,
                     agent_model_calls=agent_model_calls,
                     agent_model_calls_digest=agent_model_calls_digest,
@@ -630,17 +635,19 @@ def _trajectory_agent(trial_dir: Path) -> Mapping[str, Any] | None:
     return agent if isinstance(agent, Mapping) else None
 
 
-def collect_reported_agent_version(trial_dir: Path) -> str | None:
-    """The trajectory's ``agent.version``; its release row decides admission."""
-    agent = _trajectory_agent(trial_dir)
-    version = agent.get("version") if agent is not None else None
-    return version if isinstance(version, str) and len(version) <= 64 else None
+def _reported_agent(agent: Mapping[str, Any] | None) -> tuple[str, str] | None:
+    """The trajectory's ``(agent.name, agent.version)``; ingest binds the name."""
+    if agent is None:
+        return None
+    name, version = agent.get("name"), agent.get("version")
+    if not isinstance(name, str) or not isinstance(version, str) or len(version) > 64:
+        return None
+    return name, version
 
 
-def collect_resolved_model_name(trial_dir: Path) -> str | None:
+def _resolved_model_name(agent: Mapping[str, Any] | None) -> str | None:
     """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
     model it actually ran, distinct from the requested alias in `ModelInfo`."""
-    agent = _trajectory_agent(trial_dir)
     if agent is None:
         return None
     name = agent.get("model_name")
@@ -1545,6 +1552,7 @@ async def ingest_trial_result(
     if not (
         release is not None
         and release.self_reports_version
+        and evidence.reported_agent_name == harness
         and reported_agent_version is not None
         and release.admits(reported_agent_version)
     ):
