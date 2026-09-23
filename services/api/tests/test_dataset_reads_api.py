@@ -1955,6 +1955,40 @@ async def test_benchmark_filters_preserve_legacy_scalar_values(
     assert page["items"][0]["matching_task_count"] == 1
 
 
+async def test_controlled_assignments_override_stale_legacy_filter_scalars(
+    client, session, filter_corpus
+) -> None:
+    task = await session.scalar(sa.select(Task).where(Task.summary == "annual outlook"))
+    assert task is not None
+    task.domain = "stale-domain"
+    task.category = "stale-capability"
+    await session.commit()
+
+    for params in (
+        {"domain": "stale-domain"},
+        {"capability": "stale-capability"},
+        {"category": "stale-capability"},
+    ):
+        page = (
+            await client.get("/datasets", params=params, headers=as_user(READER))
+        ).json()
+        assert page["items"] == []
+        assert page["total"] == 0
+
+    controlled = (
+        await client.get(
+            "/datasets",
+            params={
+                "domain": "finance_accounting",
+                "capability": "research_information_retrieval",
+            },
+            headers=as_user(READER),
+        )
+    ).json()
+    assert controlled["total"] == 1
+    assert controlled["items"][0]["matching_task_count"] == 2
+
+
 async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
     client, filter_corpus
 ):

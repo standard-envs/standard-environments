@@ -92,6 +92,30 @@ it("labels category as Capability and emits repeated capability parameters", asy
   ]);
 });
 
+it("merges capability and legacy category parameters without losing either selection", async () => {
+  const user = userEvent.setup();
+  window.history.replaceState(
+    null,
+    "",
+    "/benchmarks?capability=analysis_reasoning&category=research_information_retrieval&category=analysis_reasoning",
+  );
+  mount();
+
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenCalledWith(
+    expect.any(AbortSignal),
+    expect.objectContaining({
+      capability: ["analysis_reasoning", "research_information_retrieval"],
+    }),
+  ));
+  await user.click(screen.getByRole("checkbox", { name: /Search within tasks/ }));
+
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual([
+    "analysis_reasoning",
+    "research_information_retrieval",
+  ]));
+  expect(new URLSearchParams(window.location.search).has("category")).toBe(false);
+});
+
 it("restores URL filters and back navigation while cancelling pending keyword edits", async () => {
   window.history.replaceState(null, "", "/benchmarks?q=health&domain=Health&search_tasks=true");
   mount();

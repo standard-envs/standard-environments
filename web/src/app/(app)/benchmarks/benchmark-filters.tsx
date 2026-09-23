@@ -15,11 +15,14 @@ function subscribe(listener: () => void) {
 }
 
 function filtersFromParams(params: URLSearchParams): DatasetFilters {
-  const capabilities = params.getAll("capability");
+  const capabilities = [
+    ...params.getAll("capability"),
+    ...params.getAll("category"),
+  ].filter(Boolean);
   return {
     q: params.get("q")?.trim() || "",
     domain: params.getAll("domain").filter(Boolean),
-    capability: (capabilities.length ? capabilities : params.getAll("category")).filter(Boolean),
+    capability: [...new Set(capabilities)],
     searchTasks: params.get("search_tasks") === "true",
   };
 }

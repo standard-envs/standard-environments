@@ -44,6 +44,19 @@ def _assignment_match(axis: str, keys: tuple[str, ...]) -> sa.ColumnElement[bool
     )
 
 
+def _has_assignment(axis: str) -> sa.ColumnElement[bool]:
+    return (
+        sa.select(TaskTaxonomyAssignment.task_id)
+        .where(
+            TaskTaxonomyAssignment.task_id == Task.task_id,
+            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyAssignment.axis == axis,
+        )
+        .correlate(Task)
+        .exists()
+    )
+
+
 def controlled_filter_keys(
     axis: TaxonomyAxis, values: tuple[str, ...]
 ) -> tuple[str, ...]:
@@ -95,7 +108,10 @@ def matching_members(
                     TaxonomyAxis.DOMAIN.value,
                     domain_keys,
                 ),
-                Task.domain.in_(_legacy_values(TaxonomyAxis.DOMAIN, domain_keys)),
+                sa.and_(
+                    ~_has_assignment(TaxonomyAxis.DOMAIN.value),
+                    Task.domain.in_(_legacy_values(TaxonomyAxis.DOMAIN, domain_keys)),
+                ),
             )
         )
     if filters.capabilities:
@@ -108,8 +124,11 @@ def matching_members(
                     TaxonomyAxis.CAPABILITY.value,
                     capability_keys,
                 ),
-                Task.category.in_(
-                    _legacy_values(TaxonomyAxis.CAPABILITY, capability_keys)
+                sa.and_(
+                    ~_has_assignment(TaxonomyAxis.CAPABILITY.value),
+                    Task.category.in_(
+                        _legacy_values(TaxonomyAxis.CAPABILITY, capability_keys)
+                    ),
                 ),
             )
         )
