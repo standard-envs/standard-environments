@@ -52,6 +52,7 @@ async def _sync_one(
     http: httpx.AsyncClient,
 ) -> HarnessSyncOutcome:
     row = HARNESS_RELEASES[harness]
+    fetched_at = datetime.now(UTC)
     try:
         payload = await fetch_npm_packument(package, http=http)
         releases = stable_npm_releases(payload, row=row)
@@ -63,6 +64,22 @@ async def _sync_one(
         return HarnessSyncOutcome(
             harness=harness, synced=None, error=f"{package} lists no stable release"
         )
+    # Overlapping syncs apply one at a time, and a body fetched before the last
+    # applied one is stale: `last_seen_at` records when each applied body was fetched.
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtext(f"harness_releases:{harness}")
+            )
+        )
+    )
+    newest_fetch = await session.scalar(
+        sa.select(sa.func.max(HarnessReleaseRow.last_seen_at)).where(
+            HarnessReleaseRow.harness == harness
+        )
+    )
+    if newest_fetch is not None and newest_fetch > fetched_at:
+        return HarnessSyncOutcome(harness=harness, synced=0)
     now = datetime.now(UTC)
     seen_versions = {release.version for release in releases}
     for release in releases:
@@ -73,7 +90,7 @@ async def _sync_one(
             published_at=release.published_at,
             source=source,
             first_seen_at=now,
-            last_seen_at=now,
+            last_seen_at=fetched_at,
             withdrawn_at=withdrawn_at,
         )
         stmt = stmt.on_conflict_do_update(
@@ -81,7 +98,7 @@ async def _sync_one(
             set_={
                 "published_at": stmt.excluded.published_at,
                 "source": stmt.excluded.source,
-                "last_seen_at": now,
+                "last_seen_at": fetched_at,
                 # A still-deprecated release keeps the time it was first withdrawn.
                 "withdrawn_at": (
                     sa.func.coalesce(HarnessReleaseRow.withdrawn_at, now)

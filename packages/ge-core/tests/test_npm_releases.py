@@ -72,13 +72,27 @@ def test_published_at_comes_from_the_time_entry() -> None:
     )
 
 
-def test_a_version_missing_from_time_is_dropped() -> None:
+@pytest.mark.parametrize("stamp", [None, "not-a-time", 12])
+def test_an_admitted_version_without_a_publish_time_rejects_the_listing(
+    stamp: object,
+) -> None:
+    """Codex, PR 489: a partial listing would withdraw the damaged version."""
+    row = HARNESS_RELEASES["codex"]
+    time = {"1.0.1": "2026-09-01T00:00:00.000Z"}
+    if stamp is not None:
+        time["1.0.0"] = stamp  # type: ignore[assignment]
+    payload: dict[str, object] = {"versions": {"1.0.0": {}, "1.0.1": {}}, "time": time}
+    with pytest.raises(ValueError, match="publish time"):
+        stable_npm_releases(payload, row=row)
+
+
+def test_an_unadmitted_version_without_a_publish_time_is_ignored() -> None:
     row = HARNESS_RELEASES["codex"]
     payload: dict[str, object] = {
-        "versions": {"1.0.0": {}},
-        "time": {},
+        "versions": {"1.0.0-alpha.1": {}, "1.0.1": {}},
+        "time": {"1.0.1": "2026-09-01T00:00:00.000Z"},
     }
-    assert stable_npm_releases(payload, row=row) == []
+    assert [r.version for r in stable_npm_releases(payload, row=row)] == ["1.0.1"]
 
 
 def test_a_non_string_deprecated_field_is_not_a_deprecation() -> None:

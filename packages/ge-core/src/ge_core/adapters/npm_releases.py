@@ -64,13 +64,16 @@ def stable_npm_releases(payload: object, *, row: HarnessRelease) -> list[NpmRele
     for version, meta in versions.items():
         if not isinstance(version, str) or not row.admits(version):
             continue
+        # A partial listing would withdraw the damaged version; refuse it whole.
         published = time.get(version)
-        if not isinstance(published, str):
-            continue
         try:
+            if not isinstance(published, str):
+                raise ValueError
             published_at = datetime.fromisoformat(published.replace("Z", "+00:00"))
         except ValueError:
-            continue
+            raise ValueError(
+                f"{row.package} {version} has no valid publish time"
+            ) from None
         releases.append(
             NpmRelease(
                 version=version,

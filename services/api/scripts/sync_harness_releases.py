@@ -11,8 +11,11 @@ from ge_api.services.harness_releases import sync_harness_releases
 
 
 async def run() -> int:
-    async with httpx.AsyncClient(timeout=15.0) as http:
-        report = await sync_harness_releases(get_sessionmaker(), http=http)
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as http:
+            report = await sync_harness_releases(get_sessionmaker(), http=http)
+    finally:
+        await dispose_engine()
     for outcome in report.outcomes:
         if outcome.error is None:
             print(f"{outcome.harness}: synced {outcome.synced} release(s)")
@@ -25,11 +28,7 @@ async def run() -> int:
 
 
 def main() -> None:
-    try:
-        code = asyncio.run(run())
-    finally:
-        asyncio.run(dispose_engine())
-    raise SystemExit(code)
+    raise SystemExit(asyncio.run(run()))
 
 
 if __name__ == "__main__":

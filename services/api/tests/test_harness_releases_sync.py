@@ -3,6 +3,7 @@ npm packuments (`packages/ge-core/tests/fixtures/npm`)."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import importlib.util
 import json
@@ -189,6 +190,65 @@ async def test_a_version_dropped_from_the_registry_body_is_withdrawn_not_deleted
     assert row is not None, "a vanished release is kept, never deleted"
     assert row.withdrawn_at is not None
     assert still_live.withdrawn_at is None
+
+
+async def test_a_sync_whose_fetch_predates_a_newer_sync_changes_nothing(
+    isolated_engine,
+):
+    """Codex, PR 489: an older registry body must not withdraw what a newer
+    sync saw; the newer sync stamped `last_seen_at` after this fetch began."""
+    sessions = _sessions(isolated_engine)
+    later = datetime.now(UTC) + timedelta(hours=1)
+    async with sessions() as session, session.begin():
+        session.add(
+            HarnessReleaseRow(
+                harness="codex",
+                version="0.158.0",
+                published_at=later,
+                source="npm",
+                first_seen_at=later,
+                last_seen_at=later,
+                withdrawn_at=None,
+            )
+        )
+    async with httpx.AsyncClient(
+        transport=_router(
+            codex=_codex_payload(),
+            gemini=_fixture("gemini-cli-packument.json"),
+            claude_code=_fixture("claude-code-packument.json"),
+        )
+    ) as http:
+        report = await sync_harness_releases(sessions, http=http)
+
+    async with sessions() as session:
+        newer = await session.get(HarnessReleaseRow, ("codex", "0.158.0"))
+        stale_insert = await session.get(HarnessReleaseRow, ("codex", "0.156.1"))
+    assert newer is not None and newer.withdrawn_at is None
+    assert stale_insert is None
+    codex = next(o for o in report.outcomes if o.harness == "codex")
+    assert codex.error is None and codex.synced == 0
+
+
+async def test_script_disposes_the_engine_on_its_own_event_loop(monkeypatch):
+    """Codex, PR 489: asyncpg connections are bound to the loop that opened them."""
+    module = _load_script()
+    loops: list[object] = []
+
+    async def fake_sync(sessions, *, http):
+        del sessions, http
+        loops.append(asyncio.get_running_loop())
+        return HarnessSyncReport(outcomes=())
+
+    async def fake_dispose():
+        loops.append(asyncio.get_running_loop())
+
+    monkeypatch.setattr(module, "sync_harness_releases", fake_sync)
+    monkeypatch.setattr(module, "get_sessionmaker", lambda: object())
+    monkeypatch.setattr(module, "dispose_engine", fake_dispose)
+
+    with pytest.raises(SystemExit):
+        await asyncio.to_thread(module.main)
+    assert len(loops) == 2 and loops[0] is loops[1]
 
 
 async def test_a_release_that_stops_being_deprecated_has_withdrawn_at_cleared(
