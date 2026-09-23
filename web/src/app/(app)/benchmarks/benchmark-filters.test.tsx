@@ -25,8 +25,15 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(api, "fetchDatasets").mockResolvedValue({ items: [benchmark], total: 1 });
   vi.spyOn(api, "fetchDatasetFacets").mockResolvedValue({
-    domains: [{ value: "Finance", benchmark_count: 1 }, { value: "Health", benchmark_count: 1 }],
-    categories: [{ value: "Research", benchmark_count: 1 }],
+    domains: [
+      { key: "finance_accounting", label: "Finance & Accounting", value: "finance_accounting", benchmark_count: 1 },
+      { key: "health_medicine", label: "Health & Medicine", value: "health_medicine", benchmark_count: 1 },
+    ],
+    capabilities: [
+      { key: "research_information_retrieval", label: "Research & Information Retrieval", value: "research_information_retrieval", benchmark_count: 1 },
+      { key: "analysis_reasoning", label: "Analysis & Reasoning", value: "analysis_reasoning", benchmark_count: 1 },
+    ],
+    categories: [],
   });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -37,7 +44,7 @@ it("debounces metadata search and explicitly opts into tasks", async () => {
   const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
   await user.type(input, "health");
   await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
-    q: "health", domain: "", category: "", searchTasks: false,
+    q: "health", domain: [], capability: [], searchTasks: false,
   }));
   expect(input).toHaveFocus();
   expect(new URLSearchParams(window.location.search).get("q")).toBe("health");
@@ -45,19 +52,68 @@ it("debounces metadata search and explicitly opts into tasks", async () => {
   await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({ searchTasks: true })));
 });
 
-it("selects searchable facets by keyboard and clears all filters", async () => {
+it("selects multiple searchable facets by key and clears all filters", async () => {
   const user = userEvent.setup();
   mount();
   const domain = screen.getByRole("combobox", { name: "Domain" });
   await waitFor(() => expect(domain).toBeEnabled());
   await user.click(domain);
-  await user.type(domain, "fin");
-  expect(screen.queryByRole("option", { name: /Health/ })).not.toBeInTheDocument();
+  await user.type(domain, "finance");
+  expect(screen.queryByRole("option", { name: /Health & Medicine/ })).not.toBeInTheDocument();
   await user.keyboard("{Enter}");
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({ domain: "Finance" })));
-  expect(screen.getByRole("button", { name: "Remove domain filter" })).toBeInTheDocument();
+  await user.clear(domain);
+  await user.type(domain, "health");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
+    domain: ["finance_accounting", "health_medicine"],
+  })));
+  expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual(["finance_accounting", "health_medicine"]);
+  expect(screen.getByRole("button", { name: "Remove Domain Finance & Accounting filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Domain Health & Medicine filter" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(window.location.search).toBe("");
+});
+
+it("labels category as Capability and emits repeated capability parameters", async () => {
+  const user = userEvent.setup();
+  mount();
+  const capability = await screen.findByRole("combobox", { name: "Capability" });
+  await user.click(capability);
+  await user.type(capability, "research");
+  await user.keyboard("{Enter}");
+  await user.clear(capability);
+  await user.type(capability, "analysis");
+  await user.keyboard("{Enter}");
+
+  expect(screen.queryByRole("combobox", { name: "Category" })).not.toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual([
+    "research_information_retrieval",
+    "analysis_reasoning",
+  ]);
+});
+
+it("merges capability and legacy category parameters without losing either selection", async () => {
+  const user = userEvent.setup();
+  window.history.replaceState(
+    null,
+    "",
+    "/benchmarks?capability=analysis_reasoning&category=research_information_retrieval&category=analysis_reasoning",
+  );
+  mount();
+
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenCalledWith(
+    expect.any(AbortSignal),
+    expect.objectContaining({
+      capability: ["analysis_reasoning", "research_information_retrieval"],
+    }),
+  ));
+  await user.click(screen.getByRole("checkbox", { name: /Search within tasks/ }));
+
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual([
+    "analysis_reasoning",
+    "research_information_retrieval",
+  ]));
+  expect(new URLSearchParams(window.location.search).has("category")).toBe(false);
 });
 
 it("restores URL filters and back navigation while cancelling pending keyword edits", async () => {
@@ -111,8 +167,8 @@ it("labels matching tasks separately and distinguishes no matches from failures"
 });
 
 it.each([
-  ["Domain", "Health", "domain", "Health"],
-  ["Category", "Research", "category", "Research"],
+  ["Domain", "health", "domain", "health_medicine"],
+  ["Capability", "research", "capability", "research_information_retrieval"],
   ["Search within tasks", "", "search_tasks", "true"],
 ])("preserves pending keywords when %s changes immediately", async (label, value, key, expected) => {
   mount();

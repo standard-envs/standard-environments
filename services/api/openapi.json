@@ -3268,12 +3268,22 @@
             "title": "Benchmark Count",
             "type": "integer"
           },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
           "value": {
             "title": "Value",
             "type": "string"
           }
         },
         "required": [
+          "key",
+          "label",
           "value",
           "benchmark_count"
         ],
@@ -3282,6 +3292,13 @@
       },
       "DatasetFacets": {
         "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetFacetValue"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "categories": {
             "items": {
               "$ref": "#/components/schemas/DatasetFacetValue"
@@ -3299,6 +3316,7 @@
         },
         "required": [
           "domains",
+          "capabilities",
           "categories"
         ],
         "title": "DatasetFacets",
@@ -3496,6 +3514,28 @@
       },
       "DatasetPipelineRunRead": {
         "properties": {
+          "classification_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification Total"
+          },
+          "classification_unresolved_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classification Unresolved Total"
+          },
           "conversion_identity": {
             "title": "Conversion Identity",
             "type": "string"
@@ -3644,6 +3684,17 @@
             ],
             "title": "Task Total"
           },
+          "taxonomy_report_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxonomy Report Digest"
+          },
           "unique_bytes": {
             "anyOf": [
               {
@@ -3699,9 +3750,12 @@
           "force_add",
           "conversion_identity",
           "manifest_digest",
+          "taxonomy_report_digest",
           "publication_dataset_id",
           "task_total",
           "failure_total",
+          "classification_total",
+          "classification_unresolved_total",
           "logical_bytes",
           "unique_bytes",
           "dedup_ratio",
@@ -11741,6 +11795,13 @@
             ],
             "title": "Bundle Url"
           },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTaxonomyAssignmentRead"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "category": {
             "anyOf": [
               {
@@ -11789,6 +11850,20 @@
               }
             ],
             "title": "Domain"
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTaxonomyAssignmentRead"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTaxonomyAssignmentRead"
+            },
+            "title": "Environments",
+            "type": "array"
           },
           "forked_from_digest": {
             "anyOf": [
@@ -12214,6 +12289,13 @@
               }
             ]
           },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTaxonomyAssignmentRead"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "category": {
             "anyOf": [
               {
@@ -12259,6 +12341,20 @@
               }
             ],
             "title": "Domain"
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTaxonomyAssignmentRead"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTaxonomyAssignmentRead"
+            },
+            "title": "Environments",
+            "type": "array"
           },
           "forked_from_digest": {
             "anyOf": [
@@ -12389,6 +12485,36 @@
           "superseded_by_task_id"
         ],
         "title": "TaskRead",
+        "type": "object"
+      },
+      "TaskTaxonomyAssignmentRead": {
+        "properties": {
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "primary": {
+            "title": "Primary",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "primary",
+          "confidence"
+        ],
+        "title": "TaskTaxonomyAssignmentRead",
         "type": "object"
       },
       "TaskTreeEntryRead": {
@@ -15700,19 +15826,67 @@
             "name": "domain",
             "required": false,
             "schema": {
-              "default": "",
-              "title": "Domain",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain"
             }
           },
           {
             "in": "query",
+            "name": "capability",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Capability"
+            }
+          },
+          {
+            "deprecated": true,
+            "in": "query",
             "name": "category",
             "required": false,
             "schema": {
-              "default": "",
-              "title": "Category",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "title": "Category"
             }
           },
           {
@@ -15773,19 +15947,67 @@
             "name": "domain",
             "required": false,
             "schema": {
-              "default": "",
-              "title": "Domain",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain"
             }
           },
           {
             "in": "query",
+            "name": "capability",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Capability"
+            }
+          },
+          {
+            "deprecated": true,
+            "in": "query",
             "name": "category",
             "required": false,
             "schema": {
-              "default": "",
-              "title": "Category",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "title": "Category"
             }
           },
           {

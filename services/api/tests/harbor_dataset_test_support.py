@@ -806,6 +806,7 @@ def publisher_for_session(
         principal=admin_principal(admin_user_id),
         storage=storage if storage is not None else valid_storage(),
         session_scope=session_scope_for(session),
+        allow_legacy_unclassified=True,
     )
 
 
@@ -2220,6 +2221,7 @@ def terminal_case(
                         principal=admin_principal(admin),
                         storage=valid_storage(),
                         session_scope=failing_session_scope(session, fail_on_scope=3),
+                        allow_legacy_unclassified=True,
                     ),
                     validated,
                     validated.manifest_digest,
@@ -2234,6 +2236,7 @@ def terminal_case(
                 principal=admin_principal(admin),
                 storage=valid_storage(),
                 session_scope=failing_session_scope(session, fail_on_scope=2),
+                allow_legacy_unclassified=True,
             )
             return TerminalCase(publisher, validated, validated.manifest_digest)
         raise AssertionError(case)
@@ -2476,6 +2479,7 @@ async def committed_private_publication(
         principal=admin_principal(DURABLE_ADMIN_ID),
         storage=valid_storage(),
         session_scope=committed_session_scope(engine),
+        allow_legacy_unclassified=True,
     )
     report = await publisher.publish(validated)
     assert report.status == "accepted", (report.status, report.diagnostics)
