@@ -1102,6 +1102,44 @@ describe("BenchmarkRunLauncher", () => {
     });
   });
 
+  it("a target built before the roster named its credential takes it on the next roster refresh (488 review)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    const bare = {
+      ...rosterEntry(),
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+    };
+    const rosterFetch = vi
+      .spyOn(api, "fetchAgentRoster")
+      .mockResolvedValueOnce({ items: [bare], total: 1, limit: 100, offset: 0 })
+      .mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const listing = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
+      items: [],
+      total: 0,
+      freshness: "unavailable",
+      reason: "listing_unsupported",
+    });
+    const user = userEvent.setup();
+    const { client } = await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    expect(listing).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["agents", "dev-contributor"] });
+    });
+    await waitFor(() => expect(rosterFetch).toHaveBeenCalledTimes(2));
+
+    // The refreshed roster names the credential; the selector now discovers its listing.
+    await waitFor(() => expect(listing).toHaveBeenCalledWith(CREDENTIAL_ID, expect.anything()));
+  });
+
   it("does not show stale success or failure after controlled selection changes", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1), task(2), task(3)],

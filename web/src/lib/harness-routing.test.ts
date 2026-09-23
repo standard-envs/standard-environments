@@ -25,6 +25,7 @@ import {
   studioLoadNoticeText,
   studioLoadNotices,
   studioLoadRefusal,
+  withSatisfyingCredential,
 } from "./harness-routing";
 
 const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
@@ -566,6 +567,68 @@ describe("route labels name the provider, not the gateway (principal, 2026-09-16
 });
 
 describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
+  it("accepts a native target named by the provider's own id when the listing carries the Harbor name (488)", () => {
+    const nativeRoster = [
+      agent({
+        name: "aider",
+        credentialProvider: "openrouter",
+        credentialKinds: ["api_key"],
+        satisfyingCredentialId: "cred-1",
+        satisfyingCredentialSource: "byo_api_key",
+        selfHostedModels: undefined,
+        modelCatalog: { state: "credential_derived", choices: ["acme/one"], freshness: "fresh" },
+      }),
+    ];
+    const native = {
+      harness: "aider",
+      providerModelId: "acme/one",
+      credentialId: "cred-1",
+      credentialSource: "byo_api_key" as const,
+    };
+    const listings = new Map([
+      [
+        "cred-1",
+        {
+          items: [
+            {
+              providerModelId: "acme/one",
+              harborModelName: "openrouter/acme/one",
+              displayName: "acme/one",
+              contextLength: 32_000,
+              inputModalities: ["text"],
+              outputModalities: ["text"],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: true,
+              available: true,
+            },
+          ],
+          total: 1,
+          freshness: "fresh" as const,
+        },
+      ],
+    ]);
+    expect(credentialListingRefusal(nativeRoster, [native], listings)).toBeNull();
+  });
+
+  it("does not refuse a target whose credential row simply cannot list (488)", () => {
+    const roster = [agent()];
+    const target = {
+      harness: "aider",
+      providerModelId: "acme/one",
+      credentialId: "cred-1",
+      credentialSource: "byo_api_key" as const,
+    };
+    const listings = new Map([
+      [
+        "cred-1",
+        { items: [], total: 0, freshness: "unavailable" as const, reason: "listing_unsupported" as const },
+      ],
+    ]);
+    expect(credentialListingRefusal(roster, [target], listings)).toBeNull();
+  });
+
   const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
   const roster: AgentRosterEntry[] = [
     {
@@ -780,5 +843,35 @@ describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
       [credentialId, { items: [], total: 0, freshness: "stale" as const }],
     ]);
     expect(credentialListingRefusal(roster, [target], stale)).toBeNull();
+  });
+});
+
+describe("withSatisfyingCredential (488)", () => {
+  it("leaves a self-hosted alias alone even when the agent has a native credential", () => {
+    const hybrid = agent({
+      credentialProvider: "openrouter",
+      credentialKinds: ["api_key"],
+      satisfyingCredentialId: "cred-1",
+      satisfyingCredentialSource: "byo_api_key",
+    });
+    const target = { harness: "goose", providerModelId: ALIAS };
+    expect(withSatisfyingCredential(hybrid, target)).toEqual(target);
+  });
+
+  it("fills a native target from the roster", () => {
+    const native = agent({
+      credentialProvider: "openrouter",
+      credentialKinds: ["api_key"],
+      satisfyingCredentialId: "cred-1",
+      satisfyingCredentialSource: "byo_api_key",
+      selfHostedModels: undefined,
+      modelCatalog: { state: "credential_derived", choices: ["acme/one"], freshness: "fresh" },
+    });
+    expect(withSatisfyingCredential(native, { harness: "goose", providerModelId: "acme/one" })).toEqual({
+      harness: "goose",
+      providerModelId: "acme/one",
+      credentialId: "cred-1",
+      credentialSource: "byo_api_key",
+    });
   });
 });

@@ -116,6 +116,8 @@ export function credentialListingRefusal(
           candidate.credentialId === target.credentialId,
       );
     const label = route?.credentialLabel ?? `credential ${target.credentialId.slice(0, 8)}`;
+    // A row that cannot list (488) is not a launch problem; the roster catalog decides.
+    if (listing.freshness === "unavailable" && listing.reason === "listing_unsupported") continue;
     if (listing.freshness === "unavailable") {
       const reason =
         catalogUnavailableReasonLabel(listing.reason, route?.provider) ??
@@ -126,8 +128,12 @@ export function credentialListingRefusal(
     // A fresh listing is the whole account (Codex r3): the selected model
     // must still be in it and available.
     if (listing.freshness === "fresh" && target.providerModelId) {
+      // A byok gateway target stores the Harbor name; a native target the
+      // provider's own id (Codex, 488). Either names the same listed model.
       const listed = listing.items.find(
-        (model) => model.harborModelName === target.providerModelId,
+        (model) =>
+          model.harborModelName === target.providerModelId ||
+          model.providerModelId === target.providerModelId,
       );
       if (!listed) {
         return `${label}: ${target.providerModelId} is no longer in this account's catalog`;
@@ -376,6 +382,27 @@ export function agentUsesGatewayRoute(
   );
 }
 
+/** A native target names the roster's satisfying credential when it names
+ *  none (488): a selection built before the roster had one self-heals. */
+export function withSatisfyingCredential(
+  agent: AgentRosterEntry | undefined,
+  target: RunTargetSelection,
+): RunTargetSelection {
+  if (!agent || target.credentialId) return target;
+  // The effective route, not the optional `gateway` field: a self-hosted alias
+  // is a gateway route without it (Codex, 488).
+  if (agentUsesGatewayRoute(agent, target.providerModelId, target.gateway)) return target;
+  const credentialId = agent.satisfyingCredentialId;
+  if (!credentialId) return target;
+  return {
+    ...target,
+    credentialId,
+    ...(target.credentialSource || !agent.satisfyingCredentialSource
+      ? {}
+      : { credentialSource: agent.satisfyingCredentialSource }),
+  };
+}
+
 const SOURCE_KIND: Partial<Record<CredentialSource, CredentialKind>> = {
   byo_oauth: "oauth_subscription",
   byo_api_key: "api_key",
@@ -480,6 +507,7 @@ const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string>
   connector_replaced: "The relay connection changed mid-fetch.",
   cache_expired: "The cached catalog expired before it could refresh.",
   platform_key_missing: "The operator has not added an API key; models cannot be enumerated.",
+  listing_unsupported: "This credential's provider has no account listing.",
   platform_key_unusable:
     "The provider rejected the operator's enumeration key; only the operator can fix this.",
 };

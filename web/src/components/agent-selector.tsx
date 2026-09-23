@@ -29,6 +29,7 @@ import {
   PLATFORM_KEY_PROVIDER,
   platformProviderLabel,
   platformRouteLabel,
+  withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import { LaunchOptionControls } from "@/components/launch-option-controls";
 import {
@@ -388,12 +389,10 @@ function nativeCredential(
   gatewayRouted: boolean,
 ): Pick<RunTargetSelection, "credentialId" | "credentialSource"> {
   if (gatewayRouted) return {};
-  const credentialId = target.credentialId ?? agent.satisfyingCredentialId;
-  const credentialSource =
-    target.credentialSource ?? agent.satisfyingCredentialSource;
+  const filled = withSatisfyingCredential(agent, target);
   return {
-    ...(credentialId ? { credentialId } : {}),
-    ...(credentialSource ? { credentialSource } : {}),
+    ...(filled.credentialId ? { credentialId: filled.credentialId } : {}),
+    ...(filled.credentialSource ? { credentialSource: filled.credentialSource } : {}),
   };
 }
 
