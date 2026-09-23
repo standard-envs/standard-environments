@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from enum import StrEnum
 from typing import Literal, Protocol, cast, runtime_checkable
 from uuid import UUID
@@ -16,6 +16,19 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import SpendCeiling
+
+#: The route columns' scale (`Numeric(30, 18)`); every price is bounded to it.
+PRICE_FRACTIONAL_DIGITS = 18
+
+
+def bound_price(value: Decimal) -> Decimal:
+    """Hold a quoted price to the route columns' scale, rounding up so no
+    stored price undercounts the quote; every catalog adapter calls this."""
+    if -cast(int, value.as_tuple().exponent) <= PRICE_FRACTIONAL_DIGITS:
+        return value
+    return value.quantize(
+        Decimal(1).scaleb(-PRICE_FRACTIONAL_DIGITS), rounding=ROUND_CEILING
+    )
 
 
 class FreshnessRequirement(StrEnum):
@@ -90,8 +103,11 @@ class ModelPrice:
                     "model prices must be finite, nonnegative, and bounded"
                 )
             exponent = cast(int, value.as_tuple().exponent)
-            if max(0, -exponent) > 18:
-                raise ValueError("model prices may have at most 18 fractional digits")
+            if max(0, -exponent) > PRICE_FRACTIONAL_DIGITS:
+                raise ValueError(
+                    f"model prices may have at most {PRICE_FRACTIONAL_DIGITS} "
+                    "fractional digits"
+                )
 
     @property
     def applicable_charges(self) -> tuple[Decimal, ...]:

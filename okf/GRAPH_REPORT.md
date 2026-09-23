@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-23T13:39:06.533249+00:00`
+**Extracted At:** `2026-09-23T14:09:29.642779+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 384 |
-| **Total Edges** | 921 |
-| **Graph Density** | 0.006262 |
+| **Total Nodes** | 385 |
+| **Total Edges** | 922 |
+| **Graph Density** | 0.006236 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 11 (`.github`, `adrs`, `agents`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,8 +22,8 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 168 | 43.8% |
-| `research` | 71 | 18.5% |
+| `codebase` | 169 | 43.9% |
+| `research` | 71 | 18.4% |
 | `legacy` | 47 | 12.2% |
 | `external` | 35 | 9.1% |
 | `architectures` | 19 | 4.9% |
@@ -41,8 +41,8 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 338 | 36.7% |
-| `references` | 228 | 24.8% |
+| `sources_from` | 339 | 36.8% |
+| `references` | 228 | 24.7% |
 | `related_to` | 191 | 20.7% |
 | `implements_resource` | 57 | 6.2% |
 | `depends_on` | 40 | 4.3% |
@@ -58,7 +58,7 @@
 | :---: | :--- | :--- | :---: | :---: | :---: |
 | 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 18 | 23 | 41 |
 | 2 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 18 | 14 | 32 |
-| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 11 | 26 |
+| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 12 | 27 |
 | 4 | `okf/architectures/oidc-byok-vaulting.md` | `architectures` | 14 | 19 | 33 |
 | 5 | `okf/architectures/content-addressed-storage.md` | `architectures` | 14 | 11 | 25 |
 
