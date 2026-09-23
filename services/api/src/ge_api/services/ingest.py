@@ -180,7 +180,7 @@ from ge_api.services.bundles import (
     ingest_bundle,
     parse_bundle,
 )
-from ge_api.services.images import ResolvedImage, resolve_image
+from ge_api.services.images import ResolvedImage, record_image, resolve_image
 from ge_api.services.results import _read_trial_results, ingest_job_result
 from ge_core.models.catalog import ComponentKind, ImageOrigin
 from ge_core.models.market import CredentialSource
@@ -1140,37 +1140,12 @@ class ImageCache:
                 "could not resolve image %s: %s", reference, resolved.resolution_error
             )
 
-        row = await self._session.scalar(
-            sa.select(EnvironmentImage).where(
-                EnvironmentImage.reference == reference,
-                EnvironmentImage.resolved_digest == resolved.resolved_digest,
-            )
+        row = await record_image(
+            self._session,
+            resolved,
+            origin=self._origin,
+            build_context_component_id=self._build_context_component_id,
         )
-        if row is None:
-            row = EnvironmentImage(
-                reference=resolved.reference,
-                repository=resolved.repository,
-                tag=resolved.tag,
-                registry_host=resolved.registry_host,
-                resolved_digest=resolved.resolved_digest,
-                digest_source=resolved.digest_source,
-                size_bytes=resolved.size_bytes,
-                image_origin=self._origin,
-                build_context_component_id=self._build_context_component_id,
-                resolved_on_host=resolved.resolved_on_host,
-                resolution_error=resolved.resolution_error,
-            )
-            self._session.add(row)
-            await self._session.flush()
-        elif (
-            row.build_context_component_id is None
-            and self._build_context_component_id is not None
-        ):
-            # A run that found the build context fills it in for a row an
-            # earlier run wrote without one.
-            row.build_context_component_id = self._build_context_component_id
-            await self._session.flush()
-
         self._rows[reference] = row
         return row
 

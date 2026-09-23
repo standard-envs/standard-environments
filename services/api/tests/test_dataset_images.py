@@ -346,6 +346,72 @@ async def test_a_republished_reference_maps_to_its_newest_digest(session) -> Non
     assert mapping["ds-env:1"].endswith(new)
 
 
+async def test_a_local_only_row_holding_the_registry_digest_is_promoted_on_record(
+    session,
+) -> None:
+    # containerd store: ingest resolved the local build to the very digest the
+    # push later reports, so the record path finds the local-only row (484).
+    from ge_api.services.sandbox import registry_image_map
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    session.add(
+        EnvironmentImage(
+            reference="ds-env:1",
+            repository="ds-env",
+            tag="1",
+            registry_host=None,
+            resolved_digest=DIGEST,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            image_origin=ImageOrigin.IMPORTED,
+        )
+    )
+    await session.flush()
+
+    await di.record_registry_image(session, "ds-env:1", f"{REGISTRY}/ds-env:1", DIGEST)
+    await session.flush()
+
+    mapping, unmapped = await registry_image_map(session, ["ds-env:1"])
+    assert unmapped == []
+    assert mapping == {"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
+    rows = (
+        await session.scalars(
+            sa.select(EnvironmentImage).where(EnvironmentImage.reference == "ds-env:1")
+        )
+    ).all()
+    assert len(rows) == 1
+    assert rows[0].image_origin is ImageOrigin.IMPORTED, "promotion keeps lineage"
+
+
+async def test_promotion_adopts_the_central_registry_over_an_unverified_host(
+    session,
+) -> None:
+    # A registry-qualified reference resolved locally already carries a host
+    # nobody verified; the publish must replace it with where the bytes went.
+    from ge_api.services.sandbox import registry_image_map
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    session.add(
+        EnvironmentImage(
+            reference="ghcr.io/org/ds-env:1",
+            repository="ghcr.io/org/ds-env",
+            tag="1",
+            registry_host="ghcr.io",
+            resolved_digest=DIGEST,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            image_origin=ImageOrigin.IMPORTED,
+        )
+    )
+    await session.flush()
+
+    await di.record_registry_image(
+        session, "ghcr.io/org/ds-env:1", f"{REGISTRY}/ds-env:1", DIGEST
+    )
+    await session.flush()
+
+    mapping, _ = await registry_image_map(session, ["ghcr.io/org/ds-env:1"])
+    assert mapping == {"ghcr.io/org/ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
+
+
 async def test_re_recording_a_reused_digest_makes_it_current_again(session) -> None:
     # A stale newer row (d2) wins current_mapping by resolved_at. A repair that
     # republishes the older, already-recorded d1 must refresh its resolved_at so

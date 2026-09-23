@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T16:21:25.779489+00:00",
+    "extracted_at": "2026-09-23T16:42:05.156512+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -1560,13 +1560,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-22T22:32:00Z",
+      "timestamp": "2026-09-23T16:16:37Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ca39ad94d6752fc5280794e008ebb8d7314cccdb9b48b6d0f47ac04b3ce283c6",
-        "word_count": 2177,
+        "sha256": "3c7ed9db2ffda388262c762ee59a5e257d3324b22c2b546309fdaaa3d95fada7",
+        "word_count": 2348,
         "verified_count": 1
       }
     },
@@ -17950,7 +17950,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 193,
+        "line_number": 207,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -17964,7 +17964,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 217,
+        "line_number": 231,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
