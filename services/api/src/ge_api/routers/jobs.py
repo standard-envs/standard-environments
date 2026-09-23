@@ -332,6 +332,7 @@ async def create_job(
             ),
             environment=environment,
             harness_versions=frozen_versions,
+            picked_harnesses=frozenset(body.harness_versions),
             environment_kwargs=environment_kwargs,
             pending_image_publish_workflow_id=(
                 pending.workflow_id if pending is not None else None
