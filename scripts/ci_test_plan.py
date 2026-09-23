@@ -19,6 +19,7 @@ from scripts.run_touched_tests import (
 FULL_MATRIX = (
     {"surface": "api-1", "paths": "services/api", "shard": 0},
     {"surface": "api-2", "paths": "services/api", "shard": 1},
+    {"surface": "api-3", "paths": "services/api", "shard": 2},
     {"surface": "worker", "paths": "services/worker"},
     {"surface": "gateway-runtime", "paths": "services/gateway-runtime"},
     {"surface": "core", "paths": "packages/ge-core"},
@@ -34,6 +35,11 @@ FULL_MATRIX = (
 
 def related(left: str, right: str) -> bool:
     return Path(left).is_relative_to(right) or Path(right).is_relative_to(left)
+
+
+def shard_count(row: dict) -> int:
+    """How many rows split this row's paths; the row list is the one declaration."""
+    return sum(1 for peer in FULL_MATRIX if peer["paths"] == row["paths"])
 
 
 def plan(paths: list[str], *, full: bool = False) -> dict:
@@ -56,7 +62,10 @@ def plan(paths: list[str], *, full: bool = False) -> dict:
             if full or any(related(root, touched) for touched in roots)
         ]
         if selected:
-            matrix.append({**row, "paths": " ".join(selected)})
+            entry = {**row, "paths": " ".join(selected)}
+            if "shard" in row:
+                entry["shard_count"] = shard_count(row)
+            matrix.append(entry)
     web = full or web
     targets = ["contracts", "lint-py", "type-py"] if matrix else []
     if web:
