@@ -286,28 +286,9 @@ async def _alias_loaded_now(
     return any(loaded and slots for loaded, slots in row.all())
 
 
-def _admits_onto_auto_load(
-    endpoints: list[tuple], load_jobs: dict[UUID, StudioLoadJob] | None
-) -> bool:
-    """Whether an alias this job runs on was loaded by this worker, whose
-    post-load refresh may have rewritten its quantization or certification."""
-    if load_jobs is None:
-        return False
-    for endpoint_id, _slots, _loaded, alias, _name, _label, kind in endpoints:
-        job = load_jobs.get(endpoint_id)
-        if (
-            kind is ServerKind.UNSLOTH_STUDIO
-            and job is not None
-            and job.state == "loaded"
-            and job.gateway_alias == alias
-        ):
-            return True
-    return False
-
-
 async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | None:
-    """The retry path's frozen-route check (440), with the worker's own live
-    status refresh standing in for probe freshness."""
+    """The retry path's frozen-route check (440) for any Studio-routed candidate,
+    with the worker's own live status refresh standing in for probe freshness."""
     row = (
         await session.execute(
             sa.select(
@@ -627,7 +608,9 @@ async def studio_admission_for_tick(
             result.blocked_job_ids.append(job_id)
             result.wait_reasons[job_id] = wait_reason or "waiting for a lane"
             continue
-        if job_loads and _admits_onto_auto_load(endpoints, load_jobs):
+        if job_loads and studio_aliases:
+            # Durable facts decide, not this process's load registry: a restarted
+            # or sibling worker must refuse the same drift (PR 479 review).
             refusal = await _frozen_route_refusal(session, job_id)
             if refusal is not None:
                 result.load_failures[job_id] = (refusal, False)

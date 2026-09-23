@@ -953,6 +953,52 @@ async def test_a_load_that_changes_the_quantization_fails_the_job_instead_of_adm
     )
 
 
+async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drifted(
+    session, users
+) -> None:
+    """PR 479 (Codex P1): the check must not depend on this process having done
+    the load; a fresh registry (restart, sibling replica, manual reload) refuses too."""
+    alias = "sh-00000142-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-s",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    server.quant = "UD-Q4_K_XL"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    first = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    assert first.blocked_job_ids == [job_id]
+    await load_jobs[endpoint.endpoint_id].task
+    session.expire_all()
+
+    # The next tick runs in a process that never saw the load.
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs={}, transport=server
+    )
+
+    assert job_id not in second.reservations
+    assert second.load_failures[job_id] == (
+        f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
+        "UD-Q4_K_XL; submit a new run",
+        False,
+    )
+
+
 async def test_a_matching_route_on_an_auto_loaded_alias_admits_past_probe_freshness(
     session, users
 ) -> None:
