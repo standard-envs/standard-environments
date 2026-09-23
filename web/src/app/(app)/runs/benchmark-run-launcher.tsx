@@ -10,6 +10,7 @@ import {
   resolveRunTargetRefusal,
   useDelistedTargetConfirmation,
   useJudgeSetup,
+  withRosterCredentials,
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
@@ -101,7 +102,7 @@ function BenchmarkRunLauncherIntent({
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
+  const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>([]);
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
   >(new Map());
@@ -110,6 +111,12 @@ function BenchmarkRunLauncherIntent({
   const roster = useMemo(
     () => rosterWithListings(agents.data ?? [], credentialListings),
     [agents.data, credentialListings],
+  );
+  // 488: a target built before the roster could name its credential reads with
+  // the roster's satisfying one, so the selector's listing discovery sees it too.
+  const targets = useMemo(
+    () => withRosterCredentials(roster, rawTargets),
+    [roster, rawTargets],
   );
   const [rounds, setRounds] = useState(1);
   const [parallelism, setParallelism] = useState("");

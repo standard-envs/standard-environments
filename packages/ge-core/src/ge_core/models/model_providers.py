@@ -313,6 +313,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 access_mode=AccessMode.API_KEY,
                 credential_provider=CredentialProvider.OPENROUTER,
                 credential_kinds=(CredentialKind.API_KEY,),
+                catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,

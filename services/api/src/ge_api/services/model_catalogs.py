@@ -283,7 +283,7 @@ async def credential_models_catalog(
     provider = provider_for_credential(service, credential)
     # An unusable credential is refused before its key goes anywhere.
     reason = (
-        CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+        CatalogUnavailableReason.LISTING_UNSUPPORTED
         if provider is None
         else CatalogUnavailableReason.CREDENTIAL_UNUSABLE
         if credential_health(credential) not in RUNNABLE_HEALTH

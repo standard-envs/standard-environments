@@ -5,6 +5,7 @@ import type { AgentRosterEntry, Credential } from "@/contracts";
 import * as client from "@/data/client";
 
 import {
+  resolveRunTargetRefusal,
   resolveRunTargets,
   runTargetRefusal,
   useDelistedTargetConfirmation, selectAvailableTargets } from "./run-setup";
@@ -59,6 +60,26 @@ describe("resolveRunTargets", () => {
     ];
 
     expect(resolveRunTargets(roster, chosen)).toEqual(chosen);
+  });
+
+  it("fills a native target's missing credential from the roster instead of refusing (488)", () => {
+    const roster = [agent()];
+    const chosen = [{ harness: "aider", providerModelId: "acme/one" }];
+    expect(resolveRunTargets(roster, chosen)).toEqual([
+      {
+        harness: "aider",
+        providerModelId: "acme/one",
+        credentialId: "cred-1",
+        credentialSource: "byo_api_key",
+      },
+    ]);
+    expect(resolveRunTargetRefusal(roster, chosen)).toBeNull();
+  });
+
+  it("does not refuse a native target the roster cannot fill in; the model checks decide (488)", () => {
+    const roster = [agent({ satisfyingCredentialId: undefined, credentialChoices: [] })];
+    const chosen = [{ harness: "aider", providerModelId: "acme/one" }];
+    expect(resolveRunTargetRefusal(roster, chosen)).toBeNull();
   });
 
   it("still refuses an explicitly unavailable model", () => {
@@ -295,13 +316,11 @@ describe("runTargetRefusal with a picked vault credential (PR 346)", () => {
     expect(runTargetRefusal(roster, chosen)).toBeNull();
   });
 
-  it("still refuses a native target that names no credential at all", () => {
+  it("a native target that names no credential takes the roster's satisfying one (488)", () => {
     const roster = [agent()];
     const chosen = [{ harness: "aider", providerModelId: "acme/one" }];
 
-    expect(runTargetRefusal(roster, chosen)).toBe(
-      "All ordered targets must use one credential.",
-    );
+    expect(runTargetRefusal(roster, chosen)).toBeNull();
   });
 
   it("refuses a selected credential after the current vault marks it revoked", () => {

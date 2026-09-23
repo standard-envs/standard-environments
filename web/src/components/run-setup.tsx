@@ -45,6 +45,7 @@ import {
   studioLoadNoticeText,
   studioLoadNotices,
   studioLoadRefusal,
+  withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import { launchOptionRefusal } from "@/lib/launch-options";
 
@@ -170,11 +171,9 @@ function nativeCredentialRefusal(
   target: RunTargetSelection,
   vaultCredentials?: readonly Credential[],
 ): string | null {
-  if (!target.credentialId) {
-    return agent.satisfyingCredentialId
-      ? "All ordered targets must use one credential."
-      : null;
-  }
+  // A missing credential was filled from the roster upstream (488); one the
+  // roster cannot fill is left to the model checks.
+  if (!target.credentialId) return null;
   if (vaultCredentials === undefined) return null;
   const selected = vaultCredentials.find(
     (credential) => credential.id === target.credentialId,
@@ -210,6 +209,7 @@ export function selectAvailableTargets(
   confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
   vaultCredentials?: readonly Credential[],
 ): readonly RunTargetSelection[] {
+  chosenTargets = withRosterCredentials(roster, chosenTargets);
   if (chosenTargets.length === 0) {
     let fallback: RunTargetSelection | null = null;
     for (const agent of roster) {
@@ -258,6 +258,18 @@ export function resolveRunTargets(
   );
 }
 
+export function withRosterCredentials(
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+): readonly RunTargetSelection[] {
+  return targets.map((target) =>
+    withSatisfyingCredential(
+      roster.find((agent) => agent.name === target.harness),
+      target,
+    ),
+  );
+}
+
 export function resolveRunTargetRefusal(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[] | null,
@@ -281,6 +293,7 @@ export function runTargetRefusal(
   vaultCredentials?: readonly Credential[],
 ): string | null {
   if (chosenTargets.length === 0) return null;
+  chosenTargets = withRosterCredentials(roster, chosenTargets);
   if (
     chosenTargets.length > 1 &&
     chosenTargets.some((target) => Object.keys(target.options ?? {}).length > 0)

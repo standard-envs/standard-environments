@@ -7,12 +7,13 @@ for the priced rows, once per credential.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -480,12 +481,31 @@ async def test_credential_models_refuses_a_foreign_credential(
     assert response.status_code == 403, response.text
 
 
-async def test_credential_models_reports_an_unavailable_catalog_reason(
-    client: httpx.AsyncClient, users: dict[str, str]
+async def test_an_openrouter_key_lists_its_own_catalog(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
-    # OpenRouter has no per-credential live-catalog adapter (it is served
-    # through the gateway instead), so this credential's provider row has no
-    # entry the endpoint can enumerate.
+    """488: the openrouter row now names API keys as its catalog kind, so the
+    listing is served from the key's own catalog instead of `provider_unavailable`."""
+    from ge_core.adapters.direct_openrouter_gateway import (
+        DirectOpenRouterGateway,
+        HttpResponse,
+    )
+
+    body = (
+        Path(__file__).resolve().parents[3]
+        / "packages/ge-core/tests/fixtures/openrouter-v1-models-2026-09-08.json"
+    ).read_bytes()
+
+    class _Transport:
+        async def get(self, url, **kwargs):
+            del url, kwargs
+            return HttpResponse(status_code=200, headers={}, body=body)
+
+    class _Resolver:
+        async def resolve(self, host: str) -> tuple[str, ...]:
+            del host
+            return ("93.184.216.34",)
+
     created = await client.post(
         "/settings/credentials",
         json={
@@ -498,17 +518,55 @@ async def test_credential_models_reports_an_unavailable_catalog_reason(
     )
     assert created.status_code == 201, created.text
     credential_id = created.json()["credential_id"]
+    gateway = DirectOpenRouterGateway(
+        secret_store=_FakeSecretStore(),
+        transport=_Transport(),
+        resolver=_Resolver(),
+        base_url="https://openrouter.example/api/v1",
+    )
+    from ge_core.adapters.model_catalogs import GatewayCatalogSource
 
-    response = await client.get(
-        f"/settings/credentials/{credential_id}/models",
-        headers=as_user(users["contributor"]),
+    source = GatewayCatalogSource(MODEL_PROVIDERS["openrouter"], gateway)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
+        {"openrouter": source}, MODEL_PROVIDERS
+    )
+    try:
+        response = await client.get(
+            f"/settings/credentials/{credential_id}/models",
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+    assert response.status_code == 200, response.text
+    body_json = response.json()
+    assert body_json["freshness"] == "fresh", body_json
+    assert body_json["reason"] is None
+    assert "inclusionai/ling-3.0-flash-sante:free" in {
+        item["provider_model_id"] for item in body_json["items"]
+    }
+
+
+def test_a_credential_whose_row_cannot_list_reports_listing_unsupported() -> None:
+    """488: a row with no catalog kind for the credential is not a provider
+    outage, so the launcher can tell the two apart."""
+    from types import SimpleNamespace
+
+    from ge_api.services.model_catalogs import credential_models_catalog
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+    credential = SimpleNamespace(
+        provider=CredentialProvider.ANTIGRAVITY,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        credential_id=uuid4(),
+    )
+    service = ModelCatalogService({}, MODEL_PROVIDERS)
+
+    catalog = asyncio.run(
+        credential_models_catalog(None, service, credential)  # type: ignore[arg-type]
     )
 
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["items"] == []
-    assert body["freshness"] == "unavailable"
-    assert body["reason"] == "provider_unavailable"
+    assert catalog.reason is CatalogUnavailableReason.LISTING_UNSUPPORTED
 
 
 async def test_credential_models_does_not_call_the_provider_for_a_revoked_credential(
@@ -606,6 +664,25 @@ def test_an_openai_api_key_resolves_to_the_direct_openai_row_not_codex() -> None
 
     assert provider is not None
     assert provider.id == "openai"
+
+
+def test_an_openrouter_api_key_resolves_to_the_openrouter_row() -> None:
+    """Ticket 488: the row declared no catalog credential kinds, so every
+    OpenRouter key's listing answered `provider_unavailable`."""
+    from types import SimpleNamespace
+
+    from ge_api.services.model_catalogs import provider_for_credential
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    service = ModelCatalogService({}, MODEL_PROVIDERS)
+    credential = SimpleNamespace(
+        provider=CredentialProvider.OPENROUTER, kind=CredentialKind.API_KEY
+    )
+
+    provider = provider_for_credential(service, credential)  # type: ignore[arg-type]
+
+    assert provider is not None
+    assert provider.id == "openrouter"
 
 
 async def test_credential_models_uses_the_users_key_not_the_platform_key(
