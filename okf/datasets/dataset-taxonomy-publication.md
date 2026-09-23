@@ -24,8 +24,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-23T00:52:19Z"
-  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, and derive legacy backfill evidence from retained immutable bundles. Validation evidence is recorded in the PR."
+  at: "2026-09-23T01:07:19Z"
+  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles, and freeze and enforce an aggregate classification task budget before model calls. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -130,6 +130,12 @@ Every pipeline activity reloads the requesting user's current database role
 before reading curated task data or using the platform taxonomy credential. A
 requester demoted after enqueue is refused as a terminal pipeline failure before
 a cached report can be reused or a classifier can be called.
+
+Dispatch freezes the admitted definition's task count into Temporal history as
+the classification task budget. Definitions above the platform ceiling of
+10,000 tasks are refused before dispatch, including forced runs. Classification
+then validates the curated manifest against both the frozen budget and the same
+platform ceiling before reusing a cached report or calling either model route.
 
 ## Benchmark discovery
 

@@ -9,6 +9,7 @@ from enum import StrEnum
 OPENROUTER_TAXONOMY_PROVIDER = "openrouter"
 OPENROUTER_JEV_MODEL = "typesafe/jev-1.13"
 OPENROUTER_FALLBACK_MODEL = "openai/gpt-5.4-mini"
+MAX_TAXONOMY_CLASSIFICATION_TASKS = 10_000
 TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v1"
 TAXONOMY_REPORT_FORMAT = "ge.task-taxonomy-classification/v1"
 
@@ -489,6 +490,7 @@ def resolve_classification(
 
 
 __all__ = [
+    "MAX_TAXONOMY_CLASSIFICATION_TASKS",
     "AxisDecision",
     "AxisPolicy",
     "ClassificationError",

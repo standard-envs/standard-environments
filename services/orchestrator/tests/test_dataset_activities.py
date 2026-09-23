@@ -60,6 +60,7 @@ def _workflow_input(
         run_id=run_id,
         definition_id=definition_id,
         definition={} if definition is None else definition,
+        taxonomy_task_budget=100,
     )
 
 

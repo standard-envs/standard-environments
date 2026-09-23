@@ -69,6 +69,7 @@ from ge_core.dataset_pipeline import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
+from ge_core.task_taxonomy import MAX_TAXONOMY_CLASSIFICATION_TASKS
 
 from .dataset_workflow import (
     ClassificationResult,
@@ -735,6 +736,25 @@ class DatasetActivities:
             raise ApplicationError(
                 "taxonomy_manifest_invalid",
                 type="taxonomy_manifest_invalid",
+                non_retryable=True,
+            )
+        tasks = manifest.get("tasks")
+        budget = request.taxonomy_task_budget
+        if (
+            isinstance(budget, bool)
+            or not isinstance(budget, int)
+            or budget < 0
+            or budget > MAX_TAXONOMY_CLASSIFICATION_TASKS
+        ):
+            raise ApplicationError(
+                "taxonomy_task_budget_invalid",
+                type="taxonomy_task_budget_invalid",
+                non_retryable=True,
+            )
+        if not isinstance(tasks, list) or len(tasks) > budget:
+            raise ApplicationError(
+                "taxonomy_task_budget_exceeded",
+                type="taxonomy_task_budget_exceeded",
                 non_retryable=True,
             )
         report_path = context.envelope_root / REPORT_NAME

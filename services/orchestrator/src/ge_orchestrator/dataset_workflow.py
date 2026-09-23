@@ -32,6 +32,9 @@ class DatasetWorkflowInput:
     run_id: str
     definition_id: str
     definition: dict[str, Any] = field(default_factory=dict)
+    # Frozen in Temporal history at dispatch. None supports replay of histories
+    # created before controlled taxonomy, and fails closed before classification.
+    taxonomy_task_budget: int | None = None
     # Off by default: the auto image build runs a dataset's build.sh on the
     # build host, so it stays explicit until isolated workers land (ticket 175).
     auto_publish_images: bool = False

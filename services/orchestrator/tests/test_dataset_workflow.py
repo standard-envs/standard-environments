@@ -57,6 +57,7 @@ def _workflow_input(*, auto_publish_images: bool = False) -> DatasetWorkflowInpu
         run_id=str(uuid4()),
         definition_id=str(uuid4()),
         definition=_definition().model_dump(mode="json"),
+        taxonomy_task_budget=2,
         auto_publish_images=auto_publish_images,
     )
 

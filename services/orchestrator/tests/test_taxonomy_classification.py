@@ -83,7 +83,9 @@ def _retrying_activity(
 
     monkeypatch.setattr(activities, "_context", context)
     monkeypatch.setattr(activities, "_update", update)
-    request = DatasetWorkflowInput(run_id=str(uuid4()), definition_id=str(uuid4()))
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+    )
     return activities, primary, request
 
 
@@ -524,6 +526,7 @@ async def test_activity_persists_and_reuses_the_report(
     request = DatasetWorkflowInput(
         run_id=str(uuid4()),
         definition_id=str(uuid4()),
+        taxonomy_task_budget=2,
     )
 
     first = await activities.classify(request)
@@ -564,6 +567,7 @@ async def test_activity_honors_provider_retry_after(
     request = DatasetWorkflowInput(
         run_id=str(uuid4()),
         definition_id=str(uuid4()),
+        taxonomy_task_budget=2,
     )
 
     with pytest.raises(ApplicationError) as caught:
@@ -572,6 +576,36 @@ async def test_activity_honors_provider_retry_after(
     assert caught.value.type == "taxonomy_provider_rate_limited"
     assert caught.value.next_retry_delay is not None
     assert caught.value.next_retry_delay.total_seconds() == 37
+
+
+@pytest.mark.asyncio
+async def test_activity_refuses_manifest_over_reserved_task_budget_before_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    primary = FakeClassifier(_accepted_response())
+    activities = DatasetActivities(
+        SimpleNamespace(taxonomy_openrouter_api_key=None),
+        taxonomy_primary=primary,
+        taxonomy_fallback=FakeClassifier(_accepted_response()),
+    )
+
+    async def context(request):
+        return SimpleNamespace(envelope_root=tmp_path)
+
+    monkeypatch.setattr(activities, "_context", context)
+    request = DatasetWorkflowInput(
+        run_id=str(uuid4()),
+        definition_id=str(uuid4()),
+        taxonomy_task_budget=1,
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.classify(request)
+
+    assert caught.value.type == "taxonomy_task_budget_exceeded"
+    assert primary.calls == 0
 
 
 @pytest.mark.asyncio
@@ -719,7 +753,11 @@ async def test_activity_adopts_report_installed_by_a_concurrent_attempt(
     )
 
     result = await activities.classify(
-        DatasetWorkflowInput(run_id=str(uuid4()), definition_id=str(uuid4()))
+        DatasetWorkflowInput(
+            run_id=str(uuid4()),
+            definition_id=str(uuid4()),
+            taxonomy_task_budget=2,
+        )
     )
 
     assert result.task_total == 2
