@@ -59,6 +59,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import EnvironmentImage
@@ -120,6 +121,17 @@ class ImageOriginConflict(ValueError):
         self.recorded = recorded
 
 
+async def _recorded(
+    session: AsyncSession, resolved: ResolvedImage
+) -> EnvironmentImage | None:
+    return await session.scalar(
+        sa.select(EnvironmentImage).where(
+            EnvironmentImage.reference == resolved.reference,
+            EnvironmentImage.resolved_digest == resolved.resolved_digest,
+        )
+    )
+
+
 async def record_image(
     session: AsyncSession,
     resolved: ResolvedImage,
@@ -131,53 +143,50 @@ async def record_image(
 ) -> EnvironmentImage:
     """The one writer of `environment_images`: insert on first sight of
     (reference, digest), else promote portability and fill blanks, never demote."""
-    row = await session.scalar(
-        sa.select(EnvironmentImage).where(
-            EnvironmentImage.reference == resolved.reference,
-            EnvironmentImage.resolved_digest == resolved.resolved_digest,
-        )
-    )
+    row = await _recorded(session, resolved)
     if row is None:
         if origin is None:
             raise ImageOriginRequired(resolved.reference)
-        row = EnvironmentImage(
-            reference=resolved.reference,
-            repository=resolved.repository,
-            tag=resolved.tag,
-            registry_host=resolved.registry_host,
-            resolved_digest=resolved.resolved_digest,
-            digest_source=resolved.digest_source,
-            size_bytes=resolved.size_bytes,
-            image_origin=origin,
-            build_context_component_id=build_context_component_id,
-            resolved_on_host=resolved.resolved_on_host,
-            resolution_error=resolved.resolution_error,
+        # Two writers can both see no row (CodeRabbit, PR 485): the insert yields
+        # to a concurrent one on the unique key, and the row that won is read back.
+        await session.execute(
+            pg_insert(EnvironmentImage)
+            .values(
+                reference=resolved.reference,
+                repository=resolved.repository,
+                tag=resolved.tag,
+                registry_host=resolved.registry_host,
+                resolved_digest=resolved.resolved_digest,
+                digest_source=resolved.digest_source,
+                size_bytes=resolved.size_bytes,
+                image_origin=origin,
+                build_context_component_id=build_context_component_id,
+                resolved_on_host=resolved.resolved_on_host,
+                resolution_error=resolved.resolution_error,
+            )
+            .on_conflict_do_nothing(index_elements=["reference", "resolved_digest"])
         )
-        session.add(row)
-    else:
-        if (
-            reject_other_origin
-            and origin is not None
-            and row.image_origin is not origin
-        ):
-            raise ImageOriginConflict(row.image_origin)
-        # containerd resolves a local build to the digest the push later reports
-        # (484): a verified registry replaces parsed coordinates, a publish always.
-        verified = (
-            resolved.registry_host is not None
-            and resolved.digest_source is ImageDigestSource.REGISTRY_DIGEST
-        )
-        if verified and (
-            make_current or row.digest_source is not ImageDigestSource.REGISTRY_DIGEST
-        ):
-            row.registry_host = resolved.registry_host
-            row.repository = resolved.repository
-            row.tag = resolved.tag
-            row.digest_source = ImageDigestSource.REGISTRY_DIGEST
-        if row.size_bytes is None and resolved.size_bytes is not None:
-            row.size_bytes = resolved.size_bytes
-        if row.build_context_component_id is None and build_context_component_id:
-            row.build_context_component_id = build_context_component_id
+        row = await _recorded(session, resolved)
+        assert row is not None, "the insert or the concurrent writer left a row"
+    if reject_other_origin and origin is not None and row.image_origin is not origin:
+        raise ImageOriginConflict(row.image_origin)
+    # containerd resolves a local build to the digest the push later reports
+    # (484): a verified registry replaces parsed coordinates, a publish always.
+    verified = (
+        resolved.registry_host is not None
+        and resolved.digest_source is ImageDigestSource.REGISTRY_DIGEST
+    )
+    if verified and (
+        make_current or row.digest_source is not ImageDigestSource.REGISTRY_DIGEST
+    ):
+        row.registry_host = resolved.registry_host
+        row.repository = resolved.repository
+        row.tag = resolved.tag
+        row.digest_source = ImageDigestSource.REGISTRY_DIGEST
+    if row.size_bytes is None and resolved.size_bytes is not None:
+        row.size_bytes = resolved.size_bytes
+    if row.build_context_component_id is None and build_context_component_id:
+        row.build_context_component_id = build_context_component_id
     if make_current:
         # `registry_image_map` picks the newest `resolved_at`, so a re-recorded
         # digest must become current again for readiness to converge (179).

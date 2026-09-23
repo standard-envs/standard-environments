@@ -511,6 +511,43 @@ async def test_record_image_promotes_portability_and_never_demotes_it(session) -
     assert again.digest_source is ImageDigestSource.REGISTRY_DIGEST
 
 
+async def test_two_writers_recording_one_new_image_at_once_share_the_row(
+    isolated_engine,
+) -> None:
+    # CodeRabbit on PR 485: ingest and a publish can both see no row and the
+    # second flush then failed on the unique key instead of reusing the row.
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    digest = "sha256:" + "a" * 64
+    factory = async_sessionmaker(bind=isolated_engine, expire_on_commit=False)
+    async with factory() as first, factory() as second:
+        winner = await record_image(
+            first, _local_resolution(digest), origin=ImageOrigin.IMPORTED
+        )
+        # The second writer blocks on the first's uncommitted key until it commits.
+        late = asyncio.create_task(
+            record_image(
+                second, _registry_resolution(digest), origin=ImageOrigin.PLATFORM
+            )
+        )
+        await asyncio.sleep(0.3)
+        await first.commit()
+        row = await late
+        assert row.image_id == winner.image_id
+        assert row.image_origin is ImageOrigin.IMPORTED, "the first writer's row"
+        assert row.registry_host == "us-east1-docker.pkg.dev", "and it is promoted"
+        await second.commit()
+        async with factory() as check:
+            count = await check.scalar(
+                sa.select(sa.func.count())
+                .select_from(EnvironmentImage)
+                .where(EnvironmentImage.resolved_digest == digest)
+            )
+        assert count == 1
+
+
 async def test_record_image_needs_an_origin_only_to_create_a_row(session) -> None:
     digest = "sha256:" + "f" * 64
     with pytest.raises(ImageOriginRequired):
