@@ -24,6 +24,7 @@ from ge_api.services.cli_run_artifact_storage import (
     store_cli_trial_artifacts,
 )
 from ge_api.services.cli_run_import import (
+    CliRunImportConflict,
     _recover_snapshot_files,
     _snapshot_files,
     attach_stored_cli_artifacts,
@@ -1361,6 +1362,80 @@ def test_attach_allows_only_the_aggregate_details_snapshot_upgrade(
     assert attach_stored_cli_artifacts(job, trial, stored) is True
     assert trial.artifacts_digest == stored.trial_digest
     assert job.output_dir == str(new)
+
+
+def _synthetic_sidecar_snapshot(root: Path) -> None:
+    """An older import: a synthetic sidecar and no copied assertion list."""
+    (root / "trial/verifier").mkdir(parents=True)
+    (root / "trial/result.json").write_text(
+        json.dumps({"verifier_result": {"rewards": {"reward": 0.5}}})
+    )
+    (root / "trial/verifier/reward.json").write_text('{"reward": 0.5}\n')
+    artifact_storage._reconstruct_missing_reward_details(
+        root / "trial", artifact_storage._SnapshotBudget(1024 * 1024, 100)
+    )
+    assert (root / "trial/verifier/reward-details.json").is_file()
+
+
+def test_attach_allows_a_registered_details_file_to_replace_the_synthetic_sidecar(
+    tmp_path: Path,
+) -> None:
+    old = tmp_path / "old"
+    _synthetic_sidecar_snapshot(old)
+    new = tmp_path / "new"
+    shutil.copytree(old, new)
+    (new / "trial/verifier/reward-details.json").unlink()
+    (new / "trial/verifier/assertion_results.json").write_text(
+        json.dumps(
+            [{"type": "file_exists", "passed": True, "excluded": False, "params": {}}]
+        )
+    )
+
+    job = type("Job", (), {"output_dir": str(old)})()
+    trial = type("Trial", (), {"artifacts_digest": "sha256:" + "a" * 64})()
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest="sha256:" + "b" * 64,
+        trial_digest="sha256:" + "c" * 64,
+        output_dir=new,
+    )
+
+    assert attach_stored_cli_artifacts(job, trial, stored) is True
+    assert job.output_dir == str(new)
+
+
+@pytest.mark.parametrize(
+    "drift",
+    ["real-sidecar", "unregistered-file", "changed-result"],
+)
+def test_attach_refuses_a_sidecar_removal_that_is_not_the_declared_repair(
+    tmp_path: Path, drift: str
+) -> None:
+    old = tmp_path / "old"
+    _synthetic_sidecar_snapshot(old)
+    if drift == "real-sidecar":
+        (old / "trial/verifier/reward-details.json").write_text(
+            '{"reward": {"score": 0.5, "criteria": [{"id": "a", "value": 0.5}]}}\n'
+        )
+    new = tmp_path / "new"
+    shutil.copytree(old, new)
+    (new / "trial/verifier/reward-details.json").unlink()
+    added = "assertion_results.json" if drift != "unregistered-file" else "notes.json"
+    (new / "trial/verifier" / added).write_text("[]\n")
+    if drift == "changed-result":
+        (new / "trial/result.json").write_text(
+            json.dumps({"verifier_result": {"rewards": {"reward": 1.0}}})
+        )
+
+    job = type("Job", (), {"output_dir": str(old)})()
+    trial = type("Trial", (), {"artifacts_digest": "sha256:" + "a" * 64})()
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest="sha256:" + "b" * 64,
+        trial_digest="sha256:" + "c" * 64,
+        output_dir=new,
+    )
+
+    with pytest.raises(CliRunImportConflict):
+        attach_stored_cli_artifacts(job, trial, stored)
 
 
 @pytest.mark.asyncio

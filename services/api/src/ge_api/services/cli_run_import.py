@@ -40,6 +40,7 @@ from ge_api.services.cli_evidence_policy import (
 from ge_api.services.cli_run_artifact_storage import (
     StoredCliTrialArtifacts,
     _is_historical_aggregate_details,
+    historical_aggregate_payload,
     store_cli_trial_artifacts,
 )
 from ge_api.services.cli_run_artifacts import (
@@ -59,6 +60,7 @@ from ge_api.services.trial_artifacts import (
     resolve_retained_output_lease,
 )
 from ge_core.bundle import digest_from_bundle_path
+from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -1068,7 +1070,12 @@ def _aggregate_details_only_upgrade(
     if old_files is None or new_files is None:
         return False
     added = set(new_files) - set(old_files)
-    if len(added) != 1 or set(old_files) - set(new_files):
+    removed = set(old_files) - set(new_files)
+    if removed:
+        return _synthetic_sidecar_replaced(
+            old_files, new_files, new_root, added, removed
+        )
+    if len(added) != 1:
         return False
     if any(new_files[name] != digest for name, digest in old_files.items()):
         return False
@@ -1078,6 +1085,44 @@ def _aggregate_details_only_upgrade(
     if historical_aggregate_details is not None:
         return details_name in historical_aggregate_details
     return _is_historical_aggregate_details(new_root / details_name)
+
+
+def _synthetic_sidecar_replaced(
+    old_files: dict[str, str],
+    new_files: dict[str, str],
+    new_root: Path,
+    added: set[str],
+    removed: set[str],
+) -> bool:
+    """The second declared repair: a synthetic sidecar gives way to a registered
+    details file, and the sidecar's old bytes still reconstruct from result.json."""
+    if len(removed) != 1 or not added:
+        return False
+    [sidecar] = removed
+    suffix = "verifier/reward-details.json"
+    if not sidecar.endswith("/" + suffix):
+        return False
+    prefix = sidecar[: -len(suffix)]
+    registered = {
+        f"{prefix}verifier/{row.filename}"
+        for row in VERIFIER_DETAIL_FORMATS
+        if row.filename != "reward-details.json"
+    }
+    if not added <= registered:
+        return False
+    if any(
+        new_files[name] != digest
+        for name, digest in old_files.items()
+        if name != sidecar
+    ):
+        return False
+    try:
+        payload = historical_aggregate_payload(new_root / prefix)
+    except ValueError:
+        return False
+    if payload is None:
+        return False
+    return hashlib.sha256(payload.encode()).hexdigest() == old_files[sidecar]
 
 
 async def _recover_snapshot_files(
