@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T03:20:12.127099+00:00",
+    "extracted_at": "2026-09-23T03:31:01.645650+00:00",
     "root_path": ".",
     "node_count": 379,
     "edge_count": 916,
@@ -273,12 +273,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-22T20:03:44Z",
+      "timestamp": "2026-09-23T03:29:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "656ac353206821cf9d39471d85af433e2e51265ce756acdbb5d14c4e0ee92c76",
+        "sha256": "d7583f0aae1712ae03e348fc94304a77225d21869d653063b34ccfb61feb898f",
         "word_count": 884,
         "verified_count": 1
       }
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-22T17:05:11Z",
+      "timestamp": "2026-09-23T03:29:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7f3b2dfb3a163c9d44b918a6c07317abbff728072dea62fd56b0d6a0af09da8a",
+        "sha256": "27cd7fce335f65cbfe1c87b0684d16fbb8f22e0237d2fcb1d0ba184caf0a2dee",
         "word_count": 1047,
         "verified_count": 1
       }
@@ -389,12 +389,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-23T03:29:39Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bcdc56157fa1b6cc0f6ebad87c1c8ecfafc221aaa9c7408d056964312e64054c",
+        "sha256": "5c98a28f04cbc1410c8e991a7e5d3994400798b79c5aa8cde479fd62f3ba5539",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -415,12 +415,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-22T21:14:04Z",
+      "timestamp": "2026-09-23T03:29:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5509382fde065567d529396f39350576b5f711d6e32b6a64af96513988a00eb8",
+        "sha256": "7fc7b8ac944319681aa460c7be975c741994fd2c5cbcea0f998d1ef707fb6885",
         "word_count": 762,
         "verified_count": 1
       }
@@ -441,12 +441,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-22T21:14:04Z",
+      "timestamp": "2026-09-23T03:29:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9ea888b8e3c95f939205723f761b24ca8428d486bc21c9dff594e0019d3b7b92",
+        "sha256": "4de9ba68a83a69c69136aa96413c1d93d65b957394165db8fe6932222d21416c",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-22T20:03:44Z",
+      "timestamp": "2026-09-23T03:29:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "00d85bdf5fdd406db38712192fdd518e852a28200e3b9c08b810a684dcc4764c",
+        "sha256": "a7e4c101243c9b035dc4934ea682c4856170449dce321f652fc72643fb415bb4",
         "word_count": 6583,
         "verified_count": 1
       }
@@ -10101,7 +10101,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0009",
-        "line_number": 40,
+        "line_number": 41,
         "raw_target": "adr-0009-explicit-credential-retry.md"
       }
     },
@@ -10115,7 +10115,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 131,
+        "line_number": 132,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -10225,7 +10225,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 145,
+        "line_number": 146,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -10695,7 +10695,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR implementation plan",
-        "line_number": 49,
+        "line_number": 50,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -10709,7 +10709,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "user flows",
-        "line_number": 53,
+        "line_number": 54,
         "raw_target": "auth-byok-user-flows.md"
       }
     },
@@ -10723,7 +10723,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "review ledger",
-        "line_number": 72,
+        "line_number": 73,
         "raw_target": "auth-byok-spec-review.md"
       }
     },
@@ -10737,7 +10737,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Key context",
-        "line_number": 555,
+        "line_number": 556,
         "raw_target": "https://workos.com/docs/vault/key-context"
       }
     },
@@ -10751,7 +10751,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "API-key providers",
-        "line_number": 558,
+        "line_number": 559,
         "raw_target": "https://workos.com/docs/pipes/api-keys"
       }
     },
@@ -10765,7 +10765,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Relay",
-        "line_number": 558,
+        "line_number": 559,
         "raw_target": "https://workos.com/docs/pipes/relay"
       }
     },
@@ -10779,7 +10779,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pricing",
-        "line_number": 561,
+        "line_number": 562,
         "raw_target": "https://cloud.google.com/secret-manager/pricing"
       }
     },
@@ -10793,7 +10793,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Virtual keys",
-        "line_number": 564,
+        "line_number": 565,
         "raw_target": "https://docs.litellm.ai/docs/proxy/virtual_keys"
       }
     },
@@ -10807,7 +10807,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "encryption",
-        "line_number": 564,
+        "line_number": 565,
         "raw_target": "https://docs.litellm.ai/docs/proxy/security_encryption_faq"
       }
     },
@@ -10821,7 +10821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "WorkOS sessions",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://workos.com/docs/authkit/sessions"
       }
     },
@@ -10835,7 +10835,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "reauthentication",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://workos.com/docs/authkit/reauthentication"
       }
     },
@@ -10849,7 +10849,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Vault",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://workos.com/docs/vault"
       }
     },
@@ -10863,7 +10863,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pipes",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://workos.com/docs/pipes"
       }
     },
@@ -10877,7 +10877,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP sessions",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
       }
     },
@@ -10891,7 +10891,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Anthropic credential conditions",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://code.claude.com/docs/en/legal-and-compliance"
       }
     },
@@ -10905,7 +10905,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Codex authentication",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://developers.openai.com/codex/auth"
       }
     },
@@ -10979,7 +10979,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "specification",
-        "line_number": 27,
+        "line_number": 28,
         "raw_target": "auth-byok-run-security-spec.md"
       }
     },
@@ -10993,7 +10993,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "user flows",
-        "line_number": 31,
+        "line_number": 32,
         "raw_target": "auth-byok-user-flows.md"
       }
     },
@@ -11007,7 +11007,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR plan",
-        "line_number": 39,
+        "line_number": 40,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -11081,7 +11081,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR implementation plan",
-        "line_number": 31,
+        "line_number": 32,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -13307,7 +13307,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 467,
+        "line_number": 468,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13321,7 +13321,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 468,
+        "line_number": 469,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13336,7 +13336,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 469,
+        "line_number": 470,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13350,7 +13350,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 469,
+        "line_number": 470,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13364,7 +13364,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 479,
+        "line_number": 480,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13378,7 +13378,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 578,
+        "line_number": 579,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

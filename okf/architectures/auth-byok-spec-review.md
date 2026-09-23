@@ -3,11 +3,12 @@ type: research
 title: "Identity and BYOK Specification Review Ledger"
 description: "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification."
 status: draft
-timestamp: "2026-09-22T21:14:04Z"
+timestamp: "2026-09-23T03:29:39Z"
 tags: [security, byok, specification, review]
 verified:
   by: "controller"
-  at: "2026-09-22T21:14:04Z"
+  at: "2026-09-23T03:29:39Z"
+  details: "PR 473 dependency re-attestation: auth-byok-run-security-spec records that the new grader-only source job lineage contains no credential material and changes no consent, custody, or authorization decision. The review ledger and its open decisions are unchanged."
   method: "ticket 472 (2026-09-22): auth-byok-run-security-spec.md was restamped only (its mapped service.py changed in `_recheck_image_publish`, unrelated to BYOK); re-read this note against it, no body change on either side. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: 423: re-attested with auth-byok-run-security-spec (that doc's only touch was a note re-attestation for an unrelated service.py change); 420: re-attested with auth-byok-run-security-spec; the CheaperInference sync cadence change carries no credential material and does not widen plaintext custody or touch these pages' subject matter; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 422: re-attested with auth-byok-run-security-spec (pending_image_publish_* columns on job_submissions carry no credential material); then as before: PR348 late security review dependency re-attestation: the BYOK boundary preserves optional cache prices and refuses stale queued snapshots without widening plaintext custody. No open decision below changed."
   status: pass
 sources:
