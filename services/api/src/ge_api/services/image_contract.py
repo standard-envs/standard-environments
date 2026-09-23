@@ -82,6 +82,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import EnvironmentImageContractCheck
 from ge_api.services.images import (
+    ImageOriginConflict,
     ImageOriginRequired,
     ResolvedImage,
     parse_reference,
@@ -976,7 +977,9 @@ async def record_contract_check(
             registry_host=registry_host,
         )
     try:
-        image = await record_image(session, resolved, origin=origin)
+        image = await record_image(
+            session, resolved, origin=origin, reject_other_origin=True
+        )
     except ImageOriginRequired:
         raise ContractCheckError(
             f"{report.reference} is not in the index, so recording this "
@@ -984,13 +987,14 @@ async def record_contract_check(
             "without stating where the image came from. Pass an origin "
             "(`--origin imported|platform|composed`), or `--no-record`."
         ) from None
-    if origin is not None and image.image_origin is not origin:
+    except ImageOriginConflict as conflict:
+        assert origin is not None
         raise ContractCheckError(
-            f"{report.reference} is recorded as {image.image_origin.value} and "
+            f"{report.reference} is recorded as {conflict.recorded.value} and "
             f"you said {origin.value}. Lineage is not a checker's to rewrite: "
             "fix the caller, or fix the row, but do not let a capability check "
             "decide whose image this is."
-        )
+        ) from None
 
     image.contract_version = report.contract_version
     image.contract_checked_at = report.checked_at

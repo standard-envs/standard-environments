@@ -112,6 +112,14 @@ class ImageOriginRequired(ValueError):
     """Creating an `environment_images` row needs an origin; reusing one does not."""
 
 
+class ImageOriginConflict(ValueError):
+    """The row records a different origin; raised before anything is written."""
+
+    def __init__(self, recorded: ImageOrigin) -> None:
+        super().__init__(recorded.value)
+        self.recorded = recorded
+
+
 async def record_image(
     session: AsyncSession,
     resolved: ResolvedImage,
@@ -119,6 +127,7 @@ async def record_image(
     origin: ImageOrigin | None,
     build_context_component_id: UUID | None = None,
     make_current: bool = False,
+    reject_other_origin: bool = False,
 ) -> EnvironmentImage:
     """The one writer of `environment_images`: insert on first sight of
     (reference, digest), else promote portability and fill blanks, never demote."""
@@ -146,16 +155,26 @@ async def record_image(
         )
         session.add(row)
     else:
+        if (
+            reject_other_origin
+            and origin is not None
+            and row.image_origin is not origin
+        ):
+            raise ImageOriginConflict(row.image_origin)
         # A containerd host resolves a local build to the manifest digest the
         # push later reports, so the pushed image lands on its local-only row (484).
-        if resolved.registry_host is not None and row.registry_host is None:
+        # A verified registry replaces coordinates nobody verified (a host that
+        # was only parsed from the name), and a publish replaces them outright.
+        verified = (
+            resolved.registry_host is not None
+            and resolved.digest_source is ImageDigestSource.REGISTRY_DIGEST
+        )
+        if verified and (
+            make_current or row.digest_source is not ImageDigestSource.REGISTRY_DIGEST
+        ):
             row.registry_host = resolved.registry_host
             row.repository = resolved.repository
             row.tag = resolved.tag
-        if (
-            resolved.digest_source is ImageDigestSource.REGISTRY_DIGEST
-            and row.digest_source is not ImageDigestSource.REGISTRY_DIGEST
-        ):
             row.digest_source = ImageDigestSource.REGISTRY_DIGEST
         if row.size_bytes is None and resolved.size_bytes is not None:
             row.size_bytes = resolved.size_bytes

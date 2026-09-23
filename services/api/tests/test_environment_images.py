@@ -520,6 +520,30 @@ async def test_record_image_needs_an_origin_only_to_create_a_row(session) -> Non
     assert row.image_origin is ImageOrigin.PLATFORM
 
 
+async def test_a_contract_check_with_the_wrong_origin_leaves_the_row_untouched(
+    session,
+) -> None:
+    from ge_api.services.image_contract import (
+        ContractCheckError,
+        ContractReport,
+        record_contract_check,
+    )
+
+    digest = "sha256:" + "b" * 64
+    row = await record_image(
+        session, _local_resolution(digest), origin=ImageOrigin.PLATFORM
+    )
+    report = ContractReport(reference="ds-env:1", resolved=_registry_resolution(digest))
+
+    with pytest.raises(ContractCheckError, match="Lineage"):
+        await record_contract_check(session, report, origin=ImageOrigin.IMPORTED)
+
+    await session.refresh(row)
+    assert row.digest_source is ImageDigestSource.LOCAL_IMAGE_ID
+    assert row.registry_host is None
+    assert row.image_origin is ImageOrigin.PLATFORM
+
+
 async def test_ingest_reuses_a_registry_backed_row_without_demoting_it(
     session, monkeypatch
 ) -> None:
