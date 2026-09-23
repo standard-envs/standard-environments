@@ -11,7 +11,6 @@ import signal
 import tomllib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol
 
@@ -19,10 +18,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
-from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.db.tables.tasks import Task
-from ge_api.services.images import parse_reference
+from ge_api.services.images import ResolvedImage, parse_reference, record_image
 from ge_api.services.sandbox import (
     ImageLiveness,
     local_image_references,
@@ -223,30 +221,19 @@ async def record_registry_image(
     if host is None:
         raise ImagePublishError("registry_ref_invalid", registry_ref)
     _, local_tag, _ = parse_reference(local_ref)
-    row = await session.scalar(
-        sa.select(EnvironmentImage).where(
-            EnvironmentImage.reference == local_ref,
-            EnvironmentImage.resolved_digest == digest,
-        )
+    await record_image(
+        session,
+        ResolvedImage(
+            reference=local_ref,
+            repository=repository,
+            tag=tag or local_tag,
+            registry_host=host,
+            resolved_digest=digest,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+        ),
+        origin=ImageOrigin.PLATFORM,
+        make_current=True,
     )
-    if row is None:
-        session.add(
-            EnvironmentImage(
-                reference=local_ref,
-                repository=repository,
-                tag=tag or local_tag,
-                registry_host=host,
-                resolved_digest=digest,
-                resolved_at=datetime.now(UTC),
-                digest_source=ImageDigestSource.REGISTRY_DIGEST,
-                image_origin=ImageOrigin.PLATFORM,
-            )
-        )
-    else:
-        # Re-recording a reused digest makes it current again: `registry_image_map`
-        # picks newest `resolved_at`, so without this bump a stale newer row keeps
-        # winning and readiness never converges after a repair (179; PR 230 review).
-        row.resolved_at = datetime.now(UTC)
     return f"{repository}@{digest}"
 
 
