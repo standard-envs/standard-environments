@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T23:12:41.888406+00:00",
+    "extracted_at": "2026-09-23T05:07:23.833757+00:00",
     "root_path": ".",
-    "node_count": 373,
-    "edge_count": 906,
-    "density": 0.006529,
+    "node_count": 379,
+    "edge_count": 916,
+    "density": 0.006394,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -132,13 +132,13 @@
       ],
       "description": "Architectural Decision Record defining the provider-neutral model routing contract, separating OAuth subscription tokens from API keys and enforcing static gate verification.",
       "resource": "packages/ge-core/src/ge_core/ports/model_gateway.py",
-      "timestamp": "2026-09-10T22:15:02Z",
+      "timestamp": "2026-09-22T20:03:44Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "52ce35e06e3f7b007f9888667aa2073532e68169f967cae60a12520776bd0883",
-        "word_count": 411,
+        "sha256": "3bb6ff5ff6880f6d5ae90471d66c562d3d7f09cb52b73240b6ae174c2b334b05",
+        "word_count": 452,
         "verified_count": 1
       }
     },
@@ -220,7 +220,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ea2520c0bf5e233fa2aff8b352c3f5e9889511a9f2667d1f5e3cd93e1ca2a7f8",
+        "sha256": "cec309840a08ee3b86b07aa520863b07fdc8e559c73dc1cd781e37c288a334d4",
         "word_count": 1001,
         "verified_count": 1
       }
@@ -273,12 +273,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-23T03:29:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "92e2084377e9065a282b87cb905ee14ba77c5bd5cf883909e84cb34270cf0b39",
+        "sha256": "d7583f0aae1712ae03e348fc94304a77225d21869d653063b34ccfb61feb898f",
         "word_count": 884,
         "verified_count": 1
       }
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-22T17:24:05Z",
+      "timestamp": "2026-09-23T04:23:42Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0dda8ea8c7c967398bc3ccc20cedc9a76ba8bbe5139de5f5ca9772dc02573059",
+        "sha256": "819bfb089afb17c31cd08b22ac1aee30dd25595b6d64bec57e2d128fc6a3ec80",
         "word_count": 1047,
         "verified_count": 1
       }
@@ -389,12 +389,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bcdc56157fa1b6cc0f6ebad87c1c8ecfafc221aaa9c7408d056964312e64054c",
+        "sha256": "16d7e49096a3638bf26c0a7ef52b0f76dc1e23e5f5b065a40baa5768ea8e63df",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -415,12 +415,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-22T21:14:04Z",
+      "timestamp": "2026-09-23T04:23:42Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5509382fde065567d529396f39350576b5f711d6e32b6a64af96513988a00eb8",
+        "sha256": "536815ad5e07699c89b1056809611ba0f2624b5bb74a79327b013d9ca454faa6",
         "word_count": 762,
         "verified_count": 1
       }
@@ -441,12 +441,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-22T21:14:04Z",
+      "timestamp": "2026-09-23T04:23:42Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9ea888b8e3c95f939205723f761b24ca8428d486bc21c9dff594e0019d3b7b92",
+        "sha256": "44d709f91a0c0334e22580eaea5d4c45ec94a1451de45b671a3ee919fa4db35c",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -615,13 +615,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-22T17:23:53Z",
+      "timestamp": "2026-09-22T20:03:44Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "47163af6fe33136ca0b32f37577b495b312480a9a3f7a14169c47c81d2ea5ea2",
-        "word_count": 2733,
+        "sha256": "97b5d279a8b3ec817e634ef5834a74e790a3df2debb2ed8e2aa76a4be332da31",
+        "word_count": 2786,
         "verified_count": 1
       }
     },
@@ -668,13 +668,13 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-18T18:45:30Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8eeec9a3f9d7156fd5c1529fa7b2df224a15bc163ebee8a789f854ff368699f7",
-        "word_count": 448,
+        "sha256": "4ebe3b52f2ea51fd3e510d2f67168d0366d37243219ac8e7efa4c67963d2625a",
+        "word_count": 490,
         "verified_count": 1
       }
     },
@@ -697,13 +697,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "faf67ea947c4f5fb34a674945ad8cc6c6ce0d56c1615489a6f637cbb7f512162",
-        "word_count": 2497,
+        "sha256": "3130e2061542b631475cdacdf8454744604f81eb018b7f19449c15180d21e0eb",
+        "word_count": 2989,
         "verified_count": 1
       }
     },
@@ -724,13 +724,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-22T23:11:13Z",
+      "timestamp": "2026-09-23T05:01:57Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7cc78a3bda10011727a9db16d3b27c4a53337e6bde3cdb7f82bd543442e58ba9",
-        "word_count": 5244,
+        "sha256": "1488de02a684a80a9653be8e14e996c57803a2180a119de0fac6ef7d31e2b67f",
+        "word_count": 5115,
         "verified_count": 1
       }
     },
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7830bcaeafcbf009811d1d6d169c126771f23d38ba8200d77016b6e92e6114d1",
-        "word_count": 6560,
+        "sha256": "682a40399b8c0fd36774f131b3c75db4edf5b2b26a79ea586902fe6648b4e0a9",
+        "word_count": 6583,
         "verified_count": 1
       }
     },
@@ -782,8 +782,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "51ab826e4d7ade2d55293481c511ac4cec7195971f6102729b0e75f61a845547",
-        "word_count": 7295,
+        "sha256": "5b67a088b801cf282b7ea2c35a3cb46615e05ffd0bb145aa3dde1c0db1f28e06",
+        "word_count": 7390,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -812,13 +812,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-18T17:07:10Z",
+      "timestamp": "2026-09-23T02:22:45Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5226c0aaeefd9baa3c84cd0d314f743c9453a312a04d2dae326c5bf35f96daa5",
-        "word_count": 3775,
+        "sha256": "3a6d22f0d6b824d70f0f0f2ec8735f8ece7e81ac6eb50a5c5ac4220d8e16b803",
+        "word_count": 3951,
         "verified_count": 1
       }
     },
@@ -983,8 +983,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7675e736a6e194bdf59111c55787a41143e89a95d5b5a7d1ec1ff4ec443040af",
-        "word_count": 773,
+        "sha256": "717a394852d63eda3862d9b966b2c8eac3c9e9ee2d74055f2f3635a70318790a",
+        "word_count": 697,
         "verified_count": 1
       }
     },
@@ -1673,12 +1673,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6d7691df9d9f9886f85ffe931962042e5d4093682d5d901a449da7a4289c4097",
+        "sha256": "5d2df02a074e2d885026926aae973f3671ae972222d971dd5030111e39ed1a68",
         "word_count": 3747,
         "verified_count": 1
       }
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-20T20:19:38Z",
+      "timestamp": "2026-09-22T17:05:11Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3d7bca638cb574c0aa1944c5708a2516df3d33140fc3ff7b78ffdad1e579a232",
+        "sha256": "3275f7eba096de3e627854b484680947df9e7fa18caba7838d3d9c42f37abdf6",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -1752,13 +1752,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-20T20:19:38Z",
+      "timestamp": "2026-09-22T20:03:44Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "955dd894425f659c89f020f3eb2a842778bdaa578b479d81e0d4bd31676633b6",
-        "word_count": 1837,
+        "sha256": "a136180a23dd7b12345ac8858ae239178e1a407aeaea63810641b0b542796fea",
+        "word_count": 1909,
         "verified_count": 1
       }
     },
@@ -4115,6 +4115,25 @@
       "metadata": {}
     },
     {
+      "id": "web/src/lib/credential-catalog.ts",
+      "label": "Credential Catalog",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/src/lib/credential-catalog.ts",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/src/lib/credential-catalog.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-core/src/ge_core/models/credential.py",
       "label": "Credential",
       "concept_type": "SourceCode",
@@ -4172,6 +4191,44 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/adapters/provider_sync.py",
+      "label": "Provider Sync",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/provider_sync.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/provider_sync.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py",
+      "label": "Provider Sync Cli",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/provider_sync_cli.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py",
       "label": "Litellm Route Lifecycle",
       "concept_type": "SourceCode",
@@ -4183,6 +4240,63 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/db/gateway_routes_sql.py",
+      "label": "Gateway Routes Sql",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/db/gateway_routes_sql.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/db/gateway_routes_sql.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/migrations/versions/20260922_460_deepseek_provider.py",
+      "label": "20260922 460 Deepseek Provider",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/migrations/versions/20260922_460_deepseek_provider.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/migrations/versions/20260922_460_deepseek_provider.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py",
+      "label": "Provider Http Catalogs",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9285,7 +9399,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway architecture",
-        "line_number": 85,
+        "line_number": 89,
         "raw_target": "../architectures/platform-gateway.md"
       }
     },
@@ -9299,7 +9413,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness matrix",
-        "line_number": 85,
+        "line_number": 89,
         "raw_target": "../architectures/harbor-harness-matrix.md"
       }
     },
@@ -9313,7 +9427,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "credential architecture",
-        "line_number": 85,
+        "line_number": 89,
         "raw_target": "../architectures/oidc-byok-vaulting.md"
       }
     },
@@ -9987,7 +10101,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0009",
-        "line_number": 40,
+        "line_number": 41,
         "raw_target": "adr-0009-explicit-credential-retry.md"
       }
     },
@@ -10001,7 +10115,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 131,
+        "line_number": 132,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -10111,7 +10225,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 145,
+        "line_number": 146,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -10581,7 +10695,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR implementation plan",
-        "line_number": 49,
+        "line_number": 50,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -10595,7 +10709,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "user flows",
-        "line_number": 53,
+        "line_number": 54,
         "raw_target": "auth-byok-user-flows.md"
       }
     },
@@ -10609,7 +10723,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "review ledger",
-        "line_number": 72,
+        "line_number": 73,
         "raw_target": "auth-byok-spec-review.md"
       }
     },
@@ -10623,7 +10737,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Key context",
-        "line_number": 555,
+        "line_number": 556,
         "raw_target": "https://workos.com/docs/vault/key-context"
       }
     },
@@ -10637,7 +10751,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "API-key providers",
-        "line_number": 558,
+        "line_number": 559,
         "raw_target": "https://workos.com/docs/pipes/api-keys"
       }
     },
@@ -10651,7 +10765,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Relay",
-        "line_number": 558,
+        "line_number": 559,
         "raw_target": "https://workos.com/docs/pipes/relay"
       }
     },
@@ -10665,7 +10779,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pricing",
-        "line_number": 561,
+        "line_number": 562,
         "raw_target": "https://cloud.google.com/secret-manager/pricing"
       }
     },
@@ -10679,7 +10793,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Virtual keys",
-        "line_number": 564,
+        "line_number": 565,
         "raw_target": "https://docs.litellm.ai/docs/proxy/virtual_keys"
       }
     },
@@ -10693,7 +10807,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "encryption",
-        "line_number": 564,
+        "line_number": 565,
         "raw_target": "https://docs.litellm.ai/docs/proxy/security_encryption_faq"
       }
     },
@@ -10707,7 +10821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "WorkOS sessions",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://workos.com/docs/authkit/sessions"
       }
     },
@@ -10721,7 +10835,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "reauthentication",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://workos.com/docs/authkit/reauthentication"
       }
     },
@@ -10735,7 +10849,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Vault",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://workos.com/docs/vault"
       }
     },
@@ -10749,7 +10863,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pipes",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://workos.com/docs/pipes"
       }
     },
@@ -10763,7 +10877,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP sessions",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
       }
     },
@@ -10777,7 +10891,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Anthropic credential conditions",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://code.claude.com/docs/en/legal-and-compliance"
       }
     },
@@ -10791,7 +10905,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Codex authentication",
-        "line_number": 567,
+        "line_number": 568,
         "raw_target": "https://developers.openai.com/codex/auth"
       }
     },
@@ -10865,7 +10979,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "specification",
-        "line_number": 27,
+        "line_number": 28,
         "raw_target": "auth-byok-run-security-spec.md"
       }
     },
@@ -10879,7 +10993,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "user flows",
-        "line_number": 31,
+        "line_number": 32,
         "raw_target": "auth-byok-user-flows.md"
       }
     },
@@ -10893,7 +11007,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR plan",
-        "line_number": 39,
+        "line_number": 40,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -10967,7 +11081,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR implementation plan",
-        "line_number": 31,
+        "line_number": 32,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -12244,6 +12358,18 @@
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "packages/ge-core/src/ge_core/models/model_providers.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/model_providers.py"
+      }
+    },
+    {
+      "source": "okf/architectures/harbor-harness-matrix.md",
       "target": "packages/ge-core/src/ge_core/harbor/provider_support.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -12324,7 +12450,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent catalog",
-        "line_number": 61,
+        "line_number": 62,
         "raw_target": "../agents/README.md"
       }
     },
@@ -12338,7 +12464,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 139,
+        "line_number": 147,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -12353,7 +12479,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 139,
+        "line_number": 147,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -12469,6 +12595,18 @@
     },
     {
       "source": "okf/architectures/oidc-byok-vaulting.md",
+      "target": "web/src/lib/credential-catalog.ts",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "web/src/lib/credential-catalog.ts"
+      }
+    },
+    {
+      "source": "okf/architectures/oidc-byok-vaulting.md",
       "target": "packages/ge-core/src/ge_core/models/credential.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -12525,7 +12663,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "foundation runbook",
-        "line_number": 60,
+        "line_number": 62,
         "raw_target": "../runbooks/workos-auth-foundation.md"
       }
     },
@@ -12539,7 +12677,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-VM boundary",
-        "line_number": 89,
+        "line_number": 96,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -12553,7 +12691,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 89,
+        "line_number": 96,
         "raw_target": "security-threat-model.md"
       }
     },
@@ -12567,7 +12705,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 98,
+        "line_number": 105,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -12581,7 +12719,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 104,
+        "line_number": 111,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12595,7 +12733,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 104,
+        "line_number": 111,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12609,7 +12747,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 111,
+        "line_number": 118,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -12699,6 +12837,30 @@
     },
     {
       "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/adapters/provider_sync.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/provider_sync.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
       "target": "packages/ge-core/src/ge_core/models/platform_gateway_providers.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -12707,6 +12869,30 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/models/model_providers.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/model_providers.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/models/credential.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/credential.py"
       }
     },
     {
@@ -12731,6 +12917,42 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/worker/src/ge_worker/service.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "services/api/src/ge_api/db/gateway_routes_sql.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/db/gateway_routes_sql.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "services/api/migrations/versions/20260922_460_deepseek_provider.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/migrations/versions/20260922_460_deepseek_provider.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
       }
     },
     {
@@ -12839,7 +13061,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 303,
+        "line_number": 364,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12853,7 +13075,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 303,
+        "line_number": 364,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12867,7 +13089,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 342,
+        "line_number": 403,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13085,7 +13307,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 478,
+        "line_number": 468,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13099,7 +13321,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 479,
+        "line_number": 469,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13114,7 +13336,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 480,
+        "line_number": 470,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13128,7 +13350,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 480,
+        "line_number": 470,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13142,7 +13364,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 490,
+        "line_number": 480,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13156,7 +13378,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 589,
+        "line_number": 579,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13494,7 +13716,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 518,
+        "line_number": 519,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -13508,7 +13730,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 519,
+        "line_number": 520,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -13522,7 +13744,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 520,
+        "line_number": 521,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -13536,7 +13758,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 521,
+        "line_number": 522,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -13550,7 +13772,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 522,
+        "line_number": 523,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -13564,7 +13786,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 523,
+        "line_number": 524,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -13578,7 +13800,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 524,
+        "line_number": 525,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -13592,7 +13814,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 525,
+        "line_number": 526,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -13606,7 +13828,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 526,
+        "line_number": 527,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -13620,7 +13842,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 527,
+        "line_number": 528,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -13634,7 +13856,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 528,
+        "line_number": 529,
         "raw_target": "https://ourlifeos.ai/"
       }
     },
@@ -13912,7 +14134,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 413,
+        "line_number": 430,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13926,7 +14148,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 413,
+        "line_number": 430,
         "raw_target": "security-threat-model.md"
       }
     },
@@ -18006,7 +18228,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 58,
+        "line_number": 59,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -18020,7 +18242,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "direct harness qualification record",
-        "line_number": 81,
+        "line_number": 82,
         "raw_target": "../agents/qualification-2026-09-10.md"
       }
     },
@@ -18034,7 +18256,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 201,
+        "line_number": 202,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -18048,7 +18270,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 312,
+        "line_number": 313,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -18062,7 +18284,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 375,
+        "line_number": 376,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -18604,6 +18826,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
+      }
+    },
+    {
+      "source": "okf/schemas/agent-roster.md",
+      "target": "packages/ge-core/src/ge_core/models/platform_gateway_providers.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
       }
     },
     {

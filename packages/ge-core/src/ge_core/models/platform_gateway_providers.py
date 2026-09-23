@@ -25,6 +25,9 @@ class PlatformGatewayProvider:
     upstream_model_prefix: str
     catalog_path: str
     model_id_pattern: str
+    #: OpenRouter lists this vendor under the same namespace (460): a bare id on
+    #: the platform route stays OpenRouter's; the row is reached by its own key.
+    shared_with_openrouter: bool = False
 
     def __post_init__(self) -> None:
         if not self.id.isascii() or not self.id or "/" in self.id:
@@ -80,6 +83,17 @@ PLATFORM_GATEWAY_PROVIDERS: Mapping[str, PlatformGatewayProvider] = MappingProxy
                     r"(?:/[a-z0-9][a-z0-9._:-]{0,63})?"
                 ),
             ),
+            #: 460: the first row with a litellm-native upstream provider; its
+            #: `/models` path was recorded live on 2026-09-22.
+            PlatformGatewayProvider(
+                id="deepseek",
+                api_base="https://api.deepseek.com",
+                api_key_env="DEEPSEEK_API_KEY",
+                upstream_model_prefix="deepseek",
+                catalog_path="/models",
+                model_id_pattern=r"[a-z0-9][a-z0-9.-]{0,64}",
+                shared_with_openrouter=True,
+            ),
         )
     }
 )
@@ -104,8 +118,10 @@ def is_platform_gateway_model(model: str) -> bool:
 
 
 def normalize_platform_gateway_model(model: str) -> str:
-    provider_id = model.partition("/")[0]
-    if provider_id in PLATFORM_GATEWAY_PROVIDERS:
+    """The platform route's model: a registered provider's own namespace, unless
+    OpenRouter shares it, in which case the bare id keeps its OpenRouter route."""
+    provider = PLATFORM_GATEWAY_PROVIDERS.get(model.partition("/")[0])
+    if provider is not None and not provider.shared_with_openrouter:
         gateway_provider_for_model(model)
         return model
     return DEFAULT_PLATFORM_GATEWAY_PROVIDER.model_name(model)

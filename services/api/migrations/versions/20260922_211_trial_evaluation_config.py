@@ -1,7 +1,7 @@
 """456: normalized evaluated configuration for comparable benchmark trials.
 
 Revision ID: 211a1b2c3d4e
-Revises: 462a1b2c3d4e
+Revises: 460a1b2c3d4e
 """
 
 from __future__ import annotations
@@ -13,12 +13,26 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "211a1b2c3d4e"
-down_revision: str | None = "462a1b2c3d4e"
+down_revision: str | None = "460a1b2c3d4e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.add_column("job_submissions", sa.Column("source_agent_job_id", sa.Uuid()))
+    op.create_foreign_key(
+        op.f("fk_job_submissions_source_agent_job_id_job_submissions"),
+        "job_submissions",
+        "job_submissions",
+        ["source_agent_job_id"],
+        ["job_id"],
+        ondelete="RESTRICT",
+    )
+    op.create_index(
+        op.f("ix_job_submissions_source_agent_job_id"),
+        "job_submissions",
+        ["source_agent_job_id"],
+    )
     op.add_column(
         "trials",
         sa.Column("evaluation_config", postgresql.JSONB(astext_type=sa.Text())),
@@ -55,3 +69,13 @@ def downgrade() -> None:
     )
     op.drop_column("trials", "evaluation_config_digest")
     op.drop_column("trials", "evaluation_config")
+    op.drop_index(
+        op.f("ix_job_submissions_source_agent_job_id"),
+        table_name="job_submissions",
+    )
+    op.drop_constraint(
+        op.f("fk_job_submissions_source_agent_job_id_job_submissions"),
+        "job_submissions",
+        type_="foreignkey",
+    )
+    op.drop_column("job_submissions", "source_agent_job_id")

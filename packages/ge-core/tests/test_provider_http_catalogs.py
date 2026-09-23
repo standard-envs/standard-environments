@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
+    HTTP_CATALOG_ADAPTERS,
     AnthropicModelsCatalog,
     CheaperInferenceModelsCatalog,
     GoogleModelsCatalog,
+    OpenAICompatibleModelsCatalog,
     OpenAIModelsCatalog,
 )
 from ge_core.models.credential import (
@@ -26,7 +29,7 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -333,6 +336,164 @@ async def test_openai_catalog_filters_to_chat_capable_ids() -> None:
     assert seen_auth["authorization"] == "Bearer sk-oai-live"
     assert [m.provider_model_id for m in result.models] == ["gpt-5.4"]
     assert result.models[0].harbor_model_name == "openai/gpt-5.4"
+
+
+# --- DeepSeek (460): the recorded live `GET /models` body, 2026-09-22. ------
+
+DEEPSEEK_MODELS_BODY = (
+    Path(__file__).parent / "fixtures" / "deepseek-models-2026-09-22.json"
+).read_bytes()
+
+
+async def test_deepseek_catalog_reads_the_recorded_models_body() -> None:
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"],
+        _SecretStore("sk-deepseek-live"),
+        transport=_client(handler),
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert str(seen_requests[0].url) == "https://api.deepseek.com/models"
+    assert seen_requests[0].headers["authorization"] == "Bearer sk-deepseek-live"
+    assert result.freshness is CatalogFreshness.FRESH
+    assert [
+        (m.provider_model_id, m.harbor_model_name, m.display_name)
+        for m in result.models
+    ] == [
+        ("deepseek-flash", "deepseek/deepseek-flash", "DeepSeek-V4.1-Flash"),
+        ("deepseek-v4-pro", "deepseek/deepseek-v4-pro", "DeepSeek-V4-Pro"),
+    ]
+    assert all(m.efforts == ("low", "high", "max") for m in result.models)
+    assert all(m.default_effort == "high" for m in result.models)
+
+
+async def test_deepseek_catalog_rejects_secret_reflection() -> None:
+    """PR 476 round 5 (Codex): a 200 that echoes the key must not reach the
+    roster, as the CheaperInference normalizer already refuses."""
+    secret = "sk-deepseek-reflected-key"
+    document = json.loads(DEEPSEEK_MODELS_BODY)
+    document["data"][0]["name"] = secret
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=document)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"], _SecretStore(secret), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert result.models == ()
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert secret not in repr(result)
+
+
+async def test_deepseek_catalog_prices_each_model_from_the_row() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"], _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.ADMISSION_FRESH,
+    )
+
+    prices = {
+        m.provider_model_id: (
+            m.price.input_usd_per_token,
+            m.price.output_usd_per_token,
+            m.price.observed_at,
+        )
+        for m in result.models
+        if m.price is not None
+    }
+    assert prices == {
+        "deepseek-flash": (
+            Decimal("0.30") / 1_000_000,
+            Decimal("1.20") / 1_000_000,
+            result.observed_at,
+        ),
+        "deepseek-v4-pro": (
+            Decimal("1.32") / 1_000_000,
+            Decimal("3.96") / 1_000_000,
+            result.observed_at,
+        ),
+    }
+
+
+async def test_a_listed_model_the_row_does_not_price_is_not_listed() -> None:
+    document = json.loads(DEEPSEEK_MODELS_BODY)
+    document["data"].append({**document["data"][0], "id": "deepseek-v5-next"})
+    body = json.dumps(document).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"], _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    # Codex, PR 476: an unpriced model would be selectable but never admitted.
+    assert "deepseek-v5-next" not in {m.provider_model_id for m in result.models}
+    assert all(m.price is not None for m in result.models)
+
+
+async def test_deepseek_catalog_refuses_a_shape_the_row_does_not_admit() -> None:
+    document = json.loads(DEEPSEEK_MODELS_BODY)
+    document["data"][0]["id"] = "DeepSeek-Flash"
+    body = json.dumps(document).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"], _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert [m.provider_model_id for m in result.models] == ["deepseek-v4-pro"]
+
+
+def test_every_litellm_byok_row_has_an_http_catalog_adapter() -> None:
+    byok = {
+        provider.id
+        for provider in MODEL_PROVIDERS.values()
+        if provider.delivery is DeliveryMode.LITELLM_BYOK
+    }
+    assert byok <= set(HTTP_CATALOG_ADAPTERS)
+    assert HTTP_CATALOG_ADAPTERS["deepseek"] is OpenAICompatibleModelsCatalog
+
+
+def test_a_byok_row_without_a_catalog_path_gets_no_listing_adapter() -> None:
+    import dataclasses
+
+    from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
+
+    row = dataclasses.replace(MODEL_PROVIDERS["deepseek"], catalog_path=None)
+    assert http_catalog_adapter(row) is None
+    assert http_catalog_adapter(MODEL_PROVIDERS["deepseek"]) is (
+        OpenAICompatibleModelsCatalog
+    )
 
 
 # --- Google: fixture shape cited from the lane-191 brief. --------------------
@@ -1109,3 +1270,98 @@ async def test_list_account_models_marks_a_refresh_with_expired_prices_stale() -
     assert result.freshness is CatalogFreshness.STALE
     assert result.reason is CatalogUnavailableReason.CACHE_EXPIRED
     assert [m.provider_model_id for m in result.models] == ["claude-fable-5.1"]
+
+
+async def test_a_static_price_past_its_verification_window_is_not_re_attested() -> None:
+    """Codex, PR 476: stamping `now` on every listing made a hand-recorded price
+    fresh forever; past `STATIC_PRICE_MAX_AGE` it keeps its verified day."""
+    from dataclasses import replace as dc_replace
+    from datetime import date
+
+    from ge_core.adapters.cheaperinference_catalog import (
+        cheaperinference_price_is_fresh,
+    )
+    from ge_core.models.model_providers import ProviderPrice
+
+    row = MODEL_PROVIDERS["deepseek"]
+    stale_row = dc_replace(
+        row,
+        static_prices=tuple(
+            ProviderPrice(
+                p.slug,
+                p.input_usd_per_million,
+                p.output_usd_per_million,
+                date(2026, 1, 1),
+            )
+            for p in row.static_prices
+        ),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        stale_row, _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    observed = {m.price.observed_at for m in result.models if m.price is not None}
+    assert observed == {datetime(2026, 1, 1, tzinfo=UTC)}
+    assert not any(cheaperinference_price_is_fresh(when) for when in observed)
+    # Codex round 2: the roster must not offer what admission will refuse.
+    assert {m.availability_reason for m in result.models} == {
+        CatalogUnavailableReason.CACHE_EXPIRED
+    }
+    assert not any(m.available for m in result.models)
+
+
+async def test_a_re_attested_static_price_never_outlives_its_verification_cutoff() -> (
+    None
+):
+    """Codex round 2: a listing just before the cutoff must not grant a fresh
+    24 hours past it; the stamp is capped at cutoff minus the admission window."""
+    from dataclasses import replace as dc_replace
+
+    from ge_core.adapters.cheaperinference_catalog import (
+        PRICE_MAX_AGE,
+        cheaperinference_price_is_fresh,
+    )
+    from ge_core.adapters.provider_http_catalogs import STATIC_PRICE_MAX_AGE
+    from ge_core.models.model_providers import ProviderPrice
+
+    # Cutoff is tomorrow 00:00 UTC at any run time: in the future, under a day away.
+    verified_on = (datetime.now(UTC) - STATIC_PRICE_MAX_AGE).date() + timedelta(days=1)
+    row = MODEL_PROVIDERS["deepseek"]
+    edge_row = dc_replace(
+        row,
+        static_prices=tuple(
+            ProviderPrice(
+                p.slug, p.input_usd_per_million, p.output_usd_per_million, verified_on
+            )
+            for p in row.static_prices
+        ),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        edge_row, _SecretStore(), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.DEEPSEEK),
+        FreshnessRequirement.ADMISSION_FRESH,
+    )
+
+    cutoff = (
+        datetime.combine(verified_on, datetime.min.time(), UTC) + STATIC_PRICE_MAX_AGE
+    )
+    for model in result.models:
+        assert model.price is not None
+        assert model.price.observed_at == cutoff - PRICE_MAX_AGE
+        assert not cheaperinference_price_is_fresh(
+            model.price.observed_at, now=cutoff + timedelta(minutes=1)
+        )

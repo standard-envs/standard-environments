@@ -2980,6 +2980,7 @@
           "google",
           "openrouter",
           "cheaperinference",
+          "deepseek",
           "antigravity",
           "self_hosted"
         ],
@@ -5723,6 +5724,9 @@
             "title": "Agent Options",
             "type": "object"
           },
+          "credential_source": {
+            "$ref": "#/components/schemas/CredentialSource"
+          },
           "digest": {
             "pattern": "^sha256:[0-9a-f]{64}$",
             "title": "Digest",
@@ -5747,6 +5751,17 @@
             "title": "Model Provider",
             "type": "string"
           },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
           "reasoning_effort": {
             "title": "Reasoning Effort",
             "type": "string"
@@ -5759,6 +5774,7 @@
           "harness",
           "harness_version",
           "reasoning_effort",
+          "credential_source",
           "judge"
         ],
         "title": "EvaluationConfigurationRead",
@@ -5772,6 +5788,16 @@
             "title": "Backend",
             "type": "string"
           },
+          "credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "effort": {
             "title": "Effort",
             "type": "string"
@@ -5779,6 +5805,17 @@
           "model": {
             "title": "Model",
             "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
           }
         },
         "required": [

@@ -1,5 +1,27 @@
+from uuid import uuid4
+
+import pytest
+
 from ge_api.db.tables import Trial
-from ge_api.services.evaluation_config import evaluation_config
+from ge_api.services.evaluation_config import (
+    evaluation_config,
+    judge_credential_exposed_to_agent,
+    judge_model_exposed_to_agent,
+)
+from ge_core.harbor.provider_support import (
+    gateway_channel_for,
+)
+from ge_core.models.credential import CredentialProvider
+from ge_core.models.market import CredentialSource
+from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
+
+
+def resolved_config(trial: dict, **kwargs):
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.BYO_API_KEY,
+        **kwargs,
+    )
 
 
 def test_unresolved_configuration_uses_database_null() -> None:
@@ -18,23 +40,477 @@ def payload(*, effort: str | None = "high", version: str | None = "1.2.3") -> di
         },
         "config": {
             "agent": {
-                "kwargs": {
-                    **kwargs,
-                    "permission_mode": "dangerously-public-secret",
-                }
+                "kwargs": kwargs,
             }
         },
     }
 
 
-def test_configuration_is_stable_and_keeps_only_admitted_options() -> None:
-    first = evaluation_config(
-        payload(),
-        judge_env={"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.5"},
+def retained_config_payload() -> dict:
+    trial = payload()
+    trial["config"]["agent"].update(
+        {
+            "name": "claude-code",
+            "model_name": "anthropic/claude-sonnet-5",
+            "import_path": None,
+            "n_concurrent": None,
+            "concurrency_group": None,
+            "skills": [],
+            "override_timeout_sec": None,
+            "override_setup_timeout_sec": None,
+            "max_timeout_sec": None,
+            "resume_trajectory": False,
+            "load_trajectory": None,
+            "extra_allowed_hosts": [],
+            "env": {"ANTHROPIC_API_KEY": "[redacted:anthropic-api-key]"},
+            "mcp_servers": [],
+        }
     )
-    second = evaluation_config(
-        payload(),
+    return trial
+
+
+def test_default_retained_agent_controls_remain_comparable() -> None:
+    projected = resolved_config(retained_config_payload())
+
+    assert projected is not None
+    assert projected[0]["agent_options"] == {
+        "max_turns": 12,
+        "reasoning_effort": "high",
+    }
+    assert "ANTHROPIC_API_KEY" not in str(projected[0])
+    assert "redacted" not in str(projected[0])
+
+    placeholder = retained_config_payload()
+    placeholder["config"]["agent"]["env"]["ANTHROPIC_API_KEY"] = "${ANTHROPIC_API_KEY}"
+    projected_placeholder = resolved_config(placeholder)
+    assert projected_placeholder is not None
+    assert "ANTHROPIC_API_KEY" not in str(projected_placeholder[0])
+
+
+def test_non_default_agent_controls_leave_configuration_unresolved() -> None:
+    controls = (
+        ("skills", ["reviewer"]),
+        ("mcp_servers", [{"name": "clock"}]),
+        ("extra_allowed_hosts", ["example.com"]),
+        ("resume_trajectory", True),
+        ("load_trajectory", "trajectory.json"),
+        ("override_timeout_sec", 60),
+        ("override_setup_timeout_sec", 60),
+        ("max_timeout_sec", 600),
+    )
+    for name, value in controls:
+        trial = retained_config_payload()
+        trial["config"]["agent"][name] = value
+
+        assert resolved_config(trial) is None
+
+
+def test_non_default_top_level_controls_leave_configuration_unresolved() -> None:
+    controls = (
+        ("extra_instruction_paths", ["instructions.md"]),
+        ("extra_instructions", ["change the task"]),
+        ("agent_timeout_multiplier", 2.0),
+        ("timeout_multiplier", 2.0),
+        ("artifacts", ["secret.txt"]),
+        ("user_agent", "custom-runner"),
+    )
+    for name, value in controls:
+        trial = retained_config_payload()
+        trial["config"][name] = value
+
+        assert resolved_config(trial) is None
+
+
+def test_non_default_environment_controls_leave_configuration_unresolved() -> None:
+    trial = retained_config_payload()
+    trial["config"]["environment"] = {
+        "type": "docker",
+        "override_cpus": 8,
+    }
+
+    assert resolved_config(trial) is None
+
+
+def test_source_build_environment_projects_no_private_values() -> None:
+    trial = retained_config_payload()
+    job_id = uuid4()
+    trial["config"]["environment"] = {
+        "type": "docker",
+        "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+        "kwargs": {
+            "source_build_state": f"/var/lib/ge/.image-builds/{job_id}",
+            "source_build_images": {"base": "registry.example/base@sha256:abc"},
+            "source_build_registry_hosts": ["registry.example"],
+            "source_build_gcp_registry_host": None,
+            "source_build_registry_token_path": "/tmp/private-token",
+        },
+    }
+
+    projected = resolved_config(trial)
+
+    assert projected is not None
+    assert projected[0]["environment"] == {"type": "docker", "source_build": True}
+    assert "/var/lib/ge/jobs" not in str(projected[0])
+    assert "registry.example" not in str(projected[0])
+    assert "private-token" not in str(projected[0])
+
+
+def test_default_environment_is_projected_and_unsafe_source_build_is_rejected() -> None:
+    trial = retained_config_payload()
+    projected = resolved_config(trial)
+    assert projected is not None
+    assert projected[0]["environment"] == {"type": "docker", "source_build": False}
+
+    trial["config"]["environment"] = {"type": "gke"}
+    non_docker = resolved_config(trial)
+    assert non_docker is not None
+    assert non_docker[0]["environment"] == {"type": "gke", "source_build": False}
+    assert non_docker[1] != projected[1]
+
+    unsafe_environments = (
+        {"type": "docker", "force_build": True},
+        {"type": "docker", "import_path": "contributor.module:Environment"},
+        {
+            "type": "docker",
+            "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+            "kwargs": {"source_build_state": "/tmp/state"},
+        },
+        {
+            "type": "docker",
+            "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+            "kwargs": {
+                "source_build_state": "relative/state",
+                "source_build_images": {},
+                "source_build_registry_hosts": [],
+                "source_build_gcp_registry_host": None,
+                "source_build_registry_token_path": None,
+            },
+        },
+        {
+            "type": "docker",
+            "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+            "kwargs": {
+                "source_build_state": "/tmp/state",
+                "source_build_images": {},
+                "source_build_registry_hosts": [],
+                "source_build_gcp_registry_host": None,
+                "source_build_registry_token_path": None,
+                "extra": "unsafe",
+            },
+        },
+    )
+    for environment in unsafe_environments:
+        trial["config"]["environment"] = environment
+        assert resolved_config(trial) is None
+
+
+def test_platform_gateway_route_env_is_admitted_without_becoming_identity() -> None:
+    trial = retained_config_payload()
+    trial["config"]["agent"]["env"] = {
+        "ANTHROPIC_API_KEY": "[redacted:anthropic-api-key]",
+        "ANTHROPIC_BASE_URL": "https://gateway.example.test",
+    }
+    verifier_channel = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
+    verifier_env = verifier_channel.runtime_env(
+        key="unused", base_url="https://gateway.example.test"
+    )
+    verifier_env[verifier_channel.api_key_env] = "[redacted:openai-api-key]"
+    trial["config"]["verifier"] = {"env": verifier_env}
+
+    projected = evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        uses_gateway_route=True,
+    )
+
+    assert projected is not None
+    assert "ANTHROPIC_BASE_URL" not in str(projected[0])
+    assert "gateway.example.test" not in str(projected[0])
+
+    assert resolved_config(trial) is None
+
+
+def test_gateway_route_provenance_is_independent_of_credential_source() -> None:
+    trial = retained_config_payload()
+    channel = gateway_channel_for("claude-code")
+    agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[channel.api_key_env] = "[redacted:anthropic-api-key]"
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    trial["config"]["agent"]["env"] = agent_env
+
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            uses_gateway_route=True,
+        )
+        is not None
+    )
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            uses_gateway_route=False,
+        )
+        is None
+    )
+
+
+def test_gateway_judge_requires_persisted_route() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    route_judge = {
+        "REWARDKIT_JUDGE": "openai/cheaperinference/gpt-5.5",
+    }
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            judge_env=route_judge,
+            uses_gateway_route=False,
+        )
+        is None
+    )
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            judge_env=route_judge,
+            uses_gateway_route=True,
+        )
+        is not None
+    )
+
+
+def test_additional_gateway_judge_model_exposure_requires_comparability() -> None:
+    fresh_job = {"agents": [{"name": "claude-code"}]}
+    grader_job = {"source_jobs": [{"source_job_id": "job"}]}
+    assert judge_model_exposed_to_agent(
+        fresh_job, model="openai/agent", judge_model="openai/judge"
+    )
+    assert not judge_model_exposed_to_agent(
+        fresh_job, model="openai/agent", judge_model="openai/agent"
+    )
+    assert not judge_model_exposed_to_agent(
+        grader_job, model="openai/agent", judge_model="openai/judge"
+    )
+    assert (
+        evaluation_config(
+            payload(),
+            credential_source=CredentialSource.BYO_API_KEY,
+            judge_model_exposed=True,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "credential_source", (CredentialSource.PLATFORM, CredentialSource.BYO_API_KEY)
+)
+@pytest.mark.parametrize("harness", ("kimi-code", "grok-build", "openclaw", "vibe"))
+def test_platform_gateway_env_requires_the_complete_channel_shape(
+    harness: str, credential_source: CredentialSource
+) -> None:
+    channel = gateway_channel_for(harness)
+    gateway_model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[channel.api_key_env] = f"${{{channel.api_key_env}}}"
+    trial = {
+        "agent_info": {
+            "name": harness,
+            "version": "0.22.0",
+            "model_info": {
+                "provider": channel.harbor_provider,
+                "name": channel.reported_model(gateway_model),
+            },
+        },
+        "config": {
+            "agent": {
+                "name": harness,
+                "model_name": channel.harbor_model(gateway_model),
+                "env": agent_env,
+                "kwargs": channel.agent_kwargs_for(
+                    base_url="https://gateway.test", gateway_model=gateway_model
+                ),
+            }
+        },
+    }
+    assert evaluation_config(
+        trial,
+        credential_source=credential_source,
+        uses_gateway_route=True,
+    )
+
+    required_keys = [channel.base_url_env, channel.api_key_env]
+    if channel.extra_env:
+        required_keys.append(next(iter(channel.extra_env)))
+    for key in required_keys:
+        incomplete = {**agent_env}
+        incomplete.pop(key)
+        trial["config"]["agent"]["env"] = incomplete
+        assert (
+            evaluation_config(
+                trial,
+                credential_source=credential_source,
+                uses_gateway_route=True,
+            )
+            is None
+        )
+
+
+@pytest.mark.parametrize("harness", ("kimi-code", "grok-build", "openclaw", "vibe"))
+def test_fixed_gateway_injections_are_validated_without_becoming_identity(
+    harness: str,
+) -> None:
+    gateway_model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    channel = gateway_channel_for(harness)
+    verifier_channel = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
+    agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[channel.api_key_env] = (
+        f"[redacted:{channel.api_key_env.lower().replace('_', '-')}]"
+    )
+    verifier_env = verifier_channel.runtime_env(
+        key="unused", base_url="https://gateway.test"
+    )
+    verifier_env[verifier_channel.api_key_env] = (
+        f"[redacted:{verifier_channel.api_key_env.lower().replace('_', '-')}]"
+    )
+    trial = {
+        "agent_info": {
+            "name": harness,
+            "version": "0.22.0",
+            "model_info": {
+                "provider": channel.harbor_provider,
+                "name": channel.reported_model(gateway_model),
+            },
+        },
+        "config": {
+            "agent": {
+                "name": harness,
+                "model_name": channel.harbor_model(gateway_model),
+                "env": agent_env,
+                "kwargs": channel.agent_kwargs_for(
+                    base_url="https://gateway.test", gateway_model=gateway_model
+                ),
+            },
+            "verifier": {"env": verifier_env},
+        },
+    }
+
+    projected = evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        uses_gateway_route=True,
+    )
+
+    assert projected is not None
+    assert projected[0]["agent_options"] == {}
+    assert "gateway.test" not in str(projected[0])
+    if channel.extra_env:
+        tampered_env = next(iter(channel.extra_env))
+        trial["config"]["agent"]["env"][tampered_env] = "contributor-value"
+        assert (
+            evaluation_config(
+                trial,
+                credential_source=CredentialSource.PLATFORM,
+                uses_gateway_route=True,
+            )
+            is None
+        )
+    elif channel.agent_kwargs:
+        tampered_kwarg = next(iter(channel.agent_kwargs))
+        trial["config"]["agent"]["kwargs"][tampered_kwarg] = "contributor-value"
+        assert (
+            evaluation_config(
+                trial,
+                credential_source=CredentialSource.PLATFORM,
+                uses_gateway_route=True,
+            )
+            is None
+        )
+
+
+@pytest.mark.parametrize(
+    ("harness", "provider", "model", "path_name", "filename"),
+    (
+        ("codex", "openai", "gpt-5.5", "CODEX_AUTH_JSON_PATH", "codex-auth.json"),
+        (
+            "antigravity-cli",
+            "antigravity",
+            "gemini-3.8-flash-high",
+            "AGY_AUTH_JSON_PATH",
+            "agy-auth.json",
+        ),
+    ),
+)
+def test_runner_owned_oauth_paths_are_admitted_only_for_the_matching_route(
+    harness: str,
+    provider: str,
+    model: str,
+    path_name: str,
+    filename: str,
+) -> None:
+    path = f"/var/lib/ge/jobs/{uuid4()}/secrets/{filename}"
+    trial = {
+        "agent_info": {
+            "name": harness,
+            "version": "0.22.0",
+            "model_info": {"provider": provider, "name": model},
+        },
+        "config": {
+            "agent": {
+                "name": harness,
+                "model_name": f"{provider}/{model}",
+                "env": {path_name: path},
+            }
+        },
+    }
+
+    assert (
+        evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH)
+        is not None
+    )
+    assert (
+        evaluation_config(trial, credential_source=CredentialSource.BYO_API_KEY) is None
+    )
+    trial["config"]["agent"]["env"][path_name] = f"/contributor/secrets/{filename}"
+    assert (
+        evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH) is None
+    )
+
+
+def test_unknown_agent_controls_and_non_placeholder_env_are_unresolved() -> None:
+    unknown = retained_config_payload()
+    unknown["config"]["agent"]["execution_mode"] = "custom"
+    assert resolved_config(unknown) is None
+
+    exposed = retained_config_payload()
+    exposed["config"]["agent"]["env"]["ANTHROPIC_API_KEY"] = "secret-value"
+    assert resolved_config(exposed) is None
+
+    mismatched = retained_config_payload()
+    mismatched["config"]["agent"]["env"]["ANTHROPIC_API_KEY"] = "${OPENAI_API_KEY}"
+    assert resolved_config(mismatched) is None
+
+
+def test_agent_name_must_match_the_recorded_harness() -> None:
+    trial = retained_config_payload()
+    trial["config"]["agent"]["name"] = "other-agent"
+
+    assert resolved_config(trial) is None
+
+
+def test_configuration_is_stable_and_keeps_admitted_options() -> None:
+    configured = payload()
+    first = resolved_config(
+        configured,
+        judge_env={"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.5"},
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+    )
+    second = resolved_config(
+        configured,
         judge_env={"REWARDKIT_MODEL": "gpt-5.5", "REWARDKIT_JUDGE": "codex"},
+        judge_credential_source=CredentialSource.BYO_API_KEY,
     )
 
     assert first == second
@@ -42,12 +518,25 @@ def test_configuration_is_stable_and_keeps_only_admitted_options() -> None:
     document, digest = first
     assert document["reasoning_effort"] == "high"
     assert document["agent_options"] == {"max_turns": 12, "reasoning_effort": "high"}
-    assert "permission_mode" not in str(document)
     assert digest.startswith("sha256:")
 
 
+def test_untracked_agent_options_leave_configuration_unresolved() -> None:
+    trial = payload()
+    trial["config"]["agent"]["kwargs"]["permission_mode"] = "dangerously-public-secret"
+
+    assert resolved_config(trial) is None
+
+
+def test_malformed_agent_options_leave_configuration_unresolved() -> None:
+    malformed = payload()
+    malformed["config"]["agent"]["kwargs"] = "invalid"
+
+    assert resolved_config(malformed) is None
+
+
 def test_absent_effort_is_the_provider_default() -> None:
-    projected = evaluation_config(payload(effort=None))
+    projected = resolved_config(payload(effort=None))
 
     assert projected is not None
     assert projected[0]["reasoning_effort"] == "provider_default"
@@ -56,36 +545,38 @@ def test_absent_effort_is_the_provider_default() -> None:
 def test_admitted_options_are_canonicalized_or_rejected() -> None:
     spelled = payload()
     spelled["config"]["agent"]["kwargs"]["max_turns"] = "0012"
-    projected = evaluation_config(spelled)
+    projected = resolved_config(spelled)
 
     assert projected is not None
     assert projected[0]["agent_options"]["max_turns"] == 12
 
     nested = payload()
     nested["config"]["agent"]["kwargs"]["max_turns"] = {"not": "scalar"}
-    assert evaluation_config(nested) is None
+    assert resolved_config(nested) is None
 
     excessive = payload()
     excessive["config"]["agent"]["kwargs"]["max_turns"] = 10_000_001
-    assert evaluation_config(excessive) is None
+    assert resolved_config(excessive) is None
 
 
 def test_codex_judge_effort_changes_the_configuration_identity() -> None:
-    low = evaluation_config(
+    low = resolved_config(
         payload(),
         judge_env={
             "REWARDKIT_JUDGE": "codex",
             "REWARDKIT_MODEL": "gpt-5.2",
             "CODEX_MODEL_EFFORT": "low",
         },
+        judge_credential_source=CredentialSource.BYO_OAUTH,
     )
-    ultra = evaluation_config(
+    ultra = resolved_config(
         payload(),
         judge_env={
             "REWARDKIT_JUDGE": "codex",
             "REWARDKIT_MODEL": "gpt-5.2",
             "CODEX_MODEL_EFFORT": "ultra",
         },
+        judge_credential_source=CredentialSource.BYO_OAUTH,
     )
 
     assert low is not None and ultra is not None
@@ -95,9 +586,19 @@ def test_codex_judge_effort_changes_the_configuration_identity() -> None:
 
 
 def test_harness_version_and_judge_change_compatibility() -> None:
-    original = evaluation_config(payload())
-    changed_version = evaluation_config(payload(version="1.2.4"))
-    changed_judge = evaluation_config(payload(), judge_env={"REWARDKIT_JUDGE": "agy"})
+    original_payload = payload()
+    changed_version_payload = payload(version="1.2.4")
+    changed_judge_payload = payload()
+    original = resolved_config(original_payload)
+    changed_version = resolved_config(changed_version_payload)
+    changed_judge = resolved_config(
+        changed_judge_payload,
+        judge_env={
+            "REWARDKIT_JUDGE": "agy",
+            "REWARDKIT_MODEL": "gemini-3.7-flash",
+        },
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
 
     assert original is not None
     assert changed_version is not None
@@ -106,7 +607,7 @@ def test_harness_version_and_judge_change_compatibility() -> None:
 
 
 def test_unapproved_historical_judge_values_are_never_projected() -> None:
-    projected = evaluation_config(
+    projected = resolved_config(
         payload(),
         judge_env={
             "REWARDKIT_JUDGE": "secret-token",
@@ -118,14 +619,40 @@ def test_unapproved_historical_judge_values_are_never_projected() -> None:
 
 
 def test_non_mapping_historical_payload_is_unresolved() -> None:
-    assert evaluation_config([]) is None  # type: ignore[arg-type]
+    assert resolved_config([]) is None  # type: ignore[arg-type]
 
 
 def test_missing_observed_version_is_not_comparable() -> None:
-    assert evaluation_config(payload(version=None)) is None
+    assert resolved_config(payload(version=None)) is None
 
 
-def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None:
+@pytest.mark.parametrize("version", ("unknown", " Unknown ", "UNKNOWN"))
+def test_unknown_observed_version_is_not_comparable(version: str) -> None:
+    assert resolved_config(payload(version=version)) is None
+
+
+def test_task_default_judge_credential_provider_changes_identity() -> None:
+    common = {"judge_credential_source": CredentialSource.BYO_API_KEY}
+    openai = resolved_config(
+        payload(),
+        judge_credential_provider=CredentialProvider.OPENAI,
+        **common,
+    )
+    anthropic = resolved_config(
+        payload(),
+        judge_credential_provider=CredentialProvider.ANTHROPIC,
+        **common,
+    )
+    missing = resolved_config(payload(), **common)
+
+    assert openai is not None and anthropic is not None
+    assert openai[0]["judge"]["credential_provider"] == "openai"
+    assert anthropic[0]["judge"]["credential_provider"] == "anthropic"
+    assert openai[1] != anthropic[1]
+    assert missing is None
+
+
+def test_self_hosted_agent_identity_is_unresolved_without_content_fingerprint() -> None:
     alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
     trial = payload()
     trial["agent_info"] = {
@@ -134,16 +661,272 @@ def test_self_hosted_requested_identity_accepts_null_observed_provider() -> None
         "model_info": {"name": alias, "provider": None},
     }
     trial["config"]["agent"]["model_name"] = alias
+    trial["config"]["agent"]["kwargs"] = {}
 
-    projected = evaluation_config(trial)
-
-    assert projected is not None
-    assert projected[0]["model_provider"] == "self-hosted"
-    assert projected[0]["model_name"] == alias
+    assert resolved_config(trial, model_quantization="Q4_K_M") is None
 
 
 def test_requested_route_must_match_observed_model_evidence() -> None:
     trial = payload()
     trial["config"]["agent"]["model_name"] = "anthropic/claude-opus-5"
 
-    assert evaluation_config(trial) is None
+    assert resolved_config(trial) is None
+
+
+@pytest.mark.parametrize(
+    "alias", ("sonnet", "opus", "best", "default", "anthropic/sonnet", "anthropic/opus")
+)
+def test_moving_anthropic_aliases_are_not_stable_resolved_evidence(alias: str) -> None:
+    trial = payload()
+    trial["agent_info"]["model_info"] = {
+        "provider": "anthropic",
+        "name": alias,
+    }
+    trial["config"]["agent"]["model_name"] = (
+        alias if "/" in alias else f"anthropic/{alias}"
+    )
+
+    assert resolved_config(trial, resolved_model_name=alias) is None
+
+
+def test_direct_cli_identity_uses_the_provider_registry() -> None:
+    trial = {
+        "agent_info": {
+            "name": "antigravity-cli",
+            "version": "0.22.0",
+            "model_info": {
+                "provider": "antigravity",
+                "name": "gemini-3.8-flash-high",
+            },
+        },
+        "config": {
+            "agent": {
+                "model_name": "antigravity/gemini-3.8-flash-high",
+            }
+        },
+    }
+
+    projected = resolved_config(trial)
+
+    assert projected is not None
+    assert projected[0]["model_provider"] == "antigravity"
+    assert projected[0]["model_name"] == "gemini-3.8-flash-high"
+
+
+def test_funding_source_changes_configuration_identity() -> None:
+    trial = payload()
+
+    oauth = evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH)
+    api_key = evaluation_config(trial, credential_source=CredentialSource.BYO_API_KEY)
+
+    assert oauth is not None and api_key is not None
+    assert oauth[0]["credential_source"] == "byo_oauth"
+    assert api_key[0]["credential_source"] == "byo_api_key"
+    assert oauth[1] != api_key[1]
+
+
+def test_unknown_funding_source_leaves_configuration_unresolved() -> None:
+    assert evaluation_config(payload()) is None
+
+
+def test_judge_credential_exposure_leaves_configuration_unresolved() -> None:
+    assert resolved_config(payload(), judge_credential_exposed=True) is None
+    assert judge_credential_exposed_to_agent(
+        "gcpbatch",
+        {"agents": [{"name": "codex"}]},
+        has_judge_credential=True,
+    )
+    assert not judge_credential_exposed_to_agent(
+        "gcpbatch",
+        {"source_jobs": [{"action": "regrade"}]},
+        has_judge_credential=True,
+    )
+    assert not judge_credential_exposed_to_agent(
+        "awsbatch",
+        {"agents": [{"name": "codex"}]},
+        has_judge_credential=True,
+    )
+
+
+def test_moving_claude_judge_alias_leaves_configuration_unresolved() -> None:
+    for alias in ("sonnet", "best", "default"):
+        assert (
+            resolved_config(
+                payload(),
+                judge_env={
+                    "REWARDKIT_JUDGE": "claude-code",
+                    "REWARDKIT_MODEL": alias,
+                },
+                judge_credential_source=CredentialSource.BYO_OAUTH,
+            )
+            is None
+        )
+
+    pinned = resolved_config(
+        payload(),
+        judge_env={
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "claude-sonnet-4-6",
+        },
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+    assert pinned is not None
+    assert pinned[0]["judge"]["model"] == "claude-sonnet-4-6"
+
+
+def test_cli_judge_without_an_explicit_model_is_unresolved() -> None:
+    for judge, credential_source in (
+        ("codex", CredentialSource.BYO_OAUTH),
+        ("claude-code", CredentialSource.BYO_OAUTH),
+        ("agy", CredentialSource.BYO_OAUTH),
+    ):
+        assert (
+            resolved_config(
+                payload(),
+                judge_env={"REWARDKIT_JUDGE": judge},
+                judge_credential_source=credential_source,
+            )
+            is None
+        )
+
+
+def test_judge_funding_source_changes_configuration_identity() -> None:
+    judge_env = {
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "gpt-5.5",
+    }
+
+    oauth = resolved_config(
+        payload(),
+        judge_env=judge_env,
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+    api_key = resolved_config(
+        payload(),
+        judge_env=judge_env,
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    assert oauth is not None and api_key is not None
+    assert oauth[0]["judge"]["credential_source"] == "byo_oauth"
+    assert api_key[0]["judge"]["credential_source"] == "byo_api_key"
+    assert oauth[1] != api_key[1]
+
+
+def test_task_default_judge_funding_source_changes_configuration_identity() -> None:
+    unbound = resolved_config(payload())
+    unresolved = resolved_config(
+        payload(), judge_credential_source=CredentialSource.UNKNOWN
+    )
+    oauth = resolved_config(
+        payload(),
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+        judge_credential_provider=CredentialProvider.OPENAI,
+    )
+    api_key = resolved_config(
+        payload(),
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+        judge_credential_provider=CredentialProvider.OPENAI,
+    )
+
+    assert unresolved is None
+    assert unbound is not None and oauth is not None and api_key is not None
+    assert "credential_source" not in unbound[0]["judge"]
+    assert oauth[0]["judge"]["credential_source"] == "byo_oauth"
+    assert api_key[0]["judge"]["credential_source"] == "byo_api_key"
+    assert unbound[1] != oauth[1]
+    assert oauth[1] != api_key[1]
+
+
+def test_resolved_model_identity_replaces_a_moving_alias() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/sonnet"
+    trial["agent_info"]["model_info"]["name"] = "sonnet"
+
+    assert resolved_config(trial) is None
+
+    projected = resolved_config(trial, resolved_model_name="claude-sonnet-5")
+
+    assert projected is not None
+    assert projected[0]["model_name"] == "claude-sonnet-5"
+
+
+def test_observed_only_moving_alias_needs_resolution_evidence() -> None:
+    trial = payload()
+    trial["agent_info"]["model_info"] = {
+        "provider": "anthropic",
+        "name": "sonnet",
+    }
+
+    assert resolved_config(trial) is None
+    projected = resolved_config(trial, resolved_model_name="claude-sonnet-5")
+    assert projected is not None
+    assert projected[0]["model_name"] == "claude-sonnet-5"
+
+
+def test_observed_only_self_hosted_alias_is_unresolved() -> None:
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    trial = payload()
+    trial["agent_info"]["model_info"] = {
+        "provider": "openai",
+        "name": alias,
+    }
+
+    assert resolved_config(trial) is None
+
+
+def test_pinned_anthropic_model_identity_needs_no_resolution_evidence() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+
+    projected = resolved_config(trial)
+
+    assert projected is not None
+    assert projected[0]["model_provider"] == "anthropic"
+    assert projected[0]["model_name"] == "claude-sonnet-5"
+
+
+def test_resolved_model_identity_rejects_a_different_provider_prefix() -> None:
+    assert (
+        resolved_config(payload(), resolved_model_name="openai/claude-sonnet-5") is None
+    )
+
+
+def test_resolved_model_identity_rejects_an_empty_model_component() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/"
+    trial["agent_info"]["model_info"]["name"] = "anthropic/"
+
+    assert resolved_config(trial, resolved_model_name="anthropic/") is None
+
+
+def test_self_hosted_agent_quantization_does_not_make_identity_comparable() -> None:
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    trial = payload()
+    trial["agent_info"] = {
+        "name": "kimi-code",
+        "version": "0.43.1",
+        "model_info": {"name": alias, "provider": None},
+    }
+    trial["config"]["agent"]["model_name"] = alias
+    trial["config"]["agent"]["kwargs"] = {}
+
+    assert resolved_config(trial) is None
+    assert resolved_config(trial, model_quantization="Q4_K_M") is None
+    assert resolved_config(trial, model_quantization="BF16") is None
+
+
+def test_self_hosted_judge_quantization_does_not_make_identity_comparable() -> None:
+    judge_env = {"REWARDKIT_JUDGE": "openai/sh-a08ef901-judge-model"}
+
+    assert resolved_config(payload(), judge_env=judge_env) is None
+    assert (
+        resolved_config(
+            payload(), judge_env=judge_env, judge_model_quantization="Q4_K_M"
+        )
+        is None
+    )
+    assert (
+        resolved_config(payload(), judge_env=judge_env, judge_model_quantization="BF16")
+        is None
+    )

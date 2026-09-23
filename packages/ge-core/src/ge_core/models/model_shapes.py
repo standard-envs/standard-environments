@@ -16,6 +16,7 @@ __all__ = [
     "GOOGLE_MODEL_ID_PATTERN",
     "CHEAPERINFERENCE_MODEL_ID_PATTERN",
     "CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN",
+    "DEEPSEEK_MODEL_ID_PATTERN",
     "OPENAI_MODEL_ID_PATTERN",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "SELF_HOSTED_ALIAS_PATTERN",
@@ -27,6 +28,7 @@ __all__ = [
     "is_google_model_id",
     "is_cheaperinference_model_id",
     "is_cheaperinference_judge_route",
+    "is_deepseek_model_id",
     "is_openai_model_id",
     "is_openrouter_judge_route",
     "is_self_hosted_alias",
@@ -76,6 +78,9 @@ AGY_EFFORT_SUFFIX_PATTERN = r"-(high|medium|low)$"
 GOOGLE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 
+#: One bounded lowercase slug (460), as DeepSeek's live `/models` lists them.
+DEEPSEEK_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
+
 #: CheaperInference has no litellm-native provider prefix (425, proved live):
 #: the judge route wraps the exact harbor model name in ``openai/``.
 CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN = (
@@ -93,6 +98,7 @@ _OPENAI_MODEL_ID = re.compile(OPENAI_MODEL_ID_PATTERN)
 _GOOGLE_MODEL_ID = re.compile(GOOGLE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_JUDGE_ROUTE = re.compile(CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN)
+_DEEPSEEK_MODEL_ID = re.compile(DEEPSEEK_MODEL_ID_PATTERN)
 
 
 def is_agy_model_id(value: str) -> bool:
@@ -154,3 +160,8 @@ def is_cheaperinference_judge_route(value: str) -> bool:
     """CheaperInference LLM-judge route by reviewed shape (425): the
     litellm-native ``openai/`` wrapper around the exact harbor model name."""
     return bool(_CHEAPERINFERENCE_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
+
+
+def is_deepseek_model_id(value: str) -> bool:
+    """Admissible model id from DeepSeek's live `/models` catalog (460)."""
+    return bool(_DEEPSEEK_MODEL_ID.fullmatch(value)) and "sk-" not in value

@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -19,7 +20,10 @@ import pytest
 from ge_api.deps import get_model_catalogs
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.adapters.provider_http_catalogs import CheaperInferenceModelsCatalog
+from ge_core.adapters.provider_http_catalogs import (
+    CheaperInferenceModelsCatalog,
+    OpenAICompatibleModelsCatalog,
+)
 from ge_core.models.model_providers import MODEL_PROVIDERS
 
 # A trimmed, field-exact copy of a live `/v1/models` response (recorded
@@ -406,6 +410,56 @@ async def test_credential_models_returns_priced_rows_shaped_like_the_recorded_ca
         fable["price"]["observed_at"].replace("Z", "+00:00")
     )
     assert datetime.now(UTC) - priced_at < timedelta(minutes=5)
+
+
+DEEPSEEK_MODELS_BODY = (
+    Path(__file__).resolve().parents[3]
+    / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
+).read_bytes()
+
+
+async def test_a_deepseek_credential_lists_its_models_at_the_rows_prices(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.deepseek.com/models"
+        assert request.headers["authorization"] == "Bearer ci-test-secret"
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    credential_id = await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app, provider="deepseek"
+    )
+    source = OpenAICompatibleModelsCatalog(
+        MODEL_PROVIDERS["deepseek"],
+        _FakeSecretStore(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
+        {"deepseek": source}, MODEL_PROVIDERS
+    )
+    try:
+        response = await client.get(
+            f"/settings/credentials/{credential_id}/models",
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["freshness"] == "fresh"
+    assert [
+        (item["provider_model_id"], item["display_name"]) for item in body["items"]
+    ] == [
+        ("deepseek-flash", "DeepSeek-V4.1-Flash"),
+        ("deepseek-v4-pro", "DeepSeek-V4-Pro"),
+    ]
+    flash = body["items"][0]["price"]
+    assert Decimal(str(flash["input_usd_per_token"])) == Decimal("0.30") / 1_000_000
+    assert Decimal(str(flash["output_usd_per_token"])) == Decimal("1.20") / 1_000_000
 
 
 async def test_credential_models_refuses_a_foreign_credential(

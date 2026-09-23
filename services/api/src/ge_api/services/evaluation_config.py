@@ -4,61 +4,508 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
+from pathlib import PurePath
 from typing import Any
+from uuid import UUID
 
 from ge_core.harbor.launch_options import (
     admit_launch_options,
     provider_row_for_harness,
     user_facing_launch_options,
 )
-from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.harbor.provider_support import (
+    gateway_channel_for,
+)
+from ge_core.models.credential import (
+    AGENT_CREDENTIAL_FILES,
+    PROVIDER_CREDENTIAL_ENV_NAMES,
+    CredentialProvider,
+)
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
     judge_provider_for_selector,
     safe_job_env_selectors,
 )
-from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.market import CredentialSource
+from ge_core.models.model_providers import JudgeSelector
+from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
 from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
     is_platform_gateway_model,
+)
+from ge_core.ports.gateway_route import (
+    GatewayChannel,
+    GatewayProtocol,
+    gateway_protocol_definition,
 )
 
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
 JUDGE_ENV_NAMES = JOB_ENV_SELECTOR_NAMES
+_AGENT_CONTROL_DEFAULTS: dict[str, object] = {
+    "import_path": None,
+    "n_concurrent": None,
+    "concurrency_group": None,
+    "skills": [],
+    "override_timeout_sec": None,
+    "override_setup_timeout_sec": None,
+    "max_timeout_sec": None,
+    "resume_trajectory": False,
+    "load_trajectory": None,
+    "extra_allowed_hosts": [],
+    "mcp_servers": [],
+}
+_TOP_LEVEL_CONTROL_DEFAULTS: dict[str, object] = {
+    "install_only": False,
+    "timeout_multiplier": 1.0,
+    "agent_timeout_multiplier": None,
+    "verifier_timeout_multiplier": None,
+    "agent_setup_timeout_multiplier": None,
+    "environment_build_timeout_multiplier": None,
+    "artifacts": [],
+    "extra_instruction_paths": [],
+    "extra_instructions": [],
+    "user_agent": None,
+}
+_ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
+    "type": "docker",
+    "import_path": None,
+    "force_build": False,
+    "delete": True,
+    "cpu_enforcement_policy": "auto",
+    "memory_enforcement_policy": "auto",
+    "override_cpus": None,
+    "override_memory_mb": None,
+    "override_storage_mb": None,
+    "override_gpus": None,
+    "override_tpu": None,
+    "mounts": None,
+    "extra_docker_compose": [],
+    "kwargs": {},
+    "extra_allowed_hosts": [],
+}
+_SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironment"
+_SOURCE_BUILD_KWARGS = {
+    "source_build_state",
+    "source_build_images",
+    "source_build_registry_hosts",
+    "source_build_gcp_registry_host",
+    "source_build_registry_token_path",
+}
+_VERIFIER_CONTROL_DEFAULTS: dict[str, object] = {
+    "override_timeout_sec": None,
+    "max_timeout_sec": None,
+    "disable": False,
+}
+_CONFIG_METADATA_KEYS = {
+    "agent",
+    "environment",
+    "verifier",
+    "task",
+    "trial_name",
+    "trials_dir",
+    "job_id",
+    "source_trial",
+    *_TOP_LEVEL_CONTROL_DEFAULTS,
+}
+_REDACTED_VALUE = re.compile(r"\[redacted:[a-z0-9-]+\]")
+_MISSING = object()
 
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _safe_options(harness: str, config: Mapping[str, Any]) -> dict[str, object] | None:
-    agent = config.get("agent")
-    if not isinstance(agent, Mapping):
-        return {}
-    kwargs = agent.get("kwargs")
-    if not isinstance(kwargs, Mapping):
-        return {}
+def judge_credential_exposed_to_agent(
+    environment: str,
+    harbor_job_config: Mapping[str, object],
+    *,
+    has_judge_credential: bool,
+) -> bool:
+    """Whether a GCP fresh-run secret exposes the judge role to the agent VM."""
+    if environment != "gcpbatch" or not has_judge_credential:
+        return False
+    source_jobs = harbor_job_config.get("source_jobs")
+    grading_only = (
+        isinstance(source_jobs, list)
+        and bool(source_jobs)
+        and not harbor_job_config.get("agents")
+    )
+    return not grading_only
+
+
+def judge_model_exposed_to_agent(
+    harbor_job_config: Mapping[str, object],
+    *,
+    model: str | None,
+    judge_model: str | None,
+) -> bool:
+    """Whether a fresh agent phase shares a gateway key with another judge model."""
+    if judge_model is None or judge_model == model:
+        return False
+    source_jobs = harbor_job_config.get("source_jobs")
+    grading_only = (
+        isinstance(source_jobs, list)
+        and bool(source_jobs)
+        and not harbor_job_config.get("agents")
+    )
+    return not grading_only
+
+
+def _uses_only_defaults(value: object, defaults: Mapping[str, object]) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    if any(not isinstance(name, str) or name not in defaults for name in value):
+        return False
+    return all(
+        name not in value
+        or (type(value[name]) is type(default) and value[name] == default)
+        for name, default in defaults.items()
+    )
+
+
+def _safe_secret_value(name: str, value: str) -> bool:
+    return value == f"${{{name}}}" or _REDACTED_VALUE.fullmatch(value) is not None
+
+
+def _is_canonical_uuid(value: str) -> bool:
     try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def _safe_runner_oauth_path(
+    harness: str,
+    name: str,
+    value: str,
+    credential_source: CredentialSource,
+) -> bool:
+    """Recognize the exact job-local file shape minted by LocalHarborRunner."""
+    credential_file = next(
+        (
+            row
+            for row in AGENT_CREDENTIAL_FILES
+            if row.harness == harness and row.path_env == name
+        ),
+        None,
+    )
+    if credential_file is None or credential_source is not CredentialSource.BYO_OAUTH:
+        return False
+    path = PurePath(value)
+    if not path.is_absolute() or ".." in path.parts or len(value) > 2048:
+        return False
+    if path.name != credential_file.filename or path.parent.name != "secrets":
+        return False
+    return _is_canonical_uuid(path.parent.parent.name)
+
+
+def _channel_base_url(
+    channel: GatewayChannel, value: Mapping[object, object]
+) -> str | None:
+    endpoint = value.get(channel.base_url_env)
+    if not isinstance(endpoint, str) or not endpoint.strip() or len(endpoint) > 2048:
+        return None
+    suffix = channel.base_url_suffix
+    if suffix:
+        if not endpoint.endswith(suffix):
+            return None
+        base_url = endpoint[: -len(suffix)]
+        if not base_url:
+            return None
+    else:
+        base_url = endpoint
+    return base_url
+
+
+def _safe_retained_env(
+    value: object,
+    *,
+    harness: str,
+    credential_source: CredentialSource,
+    channel: GatewayChannel | None = None,
+    allow_runner_oauth_path: bool = False,
+) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    base_url = _channel_base_url(channel, value) if channel is not None else None
+    expected_channel_env: Mapping[str, str] = {}
+    if channel is not None and base_url is not None:
+        expected_channel_env = channel.runtime_env(key="unused", base_url=base_url)
+        if set(value) != set(expected_channel_env) | {channel.api_key_env}:
+            return False
+    for name, item in value.items():
+        if not isinstance(name, str) or not isinstance(item, str):
+            return False
+        if name in PROVIDER_CREDENTIAL_ENV_NAMES or (
+            channel is not None and name == channel.api_key_env
+        ):
+            if not _safe_secret_value(name, item):
+                return False
+            continue
+        if allow_runner_oauth_path and _safe_runner_oauth_path(
+            harness, name, item, credential_source
+        ):
+            continue
+        if channel is None or base_url is None:
+            return False
+        if name == channel.base_url_env:
+            continue
+        if name not in channel.extra_env or item != expected_channel_env.get(name):
+            return False
+    return True
+
+
+def _safe_environment(value: object) -> dict[str, object] | None:
+    """Project default or runner-owned source-build environment controls."""
+    if not isinstance(value, Mapping):
+        return None
+    environment = value
+    if any(not isinstance(name, str) for name in environment):
+        return None
+    import_path = environment.get("import_path")
+    source_build = import_path == _SOURCE_BUILD_IMPORT
+    if import_path not in (None, _SOURCE_BUILD_IMPORT):
+        return None
+    environment_type = environment.get("type", "docker")
+    if (
+        not isinstance(environment_type, str)
+        or not environment_type.strip()
+        or len(environment_type) > 128
+    ):
+        return None
+    defaults = {
+        name: default
+        for name, default in _ENVIRONMENT_CONTROL_DEFAULTS.items()
+        if name not in {"type", "import_path", "kwargs"}
+    }
+    controls = {
+        name: item
+        for name, item in environment.items()
+        if name not in {"type", "import_path", "kwargs"}
+    }
+    if not _uses_only_defaults(controls, defaults):
+        return None
+    kwargs = environment.get("kwargs", {})
+    if not source_build:
+        if type(kwargs) is not dict or kwargs:
+            return None
+        return {"type": environment_type, "source_build": False}
+    if not isinstance(kwargs, Mapping) or set(kwargs) != _SOURCE_BUILD_KWARGS:
+        return None
+    state = kwargs.get("source_build_state")
+    images = kwargs.get("source_build_images")
+    registry_hosts = kwargs.get("source_build_registry_hosts")
+    gcp_host = kwargs.get("source_build_gcp_registry_host")
+    token_path = kwargs.get("source_build_registry_token_path")
+    if (
+        not isinstance(state, str)
+        or not state.strip()
+        or not PurePath(state).is_absolute()
+        or PurePath(state).parent.name != ".image-builds"
+        or not _is_canonical_uuid(PurePath(state).name)
+        or not isinstance(images, Mapping)
+        or any(
+            not isinstance(name, str) or not isinstance(image, str)
+            for name, image in images.items()
+        )
+        or not isinstance(registry_hosts, list)
+        or any(not isinstance(host, str) or not host for host in registry_hosts)
+        or (gcp_host is not None and (not isinstance(gcp_host, str) or not gcp_host))
+        or (
+            token_path is not None
+            and (
+                not isinstance(token_path, str)
+                or not token_path
+                or not PurePath(token_path).is_absolute()
+            )
+        )
+    ):
+        return None
+    return {"type": environment_type, "source_build": True}
+
+
+def _gateway_model(channel: GatewayChannel, requested_model: object) -> str | None:
+    if not isinstance(requested_model, str) or not requested_model:
+        return None
+    prefix = channel.harbor_model_prefix
+    if prefix is None:
+        return requested_model
+    expected_prefix = f"{prefix}/"
+    return (
+        requested_model.removeprefix(expected_prefix)
+        if requested_model.startswith(expected_prefix)
+        else None
+    )
+
+
+def _without_fixed_gateway_kwargs(
+    channel: GatewayChannel,
+    agent: Mapping[str, Any],
+    kwargs: Mapping[object, object],
+) -> dict[str, object] | None:
+    if not channel.agent_kwargs:
+        if any(not isinstance(name, str) for name in kwargs):
+            return None
+        return {name: value for name, value in kwargs.items() if isinstance(name, str)}
+    env = agent.get("env")
+    if not isinstance(env, Mapping):
+        return None
+    base_url = _channel_base_url(channel, env)
+    gateway_model = _gateway_model(channel, agent.get("model_name"))
+    if base_url is None or gateway_model is None:
+        return None
+    expected = channel.agent_kwargs_for(base_url=base_url, gateway_model=gateway_model)
+    if any(kwargs.get(name, _MISSING) != value for name, value in expected.items()):
+        return None
+    return {
+        name: value
+        for name, value in kwargs.items()
+        if isinstance(name, str) and name not in expected
+    }
+
+
+def _safe_options(
+    harness: str,
+    config: Mapping[str, Any],
+    credential_source: CredentialSource,
+    uses_gateway_route: bool,
+) -> tuple[dict[str, object], dict[str, object]] | None:
+    if any(
+        not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
+        for name in config
+    ):
+        return None
+    for name, default in _TOP_LEVEL_CONTROL_DEFAULTS.items():
+        if name in config and (
+            type(config[name]) is not type(default) or config[name] != default
+        ):
+            return None
+    environment_identity = _safe_environment(config.get("environment", {}))
+    if environment_identity is None:
+        return None
+    agent_channel: GatewayChannel | None = None
+    verifier_channel: GatewayChannel | None = None
+    if uses_gateway_route:
+        try:
+            agent_channel = gateway_channel_for(harness)
+            verifier_channel = gateway_protocol_definition(
+                GatewayProtocol.OPENAI_COMPATIBLE
+            )
+        except (KeyError, ValueError):
+            return None
+    if "verifier" in config:
+        verifier = config["verifier"]
+        if not isinstance(verifier, Mapping):
+            return None
+        verifier_controls = {
+            name: value for name, value in verifier.items() if name != "env"
+        }
+        if not _uses_only_defaults(verifier_controls, _VERIFIER_CONTROL_DEFAULTS) or (
+            "env" in verifier
+            and not _safe_retained_env(
+                verifier["env"],
+                harness=harness,
+                credential_source=credential_source,
+                channel=verifier_channel,
+            )
+        ):
+            return None
+    if "agent" not in config:
+        return {}, environment_identity
+    agent = config["agent"]
+    if not isinstance(agent, Mapping):
+        return None
+    allowed_agent_keys = {
+        "name",
+        "model_name",
+        "env",
+        "kwargs",
+        *_AGENT_CONTROL_DEFAULTS,
+    }
+    if any(
+        not isinstance(name, str) or name not in allowed_agent_keys for name in agent
+    ):
+        return None
+    agent_name = agent.get("name")
+    if agent_name is not None and (
+        not isinstance(agent_name, str)
+        or agent_name != harness
+        or len(agent_name) > 128
+    ):
+        return None
+    requested_model = agent.get("model_name")
+    if requested_model is not None and (
+        not isinstance(requested_model, str)
+        or not requested_model.strip()
+        or len(requested_model) > 256
+    ):
+        return None
+    for name, default in _AGENT_CONTROL_DEFAULTS.items():
+        if name in agent:
+            value = agent[name]
+            if type(value) is not type(default) or value != default:
+                return None
+    env = agent.get("env")
+    if env is not None and not _safe_retained_env(
+        env,
+        harness=harness,
+        credential_source=credential_source,
+        channel=agent_channel,
+        allow_runner_oauth_path=True,
+    ):
+        return None
+    if "kwargs" not in agent:
+        return {}, environment_identity
+    kwargs = agent["kwargs"]
+    if not isinstance(kwargs, Mapping):
+        return None
+    try:
+        candidate_kwargs = (
+            _without_fixed_gateway_kwargs(agent_channel, agent, kwargs)
+            if agent_channel is not None
+            else dict(kwargs)
+        )
+        if candidate_kwargs is None:
+            return None
         admitted = {option.name for option in user_facing_launch_options(harness)}
+        if any(name not in admitted for name in candidate_kwargs):
+            return None
         validated = admit_launch_options(
             harness,
-            {
-                name: value
-                for name, value in kwargs.items()
-                if isinstance(name, str) and name in admitted
-            },
+            candidate_kwargs,
         )
-        return {name: value for name, value in validated.items()}
+        return {name: value for name, value in validated.items()}, environment_identity
     except (ImportError, ValueError):
         return None
+
+
+def _provider_model_name(
+    provider_name: str,
+    resolved_model_name: str | None,
+    fallback: str,
+) -> str | None:
+    """Return a model name only when an explicit provider prefix agrees."""
+    if resolved_model_name is None:
+        model_name = fallback.removeprefix(f"{provider_name}/")
+    else:
+        candidate_provider, separator, model_name = resolved_model_name.partition("/")
+        if separator and candidate_provider != provider_name:
+            return None
+        if not separator:
+            model_name = resolved_model_name
+    if provider_name == "anthropic" and not model_name.startswith("claude-"):
+        return None
+    return model_name
 
 
 def _model_identity(
     harness: str,
     config: Mapping[str, Any],
     model_info: Mapping[str, Any],
+    resolved_model_name: str | None,
 ) -> tuple[str, str] | None:
     """Return the requested route identity after validating observed evidence."""
     observed_name = _text(model_info.get("name"))
@@ -68,12 +515,48 @@ def _model_identity(
     if requested is None:
         if observed_name is None or observed_provider is None:
             return None
-        return observed_provider, observed_name
+        model_name = _provider_model_name(
+            observed_provider, resolved_model_name, observed_name
+        )
+        if model_name is None or is_self_hosted_alias(model_name):
+            return None
+        if (
+            resolved_model_name is None
+            and observed_provider == "anthropic"
+            and not model_name.startswith("claude-")
+        ):
+            return None
+        return observed_provider, model_name
+    if resolved_model_name is not None and resolved_model_name == observed_name:
+        provider_name, separator, model_name = resolved_model_name.partition("/")
+        if separator and observed_provider == provider_name:
+            stable_name = _provider_model_name(
+                provider_name, resolved_model_name, model_name
+            )
+            return (provider_name, stable_name) if stable_name is not None else None
 
     try:
         channel = gateway_channel_for(harness)
     except ValueError:
-        return None
+        provider = provider_row_for_harness(harness)
+        if provider is None:
+            return None
+        expected_prefix = f"{provider.harbor_model_prefix}/"
+        if not requested.startswith(expected_prefix):
+            return None
+        model_name = requested.removeprefix(expected_prefix)
+        if (
+            not provider.admits_model(model_name)
+            or observed_name != model_name
+            or observed_provider != provider.harbor_model_prefix
+        ):
+            return None
+        resolved = _provider_model_name(
+            provider.harbor_model_prefix, resolved_model_name, model_name
+        )
+        return (
+            (provider.harbor_model_prefix, resolved) if resolved is not None else None
+        )
     gateway_model = requested
     prefix = channel.harbor_model_prefix
     if prefix is not None:
@@ -81,29 +564,60 @@ def _model_identity(
         if not requested.startswith(expected_prefix):
             return None
         gateway_model = requested.removeprefix(expected_prefix)
+    provider_name, separator, requested_model = gateway_model.partition("/")
+    if (
+        resolved_model_name is None
+        and separator
+        and provider_name == "anthropic"
+        and not requested_model.startswith("claude-")
+    ):
+        return None
     if observed_name != channel.reported_model(gateway_model) or model_info.get(
         "provider"
     ) not in channel.reported_providers(gateway_model):
         return None
 
     if is_self_hosted_alias(gateway_model):
-        return "self-hosted", gateway_model
+        return None
     if is_platform_gateway_model(gateway_model):
         gateway_provider = gateway_provider_for_model(gateway_model)
-        return gateway_provider.id, gateway_model.partition("/")[2]
+        model_name = _provider_model_name(
+            gateway_provider.id,
+            resolved_model_name,
+            gateway_model.partition("/")[2],
+        )
+        return (gateway_provider.id, model_name) if model_name is not None else None
     provider_name, separator, model_name = gateway_model.partition("/")
     if separator:
-        return provider_name, model_name
-    return observed_provider or channel.harbor_provider, gateway_model
+        resolved = _provider_model_name(provider_name, resolved_model_name, model_name)
+        return (provider_name, resolved) if resolved is not None else None
+    provider_name = observed_provider or channel.harbor_provider
+    resolved = _provider_model_name(provider_name, resolved_model_name, gateway_model)
+    return (provider_name, resolved) if resolved is not None else None
 
 
 def evaluation_config(
     trial_payload: Mapping[str, Any],
     *,
     judge_env: Mapping[str, str] | None = None,
+    credential_source: CredentialSource = CredentialSource.UNKNOWN,
+    resolved_model_name: str | None = None,
+    model_quantization: str | None = None,
+    judge_model_quantization: str | None = None,
+    judge_credential_source: CredentialSource | None = None,
+    judge_credential_provider: CredentialProvider | None = None,
+    uses_gateway_route: bool = False,
+    judge_credential_exposed: bool = False,
+    judge_model_exposed: bool = False,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None."""
     if not isinstance(trial_payload, Mapping):
+        return None
+    if (
+        credential_source is CredentialSource.UNKNOWN
+        or judge_credential_exposed
+        or judge_model_exposed
+    ):
         return None
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):
@@ -113,18 +627,23 @@ def evaluation_config(
         return None
     harness = _text(agent_info.get("name"))
     harness_version = _text(agent_info.get("version"))
-    if harness is None or harness_version is None:
+    if (
+        harness is None
+        or harness_version is None
+        or harness_version.strip().casefold() == "unknown"
+    ):
         return None
 
     config = trial_payload.get("config")
     config = config if isinstance(config, Mapping) else {}
-    identity = _model_identity(harness, config, model_info)
+    identity = _model_identity(harness, config, model_info, resolved_model_name)
     if identity is None:
         return None
     model_provider, model_name = identity
-    options = _safe_options(harness, config)
-    if options is None:
+    safe_options = _safe_options(harness, config, credential_source, uses_gateway_route)
+    if safe_options is None:
         return None
+    options, environment_identity = safe_options
     provider = provider_row_for_harness(harness)
     effort_key = (
         provider.effort_agent_kwarg if provider is not None else None
@@ -139,25 +658,86 @@ def evaluation_config(
     if requested_env.keys() - env.keys():
         return None
     judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
+    judge_model = env.get("REWARDKIT_MODEL", TASK_DEFAULT)
+    if is_self_hosted_judge_route(judge_backend):
+        return None
     judge_provider = judge_provider_for_selector(judge_backend)
+    if (
+        judge_provider is not None
+        and judge_provider.judge_via_platform_gateway
+        and not uses_gateway_route
+    ):
+        return None
+    if (
+        judge_provider is not None
+        and judge_provider.judge_selector is JudgeSelector.CLI_NAME
+        and judge_model == TASK_DEFAULT
+    ):
+        return None
+    if (
+        judge_provider is not None
+        and judge_provider.id == "claude-code"
+        and (judge_model == TASK_DEFAULT or not judge_model.startswith("claude-"))
+    ):
+        return None
+    direct_judge = (
+        judge_provider is not None
+        and bool(judge_provider.credential_kinds)
+        and not judge_provider.judge_via_platform_gateway
+    )
+    if judge_provider is None and judge_credential_source is CredentialSource.UNKNOWN:
+        return None
+    if (
+        judge_backend == TASK_DEFAULT
+        and judge_credential_source not in (None, CredentialSource.UNKNOWN)
+        and judge_credential_provider is None
+    ):
+        return None
+    if direct_judge and judge_credential_source in (
+        None,
+        CredentialSource.UNKNOWN,
+    ):
+        return None
     judge_effort = (
         env.get(judge_provider.effort_env, PROVIDER_DEFAULT)
         if judge_provider is not None and judge_provider.effort_env is not None
         else PROVIDER_DEFAULT
     )
+    model_quantization = _text(model_quantization)
+    judge_model_quantization = _text(judge_model_quantization)
+    judge: dict[str, object] = {
+        "backend": judge_backend,
+        "model": judge_model,
+        "effort": judge_effort,
+    }
+    if (
+        judge_credential_source is not None
+        and judge_credential_source is not CredentialSource.UNKNOWN
+        and (direct_judge or judge_provider is None)
+    ):
+        judge["credential_source"] = judge_credential_source.value
+    if judge_backend == TASK_DEFAULT and judge_credential_source not in (
+        None,
+        CredentialSource.UNKNOWN,
+    ):
+        if judge_credential_provider is None:  # guarded above
+            return None
+        judge["credential_provider"] = judge_credential_provider.value
+    if judge_model_quantization is not None:
+        judge["model_quantization"] = judge_model_quantization
     document: dict[str, object] = {
         "model_provider": model_provider,
         "model_name": model_name,
         "harness": harness,
         "harness_version": harness_version,
+        "credential_source": credential_source.value,
         "reasoning_effort": effort,
         "agent_options": options,
-        "judge": {
-            "backend": judge_backend,
-            "model": env.get("REWARDKIT_MODEL", TASK_DEFAULT),
-            "effort": judge_effort,
-        },
+        "environment": environment_identity,
+        "judge": judge,
     }
+    if model_quantization is not None:
+        document["model_quantization"] = model_quantization
     try:
         encoded = json.dumps(
             document,
