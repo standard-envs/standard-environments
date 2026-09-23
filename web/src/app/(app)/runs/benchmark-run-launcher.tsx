@@ -146,6 +146,11 @@ function BenchmarkRunLauncherIntent({
   const [launched, setLaunched] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
   const comparisonKey = useRef<string | null>(null);
+  // Siblings a partial launch created, by exact request: a corrected retry replays them.
+  const launchedSiblings = useRef<{
+    comparisonId: string;
+    keys: Map<string, string>;
+  } | null>(null);
   const laneReadiness = useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
@@ -343,11 +348,6 @@ function BenchmarkRunLauncherIntent({
     if (selectedCount === 0 || refusal) return;
     const submissionSelectionKey = controlledSelectionKey;
     const key = (idempotencyKey.current ??= crypto.randomUUID());
-    // Stable across a re-click like the key: it is part of each group's intent.
-    const comparisonId =
-      groups.length > 1
-        ? (comparisonKey.current ??= crypto.randomUUID())
-        : undefined;
     const runFor = (
       configured: NonNullable<(typeof configuredGroups)[number]>,
       group: readonly RunTargetSelection[],
@@ -387,29 +387,53 @@ function BenchmarkRunLauncherIntent({
       automaticRetryMaxRetries: automaticRetries,
       sandbox: runLane,
     });
+    const selection =
+      taskSelection ??
+      (selectionMode === "all"
+        ? ({ mode: "all" } as const)
+        : { mode: "subset" as const, taskIds: [...selectedIds] });
+    const requests = configuredGroups.map((configured, index) =>
+      runFor(configured!, groups[index] ?? []),
+    );
+    const signatures = requests.map((run) => JSON.stringify({ selection, run }));
+    const prior = launchedSiblings.current;
+    const resumes = prior !== null && signatures.some((sig) => prior.keys.has(sig));
+    if (!resumes) launchedSiblings.current = null;
+    // Stable across a re-click like the key: it is part of each group's intent.
+    const comparisonId =
+      groups.length > 1
+        ? resumes
+          ? prior.comparisonId
+          : (comparisonKey.current ??= crypto.randomUUID())
+        : undefined;
     setIsSubmitting(true);
     setError(null);
     const created: Awaited<ReturnType<typeof submitRunGroup>>[] = [];
     try {
-      for (const [index, configured] of configuredGroups.entries()) {
+      for (const [index, run] of requests.entries()) {
+        const signature = signatures[index]!;
+        const siblingKey =
+          launchedSiblings.current?.keys.get(signature) ??
+          (groups.length > 1 ? `${key}:${index}` : key);
         created.push(
           await submitRunGroup({
             datasetId,
-            selection:
-              taskSelection ??
-              (selectionMode === "all"
-                ? { mode: "all" }
-                : { mode: "subset", taskIds: [...selectedIds] }),
-            idempotencyKey: groups.length > 1 ? `${key}:${index}` : key,
+            selection,
+            idempotencyKey: siblingKey,
             ...(comparisonId ? { comparisonId } : {}),
-            run: runFor(configured!, groups[index] ?? []),
+            run,
           }),
         );
+        if (comparisonId) {
+          launchedSiblings.current ??= { comparisonId, keys: new Map() };
+          launchedSiblings.current.keys.set(signature, siblingKey);
+        }
       }
       const group = created[0]!;
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
       comparisonKey.current = null;
+      launchedSiblings.current = null;
       setLaunched(group.groupId);
       setLaunchNotice(
         created.length > 1
