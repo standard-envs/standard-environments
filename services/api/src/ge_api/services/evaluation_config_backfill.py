@@ -20,6 +20,7 @@ from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     evaluation_config,
     judge_credential_exposed_to_agent,
+    judge_model_exposed_to_agent,
 )
 from ge_core.models.credential import (
     CredentialProvider,
@@ -70,6 +71,7 @@ async def backfill_evaluation_configs(
     job_ids = {trial.job_id for trial in trials if trial.job_id is not None}
     env_by_job: dict[UUID, dict[str, str]] = {}
     quantizations_by_job: dict[UUID, tuple[str | None, str | None]] = {}
+    gateway_models_by_job: dict[UUID, tuple[str | None, str | None]] = {}
     lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
     execution_by_job: dict[UUID, tuple[str, dict[str, object]]] = {}
     source_quantizations_by_job: dict[UUID, str | None] = {}
@@ -139,12 +141,22 @@ async def backfill_evaluation_configs(
                 JobGatewayRoute.job_id,
                 JobGatewayRoute.model_quantization,
                 JobGatewayRoute.judge_model_quantization,
+                JobGatewayRoute.model,
+                JobGatewayRoute.judge_model,
             ).where(JobGatewayRoute.job_id.in_(job_ids))
         )
-        quantizations_by_job = {
-            route_job_id: (model_quantization, judge_model_quantization)
-            for route_job_id, model_quantization, judge_model_quantization in route_rows
-        }
+        for (
+            route_job_id,
+            model_quantization,
+            judge_model_quantization,
+            model,
+            judge_model,
+        ) in route_rows:
+            quantizations_by_job[route_job_id] = (
+                model_quantization,
+                judge_model_quantization,
+            )
+            gateway_models_by_job[route_job_id] = (model, judge_model)
         judge_rows = await session.execute(
             sa.select(
                 JobCredential.job_id,
@@ -210,6 +222,11 @@ async def backfill_evaluation_configs(
                     if trial.job_id is not None
                     else None
                 ),
+                uses_gateway_route=(
+                    trial.job_id in quantizations_by_job
+                    if trial.job_id is not None
+                    else False
+                ),
                 judge_credential_exposed=(
                     judge_credential_exposed_to_agent(
                         execution[0],
@@ -218,6 +235,16 @@ async def backfill_evaluation_configs(
                     )
                     if execution is not None
                     else judge_credential_source is not None
+                ),
+                judge_model_exposed=(
+                    judge_model_exposed_to_agent(
+                        execution[1] if execution is not None else {},
+                        model=gateway_models_by_job[trial.job_id][0],
+                        judge_model=gateway_models_by_job[trial.job_id][1],
+                    )
+                    if trial.job_id is not None
+                    and trial.job_id in gateway_models_by_job
+                    else False
                 ),
             )
         except (TypeError, ValueError, OverflowError):

@@ -25,8 +25,10 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
 )
+from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.market import CredentialSource
+from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
 
@@ -257,6 +259,100 @@ async def test_task_default_judge_binding_provider_is_in_live_identity(
     trial = await session.get(Trial, trial_id)
     assert trial is not None and trial.evaluation_config is not None
     assert trial.evaluation_config["judge"]["credential_provider"] == "anthropic"
+
+
+async def test_direct_ingest_uses_gateway_route_with_byo_agent_credential(
+    session, users
+) -> None:
+    job_id = uuid4()
+    trial_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"byo-route-{job_id}",
+                model="anthropic/claude-sonnet-5",
+                secret_ref=f"secret:byo-route:{job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+
+    agent_channel = gateway_channel_for("claude-code")
+    agent_env = agent_channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[agent_channel.api_key_env] = f"${{{agent_channel.api_key_env}}}"
+    verifier_channel = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
+    verifier_env = verifier_channel.runtime_env(
+        key="unused", base_url="https://gateway.test"
+    )
+    verifier_env[verifier_channel.api_key_env] = f"${{{verifier_channel.api_key_env}}}"
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"] = {
+        "name": "claude-code",
+        "version": "1.2.3",
+        "model_info": {"provider": "anthropic", "name": "claude-sonnet-5"},
+    }
+    result["config"] = {
+        "agent": {
+            "name": "claude-code",
+            "model_name": "anthropic/claude-sonnet-5",
+            "env": agent_env,
+        },
+        "verifier": {"env": verifier_env},
+    }
+
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.evaluation_config is not None
+
+
+async def test_live_ingest_excludes_shared_gateway_key_with_distinct_judge_model(
+    session, users
+) -> None:
+    job_id = uuid4()
+    trial_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={"agents": [{"name": "claude-code"}]},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"shared-route-{job_id}",
+                model="anthropic/claude-sonnet-5",
+                judge_model="anthropic/claude-opus-5",
+                secret_ref=f"secret:shared-route:{job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
 
 
 async def test_gcp_agent_phase_with_judge_credential_is_not_comparable(

@@ -6,14 +6,14 @@ from ge_api.db.tables import Trial
 from ge_api.services.evaluation_config import (
     evaluation_config,
     judge_credential_exposed_to_agent,
+    judge_model_exposed_to_agent,
 )
 from ge_core.harbor.provider_support import (
-    PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
 )
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
-from ge_core.ports.gateway_route import gateway_protocol_definition
+from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 
 def resolved_config(trial: dict, **kwargs):
@@ -210,19 +210,17 @@ def test_platform_gateway_route_env_is_admitted_without_becoming_identity() -> N
         "ANTHROPIC_API_KEY": "[redacted:anthropic-api-key]",
         "ANTHROPIC_BASE_URL": "https://gateway.example.test",
     }
-    trial["config"]["verifier"] = {
-        "override_timeout_sec": None,
-        "max_timeout_sec": None,
-        "disable": False,
-        "env": {
-            "ANTHROPIC_API_KEY": "[redacted:anthropic-api-key]",
-            "ANTHROPIC_BASE_URL": "https://gateway.example.test",
-        },
-    }
+    verifier_channel = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
+    verifier_env = verifier_channel.runtime_env(
+        key="unused", base_url="https://gateway.example.test"
+    )
+    verifier_env[verifier_channel.api_key_env] = "[redacted:openai-api-key]"
+    trial["config"]["verifier"] = {"env": verifier_env}
 
     projected = evaluation_config(
         trial,
         credential_source=CredentialSource.PLATFORM,
+        uses_gateway_route=True,
     )
 
     assert projected is not None
@@ -232,8 +230,87 @@ def test_platform_gateway_route_env_is_admitted_without_becoming_identity() -> N
     assert resolved_config(trial) is None
 
 
+def test_gateway_route_provenance_is_independent_of_credential_source() -> None:
+    trial = retained_config_payload()
+    channel = gateway_channel_for("claude-code")
+    agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[channel.api_key_env] = "[redacted:anthropic-api-key]"
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    trial["config"]["agent"]["env"] = agent_env
+
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            uses_gateway_route=True,
+        )
+        is not None
+    )
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            uses_gateway_route=False,
+        )
+        is None
+    )
+
+
+def test_gateway_judge_requires_persisted_route() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    route_judge = {
+        "REWARDKIT_JUDGE": "openai/cheaperinference/gpt-5.5",
+    }
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            judge_env=route_judge,
+            uses_gateway_route=False,
+        )
+        is None
+    )
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            judge_env=route_judge,
+            uses_gateway_route=True,
+        )
+        is not None
+    )
+
+
+def test_additional_gateway_judge_model_exposure_requires_comparability() -> None:
+    fresh_job = {"agents": [{"name": "claude-code"}]}
+    grader_job = {"source_jobs": [{"source_job_id": "job"}]}
+    assert judge_model_exposed_to_agent(
+        fresh_job, model="openai/agent", judge_model="openai/judge"
+    )
+    assert not judge_model_exposed_to_agent(
+        fresh_job, model="openai/agent", judge_model="openai/agent"
+    )
+    assert not judge_model_exposed_to_agent(
+        grader_job, model="openai/agent", judge_model="openai/judge"
+    )
+    assert (
+        evaluation_config(
+            payload(),
+            credential_source=CredentialSource.BYO_API_KEY,
+            judge_model_exposed=True,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "credential_source", (CredentialSource.PLATFORM, CredentialSource.BYO_API_KEY)
+)
 @pytest.mark.parametrize("harness", ("kimi-code", "grok-build", "openclaw", "vibe"))
-def test_platform_gateway_env_requires_the_complete_channel_shape(harness: str) -> None:
+def test_platform_gateway_env_requires_the_complete_channel_shape(
+    harness: str, credential_source: CredentialSource
+) -> None:
     channel = gateway_channel_for(harness)
     gateway_model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
     agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
@@ -258,7 +335,11 @@ def test_platform_gateway_env_requires_the_complete_channel_shape(harness: str) 
             }
         },
     }
-    assert evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+    assert evaluation_config(
+        trial,
+        credential_source=credential_source,
+        uses_gateway_route=True,
+    )
 
     required_keys = [channel.base_url_env, channel.api_key_env]
     if channel.extra_env:
@@ -268,7 +349,11 @@ def test_platform_gateway_env_requires_the_complete_channel_shape(harness: str) 
         incomplete.pop(key)
         trial["config"]["agent"]["env"] = incomplete
         assert (
-            evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+            evaluation_config(
+                trial,
+                credential_source=credential_source,
+                uses_gateway_route=True,
+            )
             is None
         )
 
@@ -279,9 +364,7 @@ def test_fixed_gateway_injections_are_validated_without_becoming_identity(
 ) -> None:
     gateway_model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
     channel = gateway_channel_for(harness)
-    verifier_channel = gateway_protocol_definition(
-        PINNED_HARNESS_PROVIDER_SUPPORT[harness].gateway_protocol
-    )
+    verifier_channel = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
     agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
     agent_env[channel.api_key_env] = (
         f"[redacted:{channel.api_key_env.lower().replace('_', '-')}]"
@@ -314,7 +397,11 @@ def test_fixed_gateway_injections_are_validated_without_becoming_identity(
         },
     }
 
-    projected = evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+    projected = evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        uses_gateway_route=True,
+    )
 
     assert projected is not None
     assert projected[0]["agent_options"] == {}
@@ -323,14 +410,22 @@ def test_fixed_gateway_injections_are_validated_without_becoming_identity(
         tampered_env = next(iter(channel.extra_env))
         trial["config"]["agent"]["env"][tampered_env] = "contributor-value"
         assert (
-            evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+            evaluation_config(
+                trial,
+                credential_source=CredentialSource.PLATFORM,
+                uses_gateway_route=True,
+            )
             is None
         )
     elif channel.agent_kwargs:
         tampered_kwarg = next(iter(channel.agent_kwargs))
         trial["config"]["agent"]["kwargs"][tampered_kwarg] = "contributor-value"
         assert (
-            evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+            evaluation_config(
+                trial,
+                credential_source=CredentialSource.PLATFORM,
+                uses_gateway_route=True,
+            )
             is None
         )
 
@@ -576,6 +671,22 @@ def test_requested_route_must_match_observed_model_evidence() -> None:
     trial["config"]["agent"]["model_name"] = "anthropic/claude-opus-5"
 
     assert resolved_config(trial) is None
+
+
+@pytest.mark.parametrize(
+    "alias", ("sonnet", "opus", "best", "default", "anthropic/sonnet", "anthropic/opus")
+)
+def test_moving_anthropic_aliases_are_not_stable_resolved_evidence(alias: str) -> None:
+    trial = payload()
+    trial["agent_info"]["model_info"] = {
+        "provider": "anthropic",
+        "name": alias,
+    }
+    trial["config"]["agent"]["model_name"] = (
+        alias if "/" in alias else f"anthropic/{alias}"
+    )
+
+    assert resolved_config(trial, resolved_model_name=alias) is None
 
 
 def test_direct_cli_identity_uses_the_provider_registry() -> None:

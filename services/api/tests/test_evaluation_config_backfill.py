@@ -174,6 +174,79 @@ async def test_backfill_carries_task_default_judge_credential_provider(
     assert trial.evaluation_config["judge"]["credential_provider"] == "anthropic"
 
 
+async def test_backfill_excludes_shared_key_judge_only_for_agent_phase(
+    session, users
+) -> None:
+    fresh_job_id = uuid4()
+    grader_job_id = uuid4()
+    session.add_all(
+        [
+            JobSubmission(
+                job_id=fresh_job_id,
+                submitted_by="dev-admin",
+                harbor_job_config={"agents": [{"name": "claude-code"}]},
+                gateway_route=JobGatewayRoute(
+                    gateway_id="https://gateway.test",
+                    key_alias=f"fresh-route-{fresh_job_id}",
+                    model="anthropic/claude-sonnet-5",
+                    judge_model="anthropic/claude-opus-5",
+                    secret_ref=f"secret:fresh-route:{fresh_job_id}",
+                ),
+            ),
+            JobSubmission(
+                job_id=grader_job_id,
+                submitted_by="dev-admin",
+                harbor_job_config={
+                    "source_jobs": [{"source_job_id": str(fresh_job_id)}]
+                },
+                gateway_route=JobGatewayRoute(
+                    gateway_id="https://gateway.test",
+                    key_alias=f"grader-route-{grader_job_id}",
+                    model="anthropic/claude-sonnet-5",
+                    judge_model="anthropic/claude-opus-5",
+                    secret_ref=f"secret:grader-route:{grader_job_id}",
+                ),
+            ),
+        ]
+    )
+    await session.flush()
+    session.add_all(
+        [
+            Job(job_id=fresh_job_id, n_total_trials=1),
+            Job(job_id=grader_job_id, n_total_trials=1),
+        ]
+    )
+    await session.flush()
+
+    def claude_trial(job_id: UUID) -> Trial:
+        trial = _trial(job_id=job_id)
+        trial.harbor_payload["agent_info"] = {
+            "name": "claude-code",
+            "version": "1.2.3",
+            "model_info": {"provider": "anthropic", "name": "claude-sonnet-5"},
+        }
+        trial.harbor_payload["config"] = {
+            "agent": {
+                "name": "claude-code",
+                "model_name": "anthropic/claude-sonnet-5",
+                "kwargs": {},
+            }
+        }
+        return trial
+
+    fresh_trial = claude_trial(fresh_job_id)
+    grader_trial = claude_trial(grader_job_id)
+    session.add_all([fresh_trial, grader_trial])
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert fresh_trial.trial_id in report.unresolved_trial_ids
+    assert grader_trial.trial_id in report.projected_trial_ids
+    await session.refresh(grader_trial)
+    assert grader_trial.evaluation_config is not None
+
+
 async def test_backfill_refuses_gcp_agent_phase_with_judge_credential(
     session, users
 ) -> None:

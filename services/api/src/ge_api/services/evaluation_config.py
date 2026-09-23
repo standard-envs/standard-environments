@@ -16,7 +16,6 @@ from ge_core.harbor.launch_options import (
     user_facing_launch_options,
 )
 from ge_core.harbor.provider_support import (
-    PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
 )
 from ge_core.models.credential import (
@@ -36,7 +35,11 @@ from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
     is_platform_gateway_model,
 )
-from ge_core.ports.gateway_route import GatewayChannel, gateway_protocol_definition
+from ge_core.ports.gateway_route import (
+    GatewayChannel,
+    GatewayProtocol,
+    gateway_protocol_definition,
+)
 
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
@@ -123,6 +126,24 @@ def judge_credential_exposed_to_agent(
 ) -> bool:
     """Whether a GCP fresh-run secret exposes the judge role to the agent VM."""
     if environment != "gcpbatch" or not has_judge_credential:
+        return False
+    source_jobs = harbor_job_config.get("source_jobs")
+    grading_only = (
+        isinstance(source_jobs, list)
+        and bool(source_jobs)
+        and not harbor_job_config.get("agents")
+    )
+    return not grading_only
+
+
+def judge_model_exposed_to_agent(
+    harbor_job_config: Mapping[str, object],
+    *,
+    model: str | None,
+    judge_model: str | None,
+) -> bool:
+    """Whether a fresh agent phase shares a gateway key with another judge model."""
+    if judge_model is None or judge_model == model:
         return False
     source_jobs = harbor_job_config.get("source_jobs")
     grading_only = (
@@ -350,6 +371,7 @@ def _safe_options(
     harness: str,
     config: Mapping[str, Any],
     credential_source: CredentialSource,
+    uses_gateway_route: bool,
 ) -> tuple[dict[str, object], dict[str, object]] | None:
     if any(
         not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
@@ -366,11 +388,12 @@ def _safe_options(
         return None
     agent_channel: GatewayChannel | None = None
     verifier_channel: GatewayChannel | None = None
-    if credential_source is CredentialSource.PLATFORM:
+    if uses_gateway_route:
         try:
             agent_channel = gateway_channel_for(harness)
-            support = PINNED_HARNESS_PROVIDER_SUPPORT[harness]
-            verifier_channel = gateway_protocol_definition(support.gateway_protocol)
+            verifier_channel = gateway_protocol_definition(
+                GatewayProtocol.OPENAI_COMPATIBLE
+            )
         except (KeyError, ValueError):
             return None
     if "verifier" in config:
@@ -466,12 +489,14 @@ def _provider_model_name(
 ) -> str | None:
     """Return a model name only when an explicit provider prefix agrees."""
     if resolved_model_name is None:
-        return fallback.removeprefix(f"{provider_name}/")
-    candidate = resolved_model_name
-    candidate_provider, separator, model_name = candidate.partition("/")
-    if not separator:
-        return candidate
-    if candidate_provider != provider_name or not model_name:
+        model_name = fallback.removeprefix(f"{provider_name}/")
+    else:
+        candidate_provider, separator, model_name = resolved_model_name.partition("/")
+        if separator and candidate_provider != provider_name:
+            return None
+        if not separator:
+            model_name = resolved_model_name
+    if provider_name == "anthropic" and not model_name.startswith("claude-"):
         return None
     return model_name
 
@@ -505,7 +530,10 @@ def _model_identity(
     if resolved_model_name is not None and resolved_model_name == observed_name:
         provider_name, separator, model_name = resolved_model_name.partition("/")
         if separator and observed_provider == provider_name:
-            return (provider_name, model_name) if model_name else None
+            stable_name = _provider_model_name(
+                provider_name, resolved_model_name, model_name
+            )
+            return (provider_name, stable_name) if stable_name is not None else None
 
     try:
         channel = gateway_channel_for(harness)
@@ -578,12 +606,18 @@ def evaluation_config(
     judge_model_quantization: str | None = None,
     judge_credential_source: CredentialSource | None = None,
     judge_credential_provider: CredentialProvider | None = None,
+    uses_gateway_route: bool = False,
     judge_credential_exposed: bool = False,
+    judge_model_exposed: bool = False,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None."""
     if not isinstance(trial_payload, Mapping):
         return None
-    if credential_source is CredentialSource.UNKNOWN or judge_credential_exposed:
+    if (
+        credential_source is CredentialSource.UNKNOWN
+        or judge_credential_exposed
+        or judge_model_exposed
+    ):
         return None
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):
@@ -606,7 +640,7 @@ def evaluation_config(
     if identity is None:
         return None
     model_provider, model_name = identity
-    safe_options = _safe_options(harness, config, credential_source)
+    safe_options = _safe_options(harness, config, credential_source, uses_gateway_route)
     if safe_options is None:
         return None
     options, environment_identity = safe_options
@@ -628,6 +662,12 @@ def evaluation_config(
     if is_self_hosted_judge_route(judge_backend):
         return None
     judge_provider = judge_provider_for_selector(judge_backend)
+    if (
+        judge_provider is not None
+        and judge_provider.judge_via_platform_gateway
+        and not uses_gateway_route
+    ):
+        return None
     if (
         judge_provider is not None
         and judge_provider.judge_selector is JudgeSelector.CLI_NAME
