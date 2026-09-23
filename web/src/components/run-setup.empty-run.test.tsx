@@ -110,3 +110,15 @@ describe("EmptyRun judge load notice (430 review)", () => {
     expect(screen.getByRole("button", { name: /^▸ Run$/ })).toBeTruthy();
   });
 });
+
+describe("EmptyRun layout (487)", () => {
+  it("EmptyRun is its own bounded scroll container", () => {
+    const { container } = renderEmptyRun(JUDGE_ALIAS, true);
+    const root = container.firstElementChild as HTMLElement;
+    const classes = [...root.classList];
+    expect(classes).toEqual(
+      expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto", "place-content-center-safe"]),
+    );
+    expect(classes).not.toContain("place-content-center");
+  });
+});
