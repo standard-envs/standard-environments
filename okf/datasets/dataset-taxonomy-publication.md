@@ -24,8 +24,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-23T01:18:45Z"
-  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles while preserving retryable storage failures, and freeze and enforce an aggregate classification task budget before model calls. Validation evidence is recorded in the PR."
+  at: "2026-09-23T01:40:59Z"
+  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles while preserving retryable storage and provider-wide failures, freeze and enforce an aggregate classification task budget before model calls, and cascade immutable classification history only when its owning task is deleted. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -122,11 +122,17 @@ evidence is reconstructed from the retained immutable task bundle through the
 same bounded extractor used by new publications. A missing or deterministically
 corrupt bundle is recorded as unresolved and is never classified from database
 metadata alone; transient storage and filesystem failures abort the batch so the
-operator can retry.
+operator can retry. A rate limit from either classifier route, or transport
+failure from both routes, likewise aborts the batch without recording a
+task-level unresolved result. The operator CLI returns temporary-failure exit
+status 75 for those retryable provider failures.
 Classifier calls run before task-identity locks are taken. Apply then takes the locks,
 rechecks assignments, and persists only still-unassigned tasks in a short
 database phase. Composite database constraints require every assignment to
 reference a classification run for the same task and taxonomy version.
+Classification runs reject direct updates and deletes. Deleting the owning task
+cascades its assignments and classification history so existing task cleanup
+paths remain usable without weakening append-only behavior for live tasks.
 
 Every pipeline activity reloads the requesting user's current database role
 before reading curated task data or using the platform taxonomy credential. A

@@ -160,7 +160,7 @@ class TaskTaxonomyClassificationRun(Base):
     )
     task_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("tasks.task_id", ondelete="RESTRICT"),
+        sa.ForeignKey("tasks.task_id", ondelete="CASCADE"),
         nullable=False,
     )
     evidence_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -199,7 +199,7 @@ class TaskTaxonomyAssignment(Base):
                 "task_taxonomy_classification_runs.taxonomy_version",
             ),
             name="fk_taxonomy_assignment_classification_identity",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
         ),
         sa.CheckConstraint(AXIS_CHECK, name="axis_closed"),
         sa.CheckConstraint(

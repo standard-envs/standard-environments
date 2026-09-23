@@ -443,7 +443,7 @@ async def test_assignment_rejects_another_tasks_classification(session, users) -
 
 
 async def test_classification_runs_are_immutable(session, users) -> None:
-    _, run = await _classification_run(session, users)
+    task, run = await _classification_run(session, users)
 
     async with rejects(session, match="append-only"):
         await session.execute(
@@ -453,6 +453,45 @@ async def test_classification_runs_are_immutable(session, users) -> None:
             )
             .values(status="unresolved")
         )
+
+    async with rejects(session, match="append-only"):
+        await session.execute(
+            sa.delete(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.classification_id == run.classification_id
+            )
+        )
+
+    assignment = TaskTaxonomyAssignment(
+        task_id=task.task_id,
+        taxonomy_version=TAXONOMY_REGISTRY.version,
+        axis=TaxonomyAxis.DOMAIN.value,
+        term_key="mathematics",
+        classification_id=run.classification_id,
+        confidence=0.99,
+        is_primary=True,
+    )
+    session.add(assignment)
+    await session.flush()
+    await session.execute(sa.delete(Task).where(Task.task_id == task.task_id))
+    await session.flush()
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskTaxonomyClassificationRun)
+            .where(
+                TaskTaxonomyClassificationRun.classification_id == run.classification_id
+            )
+        )
+        == 0
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskTaxonomyAssignment)
+            .where(TaskTaxonomyAssignment.task_id == task.task_id)
+        )
+        == 0
+    )
 
 
 async def test_gt_grade_requires_a_real_trial(session, users) -> None:

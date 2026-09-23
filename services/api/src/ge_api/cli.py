@@ -87,7 +87,10 @@ from ge_api.services.content_store_sweep import (
     configured_content_stores,
     sweep_content_store,
 )
-from ge_api.services.controlled_taxonomy_backfill import backfill_controlled_taxonomy
+from ge_api.services.controlled_taxonomy_backfill import (
+    ControlledBackfillRetryableError,
+    backfill_controlled_taxonomy,
+)
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
@@ -1792,16 +1795,25 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            report = await backfill_controlled_taxonomy(
-                session,
-                storage=build_object_storage(core),
-                bundle_root=core.bundle_root,
-                primary=OpenRouterJevTaxonomyClassifier(client, api_key=secret),
-                fallback=OpenRouterStructuredTaxonomyClassifier(client, api_key=secret),
-                apply=args.apply,
-                limit=args.limit,
-                concurrency=args.concurrency,
-            )
+            try:
+                report = await backfill_controlled_taxonomy(
+                    session,
+                    storage=build_object_storage(core),
+                    bundle_root=core.bundle_root,
+                    primary=OpenRouterJevTaxonomyClassifier(client, api_key=secret),
+                    fallback=OpenRouterStructuredTaxonomyClassifier(
+                        client, api_key=secret
+                    ),
+                    apply=args.apply,
+                    limit=args.limit,
+                    concurrency=args.concurrency,
+                )
+            except ControlledBackfillRetryableError as exc:
+                print(
+                    f"controlled taxonomy backfill retry required: {exc}",
+                    file=sys.stderr,
+                )
+                return 75
     args.report_json.write_text(
         json.dumps(asdict(report), sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",

@@ -398,7 +398,7 @@ def upgrade() -> None:
         sa.Column(
             "task_id",
             sa.Uuid(),
-            sa.ForeignKey("tasks.task_id", ondelete="RESTRICT"),
+            sa.ForeignKey("tasks.task_id", ondelete="CASCADE"),
             nullable=False,
         ),
         sa.Column("evidence_digest", sa.Text(), nullable=False),
@@ -496,7 +496,7 @@ def upgrade() -> None:
                 "task_taxonomy_classification_runs.taxonomy_version",
             ),
             name="fk_taxonomy_assignment_classification_identity",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
         ),
         sa.CheckConstraint(
             "axis IN ('domain','capability','environment')", name="axis_closed"
@@ -521,6 +521,13 @@ def upgrade() -> None:
         """
         CREATE FUNCTION reject_task_taxonomy_classification_change() RETURNS trigger
         LANGUAGE plpgsql AS $$ BEGIN
+          IF TG_OP = 'DELETE'
+             AND pg_trigger_depth() > 1
+             AND NOT EXISTS (
+               SELECT 1 FROM tasks WHERE task_id = OLD.task_id
+             ) THEN
+            RETURN OLD;
+          END IF;
           RAISE EXCEPTION 'task taxonomy classification runs are append-only'
             USING ERRCODE = '23000';
         END $$;

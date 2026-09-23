@@ -60,6 +60,10 @@ class ControlledBackfillReport:
     remaining: int
 
 
+class ControlledBackfillRetryableError(RuntimeError):
+    """A provider-wide failure that should abort and retry the whole batch."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Candidate:
     task: Task
@@ -316,12 +320,8 @@ async def backfill_controlled_taxonomy(
                 )
             primary_response = await primary.classify(candidate.evidence)
             if primary_response.error is ClassificationError.RATE_LIMIT:
-                return (
-                    ClassificationResolution(
-                        fallback_reason=FallbackReason.TRANSPORT_ERROR
-                    ),
-                    None,
-                    OPENROUTER_JEV_MODEL,
+                raise ControlledBackfillRetryableError(
+                    "taxonomy classifier rate limited the batch"
                 )
             if primary_response.error is ClassificationError.PERMANENT:
                 return (
@@ -336,12 +336,15 @@ async def backfill_controlled_taxonomy(
                 return first, None, OPENROUTER_JEV_MODEL
             fallback_response = await fallback.classify(candidate.evidence)
             if fallback_response.error is ClassificationError.RATE_LIMIT:
-                return (
-                    ClassificationResolution(
-                        fallback_reason=FallbackReason.TRANSPORT_ERROR
-                    ),
-                    first.fallback_reason,
-                    OPENROUTER_FALLBACK_MODEL,
+                raise ControlledBackfillRetryableError(
+                    "taxonomy classifier rate limited the batch"
+                )
+            if (
+                primary_response.error is ClassificationError.TRANSPORT
+                and fallback_response.error is ClassificationError.TRANSPORT
+            ):
+                raise ControlledBackfillRetryableError(
+                    "taxonomy classifier routes are unavailable"
                 )
             if fallback_response.error is ClassificationError.PERMANENT:
                 return (
@@ -400,7 +403,13 @@ async def backfill_controlled_taxonomy(
             continue
         pending[digest] = asyncio.create_task(classify(candidate))
     if pending:
-        decisions = await asyncio.gather(*pending.values())
+        try:
+            decisions = await asyncio.gather(*pending.values())
+        except ControlledBackfillRetryableError:
+            for task in pending.values():
+                task.cancel()
+            await asyncio.gather(*pending.values(), return_exceptions=True)
+            raise
         resolved.update(zip(pending, decisions, strict=True))
     assigned_task_ids: set[UUID] = set()
     if apply:
@@ -529,4 +538,8 @@ async def backfill_controlled_taxonomy(
     )
 
 
-__all__ = ["ControlledBackfillReport", "backfill_controlled_taxonomy"]
+__all__ = [
+    "ControlledBackfillReport",
+    "ControlledBackfillRetryableError",
+    "backfill_controlled_taxonomy",
+]

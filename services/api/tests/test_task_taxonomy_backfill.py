@@ -17,7 +17,10 @@ from ge_api.db.tables import (
     TaskTaxonomyClassificationRun,
     TaskTaxonomyTerm,
 )
-from ge_api.services.controlled_taxonomy_backfill import backfill_controlled_taxonomy
+from ge_api.services.controlled_taxonomy_backfill import (
+    ControlledBackfillRetryableError,
+    backfill_controlled_taxonomy,
+)
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
 from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance
@@ -510,6 +513,77 @@ async def test_controlled_backfill_does_not_fallback_on_permanent_provider_error
 
     assert report.unresolved == 1
     assert fallback.calls == 0
+
+
+@pytest.mark.parametrize("limited_route", ["primary", "fallback"])
+async def test_controlled_backfill_aborts_on_rate_limit_without_writing_attempt(
+    session, users, bundle_storage, tmp_path, limited_route
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/rate-limit-{limited_route}-{uuid4().hex}",
+    )
+    limited = _Classifier(ClassifierResponse(error=ClassificationError.RATE_LIMIT))
+    schema = _Classifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    primary, fallback = (
+        (limited, schema) if limited_route == "primary" else (schema, limited)
+    )
+
+    with pytest.raises(ControlledBackfillRetryableError, match="rate limited"):
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=primary,
+            fallback=fallback,
+            apply=True,
+            limit=1,
+        )
+
+    assert (
+        await session.scalar(
+            sa.select(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.task_id == task.task_id
+            )
+        )
+        is None
+    )
+
+
+async def test_controlled_backfill_aborts_when_both_routes_are_unavailable(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/transport-outage-{uuid4().hex}",
+    )
+    unavailable = ClassifierResponse(error=ClassificationError.TRANSPORT)
+
+    with pytest.raises(ControlledBackfillRetryableError, match="unavailable"):
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=_Classifier(unavailable),
+            fallback=_Classifier(unavailable),
+            apply=True,
+            limit=1,
+        )
+
+    assert (
+        await session.scalar(
+            sa.select(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.task_id == task.task_id
+            )
+        )
+        is None
+    )
 
 
 async def test_controlled_backfill_classifies_a_shared_task_once(

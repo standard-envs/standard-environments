@@ -13,7 +13,10 @@ from uuid import uuid4
 import pytest
 
 from ge_api import cli
-from ge_api.services.controlled_taxonomy_backfill import ControlledBackfillReport
+from ge_api.services.controlled_taxonomy_backfill import (
+    ControlledBackfillReport,
+    ControlledBackfillRetryableError,
+)
 from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.ports.identity import Principal, Role
@@ -315,6 +318,58 @@ async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
         "concurrency": 4,
     }
     assert json.loads(report_path.read_text())["unresolved"] == 1
+
+
+async def test_controlled_taxonomy_backfill_reports_retryable_provider_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Secret:
+        def get_secret_value(self) -> str:
+            return "test-key"
+
+    class Client:
+        async def __aenter__(self) -> object:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    @asynccontextmanager
+    async def scope(settings):
+        del settings
+        yield object()
+
+    async def ensure_user(session, user_id):
+        del session, user_id
+        return type("User", (), {"is_admin": True})()
+
+    async def backfill(session, **kwargs):
+        del session, kwargs
+        raise ControlledBackfillRetryableError("taxonomy classifier rate limited")
+
+    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
+    monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
+    monkeypatch.setattr(cli, "get_settings", lambda: core)
+    monkeypatch.setattr(cli, "build_object_storage", lambda configured: object())
+    monkeypatch.setattr(cli.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(cli, "OpenRouterJevTaxonomyClassifier", lambda *a, **k: "jev")
+    monkeypatch.setattr(
+        cli, "OpenRouterStructuredTaxonomyClassifier", lambda *a, **k: "fallback"
+    )
+    report_path = tmp_path / "controlled.json"
+    args = cli.build_parser().parse_args(
+        ["controlled-taxonomy-backfill", "--report-json", str(report_path)]
+    )
+
+    assert await cli._run_controlled_taxonomy_backfill(args) == 75
+    assert "retry required" in capsys.readouterr().err
+    assert not report_path.exists()
 
 
 async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(
