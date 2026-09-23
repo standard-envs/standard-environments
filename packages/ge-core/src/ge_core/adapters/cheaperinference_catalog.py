@@ -84,14 +84,18 @@ def _per_token(value: str | None) -> Decimal | None:
     if value is None:
         return None
     try:
-        parsed = Decimal(value) / Decimal(1_000_000)
+        quoted = Decimal(value)
     except InvalidOperation:
         raise ValueError("CheaperInference catalog price is invalid") from None
-    if not parsed.is_finite() or parsed < 0:
+    if not quoted.is_finite() or quoted < 0:
         raise ValueError("CheaperInference catalog price is invalid")
-    # The provider pads to 24 fractional digits (2026-09-23); the port's one
-    # quantizer holds the quotient to the column scale, rounding up (481).
-    return bound_price(parsed)
+    # Shift the exponent by hand: division and scaleb both round to the 28-digit
+    # context, which would drop a quote's tail before bound_price rounds up (481).
+    sign, digits, exponent = quoted.as_tuple()
+    try:
+        return bound_price(Decimal((sign, digits, int(exponent) - 6)))
+    except InvalidOperation:
+        raise ValueError("CheaperInference catalog price is invalid") from None
 
 
 def normalize_cheaperinference_catalog(

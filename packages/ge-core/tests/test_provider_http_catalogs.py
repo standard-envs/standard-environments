@@ -1401,3 +1401,24 @@ async def test_a_re_attested_static_price_never_outlives_its_verification_cutoff
         assert not cheaperinference_price_is_fresh(
             model.price.observed_at, now=cutoff + timedelta(minutes=1)
         )
+
+
+def test_a_quote_past_the_decimal_context_still_rounds_up_not_down() -> None:
+    # 31 significant digits: division under the default 28-digit context would
+    # round the tail away before the bound sees it.
+    from decimal import Decimal
+
+    from ge_core.adapters.cheaperinference_catalog import _per_token
+
+    assert _per_token("1.00000000000000000000000000001") == Decimal(
+        "0.000001000000000001"
+    )
+
+
+def test_a_quote_too_wide_for_the_decimal_context_is_refused_as_invalid() -> None:
+    import pytest
+
+    from ge_core.adapters.cheaperinference_catalog import _per_token
+
+    with pytest.raises(ValueError, match="price is invalid"):
+        _per_token("1" + "0" * 40 + ".0000000000000000000001")
