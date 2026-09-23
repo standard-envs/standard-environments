@@ -84,6 +84,7 @@ def install(store: str, wheels: list[tuple[str, str]], target: Path) -> None:
             "--no-deps",
             "--no-index",
             "--disable-pip-version-check",
+            "--root-user-action=ignore",
             *paths,
         ],
         check=True,
