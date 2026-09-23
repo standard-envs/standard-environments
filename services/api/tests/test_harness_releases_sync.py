@@ -229,6 +229,33 @@ async def test_a_sync_whose_fetch_predates_a_newer_sync_changes_nothing(
     assert codex.error is None and codex.synced == 0
 
 
+async def test_fetch_order_uses_the_database_clock(isolated_engine, monkeypatch):
+    """Codex, PR 489: hosts with skewed clocks must not misorder overlapping syncs."""
+    from ge_api.services import harness_releases as service
+
+    skewed = datetime.now(UTC) + timedelta(days=30)
+
+    class SkewedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return skewed
+
+    monkeypatch.setattr(service, "datetime", SkewedClock)
+    sessions = _sessions(isolated_engine)
+    async with httpx.AsyncClient(
+        transport=_router(
+            codex=_codex_payload(),
+            gemini=_fixture("gemini-cli-packument.json"),
+            claude_code=_fixture("claude-code-packument.json"),
+        )
+    ) as http:
+        await sync_harness_releases(sessions, http=http)
+
+    async with sessions() as session:
+        synced = await last_synced_at(session, "codex")
+    assert synced is not None and synced < skewed - timedelta(days=1)
+
+
 async def test_script_disposes_the_engine_on_its_own_event_loop(monkeypatch):
     """Codex, PR 489: asyncpg connections are bound to the loop that opened them."""
     module = _load_script()

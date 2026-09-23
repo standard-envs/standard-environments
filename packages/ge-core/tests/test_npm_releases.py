@@ -167,3 +167,60 @@ async def test_fetch_npm_packument_rejects_a_packument_over_the_size_cap() -> No
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         with pytest.raises(ValueError, match="packument is too large"):
             await fetch_npm_packument("@openai/codex", http=http)
+
+
+async def test_an_oversized_chunk_is_refused_before_it_is_buffered(monkeypatch) -> None:
+    """Codex, PR 489: the cap bounds the buffer, not just the check after it."""
+    from ge_core.adapters import npm_releases
+
+    class Bounded(bytearray):
+        def extend(self, chunk) -> None:  # type: ignore[override]
+            assert len(self) + len(chunk) <= npm_releases.MAX_PACKUMENT_BYTES
+            super().extend(chunk)
+
+    monkeypatch.setattr(npm_releases, "bytearray", Bounded, raising=False)
+    monkeypatch.setattr(npm_releases, "MAX_PACKUMENT_BYTES", 8)
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b'{"versions": {}}')
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(ValueError, match="packument is too large"):
+            await fetch_npm_packument("@openai/codex", http=http)
+
+
+@pytest.mark.parametrize("meta", [None, "1.0.0", 3])
+def test_non_object_version_metadata_rejects_the_listing(meta: object) -> None:
+    """Codex, PR 489: a corrupt entry must not read as undeprecated."""
+    payload = {
+        "versions": {"1.0.0": meta, "1.0.1": {}},
+        "time": {
+            "1.0.0": "2026-09-01T00:00:00.000Z",
+            "1.0.1": "2026-09-02T00:00:00.000Z",
+        },
+    }
+    with pytest.raises(ValueError, match="1.0.0"):
+        stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+
+def test_a_publish_time_without_an_offset_rejects_the_listing() -> None:
+    """Codex, PR 489: a naive time cannot be stored as timestamptz."""
+    payload = {"versions": {"1.0.0": {}}, "time": {"1.0.0": "2026-09-01T00:00:00"}}
+    with pytest.raises(ValueError, match="publish time"):
+        stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+
+def test_an_empty_deprecation_message_is_npms_undeprecate() -> None:
+    """Codex, PR 489: `npm deprecate <pkg>@<v> ""` writes an empty message."""
+    payload = {
+        "versions": {"1.0.0": {"deprecated": ""}, "1.0.1": {"deprecated": "use 1.0.2"}},
+        "time": {
+            "1.0.0": "2026-09-01T00:00:00.000Z",
+            "1.0.1": "2026-09-02T00:00:00.000Z",
+        },
+    }
+    releases = {
+        r.version: r.deprecated
+        for r in stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+    }
+    assert releases == {"1.0.0": False, "1.0.1": True}

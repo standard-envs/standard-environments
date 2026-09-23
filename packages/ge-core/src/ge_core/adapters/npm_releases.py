@@ -27,7 +27,7 @@ MAX_PACKUMENT_BYTES = 64 * 1024 * 1024
 class NpmRelease:
     version: str
     published_at: datetime
-    #: True when npm's `versions[version].deprecated` carries a message.
+    #: True when npm's `versions[version].deprecated` carries a non-empty message.
     deprecated: bool
 
 
@@ -40,9 +40,9 @@ async def fetch_npm_packument(package: str, *, http: httpx.AsyncClient) -> objec
         ) as response:
             response.raise_for_status()
             async for chunk in response.aiter_bytes():
-                body.extend(chunk)
-                if len(body) > MAX_PACKUMENT_BYTES:
+                if len(body) + len(chunk) > MAX_PACKUMENT_BYTES:
                     raise ValueError(f"{package} packument is too large")
+                body.extend(chunk)
     except httpx.HTTPError:
         raise ValueError(f"{package} packument is unavailable") from None
     try:
@@ -65,21 +65,26 @@ def stable_npm_releases(payload: object, *, row: HarnessRelease) -> list[NpmRele
         if not isinstance(version, str) or not row.admits(version):
             continue
         # A partial listing would withdraw the damaged version; refuse it whole.
+        if not isinstance(meta, dict):
+            raise ValueError(f"{row.package} {version} has invalid metadata")
         published = time.get(version)
         try:
             if not isinstance(published, str):
                 raise ValueError
             published_at = datetime.fromisoformat(published.replace("Z", "+00:00"))
+            if published_at.tzinfo is None:
+                raise ValueError
         except ValueError:
             raise ValueError(
                 f"{row.package} {version} has no valid publish time"
             ) from None
+        # `npm deprecate <pkg>@<v> ""` undeprecates by writing an empty message.
+        deprecation = meta.get("deprecated")
         releases.append(
             NpmRelease(
                 version=version,
                 published_at=published_at,
-                deprecated=isinstance(meta, dict)
-                and isinstance(meta.get("deprecated"), str),
+                deprecated=isinstance(deprecation, str) and deprecation != "",
             )
         )
     return releases

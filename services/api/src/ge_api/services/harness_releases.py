@@ -52,7 +52,10 @@ async def _sync_one(
     http: httpx.AsyncClient,
 ) -> HarnessSyncOutcome:
     row = HARNESS_RELEASES[harness]
-    fetched_at = datetime.now(UTC)
+    # The database clock orders fetches across hosts whose clocks disagree.
+    fetched_at = (
+        await session.execute(sa.select(sa.func.clock_timestamp()))
+    ).scalar_one()
     try:
         payload = await fetch_npm_packument(package, http=http)
         releases = stable_npm_releases(payload, row=row)
