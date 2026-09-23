@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T05:07:23.833757+00:00",
+    "extracted_at": "2026-09-23T11:47:56.312901+00:00",
     "root_path": ".",
-    "node_count": 379,
-    "edge_count": 916,
-    "density": 0.006394,
+    "node_count": 380,
+    "edge_count": 917,
+    "density": 0.006367,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -729,8 +729,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1488de02a684a80a9653be8e14e996c57803a2180a119de0fac6ef7d31e2b67f",
-        "word_count": 5115,
+        "sha256": "920101b44cd460862945bb09d540766b0ea4ad3954a521562be8c3dc703047db",
+        "word_count": 5296,
         "verified_count": 1
       }
     },
@@ -4316,6 +4316,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/manifest.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/verifier_details.py",
+      "label": "Verifier Details",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/verifier_details.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/verifier_details.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -13175,6 +13194,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/api/src/ge_api/services/results.py"
+      }
+    },
+    {
+      "source": "okf/architectures/run-outcome-classification.md",
+      "target": "packages/ge-core/src/ge_core/harbor/verifier_details.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/verifier_details.py"
       }
     },
     {
