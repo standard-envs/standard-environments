@@ -24,7 +24,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-23T01:40:59Z"
+  at: "2026-09-23T12:30:07Z"
+  details: "Rebased after PR 479 and PR 473 merged; taxonomy migration 456 now follows evaluation-configuration migration 211, with the controlled-taxonomy behavior and evidence policy unchanged."
   method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles while preserving retryable storage and provider-wide failures, freeze and enforce an aggregate classification task budget before model calls, and cascade immutable classification history only when its owning task is deleted. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
