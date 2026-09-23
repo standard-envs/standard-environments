@@ -19,17 +19,21 @@ whether the publisher writes them.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import ge_api.routers.datasets as datasets_router
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     CanonicalDatasetComponent,
@@ -53,6 +57,7 @@ from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -646,13 +651,83 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         for statement in statements
         if "complete_community_rounds" in statement
     ]
-    assert len(leaderboard_statements) == 2
-    assert sum(" LIMIT " in statement for statement in leaderboard_statements) == 1
+    assert len(leaderboard_statements) == 1
+    assert " LIMIT " in leaderboard_statements[0]
 
     past_end = await client.get(f"{url}?limit=1&offset=3", headers=as_user(READER))
     assert past_end.status_code == 200, past_end.text
     assert past_end.json()["items"] == []
     assert past_end.json()["total"] == 3
+
+
+async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    active = 0
+    maximum_active = 0
+
+    async def exists(_session, _dataset_id) -> bool:
+        return True
+
+    async def leaderboard(_session, _dataset_id, *, limit, offset):
+        nonlocal calls, active, maximum_active
+        assert (limit, offset) == (20, 0)
+        calls += 1
+        active += 1
+        maximum_active = max(maximum_active, active)
+        entered.set()
+        await release.wait()
+        active -= 1
+        return SimpleNamespace(rows=[], total=0, task_count=0)
+
+    monkeypatch.setattr(datasets_router, "publication_exists", exists)
+    monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
+    principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
+    settings = SimpleNamespace(max_page_size=100)
+    dataset_id = uuid4()
+
+    first = asyncio.create_task(
+        datasets_router.get_dataset_leaderboard(
+            principal, object(), settings, dataset_id
+        )
+    )
+    await entered.wait()
+    second = asyncio.create_task(
+        datasets_router.get_dataset_leaderboard(
+            principal, object(), settings, dataset_id
+        )
+    )
+    await asyncio.sleep(0)
+    assert calls == 1
+
+    release.set()
+    await asyncio.gather(first, second)
+    assert calls == 2
+    assert maximum_active == 1
+
+
+async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
+    async def exists(_session, _dataset_id) -> bool:
+        return True
+
+    async def leaderboard(_session, _dataset_id, *, limit, offset):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(datasets_router, "publication_exists", exists)
+    monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
+    monkeypatch.setattr(datasets_router, "_LEADERBOARD_DEADLINE_SECONDS", 0.01)
+    principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
+
+    with pytest.raises(HTTPException) as caught:
+        await datasets_router.get_dataset_leaderboard(
+            principal,
+            object(),
+            SimpleNamespace(max_page_size=100),
+            uuid4(),
+        )
+    assert caught.value.status_code == 503
+    assert caught.value.headers == {"Retry-After": "1"}
 
 
 async def test_leaderboard_does_not_backfill_failed_attempt_ordinals(

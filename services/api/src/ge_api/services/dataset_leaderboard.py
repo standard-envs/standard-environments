@@ -266,10 +266,12 @@ async def dataset_leaderboard(
         .having(sa.func.count() == task_count)
         .cte("complete_community_rounds")
     )
-    total = int(
-        await session.scalar(sa.select(sa.func.count()).select_from(rounds)) or 0
+    round_total = (
+        sa.select(sa.func.count().label("total"))
+        .select_from(rounds)
+        .cte("community_round_total")
     )
-    result = await session.execute(
+    page = (
         sa.select(rounds)
         .order_by(
             rounds.c.score.desc(),
@@ -279,9 +281,27 @@ async def dataset_leaderboard(
         )
         .limit(limit)
         .offset(offset)
+        .lateral("community_round_page")
     )
+    result = await session.execute(
+        sa.select(round_total.c.total, *page.c)
+        .select_from(round_total)
+        .outerjoin(page, sa.true())
+        .order_by(
+            page.c.score.desc(),
+            page.c.completed_at.desc(),
+            page.c.config_digest,
+            page.c.round_number,
+        )
+    )
+    result_rows = result.mappings().all()
+    total = int(result_rows[0]["total"]) if result_rows else 0
     rows = []
-    for row in result.mappings():
+    for row in result_rows:
+        # The total row survives an offset past the last page through the outer
+        # join; no leaderboard item does.
+        if row["config_digest"] is None:
+            continue
         configuration = EvaluationConfigurationRead.model_validate(
             {"digest": row["config_digest"], **row["config"]}
         )

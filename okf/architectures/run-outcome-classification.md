@@ -461,6 +461,12 @@ not erase a valid score or masquerade as complete metadata. Submitter identity,
 credentials, funding route, and worker lane are absent. The benchmark library
 opens this table inline from each card and labels partial cost/runtime coverage.
 
+The leaderboard executes its page and exact total in one statement so the
+complete-round aggregate is materialized once per request. Admission happens
+before the first database read: one request per principal and four per API
+process may enter, and the complete read has a ten-second deadline. A timed-out
+read returns `503` with `Retry-After: 1` instead of retaining a pool connection.
+
 ## Legacy no-answer repair
 
 A trial ingested before score-reason classification can retain a scored zero
