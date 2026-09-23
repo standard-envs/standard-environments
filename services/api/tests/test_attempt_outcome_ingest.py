@@ -192,6 +192,38 @@ async def test_task_default_judge_without_credential_has_live_evaluation_config(
     assert "credential_source" not in trial.evaluation_config["judge"]
 
 
+async def test_gcp_agent_phase_with_judge_credential_is_not_comparable(
+    session, users
+) -> None:
+    trial_id = uuid4()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            environment="gcpbatch",
+            harbor_job_config={"agents": [{"name": "goose"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+        _judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
+
+
 async def test_funding_source_recomputation_preserves_self_hosted_quantization(
     session, users, monkeypatch
 ) -> None:

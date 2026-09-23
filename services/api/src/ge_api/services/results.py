@@ -81,6 +81,7 @@ from ge_api.db.tables import (
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     evaluation_config,
+    judge_credential_exposed_to_agent,
 )
 from ge_api.services.evaluation_config_lineage import source_agent_quantization
 from ge_core.config import get_settings
@@ -139,6 +140,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
+_JUDGE_CREDENTIAL_EXPOSURE_UNSET = object()
 
 
 def _scrubbed(
@@ -852,12 +854,10 @@ async def ingest_job_result(
     # ingest, when no Job/Trial row exists yet to lock. Worker leases prevent
     # ordinary duplication, but this row lock also closes concurrent recovery,
     # manual, and cancellation callers around the same platform job identity.
-    locked_job_id = await session.scalar(
-        sa.select(JobSubmission.job_id)
-        .where(JobSubmission.job_id == job_id)
-        .with_for_update()
+    locked_job = await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.job_id == job_id).with_for_update()
     )
-    if locked_job_id is None:
+    if locked_job is None:
         raise RuntimeError("result ingest requires a platform job submission")
 
     # The payload minus `trial_results`: those become rows, and duplicating a
@@ -981,6 +981,11 @@ async def ingest_job_result(
     judge_credential_source = (
         credential_source_for(judge_kind) if judge_kind is not None else None
     )
+    judge_credential_exposed = judge_credential_exposed_to_agent(
+        locked_job.environment,
+        locked_job.harbor_job_config,
+        has_judge_credential=judge_kind is not None,
+    )
     if gateway_usage is not None and len(trial_candidates) != 1:
         logger.info(
             "job %s has %s trials; gateway cost stays at the job level",
@@ -1020,6 +1025,7 @@ async def ingest_job_result(
                     _judge_env=judge_env,
                     _gateway_quantizations=gateway_quantizations,
                     _judge_credential_source=judge_credential_source,
+                    _judge_credential_exposed=judge_credential_exposed,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -1099,6 +1105,7 @@ async def ingest_trial_result(
     _judge_credential_source: CredentialSource | None | object = (
         _JUDGE_CREDENTIAL_SOURCE_UNSET
     ),
+    _judge_credential_exposed: bool | object = _JUDGE_CREDENTIAL_EXPOSURE_UNSET,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -1298,6 +1305,9 @@ async def ingest_trial_result(
     judge_credential_source_loaded = (
         _judge_credential_source is not _JUDGE_CREDENTIAL_SOURCE_UNSET
     )
+    judge_credential_exposure_loaded = (
+        _judge_credential_exposed is not _JUDGE_CREDENTIAL_EXPOSURE_UNSET
+    )
     judge_credential_source = (
         cast(CredentialSource | None, _judge_credential_source)
         if judge_credential_source_loaded
@@ -1307,6 +1317,7 @@ async def ingest_trial_result(
         _judge_env is None
         or _gateway_quantizations is None
         or not judge_credential_source_loaded
+        or not judge_credential_exposure_loaded
     ):
         await session.scalar(
             sa.select(JobSubmission.job_id)
@@ -1381,6 +1392,27 @@ async def ingest_trial_result(
             credential_source_for(judge_kind) if judge_kind is not None else None
         )
         judge_credential_source_loaded = True
+    judge_credential_exposed = (
+        bool(_judge_credential_exposed) if judge_credential_exposure_loaded else False
+    )
+    if not judge_credential_exposure_loaded and job_id is not None:
+        job_execution = (
+            await session.execute(
+                sa.select(
+                    JobSubmission.environment,
+                    JobSubmission.harbor_job_config,
+                ).where(JobSubmission.job_id == job_id)
+            )
+        ).one_or_none()
+        judge_credential_exposed = (
+            judge_credential_exposed_to_agent(
+                job_execution.environment,
+                job_execution.harbor_job_config,
+                has_judge_credential=judge_credential_source is not None,
+            )
+            if job_execution is not None
+            else True
+        )
     model_quantization, judge_model_quantization = gateway_quantizations or (
         None,
         None,
@@ -1403,6 +1435,7 @@ async def ingest_trial_result(
             model_quantization=model_quantization,
             judge_model_quantization=judge_model_quantization,
             judge_credential_source=judge_credential_source,
+            judge_credential_exposed=judge_credential_exposed,
         )
         if source_quantization_proven
         else None
@@ -1468,6 +1501,7 @@ async def ingest_trial_result(
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
                 judge_credential_source=judge_credential_source,
+                judge_credential_exposed=judge_credential_exposed,
             )
             if source_quantization_proven
             else None

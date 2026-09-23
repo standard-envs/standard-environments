@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T04:07:50.082903+00:00",
+    "extracted_at": "2026-09-23T04:24:16.364217+00:00",
     "root_path": ".",
     "node_count": 379,
     "edge_count": 916,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-23T03:29:39Z",
+      "timestamp": "2026-09-23T04:23:42Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "27cd7fce335f65cbfe1c87b0684d16fbb8f22e0237d2fcb1d0ba184caf0a2dee",
+        "sha256": "819bfb089afb17c31cd08b22ac1aee30dd25595b6d64bec57e2d128fc6a3ec80",
         "word_count": 1047,
         "verified_count": 1
       }
@@ -415,12 +415,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-23T03:29:39Z",
+      "timestamp": "2026-09-23T04:23:42Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7fc7b8ac944319681aa460c7be975c741994fd2c5cbcea0f998d1ef707fb6885",
+        "sha256": "536815ad5e07699c89b1056809611ba0f2624b5bb74a79327b013d9ca454faa6",
         "word_count": 762,
         "verified_count": 1
       }
@@ -441,12 +441,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-23T03:29:39Z",
+      "timestamp": "2026-09-23T04:23:42Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4de9ba68a83a69c69136aa96413c1d93d65b957394165db8fe6932222d21416c",
+        "sha256": "44d709f91a0c0334e22580eaea5d4c45ec94a1451de45b671a3ee919fa4db35c",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-23T04:05:40Z",
+      "timestamp": "2026-09-23T04:20:17Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "548f19b5581368e264ee984835ce6d3e3acc9dd7ad686386efa21edd41417257",
+        "sha256": "eb97f45bea1bc92580d7b8167d89369b9410c3897e6c82be4b5f3227fc6e5733",
         "word_count": 5034,
         "verified_count": 1
       }
@@ -782,8 +782,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "51ab826e4d7ade2d55293481c511ac4cec7195971f6102729b0e75f61a845547",
-        "word_count": 7295,
+        "sha256": "21509afe63e1f064044a6cfc2f2a1b939013029c429a7e0427640d07b31fcbd5",
+        "word_count": 7348,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -13716,7 +13716,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 518,
+        "line_number": 519,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -13730,7 +13730,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 519,
+        "line_number": 520,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -13744,7 +13744,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 520,
+        "line_number": 521,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -13758,7 +13758,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 521,
+        "line_number": 522,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -13772,7 +13772,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 522,
+        "line_number": 523,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -13786,7 +13786,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 523,
+        "line_number": 524,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -13800,7 +13800,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 524,
+        "line_number": 525,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -13814,7 +13814,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 525,
+        "line_number": 526,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -13828,7 +13828,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 526,
+        "line_number": 527,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -13842,7 +13842,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 527,
+        "line_number": 528,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -13856,7 +13856,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 528,
+        "line_number": 529,
         "raw_target": "https://ourlifeos.ai/"
       }
     },

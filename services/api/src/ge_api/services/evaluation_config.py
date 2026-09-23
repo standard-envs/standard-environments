@@ -106,6 +106,24 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def judge_credential_exposed_to_agent(
+    environment: str,
+    harbor_job_config: Mapping[str, object],
+    *,
+    has_judge_credential: bool,
+) -> bool:
+    """Whether a GCP fresh-run secret exposes the judge role to the agent VM."""
+    if environment != "gcpbatch" or not has_judge_credential:
+        return False
+    source_jobs = harbor_job_config.get("source_jobs")
+    grading_only = (
+        isinstance(source_jobs, list)
+        and bool(source_jobs)
+        and not harbor_job_config.get("agents")
+    )
+    return not grading_only
+
+
 def _uses_only_defaults(value: object, defaults: Mapping[str, object]) -> bool:
     if not isinstance(value, Mapping):
         return False
@@ -477,11 +495,12 @@ def evaluation_config(
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
     judge_credential_source: CredentialSource | None = None,
+    judge_credential_exposed: bool = False,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None."""
     if not isinstance(trial_payload, Mapping):
         return None
-    if credential_source is CredentialSource.UNKNOWN:
+    if credential_source is CredentialSource.UNKNOWN or judge_credential_exposed:
         return None
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):

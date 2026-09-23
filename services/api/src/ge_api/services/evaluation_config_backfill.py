@@ -16,7 +16,11 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
-from ge_api.services.evaluation_config import JUDGE_ENV_NAMES, evaluation_config
+from ge_api.services.evaluation_config import (
+    JUDGE_ENV_NAMES,
+    evaluation_config,
+    judge_credential_exposed_to_agent,
+)
 from ge_core.models.credential import CredentialRole, credential_source_for
 from ge_core.models.market import CredentialSource
 
@@ -63,6 +67,7 @@ async def backfill_evaluation_configs(
     env_by_job: dict[UUID, dict[str, str]] = {}
     quantizations_by_job: dict[UUID, tuple[str | None, str | None]] = {}
     lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
+    execution_by_job: dict[UUID, tuple[str, dict[str, object]]] = {}
     source_quantizations_by_job: dict[UUID, str | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
     if job_ids:
@@ -71,6 +76,8 @@ async def backfill_evaluation_configs(
                 JobSubmission.job_id,
                 JobSubmission.retry_of_trial_id,
                 JobSubmission.source_agent_job_id,
+                JobSubmission.environment,
+                JobSubmission.harbor_job_config,
             )
             .where(JobSubmission.job_id.in_(job_ids))
             .order_by(JobSubmission.job_id)
@@ -80,7 +87,17 @@ async def backfill_evaluation_configs(
         job_rows = (await session.execute(job_query)).all()
         lineage_by_job = {
             row_job_id: (retry_of_trial_id, source_agent_job_id)
-            for row_job_id, retry_of_trial_id, source_agent_job_id in job_rows
+            for (
+                row_job_id,
+                retry_of_trial_id,
+                source_agent_job_id,
+                _,
+                _,
+            ) in job_rows
+        }
+        execution_by_job = {
+            row_job_id: (environment, harbor_job_config)
+            for row_job_id, _, _, environment, harbor_job_config in job_rows
         }
         source_job_ids = {
             source_agent_job_id
@@ -162,6 +179,14 @@ async def backfill_evaluation_configs(
                     continue
                 model_quantization = source_quantizations_by_job[source_agent_job_id]
         try:
+            judge_credential_source = (
+                judge_sources_by_job.get(trial.job_id)
+                if trial.job_id is not None
+                else None
+            )
+            execution = (
+                execution_by_job.get(trial.job_id) if trial.job_id is not None else None
+            )
             document = evaluation_config(
                 payload,
                 judge_env=(
@@ -171,10 +196,15 @@ async def backfill_evaluation_configs(
                 resolved_model_name=trial.resolved_model_name,
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
-                judge_credential_source=(
-                    judge_sources_by_job.get(trial.job_id)
-                    if trial.job_id is not None
-                    else None
+                judge_credential_source=judge_credential_source,
+                judge_credential_exposed=(
+                    judge_credential_exposed_to_agent(
+                        execution[0],
+                        execution[1],
+                        has_judge_credential=judge_credential_source is not None,
+                    )
+                    if execution is not None
+                    else judge_credential_source is not None
                 ),
             )
         except (TypeError, ValueError, OverflowError):

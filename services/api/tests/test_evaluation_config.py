@@ -3,7 +3,10 @@ from uuid import uuid4
 import pytest
 
 from ge_api.db.tables import Trial
-from ge_api.services.evaluation_config import evaluation_config
+from ge_api.services.evaluation_config import (
+    evaluation_config,
+    judge_credential_exposed_to_agent,
+)
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
@@ -476,6 +479,25 @@ def test_funding_source_changes_configuration_identity() -> None:
 
 def test_unknown_funding_source_leaves_configuration_unresolved() -> None:
     assert evaluation_config(payload()) is None
+
+
+def test_judge_credential_exposure_leaves_configuration_unresolved() -> None:
+    assert resolved_config(payload(), judge_credential_exposed=True) is None
+    assert judge_credential_exposed_to_agent(
+        "gcpbatch",
+        {"agents": [{"name": "codex"}]},
+        has_judge_credential=True,
+    )
+    assert not judge_credential_exposed_to_agent(
+        "gcpbatch",
+        {"source_jobs": [{"action": "regrade"}]},
+        has_judge_credential=True,
+    )
+    assert not judge_credential_exposed_to_agent(
+        "awsbatch",
+        {"agents": [{"name": "codex"}]},
+        has_judge_credential=True,
+    )
 
 
 def test_moving_claude_judge_alias_leaves_configuration_unresolved() -> None:

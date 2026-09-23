@@ -138,6 +138,37 @@ async def test_backfill_projects_safe_config_and_judge_selectors(
     assert (await backfill_evaluation_configs(session)).considered == 0
 
 
+async def test_backfill_refuses_gcp_agent_phase_with_judge_credential(
+    session, users
+) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+    )
+    await session.flush()
+    await _bind_judge_credential(session, job_id)
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial.trial_id]
+    assert report.projected == 0
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
+
+
 async def test_backfill_pages_past_unresolved_historical_evidence(
     session, users
 ) -> None:
