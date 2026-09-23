@@ -4,17 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_CEILING, Decimal, InvalidOperation
-from typing import Annotated, cast
+from decimal import Decimal, InvalidOperation
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.models.model_shapes import is_cheaperinference_model_id
-from ge_core.ports.model_gateway import (
-    PRICE_FRACTIONAL_DIGITS,
-    CatalogModel,
-    ModelPrice,
-)
+from ge_core.ports.model_gateway import CatalogModel, ModelPrice, bound_price
 
 MAX_CATALOG_BYTES = 2 * 1024 * 1024
 MAX_MODELS = 8192
@@ -93,12 +89,9 @@ def _per_token(value: str | None) -> Decimal | None:
         raise ValueError("CheaperInference catalog price is invalid") from None
     if not parsed.is_finite() or parsed < 0:
         raise ValueError("CheaperInference catalog price is invalid")
-    # The provider pads to 24 fractional digits (2026-09-23); bound the quotient
-    # to the column scale, rounding up so an estimate never undercounts (481).
-    if -cast(int, parsed.as_tuple().exponent) > PRICE_FRACTIONAL_DIGITS:
-        quantum = Decimal(1).scaleb(-PRICE_FRACTIONAL_DIGITS)
-        parsed = parsed.quantize(quantum, rounding=ROUND_CEILING)
-    return parsed
+    # The provider pads to 24 fractional digits (2026-09-23); the port's one
+    # quantizer holds the quotient to the column scale, rounding up (481).
+    return bound_price(parsed)
 
 
 def normalize_cheaperinference_catalog(
