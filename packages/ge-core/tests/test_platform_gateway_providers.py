@@ -61,3 +61,15 @@ def test_platform_model_validation_fails_closed(model: str) -> None:
     if model.partition("/")[0] in PLATFORM_GATEWAY_PROVIDERS:
         with pytest.raises(ValueError):
             normalize_platform_gateway_model(model)
+
+
+def test_a_vendor_namespace_openrouter_shares_keeps_its_openrouter_route() -> None:
+    """460 review: OpenRouter lists `deepseek/...` too, and launch targets are
+    bare ids, so the platform route keeps the pre-460 meaning; the DeepSeek row
+    is still the provider a user's own key routes through."""
+    assert normalize_platform_gateway_model("deepseek/deepseek-chat") == (
+        "openrouter/deepseek/deepseek-chat"
+    )
+    assert is_platform_gateway_model("deepseek/deepseek-flash")
+    assert gateway_provider_for_model("deepseek/deepseek-flash").id == "deepseek"
+    assert not PLATFORM_GATEWAY_PROVIDERS["cheaperinference"].shared_with_openrouter

@@ -42,6 +42,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -51,12 +52,14 @@ from ge_core.models.market import CredentialSource
 
 __all__ = [
     "ANTIGRAVITY_REQUIRED_SCOPES",
+    "AGENT_CREDENTIAL_FILES",
     "DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY",
     "EXPIRY_WARNING_WINDOW",
     "PROVIDER_CREDENTIAL_ENV_NAMES",
     "PROVIDER_ENV_SURFACE",
     "SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS",
     "CredentialHealth",
+    "AgentCredentialFile",
     "CredentialKind",
     "CredentialMaterial",
     "CredentialNotMaterialisable",
@@ -75,6 +78,35 @@ __all__ = [
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class AgentCredentialFile:
+    """One runner-owned file credential consumed by a specific harness."""
+
+    harness: str
+    blob_env: str
+    filename: str
+    path_env: str
+    superseded_env: tuple[str, ...]
+
+
+AGENT_CREDENTIAL_FILES = (
+    AgentCredentialFile(
+        harness="codex",
+        blob_env="CODEX_AUTH_JSON",
+        filename="codex-auth.json",
+        path_env="CODEX_AUTH_JSON_PATH",
+        superseded_env=("CODEX_AUTH_JSON", "CODEX_AUTH_JSON_B64"),
+    ),
+    AgentCredentialFile(
+        harness="antigravity-cli",
+        blob_env="AGY_AUTH_JSON",
+        filename="agy-auth.json",
+        path_env="AGY_AUTH_JSON_PATH",
+        superseded_env=("AGY_AUTH_JSON",),
+    ),
+)
+
+
 class CredentialProvider(StrEnum):
     """Whose credential this is.
 
@@ -91,6 +123,9 @@ class CredentialProvider(StrEnum):
     GOOGLE = "google"
     OPENROUTER = "openrouter"
     CHEAPERINFERENCE = "cheaperinference"
+    #: An OpenAI-compatible key, gateway-routed like CheaperInference (460);
+    #: a new member also needs its `ALTER TYPE credential_provider` migration.
+    DEEPSEEK = "deepseek"
     #: Google's Antigravity CLI (`agy`), which Harbor's `antigravity-cli` agent
     #: and rewardkit's `agy` judge both drive.
     #:
@@ -129,6 +164,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.GOOGLE: "Google",
     CredentialProvider.OPENROUTER: "OpenRouter",
     CredentialProvider.CHEAPERINFERENCE: "CheaperInference",
+    CredentialProvider.DEEPSEEK: "DeepSeek",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
 }
@@ -321,6 +357,14 @@ def credential_source_for(kind: CredentialKind) -> CredentialSource:
     )
 
 
+def _gateway_only(provider: CredentialProvider) -> bool:
+    """Whether only the LiteLLM control plane may consume this key (460); the
+    provider table imports this module, so it is read at call time."""
+    from ge_core.models.model_providers import gateway_only_credential_providers
+
+    return provider in gateway_only_credential_providers()
+
+
 #: Suggested concurrent-trial cap per subscription (provider, kind) (429);
 #: an absent pair uses `DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY`.
 SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS: dict[
@@ -433,7 +477,7 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
     second source of truth.
     """
     usable: set[CredentialKind] = set()
-    if provider is CredentialProvider.CHEAPERINFERENCE:
+    if _gateway_only(provider):
         usable.add(CredentialKind.API_KEY)
     for candidate in CredentialKind:
         try:
@@ -817,9 +861,9 @@ def env_for(
                 source=source,
             )
 
-        case (CredentialProvider.CHEAPERINFERENCE, CredentialKind.API_KEY):
-            # This key is consumed by the LiteLLM control plane only. Refusing
-            # materialization makes raw-key delivery to Harbor impossible.
+        case (candidate, CredentialKind.API_KEY) if _gateway_only(candidate):
+            # Every LITELLM_BYOK row's key feeds the LiteLLM control plane only
+            # (460): refusing materialization keeps it away from Harbor.
             raise CredentialNotMaterialisable(provider, kind)
 
         case _:

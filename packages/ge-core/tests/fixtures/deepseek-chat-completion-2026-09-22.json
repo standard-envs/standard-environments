@@ -1,0 +1,32 @@
+{
+    "id": "9f3ae9e4-b0c9-41c7-92f7-84d2cfe6e445",
+    "object": "chat.completion",
+    "created": 1790106027,
+    "model": "deepseek-flash",
+    "choices": [
+        {
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "reasoning_content": "The user wants me to reply with a single word: pong. This is"
+            },
+            "logprobs": null,
+            "finish_reason": "length"
+        }
+    ],
+    "usage": {
+        "prompt_tokens": 38,
+        "completion_tokens": 16,
+        "total_tokens": 54,
+        "prompt_tokens_details": {
+            "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+            "reasoning_tokens": 16
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 38
+    },
+    "system_fingerprint": "aeb56401ca74e127821c4f9126dcb669"
+}

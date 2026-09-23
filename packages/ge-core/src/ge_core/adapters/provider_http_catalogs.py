@@ -1,4 +1,4 @@
-"""Live provider-key model catalogs: Anthropic, OpenAI, Google (ticket 191).
+"""Live provider-key model catalogs (191; OpenAI-compatible rows, 460).
 Each fetches the provider's listing endpoint, platform key first, TTL-cached."""
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 from uuid import UUID
 from weakref import WeakValueDictionary
@@ -16,11 +17,18 @@ from weakref import WeakValueDictionary
 import httpx
 
 from ge_core.adapters.cheaperinference_catalog import (
+    PRICE_MAX_AGE,
     cheaperinference_price_is_fresh,
+    contains_secret,
     normalize_cheaperinference_catalog,
 )
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import ModelProvider
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    DeliveryMode,
+    ModelProvider,
+    ProviderPrice,
+)
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -28,6 +36,7 @@ from ge_core.ports.model_gateway import (
     FreshnessRequirement,
     ModelCatalog,
     ModelCredentialRef,
+    ModelPrice,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -37,7 +46,11 @@ __all__ = [
     "DEFAULT_REFRESH_SECONDS",
     "GoogleModelsCatalog",
     "HTTP_CATALOG_ADAPTERS",
+    "OpenAICompatibleModelsCatalog",
+    "STATIC_PRICE_MAX_AGE",
+    "http_catalog_adapter",
     "OpenAIModelsCatalog",
+    "openai_shaped_model_ids",
 ]
 
 #: Ticket 191: `GE_API_CATALOG_REFRESH_DAYS`, default 7 -- the API layer may
@@ -50,8 +63,23 @@ _TIMEOUT_SECONDS = 10.0
 _DEADLINE_SECONDS = 30.0
 #: Above any real catalog size; a breach fails closed rather than truncating.
 _SAFETY_CEILING = 4096
+#: How long a hand-verified row price (`ProviderPrice.verified_on`) is re-attested
+#: at each listing: a vendor's list price is re-read monthly (the principal's knob).
+STATIC_PRICE_MAX_AGE = timedelta(days=30)
 _MAX_PAGES = 20
 _MAX_CREDENTIAL_CACHE_ENTRIES = 256
+
+
+def static_price_is_expired(price: ProviderPrice, now: datetime) -> bool:
+    return now >= price.verified_at + STATIC_PRICE_MAX_AGE
+
+
+def static_price_observed_at(price: ProviderPrice, now: datetime) -> datetime:
+    """When a row price counts as observed (460): now, bounded so no 24-hour
+    grant outlives the verification window; its verified day once past it."""
+    if static_price_is_expired(price, now):
+        return price.verified_at
+    return min(now, price.verified_at + STATIC_PRICE_MAX_AGE - PRICE_MAX_AGE)
 
 
 class _Failure(Exception):
@@ -241,6 +269,7 @@ class _CachedHttpCatalog:
                 CatalogUnavailableReason.PROVIDER_UNAVAILABLE, credential_id
             )
         now = datetime.now(UTC)
+        models = tuple(self._with_row_price(model, now) for model in models)
         return ModelCatalog(
             provider=self._provider.credential_provider,
             credential_id=credential_id,
@@ -289,6 +318,28 @@ class _CachedHttpCatalog:
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
         raise NotImplementedError
+
+    def _with_row_price(self, model: CatalogModel, now: datetime) -> CatalogModel:
+        """A listed model priced from the row's ``static_prices`` (460): observed
+        now while its verified day is within `STATIC_PRICE_MAX_AGE`, else then."""
+        price = self._provider.price_for_model(model.provider_model_id)
+        if model.price is not None or price is None:
+            return model
+        verified = self._provider.static_prices_by_slug[model.provider_model_id]
+        expired = static_price_is_expired(verified, now)
+        return replace(
+            model,
+            price=ModelPrice(
+                input_usd_per_token=price[0],
+                output_usd_per_token=price[1],
+                observed_at=static_price_observed_at(verified, now),
+            ),
+            availability_reason=(
+                CatalogUnavailableReason.CACHE_EXPIRED
+                if expired
+                else model.availability_reason
+            ),
+        )
 
     def _model(self, model_id: str, display_name: str) -> CatalogModel | None:
         if not self._provider.admits_model(model_id):
@@ -371,6 +422,24 @@ class AnthropicModelsCatalog(_CachedHttpCatalog):
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
 
 
+def openai_shaped_model_ids(document: object) -> list[str]:
+    """The ``id`` of every entry in an OpenAI ``/v1/models``-shaped listing,
+    raising on any other shape (460: shared with OpenAI-compatible rows)."""
+    if not isinstance(document, dict):
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    data = document.get("data")
+    if not isinstance(data, list):
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    ids: list[str] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        model_id = item.get("id")
+        if isinstance(model_id, str):
+            ids.append(model_id)
+    return ids
+
+
 class OpenAIModelsCatalog(_CachedHttpCatalog):
     """`GET /v1/models` carries no capability field: chat families are admitted by
     prefix, and the non-chat products that share those prefixes by marker."""
@@ -403,18 +472,8 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
         document = _parse_json(body)
-        if not isinstance(document, dict):
-            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
-        data = document.get("data")
-        if not isinstance(data, list):
-            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
         models: list[CatalogModel] = []
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            model_id = item.get("id")
-            if not isinstance(model_id, str):
-                continue
+        for model_id in openai_shaped_model_ids(document):
             if not model_id.startswith(self._CHAT_PREFIXES) or any(
                 marker in model_id for marker in self._NON_CHAT_MARKERS
             ):
@@ -422,6 +481,87 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
             model = self._model(model_id, model_id)
             if model is not None:
                 models.append(model)
+            if len(models) > _SAFETY_CEILING:
+                raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+        return tuple(models)
+
+
+def _entry_efforts(value: object) -> tuple[tuple[str, ...], str | None]:
+    """An entry's ``effort`` object as (supported levels, default level)."""
+    if not isinstance(value, dict):
+        return (), None
+    levels = value.get("supported_levels")
+    if not isinstance(levels, list) or not all(isinstance(v, str) for v in levels):
+        return (), None
+    efforts = tuple(dict.fromkeys(levels))
+    default = value.get("default_level")
+    return efforts, default if isinstance(default, str) and default in efforts else None
+
+
+def _entry_strings(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, str))
+
+
+class OpenAICompatibleModelsCatalog(_CachedHttpCatalog):
+    """`GET <row.api_base><row.catalog_path>` in OpenAI's list shape (460),
+    reading DeepSeek's recorded extras when present; the row prices each model."""
+
+    _PREFER_SUPPLIED_CREDENTIAL = True
+
+    @property
+    def ENDPOINT(self) -> str:  # type: ignore[override]
+        assert self._provider.api_base is not None
+        assert self._provider.catalog_path is not None
+        return f"{self._provider.api_base}{self._provider.catalog_path}"
+
+    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
+        return all(
+            model.price is None
+            or cheaperinference_price_is_fresh(model.price.observed_at)
+            for model in catalog.models
+        )
+
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
+        del kind  # this row admits API keys only, so no OAuth reaches here
+        body = await self._get(
+            self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
+        )
+        document = _parse_json(body)
+        if contains_secret(document, secret):
+            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        openai_shaped_model_ids(document)
+        models: list[CatalogModel] = []
+        for item in document["data"]:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            model = self._model(item["id"], str(item.get("name") or item["id"]))
+            if model is None or (
+                self._provider.static_prices
+                and self._provider.price_for_model(item["id"]) is None
+            ):
+                continue  # a row that prices its models lists only priced ones
+            efforts, default_effort = _entry_efforts(item.get("effort"))
+            context = item.get("context_window")
+            models.append(
+                replace(
+                    model,
+                    context_length=(
+                        context
+                        if isinstance(context, int)
+                        and not isinstance(context, bool)
+                        and context > 0
+                        else None
+                    ),
+                    input_modalities=_entry_strings(item.get("input_modalities")),
+                    output_modalities=_entry_strings(item.get("output_modalities")),
+                    efforts=efforts,
+                    default_effort=default_effort,
+                )
+            )
             if len(models) > _SAFETY_CEILING:
                 raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         return tuple(models)
@@ -503,11 +643,37 @@ class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
             raise _Failure(reason) from None
 
 
-#: Provider id -> HTTP catalog class; a new direct-key provider is one row
-#: plus one entry here (191, mirrors `CLI_CATALOG_ADAPTERS`).
-HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = {
-    "claude-code": AnthropicModelsCatalog,
-    "openai": OpenAIModelsCatalog,
-    "google": GoogleModelsCatalog,
-    "cheaperinference": CheaperInferenceModelsCatalog,
-}
+#: Rows with their own listing adapter (191); a new direct-key provider adds one.
+_OWN_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
+    {
+        "claude-code": AnthropicModelsCatalog,
+        "openai": OpenAIModelsCatalog,
+        "google": GoogleModelsCatalog,
+        "cheaperinference": CheaperInferenceModelsCatalog,
+    }
+)
+
+
+def http_catalog_adapter(provider: ModelProvider) -> type[_CachedHttpCatalog] | None:
+    """A row's own adapter, else the OpenAI-compatible one for a ``LITELLM_BYOK``
+    row naming its ``api_base`` and ``catalog_path`` (460)."""
+    own = _OWN_ADAPTERS.get(provider.id)
+    if own is not None:
+        return own
+    if (
+        provider.delivery is DeliveryMode.LITELLM_BYOK
+        and provider.api_base
+        and provider.catalog_path
+    ):
+        return OpenAICompatibleModelsCatalog
+    return None
+
+
+#: Provider id -> HTTP catalog class, derived from the provider table.
+HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
+    {
+        provider.id: adapter
+        for provider in MODEL_PROVIDERS.values()
+        if (adapter := http_catalog_adapter(provider)) is not None
+    }
+)

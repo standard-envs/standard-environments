@@ -72,7 +72,11 @@ from ge_core.models.credential import (
     credential_source_for,
     provider_display_name,
 )
-from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    DeliveryMode,
+    gateway_only_credential_providers,
+)
 from ge_core.ports.secrets import SecretStore
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
@@ -184,7 +188,7 @@ async def credential_options(
         if not provider.credential_kinds:
             continue
         if (
-            provider.credential_provider is CredentialProvider.CHEAPERINFERENCE
+            provider.delivery is DeliveryMode.LITELLM_BYOK
             and not services.settings.cheaperinference_byok_enabled
         ):
             continue
@@ -297,12 +301,15 @@ async def create_user_credential(
     same thing.
     """
     if (
-        body.provider is CredentialProvider.CHEAPERINFERENCE
+        body.provider in gateway_only_credential_providers()
         and not services.settings.cheaperinference_byok_enabled
     ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="CheaperInference user-funded routing is not enabled",
+            detail=(
+                f"{provider_display_name(body.provider)} user-funded routing "
+                "is not enabled"
+            ),
         )
     try:
         # The local artifact-safety rule precedes provider I/O. Besides keeping

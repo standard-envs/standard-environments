@@ -312,6 +312,13 @@ class JobSubmission(Base):
         ),
         index=True,
     )
+    #: The original agent job whose retained output a grader-only regrade uses.
+    #: Unlike Trial.job_id this survives the replacement trial upsert.
+    source_agent_job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
+        index=True,
+    )
     source_evidence_digest: Mapped[str | None] = mapped_column(sa.Text)
     #: 182: a durable digest this job retained (e.g. a completed agent phase),
     #: so a grader-stage retry can regrade it instead of re-running the agent.

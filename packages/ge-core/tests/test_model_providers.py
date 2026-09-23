@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -13,10 +15,12 @@ from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
     AccessMode,
     CatalogSource,
+    DeliveryMode,
     JudgeSelector,
     ModelProvider,
     ModelSurface,
     ProviderModel,
+    ProviderPrice,
 )
 from ge_core.ports.model_gateway import CatalogFreshness
 
@@ -228,6 +232,87 @@ def test_cheaperinference_is_one_row_served_by_both_surfaces() -> None:
     # The run surface's harbor model name is untouched by the judge wrapper.
     assert row.harbor_model_name("glm-5.3-flash") == "cheaperinference/glm-5.3-flash"
     assert row.admits_model("glm-5.3-flash")
+
+
+# -- 460: DeepSeek, and the next OpenAI-compatible provider after it ---------
+
+
+def test_deepseek_is_a_litellm_byok_row_with_a_native_provider_prefix() -> None:
+    """Unlike CheaperInference, litellm has a native `deepseek` provider
+    (460): the row names it directly rather than wrapping `openai`."""
+    row = MODEL_PROVIDERS["deepseek"]
+    assert row.delivery is DeliveryMode.LITELLM_BYOK
+    assert row.litellm_provider == "deepseek"
+    assert row.judge_route_wrapper is None
+    assert row.api_base == "https://api.deepseek.com"
+    assert row.catalog_path == "/models"
+    assert row.admits_model("deepseek-flash")
+    assert row.admits_model("deepseek-v4-pro")
+    assert not row.admits_model("DeepSeek-Flash")
+
+
+def test_deepseek_row_carries_the_published_peak_prices() -> None:
+    """The live `/models` ids, priced at peak (the ceiling a spend cap needs)."""
+    row = MODEL_PROVIDERS["deepseek"]
+    million = Decimal(1_000_000)
+    assert {price.slug for price in row.static_prices} == {
+        "deepseek-flash",
+        "deepseek-v4-pro",
+    }
+    assert row.price_for_model("deepseek-flash") == (
+        Decimal("0.30") / million,
+        Decimal("1.20") / million,
+    )
+    assert row.price_for_model("deepseek-v4-pro") == (
+        Decimal("1.32") / million,
+        Decimal("3.96") / million,
+    )
+    assert row.price_for_model("a-model-not-on-the-row") is None
+
+
+def test_static_prices_reject_a_duplicate_slug() -> None:
+    with pytest.raises(ValueError, match="at most once"):
+        _row(
+            static_prices=(
+                ProviderPrice("dup", Decimal(1), Decimal(2), date.today()),
+                ProviderPrice("dup", Decimal(3), Decimal(4), date.today()),
+            )
+        )
+
+
+async def test_a_frozen_litellm_byok_row_lists_through_the_catalog_service() -> None:
+    """The full one-row acceptance runs in the API's jobs tests (460)."""
+    fake = _row(
+        id="fakeprovider",
+        label="fakeprovider — provider model",
+        access_mode=AccessMode.API_KEY,
+        credential_provider=CredentialProvider.OPENAI,
+        credential_kinds=(CredentialKind.API_KEY,),
+        catalog_source=CatalogSource.FROZEN_PROBED,
+        surfaces=frozenset({ModelSurface.RUN}),
+        judge_selector=JudgeSelector.PROVIDER_ROUTE,
+        harbor_model_prefix="fakeprovider",
+        harness=None,
+        frozen_models=(ProviderModel("fake-model-1", "Fake Model One"),),
+        admits=None,
+        delivery=DeliveryMode.LITELLM_BYOK,
+        litellm_provider="fakeprovider",
+        api_base="https://api.fakeprovider.test",
+        catalog_path="/models",
+        static_prices=(
+            ProviderPrice("fake-model-1", Decimal(1), Decimal(2), date.today()),
+        ),
+    )
+    providers = {**MODEL_PROVIDERS, "fakeprovider": fake}
+    service = build_model_catalog_service(_InertGateway(), providers)
+
+    run = await service.catalogs(ModelSurface.RUN)
+
+    assert [m.provider_model_id for m in run["fakeprovider"].models] == ["fake-model-1"]
+    assert fake.price_for_model("fake-model-1") == (
+        Decimal("0.000001"),
+        Decimal("0.000002"),
+    )
 
 
 def test_cheaperinference_judge_route_wraps_the_harbor_model_name() -> None:

@@ -125,9 +125,16 @@ from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
     credential_source_for,
+    provider_display_name,
 )
 from ge_core.models.job_env import judge_provider_for_selector
-from ge_core.models.model_providers import ModelProvider, ModelSurface
+from ge_core.models.model_providers import (
+    ModelProvider,
+    ModelSurface,
+    gateway_only_credential_providers,
+    litellm_byok_provider,
+    litellm_byok_provider_for_model,
+)
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
 )
@@ -494,7 +501,7 @@ def _gateway_judge_intent(
     return alias, judge_facts.quantization
 
 
-async def _cheaperinference_byok_intent(
+async def _litellm_byok_intent(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
     registry: HarnessRegistryView,
@@ -511,16 +518,20 @@ async def _cheaperinference_byok_intent(
     judge_credential_id: UUID | None,
     replay_route: JobGatewayRoute | None = None,
 ) -> PlatformGatewayIntent | None:
+    """Freeze a user-funded route on the credential's ``LITELLM_BYOK`` row (460):
+    CheaperInference prices from its catalog, DeepSeek from the row."""
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by
     )
-    if credential.provider is not CredentialProvider.CHEAPERINFERENCE:
+    row = litellm_byok_provider(credential.provider)
+    if row is None:
         return None
+    name = provider_display_name(credential.provider)
     if (
         credential.kind is not CredentialKind.API_KEY
         or credential_health(credential) not in RUNNABLE_HEALTH
     ):
-        raise JobSubmissionRefused("CheaperInference credential is not runnable")
+        raise JobSubmissionRefused(f"{name} credential is not runnable")
     named = (
         [target.provider_model_id for target in targets]
         if targets
@@ -529,13 +540,14 @@ async def _cheaperinference_byok_intent(
     canonical = {value for value in named}
     if len(canonical) != 1:
         raise JobSubmissionRefused(
-            "one CheaperInference BYOK job must use one exact provider model"
+            f"one {name} BYOK job must use one exact provider model"
         )
     selected_model = next(iter(canonical))
-    prefix = "cheaperinference/"
+    prefix = f"{row.harbor_model_prefix}/"
     if not selected_model.startswith(prefix) or selected_model == prefix:
-        raise JobSubmissionRefused("CheaperInference model route is invalid")
+        raise JobSubmissionRefused(f"{name} model route is invalid")
     model_id = selected_model.removeprefix(prefix)
+    upstream_model = f"{row.litellm_provider or 'openai'}/{model_id}"
     harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
         dict.fromkeys(agents)
     )
@@ -550,7 +562,7 @@ async def _cheaperinference_byok_intent(
         # into the user's own-key route (425 Codex).
         raise JobSubmissionRefused(
             f"a {billed_judge.id} judge is platform-funded and cannot share a run "
-            "on your own CheaperInference key; pick a platform-routed target or "
+            f"on your own {name} key; pick a platform-routed target or "
             "another judge"
         )
     judge_model, judge_model_quantization = _gateway_judge_intent(
@@ -562,9 +574,9 @@ async def _cheaperinference_byok_intent(
         replay_route is not None
         and replay_route.funding_route == "byo_api_key"
         and replay_route.gateway_id == lifecycle.gateway_id
-        and replay_route.provider is CredentialProvider.CHEAPERINFERENCE
+        and replay_route.provider is credential.provider
         and replay_route.credential_id == credential.credential_id
-        and replay_route.upstream_model == f"openai/{model_id}"
+        and replay_route.upstream_model == upstream_model
         and replay_route.deployment_alias == replay_route.model
         and replay_route.protocol == proof.protocol.value
         and replay_route.input_cost_per_token is not None
@@ -585,7 +597,7 @@ async def _cheaperinference_byok_intent(
             judge_model=judge_model,
             judge_model_quantization=judge_model_quantization,
             credential_id=credential.credential_id,
-            provider=CredentialProvider.CHEAPERINFERENCE,
+            provider=credential.provider,
             upstream_model=replay_route.upstream_model,
             deployment_alias=replay_route.deployment_alias,
             input_cost_per_token=replay_route.input_cost_per_token,
@@ -598,14 +610,14 @@ async def _cheaperinference_byok_intent(
             catalog_observed_at=replay_route.catalog_observed_at,
         )
     catalog = await catalogs.catalog(
-        "cheaperinference",
+        row.id,
         credential=credential_ref(credential),
         freshness=FreshnessRequirement.ADMISSION_FRESH,
     )
     await session.refresh(credential)
     if credential_health(credential) not in RUNNABLE_HEALTH:
         raise JobSubmissionRefused(
-            "CheaperInference credential became unusable during admission"
+            f"{name} credential became unusable during admission"
         )
     match = next(
         (model for model in catalog.models if model.provider_model_id == model_id),
@@ -620,7 +632,7 @@ async def _cheaperinference_byok_intent(
         or not cheaperinference_price_is_fresh(match.price.observed_at)
     ):
         raise JobSubmissionRefused(
-            "CheaperInference model requires a fresh credential-scoped price"
+            f"{name} model requires a fresh credential-scoped price"
         )
     alias = f"ge-ci-{job_id.hex}"
     channel = proof.delivery()
@@ -636,8 +648,8 @@ async def _cheaperinference_byok_intent(
         judge_model=judge_model,
         judge_model_quantization=judge_model_quantization,
         credential_id=credential.credential_id,
-        provider=CredentialProvider.CHEAPERINFERENCE,
-        upstream_model=f"openai/{model_id}",
+        provider=credential.provider,
+        upstream_model=upstream_model,
         deployment_alias=alias,
         input_cost_per_token=float(match.price.input_usd_per_token),
         output_cost_per_token=float(match.price.output_usd_per_token),
@@ -754,6 +766,11 @@ async def _readmit_self_hosted_route(
         raise JobSubmissionRefused(reason)
 
 
+def _byok_retry_refusal(source: JobGatewayRoute) -> str:
+    name = provider_display_name(source.provider) if source.provider else "BYOK"
+    return f"{name} BYOK retries require a fresh model admission; submit a new run"
+
+
 async def _retry_gateway_route(
     session: AsyncSession,
     source: JobGatewayRoute | None,
@@ -773,10 +790,7 @@ async def _retry_gateway_route(
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
     if source.funding_route == "byo_api_key":
-        raise JobSubmissionRefused(
-            "CheaperInference BYOK retries require a fresh model admission; "
-            "submit a new run"
-        )
+        raise JobSubmissionRefused(_byok_retry_refusal(source))
     await _readmit_self_hosted_route(session, source, user_id=user_id)
     return JobGatewayRoute(
         gateway_id=source.gateway_id,
@@ -827,10 +841,7 @@ async def _regrade_judge_route(
             f"a {provider.id} judge requires the platform gateway route"
         )
     if source is not None and source.funding_route == "byo_api_key":
-        raise JobSubmissionRefused(
-            "CheaperInference BYOK retries require a fresh model admission; "
-            "submit a new run"
-        )
+        raise JobSubmissionRefused(_byok_retry_refusal(source))
     assert judge_selector is not None
     outer = provider.judge_route_wrapper or provider.harbor_model_prefix
     alias = judge_selector.removeprefix(f"{outer}/")
@@ -1293,7 +1304,9 @@ async def retry_grading_job(
         raise JobSubmissionRefused("retained evidence does not match the task digest")
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
-    source = await session.get(JobSubmission, trial.job_id)
+    source = await session.get(
+        JobSubmission, grading.source_agent_job_id or trial.job_id
+    )
     source_refusal = grading_evidence_refusal(source, trial)
     if source_refusal is not None or source is None:
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)
@@ -1437,6 +1450,7 @@ async def retry_grading_job(
         submitted_by=submitted_by,
         task_id=task.task_id,
         retry_of_trial_id=trial.trial_id,
+        source_agent_job_id=grading.source_agent_job_id or source.job_id,
         source_evidence_digest=evidence_digest,
         status=RunStatus.PENDING,
         environment=source.environment,
@@ -1614,6 +1628,11 @@ async def regrade_root_trial(session: AsyncSession, trial: Trial) -> Trial:
     while current.job_id is not None:
         job = await session.get(JobSubmission, current.job_id)
         if job is None or job.retry_of_trial_id is None:
+            return current
+        if (
+            job.retry_of_trial_id == current.trial_id
+            and job.source_agent_job_id is not None
+        ):
             return current
         if job.retry_of_trial_id in seen:
             raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
@@ -2424,17 +2443,25 @@ async def submit_task_job(
     )
     job_id = uuid4()
     gateway_intent = None
-    cheaperinference_byok_selected = credential_id is not None and any(
-        target.provider_model_id.startswith("cheaperinference/")
-        for target in normalized_targets
+    byok_row = next(
+        (
+            row
+            for target in normalized_targets
+            if (row := litellm_byok_provider_for_model(target.provider_model_id))
+            is not None
+        ),
+        None,
     )
-    if cheaperinference_byok_selected and not cheaperinference_byok_enabled:
+    byok_selected = credential_id is not None and byok_row is not None
+    if byok_selected and not cheaperinference_byok_enabled:
+        assert byok_row is not None
         raise JobSubmissionRefused(
-            "CheaperInference user-funded routing is not enabled"
+            f"{provider_display_name(byok_row.credential_provider)} "
+            "user-funded routing is not enabled"
         )
     replay_active: JobSubmission | None = None
     if (
-        cheaperinference_byok_selected
+        byok_selected
         and cheaperinference_byok_enabled
         and run_group_id is None
         and submitted_by is not None
@@ -2459,7 +2486,7 @@ async def submit_task_job(
         and submitted_by is not None
         and credential_id is not None
     ):
-        gateway_intent = await _cheaperinference_byok_intent(
+        gateway_intent = await _litellm_byok_intent(
             session,
             platform_gateway,
             harness_registry,
@@ -2709,7 +2736,7 @@ async def submit_task_job(
             await _lock_submission_scope(
                 session, submitted_by=submitted_by, task_id=subject_id
             )
-        if cheaperinference_byok_selected and credential_id is not None:
+        if byok_selected and credential_id is not None:
             await lock_credential_admission_scope(session, credential_id=credential_id)
             route_credential = await read_credential(
                 session,
@@ -2718,11 +2745,12 @@ async def submit_task_job(
             )
             await session.refresh(route_credential)
             if (
-                route_credential.provider is not CredentialProvider.CHEAPERINFERENCE
+                route_credential.provider not in gateway_only_credential_providers()
                 or credential_health(route_credential) not in RUNNABLE_HEALTH
             ):
                 raise JobSubmissionRefused(
-                    "CheaperInference credential became unusable before enqueue"
+                    f"{provider_display_name(route_credential.provider)} "
+                    "credential became unusable before enqueue"
                 )
         if draft_revision_id is not None:
             assert submitted_by is not None
@@ -2752,7 +2780,7 @@ async def submit_task_job(
     if (
         (replay_active.job_id if replay_active is not None else None)
         != (active.job_id if active is not None else None)
-        and cheaperinference_byok_selected
+        and byok_selected
         and platform_gateway is not None
         and harness_registry is not None
         and catalogs is not None
@@ -2763,7 +2791,7 @@ async def submit_task_job(
         # job terminalized while we waited, its permanent deployment alias can
         # never identify this new job. Rehydrate from the active row observed
         # under the lock, or mint a fresh job-scoped intent when none remains.
-        gateway_intent = await _cheaperinference_byok_intent(
+        gateway_intent = await _litellm_byok_intent(
             session,
             platform_gateway,
             harness_registry,

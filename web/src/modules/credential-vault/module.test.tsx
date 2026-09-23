@@ -240,6 +240,27 @@ describe("adding a credential", () => {
     expect(screen.getByText("Paste your CheaperInference API key")).toBeVisible();
   });
 
+  it("offers server-authored DeepSeek as API-key paste entry (460)", async () => {
+    // 460's acceptance (a), the web half: this listing comes straight off
+    // `credentialOptions` (the `/settings/credential-options` fixture) --
+    // adding the `deepseek` row server-side is what makes it appear here.
+    const user = userEvent.setup();
+    renderVault([], {}, {}, [
+      {
+        provider: "deepseek",
+        label: "DeepSeek",
+        kinds: ["api_key"],
+        delivery: "litellm_byok",
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+
+    expect(screen.getByLabelText("provider")).toHaveValue("deepseek");
+    expect(screen.getByLabelText("kind")).toHaveValue("api_key");
+    expect(screen.getByText("sk-…", { exact: false })).toBeVisible();
+  });
+
   it("refuses a short secret before it travels, naming the scrubber", async () => {
     const user = userEvent.setup();
     const { add } = renderVault([]);

@@ -204,6 +204,7 @@ async def _trial(
             "model_name": "claude-sonnet-5",
             "harness": "claude-code",
             "harness_version": "1.2.3",
+            "credential_source": "unknown",
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
             "judge": {
@@ -709,14 +710,18 @@ async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> 
             "digest": _digest("evaluation-config"),
             "model_provider": "anthropic",
             "model_name": "claude-sonnet-5",
+            "model_quantization": None,
             "harness": "claude-code",
             "harness_version": "1.2.3",
+            "credential_source": "unknown",
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
             "judge": {
                 "backend": "codex",
                 "model": "gpt-5.2",
                 "effort": "provider_default",
+                "model_quantization": None,
+                "credential_source": None,
             },
         }
     ]

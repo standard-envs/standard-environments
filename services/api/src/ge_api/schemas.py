@@ -66,7 +66,10 @@ from ge_core.models.job_env import (
     is_openrouter_judge_route,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import CODEX_MODEL_EFFORTS
+from ge_core.models.model_providers import (
+    CODEX_MODEL_EFFORTS,
+    gateway_only_credential_providers,
+)
 from ge_core.models.model_shapes import (
     agy_model_efforts,
     is_agy_model_id,
@@ -2152,10 +2155,7 @@ class UserCredentialCreate(BaseModel):
     def api_key_only_providers(self) -> UserCredentialCreate:
         if (
             self.provider
-            in {
-                CredentialProvider.OPENROUTER,
-                CredentialProvider.CHEAPERINFERENCE,
-            }
+            in {CredentialProvider.OPENROUTER, *gateway_only_credential_providers()}
             and self.kind is not CredentialKind.API_KEY
         ):
             raise ValueError(f"{self.provider.value} supports API-key credentials only")
@@ -2446,6 +2446,8 @@ class EvaluationJudgeConfigurationRead(BaseModel):
     backend: str
     model: str
     effort: str
+    model_quantization: str | None = None
+    credential_source: CredentialSource | None = None
 
 
 class EvaluationConfigurationRead(BaseModel):
@@ -2456,11 +2458,34 @@ class EvaluationConfigurationRead(BaseModel):
     digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     model_provider: str
     model_name: str
+    model_quantization: str | None = None
     harness: str
     harness_version: str
     reasoning_effort: str
     agent_options: dict[str, Any] = Field(default_factory=dict)
+    credential_source: CredentialSource
     judge: EvaluationJudgeConfigurationRead
+
+
+class DatasetLeaderboardRow(BaseModel):
+    """One complete community-assembled benchmark round."""
+
+    configuration: EvaluationConfigurationRead
+    round_number: int = Field(ge=1)
+    score: float
+    completed_at: datetime
+    task_count: int = Field(ge=1)
+    cost_usd: float | None = None
+    cost_covered_tasks: int = Field(ge=0)
+    runtime_seconds: float | None = None
+    runtime_covered_tasks: int = Field(ge=0)
+    attempt_count: int = Field(ge=1)
+    imported_task_count: int = Field(ge=0)
+
+
+class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
+    dataset_id: UUID
+    task_count: int = Field(ge=0)
 
 
 class RunRead(BaseModel):
