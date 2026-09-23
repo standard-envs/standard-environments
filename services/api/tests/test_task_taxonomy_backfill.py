@@ -763,9 +763,39 @@ async def test_failed_correction_retains_current_assignments(
         == 2
     )
 
+    unreachable = Task(
+        org="example",
+        name=f"unreachable-{uuid4().hex}",
+        version=1,
+        digest=_digest(f"unreachable-{uuid4().hex}"),
+        contributor_id=users["admin"],
+        title="Unreachable taxonomy task",
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+    session.add(unreachable)
+    await session.flush()
+    session.add(
+        TaskTaxonomyClassificationRun(
+            task_id=unreachable.task_id,
+            evidence_digest=_digest("unreachable-evidence"),
+            taxonomy_version="v1",
+            classifier_version="openrouter-jev-1.13+structured-fallback-v1",
+            provider="openrouter",
+            requested_model="typesafe/jev-1.13",
+            resolved_model="typesafe/jev-1.13",
+            status="unresolved",
+            fallback_reason="schema_error",
+            decision="{}",
+            cost_usd=Decimal("0.01"),
+            report_digest=_digest("unreachable-report"),
+        )
+    )
+    await session.flush()
+
     failed_status = await controlled_taxonomy_status(session)
     assert failed_status.reachable_pending == 0
     assert failed_status.latest_unresolved == 1
+    assert failed_status.unresolved_runs == 1
     assert failed_status.complete is False
 
     accepted_retry = await backfill_controlled_taxonomy(

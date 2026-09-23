@@ -114,6 +114,17 @@ def test_journal_restores_budget_and_rejects_changed_identity(tmp_path: Path) ->
         )
 
 
+def test_journal_refuses_existing_empty_report(tmp_path: Path) -> None:
+    path = tmp_path / "taxonomy.jsonl"
+    path.touch()
+
+    with pytest.raises(ControlledTaxonomyRolloutRefused, match="valid JSONL"):
+        ControlledTaxonomyJournal(
+            path,
+            {"mode": "apply", "starting_usage": Decimal("1.00")},
+        )
+
+
 async def test_open_batch_reconciliation_records_provider_delta(
     tmp_path: Path,
 ) -> None:
@@ -151,6 +162,7 @@ async def test_open_batch_reconciliation_records_provider_delta(
 
     assert journal.open_batch is None
     assert journal.cumulative_cost_usd == Decimal("0.25")
+    assert journal.processed_tasks == 1
     record = json.loads(journal.path.read_text().splitlines()[-1])
     assert record["type"] == "batch_reconciled"
     assert record["assigned"] == 1

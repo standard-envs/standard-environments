@@ -19,7 +19,10 @@ from ge_api.services.controlled_taxonomy_backfill import (
     ControlledBackfillRetryableError,
     ControlledTaxonomyStatus,
 )
-from ge_api.services.controlled_taxonomy_rollout import OpenRouterKeyMetadata
+from ge_api.services.controlled_taxonomy_rollout import (
+    ControlledTaxonomyJournal,
+    OpenRouterKeyMetadata,
+)
 from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.ports.identity import Principal, Role
@@ -438,6 +441,71 @@ async def test_controlled_taxonomy_backfill_reports_retryable_provider_failure(
     assert records[-1]["cost_usd"] == "0.01"
 
 
+async def test_incomplete_batch_accounting_keeps_reconcilable_intent(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    @asynccontextmanager
+    async def scope(settings):
+        del settings
+        yield object()
+
+    async def backfill(session, **kwargs):
+        del session
+        await kwargs["before_model_calls"]((str(uuid4()),))
+        return ControlledBackfillReport(
+            apply=True,
+            selected=1,
+            classified=0,
+            fallback=0,
+            reused=0,
+            unresolved=1,
+            remaining=1,
+            cost_complete=False,
+        )
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "backfill_controlled_taxonomy", backfill)
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "controlled.jsonl"),
+            "--limit",
+            "1",
+            "--max-cost-usd",
+            "1",
+            "--apply",
+        ]
+    )
+    journal = ControlledTaxonomyJournal(
+        args.report_json,
+        {"mode": "apply", "starting_usage": Decimal("1")},
+    )
+    report, exit_status = await cli._taxonomy_batch(
+        args,
+        settings=object(),
+        core=type("Core", (), {"bundle_root": tmp_path / "bundles"})(),
+        client=object(),
+        secret="test-key",
+        metadata=OpenRouterKeyMetadata(
+            label="taxonomy-test",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("4"),
+            usage=Decimal("1"),
+            limit_reset=None,
+        ),
+        journal=journal,
+        storage=object(),
+        limit=1,
+    )
+
+    assert report is not None
+    assert exit_status == 7
+    assert journal.open_batch is not None
+    assert all(record["type"] != "batch_completed" for record in journal.records)
+
+
 async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -626,6 +694,70 @@ async def test_controlled_taxonomy_locked_apply_performs_no_model_calls(
     )
 
     assert await cli._run_controlled_taxonomy_backfill(args) == 6
+
+
+async def test_controlled_taxonomy_non_admin_opens_no_storage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    class Secret:
+        def get_secret_value(self) -> str:
+            return "test-key"
+
+    class Client:
+        async def __aenter__(self) -> object:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    @asynccontextmanager
+    async def scope(settings):
+        del settings
+        yield object()
+
+    async def ensure_user(session, user_id):
+        del session, user_id
+        return type("User", (), {"is_admin": False})()
+
+    async def metadata(client, *, api_key):
+        del client, api_key
+        return OpenRouterKeyMetadata(
+            label="taxonomy-test",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("4"),
+            usage=Decimal("1"),
+            limit_reset=None,
+        )
+
+    def forbidden(*args, **kwargs):
+        del args, kwargs
+        pytest.fail("non-admin rollout opened object storage")
+
+    settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
+    monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
+    monkeypatch.setattr(cli, "get_settings", lambda: core)
+    monkeypatch.setattr(cli, "build_object_storage", forbidden)
+    monkeypatch.setattr(cli.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "e" * 40)
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "controlled.jsonl"),
+            "--limit",
+            "1",
+            "--max-cost-usd",
+            "1",
+            "--apply",
+        ]
+    )
+
+    assert await cli._run_controlled_taxonomy_backfill(args) == 2
 
 
 async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(

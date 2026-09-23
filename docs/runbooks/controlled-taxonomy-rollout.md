@@ -206,4 +206,3 @@ Open `${TAXONOMY_WEB_ORIGIN}/benchmarks` with computer use. Retain evidence that
 Exit codes are `0` complete, `2` invalid or unauthorized, `3` incomplete, `4`
 latest attempt unresolved, `5` application budget exhausted, `6` lock held,
 `7` accounting blocked, and `75` retryable provider failure.
-

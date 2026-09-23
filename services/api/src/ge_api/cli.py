@@ -97,6 +97,7 @@ from ge_api.services.controlled_taxonomy_backfill import (
     controlled_taxonomy_status,
 )
 from ge_api.services.controlled_taxonomy_rollout import (
+    ControlledTaxonomyAccountingBlocked,
     ControlledTaxonomyJournal,
     ControlledTaxonomyRolloutRefused,
     OpenRouterKeyMetadata,
@@ -1934,6 +1935,7 @@ async def _taxonomy_batch(
 ) -> tuple[ControlledBackfillReport | None, int | None]:
     batch = journal.next_batch
     started = False
+    scope = _taxonomy_scope(args)
 
     async def record_start(task_ids: tuple[str, ...]) -> None:
         nonlocal started
@@ -1960,11 +1962,9 @@ async def _taxonomy_batch(
                 limit=limit,
                 concurrency=args.concurrency,
                 task_ids=tuple(args.task_id) or None,
-                scope=_taxonomy_scope(args),
+                scope=scope,
                 sample_seed=(
-                    args.seed
-                    if not args.apply and _taxonomy_scope(args) == "current"
-                    else None
+                    args.seed if not args.apply and scope == "current" else None
                 ),
                 before_model_calls=record_start,
             )
@@ -1999,6 +1999,9 @@ async def _taxonomy_batch(
                 return None, _TAXONOMY_ACCOUNTING_BLOCKED
         print(f"controlled taxonomy backfill retry required: {exc}", file=sys.stderr)
         return None, 75
+    if report.selected and not report.cost_complete:
+        print("taxonomy accounting is incomplete", file=sys.stderr)
+        return report, _TAXONOMY_ACCOUNTING_BLOCKED
     if report.selected:
         journal.append(
             {
@@ -2053,13 +2056,12 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                 args.report_json,
                 _taxonomy_identity(args, metadata=metadata, commit_sha=commit_sha),
             )
+        except ControlledTaxonomyAccountingBlocked as exc:
+            print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
+            return _TAXONOMY_ACCOUNTING_BLOCKED
         except (httpx.HTTPError, ControlledTaxonomyRolloutRefused) as exc:
-            if "key reset changed" in str(exc):
-                print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
-                return _TAXONOMY_ACCOUNTING_BLOCKED
             print(f"controlled taxonomy operation refused: {exc}", file=sys.stderr)
             return 2
-        storage = build_object_storage(core)
         async with session_scope(settings) as control_session:
             stored = await _ensure_user(control_session, principal.user_id)
             if not stored.is_admin:
@@ -2068,7 +2070,7 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            mutating = args.apply or bool(args.task_id)
+            mutating = args.apply
             locked = True
             if mutating:
                 locked = bool(
@@ -2091,6 +2093,7 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                 except ControlledTaxonomyRolloutRefused as exc:
                     print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
                     return _TAXONOMY_ACCOUNTING_BLOCKED
+                storage = build_object_storage(core)
                 while journal.processed_tasks < args.max_tasks:
                     if journal.cumulative_cost_usd >= args.max_cost_usd:
                         break
@@ -2108,9 +2111,7 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                         break
                     remaining = args.max_tasks - journal.processed_tasks
                     batch_limit = (
-                        remaining
-                        if not args.apply
-                        else min(args.batch_size, remaining)
+                        remaining if not args.apply else min(args.batch_size, remaining)
                     )
                     report, exit_status = await _taxonomy_batch(
                         args,
@@ -2126,9 +2127,7 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                     if exit_status is not None:
                         return exit_status
                     assert report is not None
-                    if not report.cost_complete:
-                        print("taxonomy accounting is incomplete", file=sys.stderr)
-                        return _TAXONOMY_ACCOUNTING_BLOCKED
+                    assert report.cost_complete
                     if report.selected == 0 or not args.apply or args.task_id:
                         break
             finally:

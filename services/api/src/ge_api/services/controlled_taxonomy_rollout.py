@@ -18,6 +18,10 @@ class ControlledTaxonomyRolloutRefused(ValueError):
     pass
 
 
+class ControlledTaxonomyAccountingBlocked(ControlledTaxonomyRolloutRefused):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class OpenRouterKeyMetadata:
     label: str
@@ -51,7 +55,7 @@ async def fetch_openrouter_key_metadata(
     try:
         document = json.loads(response.content, parse_float=Decimal)
         data = document["data"]
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, ValueError) as exc:
         raise ControlledTaxonomyRolloutRefused(
             "invalid OpenRouter current-key response"
         ) from exc
@@ -120,7 +124,7 @@ class ControlledTaxonomyJournal:
                 if existing.get(key) != expected.get(key)
             }
             if differences == {"provider_limit_reset"}:
-                raise ControlledTaxonomyRolloutRefused(
+                raise ControlledTaxonomyAccountingBlocked(
                     "OpenRouter key reset changed for the taxonomy report"
                 )
             if differences:
@@ -137,12 +141,15 @@ class ControlledTaxonomyJournal:
             return []
         records: list[dict[str, Any]] = []
         try:
-            for line in self.path.read_text(encoding="utf-8").splitlines():
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+            if not lines:
+                raise ValueError
+            for line in lines:
                 value = json.loads(line)
                 if not isinstance(value, dict):
                     raise ValueError
                 records.append(value)
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             raise ControlledTaxonomyRolloutRefused(
                 "taxonomy report is not valid JSONL"
             ) from exc
@@ -193,7 +200,8 @@ class ControlledTaxonomyJournal:
         return sum(
             int(record.get("selected", 0))
             for record in self.records
-            if record.get("type") == "batch_completed"
+            if record.get("type")
+            in {"batch_completed", "batch_retryable", "batch_reconciled"}
         )
 
     @property
@@ -222,6 +230,7 @@ class ControlledTaxonomyJournal:
 
 
 __all__ = [
+    "ControlledTaxonomyAccountingBlocked",
     "ControlledTaxonomyJournal",
     "ControlledTaxonomyRolloutRefused",
     "OpenRouterKeyMetadata",

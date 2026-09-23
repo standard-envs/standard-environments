@@ -289,11 +289,16 @@ async def controlled_taxonomy_status(
                 sa.func.coalesce(
                     sa.func.sum(TaskTaxonomyClassificationRun.cost_usd), 0
                 ),
-            ).where(
+            )
+            .select_from(TaskTaxonomyClassificationRun)
+            .join(Task, Task.task_id == TaskTaxonomyClassificationRun.task_id)
+            .where(
                 TaskTaxonomyClassificationRun.taxonomy_version
                 == TAXONOMY_REGISTRY.version,
                 TaskTaxonomyClassificationRun.classifier_version
                 == TAXONOMY_CLASSIFIER_VERSION,
+                Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+                _reachable_task(),
             )
         )
     ).one()
@@ -310,10 +315,13 @@ async def controlled_taxonomy_status(
             )
             .label("position"),
         )
+        .join(Task, Task.task_id == TaskTaxonomyClassificationRun.task_id)
         .where(
             TaskTaxonomyClassificationRun.taxonomy_version == TAXONOMY_REGISTRY.version,
             TaskTaxonomyClassificationRun.classifier_version
             == TAXONOMY_CLASSIFIER_VERSION,
+            Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+            _reachable_task(),
         )
         .subquery()
     )
