@@ -215,7 +215,12 @@ async def begin_load(
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
     existing = jobs.get(endpoint.endpoint_id)
-    if existing is not None and existing.state == "loading":
+    # A failed task still owns the endpoint until its flag clear lands, or a
+    # retry's fresh `loaded=True` could be wiped by the late clear (PR 479).
+    if existing is not None and (
+        existing.state == "loading"
+        or (existing.task is not None and not existing.task.done())
+    ):
         raise EndpointRefused("a load is already in progress for this endpoint")
     target = await _target(session, store, settings, resolver, endpoint)
     routing = routing_snapshot(endpoint)
@@ -237,10 +242,13 @@ async def begin_load(
         load_sent = False
         try:
             try:
+                # Validate before marking sent: after the request goes out, any
+                # failure may follow a swap Studio already made (440).
+                options.to_request(model_id, load_request_id)
+                load_sent = True
                 await load_model(
                     resolved_transport, target, options, model_id, load_request_id
                 )
-                load_sent = True
             except StudioControlError as exc:
                 job.state = "failed"
                 job.error = _truncate_error(exc.message, sent_secrets)

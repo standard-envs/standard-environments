@@ -104,6 +104,8 @@ class StudioStatus:
     context_length: int | None
     native_context_length: int | None
     parallel_slots: int | None
+    #: The active model's GGUF build, when Studio reports one (PR 479).
+    gguf_variant: str | None = None
 
 
 def _parse_body(body: bytes, status_code: int) -> Any:
@@ -235,4 +237,5 @@ async def status(transport: EndpointTransport, target: ProbeTarget) -> StudioSta
         context_length=_positive_int(payload.get("context_length")),
         native_context_length=_positive_int(payload.get("native_context_length")),
         parallel_slots=_positive_int(payload.get("parallel_slots")),
+        gguf_variant=_clean_str(payload.get("gguf_variant")),
     )
