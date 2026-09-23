@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import Job, JobGatewayRoute, JobSubmission, Trial, TrialReward
 from ge_api.services import results as results_service
-from ge_api.services.results import ingest_trial_result
+from ge_api.services.results import ingest_job_result, ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
@@ -148,6 +148,47 @@ async def test_evaluation_identity_keeps_first_persisted_funding_source(
     assert trial.credential_source is CredentialSource.BYO_OAUTH
     assert trial.evaluation_config is not None
     assert trial.evaluation_config["credential_source"] == "byo_oauth"
+
+
+@pytest.mark.parametrize("via_job_ingest", [True, False])
+async def test_task_default_judge_without_credential_has_live_evaluation_config(
+    session, users, via_job_ingest
+) -> None:
+    trial_id = uuid4()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+
+    trial_result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    if via_job_ingest:
+        await ingest_job_result(
+            session,
+            job_id,
+            {"id": str(uuid4()), "trial_results": [trial_result]},
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+    else:
+        session.add(Job(job_id=job_id, harbor_payload={}))
+        await session.flush()
+        await ingest_trial_result(
+            session,
+            trial_result,
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.evaluation_config is not None
+    assert trial.evaluation_config["judge"]["backend"] == "task_default"
+    assert "credential_source" not in trial.evaluation_config["judge"]
 
 
 async def test_funding_source_recomputation_preserves_self_hosted_quantization(

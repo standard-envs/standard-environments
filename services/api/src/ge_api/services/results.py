@@ -977,9 +977,7 @@ async def ingest_job_result(
         )
     )
     judge_credential_source = (
-        credential_source_for(judge_kind)
-        if judge_kind is not None
-        else CredentialSource.UNKNOWN
+        credential_source_for(judge_kind) if judge_kind is not None else None
     )
     if gateway_usage is not None and len(trial_candidates) != 1:
         logger.info(
@@ -1363,9 +1361,7 @@ async def ingest_trial_result(
             )
         )
         judge_credential_source = (
-            credential_source_for(judge_kind)
-            if judge_kind is not None
-            else CredentialSource.UNKNOWN
+            credential_source_for(judge_kind) if judge_kind is not None else None
         )
     model_quantization, judge_model_quantization = gateway_quantizations or (
         None,
