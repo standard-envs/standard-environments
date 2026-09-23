@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T12:33:00.200945+00:00",
+    "extracted_at": "2026-09-23T13:07:58.567865+00:00",
     "root_path": ".",
     "node_count": 379,
     "edge_count": 916,
@@ -415,13 +415,13 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-23T04:23:42Z",
+      "timestamp": "2026-09-23T13:05:22Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6f4137811cd3ec30b41e7a1f542bb1f449e7c1eed0cac9f1933898d57de4f46f",
-        "word_count": 794,
+        "sha256": "9611d1f6408b59aa514de711ac440823346c04cbd7e811ff8cf095bf5275b352",
+        "word_count": 813,
         "verified_count": 1
       }
     },
@@ -1752,13 +1752,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-22T20:03:44Z",
+      "timestamp": "2026-09-23T13:05:22Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fed09c73381c7840daedde3d112dceb9417cad9cfcc72ede9fe10c1ae88821b0",
-        "word_count": 1963,
+        "sha256": "0990c47c56d8b8a22a8fb216e63bc52c623286b81ecb8886f1a6544c18af3a76",
+        "word_count": 1980,
         "verified_count": 1
       }
     },
