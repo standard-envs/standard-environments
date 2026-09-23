@@ -19,6 +19,7 @@ from ge_core.models.job_env import (
     safe_job_env_selectors,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_providers import JudgeSelector
 from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
 from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
@@ -200,6 +201,12 @@ def evaluation_config(
     judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
     judge_model = env.get("REWARDKIT_MODEL", TASK_DEFAULT)
     judge_provider = judge_provider_for_selector(judge_backend)
+    if (
+        judge_provider is not None
+        and judge_provider.judge_selector is JudgeSelector.CLI_NAME
+        and judge_model == TASK_DEFAULT
+    ):
+        return None
     if (
         judge_provider is not None
         and judge_provider.id == "claude-code"

@@ -126,7 +126,10 @@ def test_harness_version_and_judge_change_compatibility() -> None:
     changed_version = resolved_config(changed_version_payload)
     changed_judge = resolved_config(
         changed_judge_payload,
-        judge_env={"REWARDKIT_JUDGE": "agy"},
+        judge_env={
+            "REWARDKIT_JUDGE": "agy",
+            "REWARDKIT_MODEL": "gemini-3.7-flash",
+        },
         judge_credential_source=CredentialSource.BYO_OAUTH,
     )
 
@@ -246,6 +249,22 @@ def test_moving_claude_judge_alias_leaves_configuration_unresolved() -> None:
     )
     assert pinned is not None
     assert pinned[0]["judge"]["model"] == "claude-sonnet-4-6"
+
+
+def test_cli_judge_without_an_explicit_model_is_unresolved() -> None:
+    for judge, credential_source in (
+        ("codex", CredentialSource.BYO_OAUTH),
+        ("claude-code", CredentialSource.BYO_OAUTH),
+        ("agy", CredentialSource.BYO_OAUTH),
+    ):
+        assert (
+            resolved_config(
+                payload(),
+                judge_env={"REWARDKIT_JUDGE": judge},
+                judge_credential_source=credential_source,
+            )
+            is None
+        )
 
 
 def test_judge_funding_source_changes_configuration_identity() -> None:
