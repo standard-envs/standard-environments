@@ -1,6 +1,7 @@
 """CI selection and failure propagation, evaluated from the actual workflow."""
 
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -45,6 +46,18 @@ def test_python_shards_cover_every_configured_suite_exactly_once():
         )
     assert set(selected) == expected
     assert len(selected) == len(set(selected))
+
+
+def test_python_gate_retains_runtime_and_diagnostic_headroom():
+    job = workflow()["jobs"]["python-tests"]
+    step = next(step for step in job["steps"] if step.get("name") == "Python tests")
+    match = re.search(r"timeout .*? (\d+)s uv run pytest", step["run"])
+    assert match is not None
+    process_seconds = int(match.group(1))
+
+    assert process_seconds >= 480
+    assert step["timeout-minutes"] * 60 >= process_seconds + 30
+    assert job["timeout-minutes"] >= step["timeout-minutes"] + 2
 
 
 def test_python_type_gate_covers_every_workspace_source_root():
