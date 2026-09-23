@@ -64,7 +64,11 @@ from ge_core.models.credential import (
     credential_source_for,
     subscription_max_concurrency_default,
 )
-from ge_core.models.model_providers import ModelSurface
+from ge_core.models.model_providers import (
+    ModelSurface,
+    gateway_only_credential_providers,
+    litellm_byok_provider,
+)
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -397,13 +401,14 @@ async def list_agent_roster(
         if provider.harness is None
         for kind in provider.credential_kinds
     }
+    gateway_only = gateway_only_credential_providers()
     catalog_credentials = (
         credentials
         if cheaperinference_byok_enabled
         else [
             credential
             for credential in credentials
-            if credential.provider is not CredentialProvider.CHEAPERINFERENCE
+            if credential.provider not in gateway_only
         ]
     )
     scope = credential_scope(catalogs.providers, catalog_credentials)
@@ -431,34 +436,35 @@ async def list_agent_roster(
     # The platform's own public OpenRouter catalog (193): served regardless of
     # whether this caller holds a BYO credential, unlike `openrouter_catalog`.
     platform_openrouter_catalog: ModelCatalog | None = served.get(_OPENROUTER)
-    cheaperinference_catalogs: list[tuple[UserCredential, ModelCatalog]] = []
+    byok_catalogs: list[tuple[UserCredential, ModelCatalog]] = []
     if cheaperinference_byok_enabled:
-        cheaperinference_credentials = [
-            credential
+        byok_credentials = [
+            (credential, row)
             for credential in credentials
-            if credential.provider is CredentialProvider.CHEAPERINFERENCE
+            if (row := litellm_byok_provider(credential.provider)) is not None
+            and row.id in catalogs.providers
             and credential.kind is CredentialKind.API_KEY
             and credential_health(credential) in RUNNABLE_HEALTH
         ]
         credential_catalogs = await asyncio.gather(
             *(
                 catalogs.catalog(
-                    "cheaperinference",
+                    row.id,
                     credential=credential_ref(credential),
                     freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
                 )
-                for credential in cheaperinference_credentials
+                for credential, row in byok_credentials
             )
         )
-        for credential, cheaper_catalog in zip(
-            cheaperinference_credentials, credential_catalogs, strict=True
+        for (credential, _row), cheaper_catalog in zip(
+            byok_credentials, credential_catalogs, strict=True
         ):
             await session.refresh(credential)
             if (
                 credential_health(credential) in RUNNABLE_HEALTH
                 and cheaper_catalog.credential_id == credential.credential_id
             ):
-                cheaperinference_catalogs.append((credential, cheaper_catalog))
+                byok_catalogs.append((credential, cheaper_catalog))
 
     rows: list[AgentRosterRead] = []
     registry_rows = harness_registry.by_name()
@@ -603,7 +609,7 @@ async def list_agent_roster(
                         catalog=gateway_models,
                     )
                 )
-            for cheaper_credential, cheaper in cheaperinference_catalogs:
+            for cheaper_credential, cheaper in byok_catalogs:
                 if (
                     cheaper.freshness is not CatalogFreshness.FRESH
                     or not cheaper.models
@@ -612,7 +618,7 @@ async def list_agent_roster(
                 model_routes.append(
                     AgentModelRouteRead(
                         funding_route="byo_api_key",
-                        provider=CredentialProvider.CHEAPERINFERENCE,
+                        provider=cheaper_credential.provider,
                         credential_id=cheaper_credential.credential_id,
                         credential_label=cheaper_credential.label,
                         gateway="litellm",

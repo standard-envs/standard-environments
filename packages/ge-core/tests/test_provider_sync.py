@@ -1,0 +1,225 @@
+"""460: the generalized sync over `MODEL_PROVIDERS`; the CheaperInference path
+must stay byte-for-byte what `sync_cheaperinference_catalog` produced."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+
+from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.provider_sync import SyncResult, sync_provider_catalog
+
+
+def _cheaperinference_catalog_page() -> dict:
+    return {
+        "object": "list",
+        "pricing_version": "sha256:catalog-v2",
+        "pricing_checked_at": "2026-09-17T15:00:48.128Z",
+        "data": [
+            {
+                "id": "gpt-4.1-nano",
+                "object": "model",
+                "owned_by": "OpenAI",
+                "provider": "OpenAI",
+                "type": "text",
+                "endpoint": "/v1/chat/completions",
+                "context_length": 1_047_576,
+                "capabilities": {"streaming": True},
+                "pricing": {
+                    "currency": "USD",
+                    "input_per_million": "0.085000",
+                    "output_per_million": "0.340000",
+                    "cache_read_input_per_million": "0.008500",
+                    "cache_write_input_per_million": "0.085000",
+                },
+            }
+        ],
+    }
+
+
+def _proxy_response(request: httpx.Request) -> httpx.Response:
+    if request.url.path == "/model/info":
+        return httpx.Response(200, json={"data": []})
+    return httpx.Response(200, json={"ok": True})
+
+
+async def _run_cheaperinference_sync(entrypoint) -> tuple[object, list[httpx.Request]]:
+    proxy_requests: list[httpx.Request] = []
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        proxy_requests.append(request)
+        return _proxy_response(request)
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json=_cheaperinference_catalog_page()
+                )
+            )
+        ) as provider_http,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        result = await entrypoint(proxy=proxy, api_key="ci-secret", http=provider_http)
+    return result, proxy_requests
+
+
+async def test_generalized_sync_matches_cheaperinference_byte_for_byte() -> None:
+    direct_result, direct_requests = await _run_cheaperinference_sync(
+        sync_cheaperinference_catalog
+    )
+
+    async def via_dispatch(**kwargs):
+        return await sync_provider_catalog("cheaperinference", **kwargs)
+
+    dispatched_result, dispatched_requests = await _run_cheaperinference_sync(
+        via_dispatch
+    )
+
+    assert dataclasses.asdict(direct_result) == dataclasses.asdict(dispatched_result)
+    direct_writes = [r for r in direct_requests if r.method == "POST"]
+    dispatched_writes = [r for r in dispatched_requests if r.method == "POST"]
+    assert [json.loads(r.read()) for r in direct_writes] == [
+        json.loads(r.read()) for r in dispatched_writes
+    ]
+
+
+DEEPSEEK_MODELS = json.loads(
+    (Path(__file__).parent / "fixtures" / "deepseek-models-2026-09-22.json").read_text()
+)
+
+
+async def _run_deepseek_sync(
+    document: dict,
+) -> tuple[SyncResult, list[httpx.Request]]:
+    provider_requests: list[httpx.Request] = []
+    proxy_requests: list[httpx.Request] = []
+
+    def provider_response(request: httpx.Request) -> httpx.Response:
+        provider_requests.append(request)
+        return httpx.Response(200, json=document)
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        proxy_requests.append(request)
+        return _proxy_response(request)
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(provider_response)
+        ) as provider_http,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        result = await sync_provider_catalog(
+            "deepseek", proxy=proxy, api_key="deepseek-secret", http=provider_http
+        )
+    assert str(provider_requests[0].url) == "https://api.deepseek.com/models"
+    assert provider_requests[0].headers["authorization"] == "Bearer deepseek-secret"
+    return result, [r for r in proxy_requests if r.method == "POST"]
+
+
+async def test_deepseek_sync_registers_the_recorded_models_at_the_rows_prices() -> None:
+    result, writes = await _run_deepseek_sync(DEEPSEEK_MODELS)
+
+    assert result.provider_models == 2
+    registrations = {
+        body["model_name"]: body for body in (json.loads(w.read()) for w in writes)
+    }
+    assert set(registrations) == {"deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"}
+    flash = registrations["deepseek/deepseek-flash"]
+    assert flash["litellm_params"] == {
+        "model": "deepseek/deepseek-flash",
+        "api_base": "https://api.deepseek.com",
+        "api_key": "os.environ/DEEPSEEK_API_KEY",
+    }
+    assert flash["model_info"]["input_cost_per_token"] == pytest.approx(0.30e-6)
+    assert flash["model_info"]["output_cost_per_token"] == pytest.approx(1.20e-6)
+    pro = registrations["deepseek/deepseek-v4-pro"]["model_info"]
+    assert pro["input_cost_per_token"] == pytest.approx(1.32e-6)
+    assert pro["output_cost_per_token"] == pytest.approx(3.96e-6)
+    assert all("deepseek-secret" not in w.content.decode() for w in writes)
+
+
+async def test_deepseek_sync_skips_a_listed_model_the_row_does_not_price() -> None:
+    document = json.loads(json.dumps(DEEPSEEK_MODELS))
+    document["data"].append({**document["data"][0], "id": "deepseek-v5-next"})
+
+    result, writes = await _run_deepseek_sync(document)
+
+    assert result.provider_models == 2
+    assert "deepseek/deepseek-v5-next" not in {
+        json.loads(w.read())["model_name"] for w in writes
+    }
+
+
+async def test_deepseek_sync_stamps_each_registration_with_its_price_verification() -> (
+    None
+):
+    """Codex, PR 476: the proxy loader reads `pricing_checked_at` and marks a
+    row without one CACHE_EXPIRED; a static price carries its verified day."""
+    before = datetime.now(UTC)
+    _result, writes = await _run_deepseek_sync(DEEPSEEK_MODELS)
+
+    for write in writes:
+        info = json.loads(write.read())["model_info"]
+        # Round 5 (Codex): the proxy loader applies the 24-hour rule to this
+        # stamp, so it is the bounded observation, not the verified midnight.
+        checked = datetime.fromisoformat(info["pricing_checked_at"])
+        assert before <= checked <= datetime.now(UTC)
+        assert info["pricing_version"] == "static:2026-09-22"
+
+
+async def test_deepseek_sync_refuses_an_empty_catalog_before_retiring_anything() -> (
+    None
+):
+    """Codex, PR 476: a transient `{"data": []}` must not delete the retained
+    deployments, as the CheaperInference sync already refuses."""
+    proxy_requests: list[httpx.Request] = []
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        proxy_requests.append(request)
+        if request.url.path == "/model/info":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "model_name": "deepseek/deepseek-flash",
+                            "model_info": {
+                                "id": "deepseek/deepseek-flash@old",
+                                "ge_platform_provider": "deepseek",
+                            },
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={"object": "list", "data": []})
+            )
+        ) as provider_http,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        with pytest.raises(ValueError, match="no priced model"):
+            await sync_provider_catalog(
+                "deepseek", proxy=proxy, api_key="deepseek-secret", http=provider_http
+            )
+
+    assert [r.url.path for r in proxy_requests if r.method == "POST"] == []

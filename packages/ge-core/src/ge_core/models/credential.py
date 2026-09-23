@@ -91,6 +91,9 @@ class CredentialProvider(StrEnum):
     GOOGLE = "google"
     OPENROUTER = "openrouter"
     CHEAPERINFERENCE = "cheaperinference"
+    #: An OpenAI-compatible key, gateway-routed like CheaperInference (460);
+    #: a new member also needs its `ALTER TYPE credential_provider` migration.
+    DEEPSEEK = "deepseek"
     #: Google's Antigravity CLI (`agy`), which Harbor's `antigravity-cli` agent
     #: and rewardkit's `agy` judge both drive.
     #:
@@ -129,6 +132,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.GOOGLE: "Google",
     CredentialProvider.OPENROUTER: "OpenRouter",
     CredentialProvider.CHEAPERINFERENCE: "CheaperInference",
+    CredentialProvider.DEEPSEEK: "DeepSeek",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
 }
@@ -321,6 +325,14 @@ def credential_source_for(kind: CredentialKind) -> CredentialSource:
     )
 
 
+def _gateway_only(provider: CredentialProvider) -> bool:
+    """Whether only the LiteLLM control plane may consume this key (460); the
+    provider table imports this module, so it is read at call time."""
+    from ge_core.models.model_providers import gateway_only_credential_providers
+
+    return provider in gateway_only_credential_providers()
+
+
 #: Suggested concurrent-trial cap per subscription (provider, kind) (429);
 #: an absent pair uses `DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY`.
 SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS: dict[
@@ -433,7 +445,7 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
     second source of truth.
     """
     usable: set[CredentialKind] = set()
-    if provider is CredentialProvider.CHEAPERINFERENCE:
+    if _gateway_only(provider):
         usable.add(CredentialKind.API_KEY)
     for candidate in CredentialKind:
         try:
@@ -817,9 +829,9 @@ def env_for(
                 source=source,
             )
 
-        case (CredentialProvider.CHEAPERINFERENCE, CredentialKind.API_KEY):
-            # This key is consumed by the LiteLLM control plane only. Refusing
-            # materialization makes raw-key delivery to Harbor impossible.
+        case (candidate, CredentialKind.API_KEY) if _gateway_only(candidate):
+            # Every LITELLM_BYOK row's key feeds the LiteLLM control plane only
+            # (460): refusing materialization keeps it away from Harbor.
             raise CredentialNotMaterialisable(provider, kind)
 
         case _:

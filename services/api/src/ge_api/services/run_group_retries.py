@@ -59,7 +59,7 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_core.harbor.lane_reservation import strip_lane_reservation
-from ge_core.models.credential import CredentialRole
+from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -877,9 +877,9 @@ def _clone_gateway_route(
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise RunGroupRefused("retry replacement gateway route is unavailable")
     if source.funding_route == "byo_api_key":
+        name = provider_display_name(source.provider) if source.provider else "BYOK"
         raise RunGroupRefused(
-            "CheaperInference BYOK retries require a fresh model admission; "
-            "submit a new run"
+            f"{name} BYOK retries require a fresh model admission; submit a new run"
         )
     return JobGatewayRoute(
         gateway_id=source.gateway_id,

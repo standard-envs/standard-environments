@@ -10,17 +10,18 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-09-18T18:45:30Z"
+timestamp: "2026-09-22T20:03:44Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
   - ".notes/planning/138-agy-oauth-transport.md"
   - ".notes/tickets/PROGRESS.md"
   - ".notes/acceptance/p1-118-ticket113/README.md"
+  - "web/src/lib/credential-catalog.ts"
 verified:
-  by: "controller"
-  at: "2026-09-18T18:45:30Z"
-  method: "merged main; re-reviewed, nothing this note documents changed. Earlier: ticket 430: web credential-catalog.ts gains CREDENTIAL_SOURCE_LABEL for the launch-snapshot billing tier already in CredentialSource; ticket 429: reviewed against this note after a change to a file this concept is also mapped to (user-set max concurrency for subscription-routed run groups); nothing this note documents changed; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
+  by: "lane-460"
+  at: "2026-09-22T20:03:44Z"
+  method: "ticket 460 lane: the control-plane-only exception now covers every provider whose keyed rows are all LITELLM_BYOK (gateway_only_credential_providers); DeepSeek keys are stored (migration 460a1b2c3d4e), probed against DeepSeek's /models at registration and refused by env_for. The paragraph saying DeepSeek could not be stored was replaced. Read against credential.py, model_providers.py and credentials.py. Earlier: ticket 460: env_for's CheaperInference-only materialization refusal generalized to a _LITELLM_BYOK_ONLY_PROVIDERS set (CredentialProvider.DEEPSEEK joins it); DeepSeek cannot yet be stored (no credential_provider enum migration). web credential-catalog.ts gained a deepseek PROVIDER_DESCRIPTORS entry (glyph, paste hint) -- the provider listing itself needed no web change. ge-core credential suite and web credential-vault suite green, ruff and mypy clean. Earlier: ticket 430: web credential-catalog.ts gains CREDENTIAL_SOURCE_LABEL for the launch-snapshot billing tier already in CredentialSource; ticket 429: reviewed against this note after a change to a file this concept is also mapped to (user-set max concurrency for subscription-routed run groups); nothing this note documents changed; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -85,6 +86,11 @@ CheaperInference API keys are a control-plane-only exception: the vault accepts
 the key for live validation and LiteLLM route creation, but the credential model
 refuses to materialize it into a Harbor process environment. Harnesses spend
 through the job-scoped gateway key instead of receiving the user's provider key.
+**460:** the exception covers every provider whose keyed rows are all
+`LITELLM_BYOK` (`gateway_only_credential_providers` in `model_providers.py`),
+so DeepSeek keys are stored, probed against DeepSeek's `/models` at
+registration, and refused by `env_for` exactly as CheaperInference's are.
+Migration `460a1b2c3d4e` added the `deepseek` label to `credential_provider`.
 
 API registration, health checks, defaults, revocation, and run selection live in
 `services/api/src/ge_api/services/credentials.py`; the settings UI consumes those
