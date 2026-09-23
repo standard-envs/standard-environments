@@ -1119,6 +1119,42 @@ async def test_same_cheaperinference_credential_fetch_is_single_flight() -> None
     assert first_result is second_result
 
 
+def test_cheaperinference_prices_padded_past_the_column_scale_are_bounded() -> None:
+    """481: the live catalog now pads prices to 24 fractional digits, which the
+    per-million division pushed past the 18 the route columns hold."""
+    from ge_core.adapters.cheaperinference_catalog import (
+        normalize_cheaperinference_catalog,
+    )
+
+    payload = json.loads(_cheaperinference_body(["claude-fable-5.1"]))
+    payload["data"][0]["pricing"] = {
+        "currency": "USD",
+        "input_per_million": "7.000000000000000000000000",
+        "output_per_million": "35.000000000000000000000000",
+        "cache_read_input_per_million": "0.175000000000000000000000",
+        "cache_write_input_per_million": "0.0000000000012345678901234",
+    }
+
+    catalog = normalize_cheaperinference_catalog(payload, secret="ci-key")
+
+    price = catalog.models[0].price
+    assert price is not None
+    assert price.input_usd_per_token == Decimal("0.000007")
+    assert price.output_usd_per_token == Decimal("0.000035")
+    assert price.input_cache_read_usd_per_token == Decimal("1.75E-7")
+    # Rounded up, never down: a quoted rate is a floor on what we are charged.
+    assert price.input_cache_write_usd_per_token == Decimal("2E-18")
+    assert all(
+        -value.as_tuple().exponent <= 18
+        for value in (
+            price.input_usd_per_token,
+            price.output_usd_per_token,
+            price.input_cache_read_usd_per_token,
+            price.input_cache_write_usd_per_token,
+        )
+    )
+
+
 async def test_cheaperinference_catalog_rejects_secret_reflection() -> None:
     secret = "ci-private-reflected-key"
 
@@ -1365,3 +1401,24 @@ async def test_a_re_attested_static_price_never_outlives_its_verification_cutoff
         assert not cheaperinference_price_is_fresh(
             model.price.observed_at, now=cutoff + timedelta(minutes=1)
         )
+
+
+def test_a_quote_past_the_decimal_context_still_rounds_up_not_down() -> None:
+    # 31 significant digits: division under the default 28-digit context would
+    # round the tail away before the bound sees it.
+    from decimal import Decimal
+
+    from ge_core.adapters.cheaperinference_catalog import _per_token
+
+    assert _per_token("1.00000000000000000000000000001") == Decimal(
+        "0.000001000000000001"
+    )
+
+
+def test_a_quote_too_wide_for_the_decimal_context_is_refused_as_invalid() -> None:
+    import pytest
+
+    from ge_core.adapters.cheaperinference_catalog import _per_token
+
+    with pytest.raises(ValueError, match="price is invalid"):
+        _per_token("1" + "0" * 40 + ".0000000000000000000001")

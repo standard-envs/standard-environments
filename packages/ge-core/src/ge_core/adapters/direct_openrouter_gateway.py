@@ -11,9 +11,9 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
-from typing import Annotated, Any, Protocol, cast
+from typing import Annotated, Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -53,6 +53,7 @@ from ge_core.ports.model_gateway import (
     ReconciliationResult,
     ReplayDisposition,
     UsageDisposition,
+    bound_price,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -232,11 +233,8 @@ def _bounded(value: object, depth: int = 0) -> None:
             _bounded(item, depth + 1)
 
 
-_QUANTUM = Decimal(1).scaleb(-18)
-
-
 def _rate(raw: str) -> Decimal:
-    """Parse one provider price and hold it to the port's 18-digit bound.
+    """Parse one provider price and hold it to the port's price scale.
 
     Providers have started publishing rates with more precision than
     `ModelPrice` accepts (Gemini quotes `input_cache_write` to 22 fractional
@@ -248,10 +246,7 @@ def _rate(raw: str) -> Decimal:
     value = Decimal(raw)
     if not value.is_finite() or value < 0:
         raise ValueError("provider price must be finite and nonnegative")
-    exponent = cast(int, value.as_tuple().exponent)
-    if max(0, -exponent) <= 18:
-        return value
-    return value.quantize(_QUANTUM, rounding=ROUND_CEILING)
+    return bound_price(value)
 
 
 def _optional_rate(values: Mapping[str, Any], key: str) -> Decimal | None:
