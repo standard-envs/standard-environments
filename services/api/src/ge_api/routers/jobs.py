@@ -259,6 +259,20 @@ async def create_job(
             enabled=services.settings.secrets.live_probe,
         )
         await credential_preflight([body.credential_id, body.judge_credential_id])
+        # Refuse a pick before resolve_sandbox can start an image publish.
+        try:
+            frozen_versions = await freeze_harness_versions(
+                session,
+                harnesses=(
+                    [target.harness for target in body.targets]
+                    if body.targets
+                    else body.agents
+                ),
+                requested=body.harness_versions,
+                enabled=services.settings.harness_versions_enabled,
+            )
+        except HarnessVersionRefused as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
         pending: ImagePublishPending | None = None
         try:
             environment, environment_kwargs = await resolve_sandbox(
@@ -279,19 +293,6 @@ async def create_job(
             pending = exc
             environment = GCPBATCH
             environment_kwargs = exc.environment_kwargs
-        try:
-            frozen_versions = await freeze_harness_versions(
-                session,
-                harnesses=(
-                    [target.harness for target in body.targets]
-                    if body.targets
-                    else body.agents
-                ),
-                requested=body.harness_versions,
-                enabled=services.settings.harness_versions_enabled,
-            )
-        except HarnessVersionRefused as exc:
-            raise JobSubmissionRefused(str(exc)) from exc
         job = await submit_task_job(
             session,
             subject,
