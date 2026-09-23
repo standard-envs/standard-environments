@@ -1048,6 +1048,46 @@ async def test_a_recovered_studio_endpoint_still_marked_disconnected_admits(
     assert job_id in second.reservations
 
 
+async def test_a_studio_side_reload_to_another_variant_is_refused_without_a_worker_load(
+    session, users
+) -> None:
+    """PR 479 round 3 (Codex P1): the operator reloaded the same model with
+    another GGUF build in Studio itself; the live status refresh must carry the
+    active variant into the row so the frozen-route check sees the drift."""
+    alias = "sh-00000144-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-u",
+        alias=alias,
+        parallel_slots=4,
+        loaded=True,
+    )
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    server.active_model = model_id
+    server.quant = "UD-Q4_K_XL"
+    sessionmaker = await _session_bound_sessionmaker(session)
+
+    tick = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs={}, transport=server
+    )
+
+    assert job_id not in tick.reservations
+    assert tick.load_failures[job_id] == (
+        f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
+        "UD-Q4_K_XL; submit a new run",
+        False,
+    )
+
+
 async def test_a_matching_route_on_an_auto_loaded_alias_admits_past_probe_freshness(
     session, users
 ) -> None:

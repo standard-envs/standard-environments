@@ -236,6 +236,10 @@ async def _refresh_lane_facts(
             model.loaded = model.model_id == live.active_model
             if model.loaded:
                 model.parallel_slots = live.parallel_slots
+                # The active build too, so a reload from Studio's own UI to
+                # another variant is visible to the frozen-route check (PR 479).
+                if live.gguf_variant:
+                    model.quantization = live.gguf_variant
     await session.flush()
 
 

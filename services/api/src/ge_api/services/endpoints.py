@@ -1362,9 +1362,12 @@ async def self_hosted_route_refusal(
             (model, model_quantization),
             (judge_model, judge_model_quantization),
         ):
+            # A snapshot frozen without a quantization has nothing to reproduce;
+            # the first observed build is not drift (PR 479).
             if (
                 alias
                 and is_self_hosted_alias(alias)
+                and expected is not None
                 and facts[alias].quantization != expected
             ):
                 return (
