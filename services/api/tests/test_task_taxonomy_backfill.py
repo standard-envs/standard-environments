@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 from ge_api.services.controlled_taxonomy_backfill import (
     ControlledBackfillRetryableError,
     backfill_controlled_taxonomy,
+    controlled_taxonomy_status,
 )
 from ge_api.services.dataset_filters import current_publication_ids
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
@@ -477,6 +478,73 @@ async def test_controlled_backfill_prioritizes_current_publications(
     assert primary.requests[0].task_id == str(current_task_id)
 
 
+async def test_controlled_backfill_seeded_sample_is_stable_across_current_benchmarks(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(3):
+        await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/seeded-{index}-{uuid4().hex}",
+        )
+
+    async def sample() -> tuple[str, ...]:
+        primary = _Classifier(_controlled_response())
+        report = await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=primary,
+            fallback=_Classifier(_controlled_response()),
+            apply=False,
+            limit=2,
+            scope="current",
+            sample_seed=73,
+        )
+        assert report.selected == 2
+        return tuple(request.task_id for request in primary.requests)
+
+    assert await sample() == await sample()
+
+
+async def test_controlled_backfill_records_intent_before_model_calls(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/intent-{uuid4().hex}",
+    )
+    recorded: tuple[str, ...] = ()
+
+    class Classifier:
+        async def classify(self, request):
+            assert recorded == (request.task_id,)
+            return _controlled_response()
+
+    async def before_model_calls(task_ids: tuple[str, ...]) -> None:
+        nonlocal recorded
+        recorded = task_ids
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=Classifier(),
+        fallback=Classifier(),
+        apply=False,
+        limit=1,
+        before_model_calls=before_model_calls,
+    )
+
+    assert report.selected == 1
+    assert recorded == (report.tasks[0].task_id,)
+
+
 async def test_controlled_backfill_sums_primary_and_fallback_cost(
     session, users, bundle_storage, tmp_path
 ) -> None:
@@ -676,13 +744,16 @@ async def test_failed_correction_retains_current_assignments(
 
     assert report.unresolved == 1
     assert task.category == "Workflow Execution"
-    assert set(
-        await session.scalars(
-            sa.select(TaskTaxonomyAssignment.classification_id).where(
-                TaskTaxonomyAssignment.task_id == task.task_id
+    assert (
+        set(
+            await session.scalars(
+                sa.select(TaskTaxonomyAssignment.classification_id).where(
+                    TaskTaxonomyAssignment.task_id == task.task_id
+                )
             )
         )
-    ) == assignment_ids
+        == assignment_ids
+    )
     assert (
         await session.scalar(
             sa.select(sa.func.count())
@@ -691,6 +762,26 @@ async def test_failed_correction_retains_current_assignments(
         )
         == 2
     )
+
+    failed_status = await controlled_taxonomy_status(session)
+    assert failed_status.reachable_pending == 0
+    assert failed_status.latest_unresolved == 1
+    assert failed_status.complete is False
+
+    accepted_retry = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        task_ids=(task.task_id,),
+    )
+    assert accepted_retry.classified == 1
+    accepted_status = await controlled_taxonomy_status(session)
+    assert accepted_status.latest_unresolved == 0
+    assert accepted_status.complete is True
 
 
 async def test_correction_refuses_unknown_task_before_model_work(

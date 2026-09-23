@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import json
+import stat
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from ge_api import cli
+from ge_api.services.controlled_taxonomy_rollout import (
+    ControlledTaxonomyJournal,
+    ControlledTaxonomyRolloutRefused,
+    OpenRouterKeyMetadata,
+    fetch_openrouter_key_metadata,
+)
+
+
+async def test_current_key_metadata_preserves_exact_budget_values() -> None:
+    async def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/key"
+        assert request.headers["Authorization"] == "Bearer taxonomy-secret"
+        return httpx.Response(
+            200,
+            content=(
+                b'{"data":{"label":"taxonomy-live","limit":5.25,'
+                b'"limit_remaining":4.125,"usage":1.125,"limit_reset":null}}'
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        metadata = await fetch_openrouter_key_metadata(
+            client,
+            api_key="taxonomy-secret",
+            base_url="https://openrouter.test",
+        )
+
+    assert metadata == OpenRouterKeyMetadata(
+        label="taxonomy-live",
+        limit=Decimal("5.25"),
+        limit_remaining=Decimal("4.125"),
+        usage=Decimal("1.125"),
+        limit_reset=None,
+    )
+
+
+async def test_current_key_metadata_refuses_uncapped_key() -> None:
+    async def respond(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "label": "shared-key",
+                    "limit": None,
+                    "limit_remaining": 100,
+                    "usage": 1,
+                    "limit_reset": None,
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(ControlledTaxonomyRolloutRefused, match="uncapped"):
+            await fetch_openrouter_key_metadata(
+                client,
+                api_key="shared-secret",
+                base_url="https://openrouter.test",
+            )
+
+
+def test_journal_restores_budget_and_rejects_changed_identity(tmp_path: Path) -> None:
+    path = tmp_path / "taxonomy.jsonl"
+    identity = {
+        "mode": "apply",
+        "max_tasks": 50,
+        "starting_usage": Decimal("1.00"),
+    }
+    journal = ControlledTaxonomyJournal(path, identity)
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(uuid4())],
+            "provider_usage": Decimal("1.00"),
+            "provider_limit_reset": None,
+        }
+    )
+    journal.append(
+        {
+            "type": "batch_completed",
+            "batch": 1,
+            "selected": 1,
+            "cost_usd": Decimal("0.25"),
+        }
+    )
+
+    resumed = ControlledTaxonomyJournal(
+        path,
+        {**identity, "starting_usage": Decimal("9.00")},
+    )
+    assert resumed.cumulative_cost_usd == Decimal("0.25")
+    assert resumed.processed_tasks == 1
+    assert resumed.next_batch == 2
+    assert resumed.open_batch is None
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+    with pytest.raises(ControlledTaxonomyRolloutRefused, match="identity"):
+        ControlledTaxonomyJournal(
+            path,
+            {**identity, "max_tasks": 51},
+        )
+
+
+async def test_open_batch_reconciliation_records_provider_delta(
+    tmp_path: Path,
+) -> None:
+    task_id = uuid4()
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "taxonomy.jsonl",
+        {"mode": "apply", "starting_usage": Decimal("1.00")},
+    )
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(task_id)],
+            "provider_usage": Decimal("1.00"),
+            "provider_limit_reset": "monthly",
+        }
+    )
+
+    class Session:
+        async def scalar(self, statement):
+            del statement
+            return 1
+
+    await cli._reconcile_taxonomy_batch(
+        Session(),
+        journal,
+        OpenRouterKeyMetadata(
+            label="taxonomy-live",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("3.75"),
+            usage=Decimal("1.25"),
+            limit_reset="monthly",
+        ),
+    )
+
+    assert journal.open_batch is None
+    assert journal.cumulative_cost_usd == Decimal("0.25")
+    record = json.loads(journal.path.read_text().splitlines()[-1])
+    assert record["type"] == "batch_reconciled"
+    assert record["assigned"] == 1

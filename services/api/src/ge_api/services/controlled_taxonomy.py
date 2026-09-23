@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -71,7 +72,9 @@ async def persist_controlled_taxonomy(
     report: Mapping[str, object],
     report_digest: str,
     cost_usd_by_task: Mapping[UUID, Decimal | None] | None = None,
+    reuse_existing_runs: bool = True,
 ) -> None:
+    attempted_at = datetime.now(UTC)
     try:
         validated = taxonomy_report_from_document(report)
     except TaxonomyReportInvalid as exc:
@@ -83,17 +86,21 @@ async def persist_controlled_taxonomy(
     if set(documents) != {name for name, _ in tasks}:
         raise ControlledTaxonomyReportInvalid
     task_ids = [task.task_id for _, task in tasks]
-    classifications = {
-        row.task_id: row
-        for row in (
-            await session.scalars(
-                sa.select(TaskTaxonomyClassificationRun).where(
-                    TaskTaxonomyClassificationRun.task_id.in_(task_ids),
-                    TaskTaxonomyClassificationRun.report_digest == report_digest,
+    classifications = (
+        {
+            row.task_id: row
+            for row in (
+                await session.scalars(
+                    sa.select(TaskTaxonomyClassificationRun).where(
+                        TaskTaxonomyClassificationRun.task_id.in_(task_ids),
+                        TaskTaxonomyClassificationRun.report_digest == report_digest,
+                    )
                 )
-            )
-        ).all()
-    }
+            ).all()
+        }
+        if reuse_existing_runs
+        else {}
+    )
     for harbor_name, task in tasks:
         document = documents[harbor_name]
         assignments = document.get("assignments")
@@ -129,6 +136,7 @@ async def persist_controlled_taxonomy(
                     else cost_usd_by_task.get(task.task_id)
                 ),
                 report_digest=report_digest,
+                created_at=attempted_at,
             )
             session.add(classification)
             classifications[task.task_id] = classification
