@@ -993,7 +993,8 @@ export function useWorkspace(
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
         trials: trials.data,
         transcript: withTranscriptContext(
-          liveTranscript.transcript ?? transcript.data,
+          withRecordedVersion(liveTranscript.transcript, transcript.data) ??
+            transcript.data,
           context,
         ),
         grade: grade.data,
@@ -1132,6 +1133,20 @@ const LIVE_STEP_PREVIEW_BYTES = 16 * 1024;
 const livePreviewEncoder = new TextEncoder();
 
 /** Keep streaming mechanics in the host; modules still receive Transcript. */
+/** A streamed transcript carries no version check; keep the recorded one. */
+function withRecordedVersion(
+  live: Transcript | undefined,
+  recorded: Transcript | undefined,
+): Transcript | undefined {
+  if (!live || !recorded?.agentVersionCheck) return live;
+  return {
+    ...live,
+    agentVersion: recorded.agentVersion,
+    reportedAgentVersion: recorded.reportedAgentVersion,
+    agentVersionCheck: recorded.agentVersionCheck,
+  };
+}
+
 export function useLiveTranscript(
   trialId: string | undefined,
   devUserId: string | undefined,

@@ -113,7 +113,7 @@ def pinned_version(harness: str, agent_kwargs: object) -> str | None:
     if release is None or not isinstance(agent_kwargs, Mapping):
         return None
     pinned = agent_kwargs.get(release.version_kwarg)
-    return pinned if isinstance(pinned, str) else None
+    return pinned if isinstance(pinned, str) and release.admits(pinned) else None
 
 
 def check_reported_version(

@@ -1781,6 +1781,49 @@ describe("useWorkspace with a live trial", () => {
     expect(mounted.result.current.resources.grade).toBeUndefined();
   });
 
+  it("keeps the recorded version check when terminal ATIF replaces the transcript (Codex, PR 492)", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+      ...fixtures.transcript,
+      trialId,
+      agentVersion: "2.1.280",
+      reportedAgentVersion: "2.1.279",
+      agentVersionCheck: "mismatch",
+    });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "complete",
+        data: {
+          state: "complete",
+          trial_id: trialId,
+          trajectory: {
+            schema_version: "ATIF-v1.7",
+            agent: { name: "claude-code", model_name: "claude-sonnet-5" },
+            steps: [{ step_id: 1, source: "agent", message: "streamed-final" }],
+          },
+        },
+      });
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain(
+        "streamed-final",
+      ),
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.transcript).toMatchObject({
+        agentVersion: "2.1.280",
+        reportedAgentVersion: "2.1.279",
+        agentVersionCheck: "mismatch",
+      }),
+    );
+  });
+
   it("drops events from the prior identity immediately after an identity switch", async () => {
     // Identity travels through the bridge cookie, not streamTrial's arguments (403);
     // each identity's stream is a distinct call, keyed by call order, not a `user` arg.
