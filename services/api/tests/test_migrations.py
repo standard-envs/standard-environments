@@ -133,7 +133,7 @@ def test_taxonomy_downgrade_refuses_to_delete_classifier_evidence(
         engine.dispose()
 
         with pytest.raises(RuntimeError, match="taxonomy evidence"):
-            command.downgrade(config, "-1")
+            command.downgrade(config, "211a1b2c3d4e")
 
 
 def test_alembic_commands_share_a_session_advisory_lock(

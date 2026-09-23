@@ -12612,6 +12612,90 @@
         "title": "TaskRead",
         "type": "object"
       },
+      "TaskRunBatchRead": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskRunPage"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "title": "TaskRunBatchRead",
+        "type": "object"
+      },
+      "TaskRunBatchRequest": {
+        "additionalProperties": false,
+        "description": "A bounded first page for several task result groups.\n\nThe product limit caps hydration independently of either input's own limit.",
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_ids"
+        ],
+        "title": "TaskRunBatchRequest",
+        "type": "object"
+      },
+      "TaskRunPage": {
+        "description": "A bounded look-ahead page, not the exact-count ``Page`` contract.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "items",
+          "has_more",
+          "limit"
+        ],
+        "title": "TaskRunPage",
+        "type": "object"
+      },
       "TaskTaxonomyAssignmentRead": {
         "properties": {
           "confidence": {
@@ -19718,6 +19802,47 @@
           }
         },
         "summary": "Runs in flight",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/by-tasks": {
+      "post": {
+        "operationId": "listGradedRunsByTasksRoute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRunBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRunBatchRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Batch graded runs by task",
         "tags": [
           "runs"
         ]
