@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from uuid import uuid4
 
@@ -44,6 +45,27 @@ class _Classifier:
         self.calls += 1
         self.requests.append(request)
         return self.response
+
+
+class _FailingConcurrentClassifier:
+    def __init__(self, expected_calls: int) -> None:
+        self.expected_calls = expected_calls
+        self.calls = 0
+        self.cancelled = 0
+
+    async def classify(self, request):
+        del request
+        self.calls += 1
+        call = self.calls
+        if call == 1:
+            while self.calls < self.expected_calls:
+                await asyncio.sleep(0)
+            raise RuntimeError("unexpected classifier failure")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
 
 
 def _controlled_response() -> ClassifierResponse:
@@ -584,6 +606,36 @@ async def test_controlled_backfill_aborts_when_both_routes_are_unavailable(
         )
         is None
     )
+
+
+async def test_controlled_backfill_cancels_siblings_on_unexpected_failure(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(3):
+        await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/unexpected-{index}-{uuid4().hex}",
+        )
+    primary = _FailingConcurrentClassifier(expected_calls=3)
+    fallback = _Classifier(_controlled_response())
+
+    with pytest.raises(RuntimeError, match="unexpected classifier failure"):
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=primary,
+            fallback=fallback,
+            apply=True,
+            limit=3,
+        )
+
+    assert primary.calls == 3
+    assert primary.cancelled == 2
+    assert fallback.calls == 0
 
 
 async def test_controlled_backfill_classifies_a_shared_task_once(

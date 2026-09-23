@@ -405,7 +405,7 @@ async def backfill_controlled_taxonomy(
     if pending:
         try:
             decisions = await asyncio.gather(*pending.values())
-        except ControlledBackfillRetryableError:
+        except BaseException:
             for task in pending.values():
                 task.cancel()
             await asyncio.gather(*pending.values(), return_exceptions=True)
