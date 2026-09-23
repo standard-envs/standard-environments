@@ -62,7 +62,7 @@ from ge_api.deps import (
     LiveRelays,
     Storage,
 )
-from ge_api.schemas import JobEnvSelectors, TaskRead
+from ge_api.schemas import JobEnvSelectors
 from ge_api.services.app_selection import (
     APP_SELECTION_BASE_MARKER,
     AppSelectionBase,
@@ -117,6 +117,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.image_compose import ComposeResult, record_composition
+from ge_api.services.task_reads import task_read as serialize_task
 from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
 from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.models.catalog import (
@@ -281,7 +282,7 @@ async def read_task_workspace(
         principal,
         task_id,
     )
-    task_read = TaskRead.model_validate(workspace.task)
+    task_read = await serialize_task(session, workspace.task)
     task_read.author_run_status = await authored_task_run_status(
         session, workspace.task
     )
