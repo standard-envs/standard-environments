@@ -24,8 +24,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex"
-  at: "2026-09-23T00:38:18Z"
-  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, and select indexed backfill candidates before membership ranking. Validation evidence is recorded in the PR."
+  at: "2026-09-23T00:52:19Z"
+  method: "Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, and derive legacy backfill evidence from retained immutable bundles. Validation evidence is recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -118,10 +118,18 @@ limit before ranking memberships, so a large catalog does not rank the entire
 relation for each batch and a full unresolved batch cannot starve later tasks. A
 task in several canonical publications uses its newest publication, with dataset
 id as the stable tie-breaker, as the authoritative evidence context. Classifier
-calls run before task-identity locks are taken. Apply then takes the locks,
+evidence is reconstructed from the retained immutable task bundle through the
+same bounded extractor used by new publications. A missing or unreadable bundle
+is recorded as unresolved and is never classified from database metadata alone.
+Classifier calls run before task-identity locks are taken. Apply then takes the locks,
 rechecks assignments, and persists only still-unassigned tasks in a short
 database phase. Composite database constraints require every assignment to
 reference a classification run for the same task and taxonomy version.
+
+Every pipeline activity reloads the requesting user's current database role
+before reading curated task data or using the platform taxonomy credential. A
+requester demoted after enqueue is refused as a terminal pipeline failure before
+a cached report can be reused or a classifier can be called.
 
 ## Benchmark discovery
 

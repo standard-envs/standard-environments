@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -19,8 +20,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_core.bundle import materialise_bundle
 from ge_core.layer_manifest import digest_bytes
 from ge_core.models.task import TaskProvenance
+from ge_core.ports.storage import ObjectStorage
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 from ge_core.task_taxonomy import (
     OPENROUTER_FALLBACK_MODEL,
@@ -37,7 +40,11 @@ from ge_core.task_taxonomy import (
     TaxonomyEvidence,
     resolve_classification,
 )
-from ge_core.taxonomy_evidence import taxonomy_evidence_digest
+from ge_core.taxonomy_evidence import (
+    TaxonomyEvidenceError,
+    taxonomy_evidence_digest,
+    taxonomy_evidence_from_bundle,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +63,7 @@ class _Candidate:
     task: Task
     membership: CanonicalDatasetTask
     dataset_name: str
-    evidence: TaxonomyEvidence
+    evidence: TaxonomyEvidence | None
     evidence_digest: str
 
 
@@ -65,12 +72,25 @@ def _digest(value: object) -> str:
     return digest_bytes(raw)
 
 
-def _evidence(
-    task: Task, membership: CanonicalDatasetTask, dataset_name: str
+async def _evidence(
+    task: Task,
+    membership: CanonicalDatasetTask,
+    dataset_name: str,
+    *,
+    storage: ObjectStorage,
+    bundle_root: Path,
 ) -> TaxonomyEvidence:
+    if task.archive_digest is None:
+        raise TaxonomyEvidenceError("taxonomy_evidence_unavailable")
+    try:
+        bundle = await materialise_bundle(storage, task.archive_digest, bundle_root)
+    except Exception as exc:
+        raise TaxonomyEvidenceError("taxonomy_evidence_unavailable") from exc
     source_labels = [("dataset_name", dataset_name)]
     source_labels.extend(("legacy_tag", tag) for tag in task.tags)
-    return TaxonomyEvidence(
+    return await asyncio.to_thread(
+        taxonomy_evidence_from_bundle,
+        bundle,
         task_id=str(task.task_id),
         benchmark_id=dataset_name,
         title=task.title,
@@ -133,6 +153,8 @@ def _cached_resolution(
 async def backfill_controlled_taxonomy(
     session: AsyncSession,
     *,
+    storage: ObjectStorage,
+    bundle_root: Path,
     primary: TaxonomyClassifier,
     fallback: TaxonomyClassifier,
     apply: bool,
@@ -232,14 +254,33 @@ async def backfill_controlled_taxonomy(
     ).all()
     candidates: list[_Candidate] = []
     for task, membership, dataset_name in rows:
-        evidence = _evidence(task, membership, dataset_name)
+        try:
+            evidence = await _evidence(
+                task,
+                membership,
+                dataset_name,
+                storage=storage,
+                bundle_root=bundle_root,
+            )
+        except TaxonomyEvidenceError:
+            evidence = None
+            evidence_digest = _digest(
+                {
+                    "archive_digest": task.archive_digest,
+                    "reason": FallbackReason.EVIDENCE_UNAVAILABLE.value,
+                    "task_digest": task.digest,
+                }
+            )
+        else:
+            assert evidence is not None
+            evidence_digest = taxonomy_evidence_digest(evidence)
         candidates.append(
             _Candidate(
                 task,
                 membership,
                 dataset_name,
                 evidence,
-                taxonomy_evidence_digest(evidence),
+                evidence_digest,
             )
         )
     semaphore = asyncio.Semaphore(concurrency)
@@ -256,6 +297,14 @@ async def backfill_controlled_taxonomy(
         candidate: _Candidate,
     ) -> tuple[ClassificationResolution, FallbackReason | None, str]:
         async with semaphore:
+            if candidate.evidence is None:
+                return (
+                    ClassificationResolution(
+                        fallback_reason=FallbackReason.EVIDENCE_UNAVAILABLE
+                    ),
+                    None,
+                    OPENROUTER_JEV_MODEL,
+                )
             primary_response = await primary.classify(candidate.evidence)
             if primary_response.error is ClassificationError.RATE_LIMIT:
                 return (

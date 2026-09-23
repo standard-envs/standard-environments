@@ -1777,6 +1777,7 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
     if principal is None:
         return 2
     settings = get_api_settings()
+    core = get_settings()
     key = settings.taxonomy_openrouter_api_key
     if key is None:
         print("GE_API_TAXONOMY_OPENROUTER_API_KEY is required", file=sys.stderr)
@@ -1793,6 +1794,8 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                 return 2
             report = await backfill_controlled_taxonomy(
                 session,
+                storage=build_object_storage(core),
+                bundle_root=core.bundle_root,
                 primary=OpenRouterJevTaxonomyClassifier(client, api_key=secret),
                 fallback=OpenRouterStructuredTaxonomyClassifier(client, api_key=secret),
                 apply=args.apply,

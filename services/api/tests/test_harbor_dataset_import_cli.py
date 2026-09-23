@@ -281,7 +281,11 @@ async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
         )
 
     settings = type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})()
+    core = type("Core", (), {"bundle_root": tmp_path / "bundles"})()
+    storage = object()
     monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
+    monkeypatch.setattr(cli, "get_settings", lambda: core)
+    monkeypatch.setattr(cli, "build_object_storage", lambda configured: storage)
     monkeypatch.setattr(cli.httpx, "AsyncClient", Client)
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "_ensure_user", ensure_user)
@@ -302,6 +306,8 @@ async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
     assert await cli._run_controlled_taxonomy_backfill(args) == 4
     assert reached["user_id"] == "dev-admin"
     assert reached["backfill"] == {
+        "storage": storage,
+        "bundle_root": tmp_path / "bundles",
         "primary": "jev",
         "fallback": "fallback",
         "apply": False,

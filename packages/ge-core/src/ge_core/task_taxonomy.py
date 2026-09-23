@@ -351,6 +351,7 @@ class ClassifierResponse:
 
 
 class FallbackReason(StrEnum):
+    EVIDENCE_UNAVAILABLE = "evidence_unavailable"
     PROVIDER_REJECTED = "provider_rejected"
     TRANSPORT_ERROR = "transport_error"
     SCHEMA_ERROR = "schema_error"

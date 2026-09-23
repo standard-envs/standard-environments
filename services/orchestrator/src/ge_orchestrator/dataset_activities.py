@@ -431,6 +431,13 @@ class DatasetActivities:
                     type="pipeline_registration_missing",
                     non_retryable=True,
                 )
+            requester = await session.get(User, run.requested_by)
+            if requester is None or requester.role.value != "admin":
+                raise ApplicationError(
+                    "dataset_requester_not_admin",
+                    type="dataset_requester_not_admin",
+                    non_retryable=True,
+                )
             pinned_definition = _pinned_definition(request, definition)
             session.expunge(definition)
             session.expunge(run)

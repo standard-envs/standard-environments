@@ -529,6 +529,64 @@ async def test_prepare_revalidates_admission_before_side_effects(
     assert caught.value.non_retryable is True
 
 
+async def test_context_rejects_a_requester_demoted_after_enqueue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path / "catalog")
+    definition_id = uuid4()
+    run_id = uuid4()
+    definition_row = SimpleNamespace(
+        **definition.model_dump(mode="python"),
+        definition_id=definition_id,
+        active=True,
+    )
+    run = SimpleNamespace(
+        run_id=run_id,
+        definition_id=definition_id,
+        requested_by="demoted-admin",
+    )
+
+    class Session:
+        async def get(self, model: object, identity: object):
+            name = getattr(model, "__name__", "")
+            if name == "DatasetPipelineDefinition":
+                return definition_row
+            if name == "DatasetPipelineRun":
+                return run
+            if name == "User":
+                return SimpleNamespace(role=Role.CONTRIBUTOR)
+            raise AssertionError((model, identity))
+
+        def expunge(self, value: object) -> None:
+            raise AssertionError(f"demoted request should fail before expunge: {value}")
+
+    @asynccontextmanager
+    async def fake_session_scope(settings):
+        del settings
+        yield Session()
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", fake_session_scope
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=tmp_path / "catalog",
+            dataset_envelope_root=tmp_path / "envelopes",
+        )
+    )
+    request = _workflow_input(
+        run_id=str(run_id),
+        definition_id=str(definition_id),
+        definition=definition.model_dump(mode="json"),
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._context(request)
+
+    assert caught.value.type == "dataset_requester_not_admin"
+    assert caught.value.non_retryable is True
+
+
 async def test_prepare_force_add_preserves_findings_and_continues(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
