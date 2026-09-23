@@ -7501,6 +7501,33 @@ async def test_a_single_job_freezes_the_newest_harness_release(
     assert "not a cataloged codex release" in refused.text
 
 
+async def test_a_refused_version_pick_never_resolves_the_sandbox(
+    client, session, users, task, monkeypatch
+) -> None:
+    """Codex, PR 490: a request that must be refused starts no image publish."""
+    calls: list[object] = []
+
+    async def resolve(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("resolve_sandbox ran before the pick was refused")
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolve)
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "harness_versions": {"codex": "0.156.1"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "not enabled" in refused.text
+    assert calls == []
+
+
 async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
     client, api_app, session, users, task
 ) -> None:
