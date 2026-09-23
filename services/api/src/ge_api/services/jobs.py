@@ -35,7 +35,7 @@ import json
 import logging
 import math
 import shutil
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -2121,6 +2121,19 @@ def _fanout_config(
     return normalized
 
 
+def _frozen_harness_versions(config: Mapping[str, Any]) -> dict[str, str]:
+    """Harness -> release pinned in a stored job config's ``agents[].kwargs``."""
+    frozen: dict[str, str] = {}
+    for entry in config.get("agents") or []:
+        release = harness_release(str(entry.get("name")))
+        pinned = (
+            (entry.get("kwargs") or {}).get(release.version_kwarg) if release else None
+        )
+        if isinstance(pinned, str):
+            frozen[entry["name"]] = pinned
+    return frozen
+
+
 def _incompatible_active_fields(
     active: JobSubmission,
     *,
@@ -2394,6 +2407,7 @@ async def submit_task_job(
     pending_image_publish_dataset: str | None = None,
     sandbox_preflight_pending: bool = False,
     harness_versions: Mapping[str, str] | None = None,
+    picked_harnesses: Collection[str] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -2823,6 +2837,16 @@ async def submit_task_job(
             estimated_tokens_per_trial=estimated_tokens_per_trial,
             trial_count=trial_count,
         )
+    if active is not None and picked_harnesses is not None:
+        # A replay's unpicked default is the release its active job froze.
+        harness_versions = {
+            **_frozen_harness_versions(active.harbor_job_config),
+            **{
+                h: v
+                for h, v in (harness_versions or {}).items()
+                if h in picked_harnesses
+            },
+        }
     config = task_job_config(
         bundle_root,
         task,

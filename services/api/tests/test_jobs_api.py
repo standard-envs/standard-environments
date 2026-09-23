@@ -7499,3 +7499,52 @@ async def test_a_single_job_freezes_the_newest_harness_release(
     assert job.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
     assert refused.status_code == 409, refused.text
     assert "not a cataloged codex release" in refused.text
+
+
+async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
+    client, api_app, session, users, task
+) -> None:
+    """Codex, PR 490: an omitted pick replays the active job's release."""
+    from dataclasses import replace as _replace
+
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    now = datetime.now(UTC)
+
+    def release(version: str, days_old: int) -> HarnessReleaseRow:
+        return HarnessReleaseRow(
+            harness="codex",
+            version=version,
+            published_at=now - timedelta(days=days_old),
+            source="npm",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+
+    session.add(release("0.156.1", 1))
+    await session.flush()
+    services = api_app.state.services
+    api_app.state.services = _replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+    request = {"task_id": str(task.task_id), "agents": ["codex"]}
+
+    first = await client.post("/jobs", json=request, headers=as_user("dev-contributor"))
+    session.add(release("0.157.0", 0))
+    await session.flush()
+    replay = await client.post(
+        "/jobs", json=request, headers=as_user("dev-contributor")
+    )
+    changed = await client.post(
+        "/jobs",
+        json={**request, "harness_versions": {"codex": "0.157.0"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert first.status_code == 202, first.text
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]
+    assert changed.status_code == 409, changed.text
