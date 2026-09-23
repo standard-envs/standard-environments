@@ -375,6 +375,16 @@ links to each retained trial. It no longer mixes recent activity into results
 or combines jobs into a model/harness leaderboard. A real graded zero remains
 visible; a no-answer zero does not establish a completed grade.
 
+The Tasks view can expand every task on the visible membership page at once.
+Its first pages come from one bounded `POST /runs/by-tasks` read: the server
+applies the same visibility and completed-grade predicate per requested task,
+fetches one look-ahead row to report `has_more`, and caps both task count and
+total requested rows. Later pages keep using the ordinary task-filtered runs
+read. Expansion changes presentation only; it does not select tasks, create
+runs, or combine grades across tasks. Each row renders its persisted evaluation
+configuration, including reasoning effort, and labels unresolved historical
+identity rather than inferring it from the current catalog.
+
 `completed_graded_run()` in `trial_policy.py` is shared by dataset
 `scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
 The generated OpenAPI contract exposes this optional filter with a default of

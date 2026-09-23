@@ -322,3 +322,11 @@ revocation-checked identically to `GET /agents` (a revoked credential mid-
 request invalidates the result); it never authorizes a run by itself -- launch
 admission still re-validates the exact selected model against a fresh
 snapshot in `prepare_run`.
+
+## Persisted result identity is not roster identity
+
+Benchmark result rows now display provider, model, harness, reasoning effort,
+and judge selectors from each run's persisted evaluation configuration. The
+task-run batch contract does not add fields to `GET /agents` or use the mutable
+roster to fill missing historical result identity; unresolved evidence remains
+explicitly unresolved.
