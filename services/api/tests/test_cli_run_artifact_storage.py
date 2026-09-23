@@ -1364,17 +1364,33 @@ def test_attach_allows_only_the_aggregate_details_snapshot_upgrade(
     assert job.output_dir == str(new)
 
 
-def _synthetic_sidecar_snapshot(root: Path) -> None:
-    """An older import: a synthetic sidecar and no copied assertion list."""
+def _synthetic_sidecar_snapshot(root: Path, *, with_assertions: bool = True) -> None:
+    """An older full-evidence import: the whole tree was copied, so the grader's
+    assertion_results.json sits beside a synthetic reward-details.json."""
     (root / "trial/verifier").mkdir(parents=True)
     (root / "trial/result.json").write_text(
         json.dumps({"verifier_result": {"rewards": {"reward": 0.5}}})
     )
     (root / "trial/verifier/reward.json").write_text('{"reward": 0.5}\n')
-    artifact_storage._reconstruct_missing_reward_details(
-        root / "trial", artifact_storage._SnapshotBudget(1024 * 1024, 100)
-    )
-    assert (root / "trial/verifier/reward-details.json").is_file()
+    if with_assertions:
+        (root / "trial/verifier/assertion_results.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "type": "file_exists",
+                        "passed": True,
+                        "excluded": False,
+                        "params": {},
+                    }
+                ]
+            )
+        )
+    # The pre-480 reconstruction: it ran whenever reward-details.json was absent.
+    budget = artifact_storage._SnapshotBudget(1024 * 1024, 100)
+    payload = artifact_storage.historical_aggregate_payload(root / "trial")
+    assert payload is not None
+    budget.reserve(size=len(payload.encode()))
+    (root / "trial/verifier/reward-details.json").write_text(payload)
 
 
 def test_attach_allows_a_registered_details_file_to_replace_the_synthetic_sidecar(
@@ -1384,12 +1400,7 @@ def test_attach_allows_a_registered_details_file_to_replace_the_synthetic_sideca
     _synthetic_sidecar_snapshot(old)
     new = tmp_path / "new"
     shutil.copytree(old, new)
-    (new / "trial/verifier/reward-details.json").unlink()
-    (new / "trial/verifier/assertion_results.json").write_text(
-        json.dumps(
-            [{"type": "file_exists", "passed": True, "excluded": False, "params": {}}]
-        )
-    )
+    (new / "trial/verifier/reward-details.json").unlink()  # 480: no longer written
 
     job = type("Job", (), {"output_dir": str(old)})()
     trial = type("Trial", (), {"artifacts_digest": "sha256:" + "a" * 64})()
@@ -1405,13 +1416,15 @@ def test_attach_allows_a_registered_details_file_to_replace_the_synthetic_sideca
 
 @pytest.mark.parametrize(
     "drift",
-    ["real-sidecar", "unregistered-file", "changed-result"],
+    ["real-sidecar", "unregistered-file", "changed-result", "no-details-file"],
 )
 def test_attach_refuses_a_sidecar_removal_that_is_not_the_declared_repair(
     tmp_path: Path, drift: str
 ) -> None:
     old = tmp_path / "old"
-    _synthetic_sidecar_snapshot(old)
+    _synthetic_sidecar_snapshot(
+        old, with_assertions=drift not in ("unregistered-file", "no-details-file")
+    )
     if drift == "real-sidecar":
         (old / "trial/verifier/reward-details.json").write_text(
             '{"reward": {"score": 0.5, "criteria": [{"id": "a", "value": 0.5}]}}\n'
@@ -1419,8 +1432,8 @@ def test_attach_refuses_a_sidecar_removal_that_is_not_the_declared_repair(
     new = tmp_path / "new"
     shutil.copytree(old, new)
     (new / "trial/verifier/reward-details.json").unlink()
-    added = "assertion_results.json" if drift != "unregistered-file" else "notes.json"
-    (new / "trial/verifier" / added).write_text("[]\n")
+    if drift == "unregistered-file":
+        (new / "trial/verifier/notes.json").write_text("[]\n")
     if drift == "changed-result":
         (new / "trial/result.json").write_text(
             json.dumps({"verifier_result": {"rewards": {"reward": 1.0}}})

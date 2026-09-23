@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T12:53:57.470656+00:00",
+    "extracted_at": "2026-09-23T13:03:44.852036+00:00",
     "root_path": ".",
     "node_count": 380,
     "edge_count": 917,
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-23T12:16:36Z",
+      "timestamp": "2026-09-23T13:02:16Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "51b971f01ba00f9b767484ac90a8cc5ac5c6ad33076e062627693bde1ae8c521",
-        "word_count": 8623,
+        "sha256": "83b1c4204ce67e0a89c4853cc095d3cc42e8173795a572763922439b2274f511",
+        "word_count": 8633,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-23T12:16:36Z",
+          "at": "2026-09-23T13:02:16Z",
           "tool": null,
           "metadata": {}
         }
@@ -12167,7 +12167,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 646,
+        "line_number": 647,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },

@@ -1096,7 +1096,7 @@ def _synthetic_sidecar_replaced(
 ) -> bool:
     """The second declared repair: a synthetic sidecar gives way to a registered
     details file, and the sidecar's old bytes still reconstruct from result.json."""
-    if len(removed) != 1 or not added:
+    if len(removed) != 1:
         return False
     [sidecar] = removed
     suffix = "verifier/reward-details.json"
@@ -1108,7 +1108,9 @@ def _synthetic_sidecar_replaced(
         for row in VERIFIER_DETAIL_FORMATS
         if row.filename != "reward-details.json"
     }
-    if not added <= registered:
+    # The full-evidence copy already carried the grader's own file, so the
+    # registered details file is usually present on both sides, not added.
+    if not added <= registered or not any(name in new_files for name in registered):
         return False
     if any(
         new_files[name] != digest
