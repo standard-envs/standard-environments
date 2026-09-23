@@ -536,6 +536,124 @@ async def test_trial_detail_carries_the_cli_resolved_model_alongside_the_alias(
     assert body["resolved_model_name"] == "claude-sonnet-5"
 
 
+async def _ingest_pinned(
+    client,
+    session,
+    tmp_path: Path,
+    *,
+    harness: str,
+    pinned: str | None,
+    reported: str,
+) -> dict:
+    """Harbor echoes a pin as ``agent_info.version`` and keeps it in
+    ``config.agent.kwargs``; the trajectory carries the CLI's own report."""
+    payload = _trial_payload()
+    payload["agent_info"] = {"name": harness, "version": pinned or reported}
+    kwargs = {"version": pinned} if pinned is not None else {}
+    payload["config"] = {"agent": {"name": harness, "kwargs": kwargs}}
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps({"agent": {"name": harness, "version": reported}}),
+        encoding="utf-8",
+    )
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+    await session.commit()
+    return (
+        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
+    ).json()
+
+
+async def test_a_trial_that_ran_another_release_than_pinned_is_a_mismatch(
+    client, session, users, tmp_path
+) -> None:
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="claude-code",
+        pinned="2.1.280",
+        reported="2.1.279",
+    )
+
+    assert body["agent_version"] == "2.1.280"
+    assert body["reported_agent_version"] == "2.1.279"
+    assert body["agent_version_check"] == "mismatch"
+
+
+async def test_a_trial_that_ran_its_pinned_release_matches(
+    client, session, users, tmp_path
+) -> None:
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="codex",
+        pinned="0.156.1",
+        reported="0.156.1",
+    )
+
+    assert body["reported_agent_version"] == "0.156.1"
+    assert body["agent_version_check"] == "match"
+
+
+async def test_an_echoing_harness_is_unverified_and_its_echo_is_not_stored(
+    client, session, users, tmp_path
+) -> None:
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="gemini-cli",
+        pinned="0.40.0",
+        reported="0.40.0",
+    )
+
+    assert body["reported_agent_version"] is None
+    assert body["agent_version_check"] == "unverified"
+
+
+@pytest.mark.parametrize("reported", ["unknown", "2.1.280; id", "sk-ant-api03-x"])
+async def test_an_unusable_report_leaves_a_pinned_trial_unverified(
+    client, session, users, tmp_path, reported: str
+) -> None:
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="claude-code",
+        pinned="2.1.280",
+        reported=reported,
+    )
+
+    assert body["reported_agent_version"] is None
+    assert body["agent_version_check"] == "unverified"
+
+
+async def test_an_unpinned_trial_records_its_report_without_a_check(
+    client, session, users, tmp_path
+) -> None:
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="claude-code",
+        pinned=None,
+        reported="2.1.246",
+    )
+
+    assert body["reported_agent_version"] == "2.1.246"
+    assert body["agent_version_check"] is None
+
+
 async def test_reward_details_must_bind_to_a_terminal_dimension(
     session, users, tmp_path
 ) -> None:

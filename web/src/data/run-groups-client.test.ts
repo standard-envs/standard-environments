@@ -263,6 +263,69 @@ it("reads one benchmark run-group page through the principal boundary", async ()
   });
 });
 
+it("reads a target's frozen harness version, null for an unpinned target", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              group_id: GROUP_ID,
+              dataset_id: DATASET_ID,
+              dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+              task_set_digest: `sha256:${"b".repeat(64)}`,
+              comparison_fingerprint: null,
+              selected_task_count: 1,
+              total_task_count: 1,
+              target_count: 2,
+              n_attempts: 1,
+              planned_trial_count: 2,
+              submitted_by: "dev-contributor",
+              created_at: "2026-08-31T15:00:00Z",
+              environment: "gcpbatch",
+              targets: [
+                { harness: "claude-code", model_name: "anthropic/claude-sonnet-5", harness_version: "2.1.280" },
+                { harness: "aider", model_name: "openrouter/acme/model", harness_version: null },
+              ],
+              children: [],
+              progress: {
+                queued_count: 0,
+                running_count: 0,
+                terminal_count: 0,
+                succeeded_count: 0,
+                failed_count: 0,
+                cancelled_count: 0,
+              },
+              attempts: {
+                complete_count: 0,
+                scored_count: 0,
+                void_count: 0,
+                unscored_count: 0,
+                total_count: 2,
+              },
+              elapsed_seconds: null,
+              cost_usd: null,
+              harbor_aggregates: [],
+            },
+          ],
+          total: 1,
+          limit: 25,
+          offset: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ),
+  );
+
+  const page = await fetchRunGroups(DATASET_ID, { limit: 25 });
+
+  expect(page.items[0]?.targets).toMatchObject([
+    { harness: "claude-code", harnessVersion: "2.1.280" },
+    { harness: "aider", harnessVersion: null },
+  ]);
+});
+
 it("rejects a run-group response that omits the server fingerprint field", async () => {
   vi.stubGlobal(
     "fetch",

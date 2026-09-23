@@ -176,6 +176,31 @@ it("shows a metadata line under a target for whatever the launch snapshot resolv
   expect(screen.getByText("openrouter/acme/other")).toBeInTheDocument();
 });
 
+it("labels a pinned target harness@version and leaves an unpinned one bare", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          targets: [
+            {
+              harness: "claude-code",
+              model_name: "anthropic/claude-sonnet-5",
+              harness_version: "2.1.280",
+            },
+            { harness: "deerflow", model_name: "openrouter/acme/other" },
+          ],
+        }),
+        1,
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(await screen.findByText("claude-code@2.1.280")).toBeInTheDocument();
+  expect(screen.getByText("deerflow")).toBeInTheDocument();
+});
+
 it("presents receipt-eligible cohort counts with the exact visible comparison inputs", async () => {
   const taskSetDigest = `sha256:${"b".repeat(64)}`;
   const fingerprintDigest = `sha256:${"c".repeat(64)}`;

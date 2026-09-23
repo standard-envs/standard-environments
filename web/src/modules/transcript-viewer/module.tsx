@@ -274,6 +274,24 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         ) : null}
         <Sep />
         <span>{transcript.agent}</span>
+        {transcript.agentVersionCheck === "mismatch" ? (
+          <>
+            <Sep />
+            <span
+              className="text-warn"
+              title="The CLI's own trajectory reports a different release than the one pinned."
+            >
+              {`version mismatch: pinned ${transcript.agentVersion}, ran ${transcript.reportedAgentVersion}`}
+            </span>
+          </>
+        ) : transcript.agentVersionCheck === "unverified" ? (
+          <>
+            <Sep />
+            <span title="This trajectory does not carry the CLI's own version report.">
+              version unverified
+            </span>
+          </>
+        ) : null}
         {transcript.modelProvider ? (
           <>
             <Sep />

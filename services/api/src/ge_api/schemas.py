@@ -48,6 +48,7 @@ from ge_api.retry_spend import (
 )
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -1663,6 +1664,10 @@ class TrialRead(ORMModel):
     #: The CLI's own resolved model, e.g. `claude-sonnet-5` for a requested
     #: `anthropic/sonnet` alias; `None` when the trajectory did not carry one.
     resolved_model_name: str | None = None
+    #: The CLI's own version report; null where the trajectory only echoes a pin.
+    reported_agent_version: str | None = None
+    #: A pinned release checked against that report; null when unpinned.
+    agent_version_check: VersionCheck | None = None
     credential_source: CredentialSource
     #: The trial's own job env selectors (430); `None` when the job carried no
     #: `REWARDKIT_JUDGE` -- an ungraded or programmatically-verified trial.

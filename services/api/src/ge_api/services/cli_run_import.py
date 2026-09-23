@@ -840,6 +840,9 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
         resolved_model_name=None
         if role == "analysis"
         else candidate.evidence.resolved_model_name,
+        reported_agent_version=None
+        if role == "analysis"
+        else candidate.evidence.reported_agent_version,
         agent_final_message=None
         if role == "analysis"
         else candidate.evidence.agent_final_message,
