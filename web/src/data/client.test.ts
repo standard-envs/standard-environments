@@ -656,6 +656,60 @@ describe("fetchAgentRoster", () => {
     expect(JSON.stringify(item)).not.toContain("deployment");
   });
 
+  it("maps a pickable harness's release list and omits it when absent", async () => {
+    const base = {
+      state: "available",
+      credential_provider: "openai",
+      credential_kinds: ["api_key"],
+      satisfying_credential_id: null,
+      satisfying_credential_source: null,
+      reason: null,
+      routing: {
+        classification: "subscription-cli",
+        routing_mechanism: "resolved_model_connection",
+        accepted_providers: ["openai"],
+        model_name_separator: "/",
+        credential_channel: "model_connection",
+        source_sha256: null,
+        gateway_blocker: null,
+        gateway_smoke_proven: false,
+        gateway_smoke_model: null,
+        evidence_freshness: "fresh",
+        evidence_error: null,
+      },
+      model_catalog: { state: "credential_derived", choices: ["openai/gpt-6"] },
+    };
+    const rows = [
+      {
+        ...base,
+        name: "codex",
+        harness_versions: {
+          versions: ["0.156.1", "0.155.0"],
+          newest_version: "0.156.1",
+          synced_at: "2026-09-23T20:00:00Z",
+        },
+      },
+      { ...base, name: "antigravity-cli", harness_versions: null },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ items: rows, total: 2, limit: 50, offset: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const [codex, agy] = (await client.fetchAgentRoster()).items;
+    expect(codex.harnessVersions).toEqual({
+      versions: ["0.156.1", "0.155.0"],
+      newestVersion: "0.156.1",
+      syncedAt: "2026-09-23T20:00:00Z",
+    });
+    expect(agy).not.toHaveProperty("harnessVersions");
+  });
+
   it("hydrates model lists sent once on the page and referenced per catalog (PR 236)", async () => {
     const model = {
       provider_model_id: "acme/platform",

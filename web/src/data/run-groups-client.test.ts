@@ -535,6 +535,75 @@ it("sends launch options as agent_options on a run group launch (layer 3)", asyn
   });
 });
 
+it("sends harness version picks and the sibling comparison id", async () => {
+  const response = {
+    group_id: GROUP_ID,
+    dataset_id: DATASET_ID,
+    dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+    task_set_digest: `sha256:${"b".repeat(64)}`,
+    comparison_fingerprint: null,
+    selected_task_count: 1,
+    total_task_count: 1,
+    target_count: 1,
+    n_attempts: 1,
+    planned_trial_count: 1,
+    submitted_by: "dev-contributor",
+    created_at: "2026-09-23T12:00:00Z",
+    environment: "docker",
+    targets: [
+      { harness: "codex", model_name: "openai/gpt-6", harness_version: "0.155.0" },
+    ],
+    children: [],
+    progress: {
+      queued_count: 1,
+      running_count: 0,
+      terminal_count: 0,
+      succeeded_count: 0,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
+    attempts: {
+      complete_count: 0,
+      scored_count: 0,
+      void_count: 0,
+      unscored_count: 0,
+      total_count: 1,
+    },
+    elapsed_seconds: null,
+    cost_usd: null,
+    harbor_aggregates: [],
+  };
+  const fetchMock = vi.fn().mockImplementation(
+    async () =>
+      new Response(JSON.stringify(response), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const base = {
+    datasetId: DATASET_ID,
+    selection: { mode: "all" } as const,
+    run: { agents: ["codex"], models: ["openai/gpt-6"], nAttempts: 1, sandbox: "docker" as const },
+  };
+
+  await submitRunGroup({
+    ...base,
+    idempotencyKey: "version-pick",
+    comparisonId: "9f7c1e2a-0000-4000-8000-000000000001",
+    run: { ...base.run, harnessVersions: { codex: "0.155.0" } },
+  });
+  await submitRunGroup({ ...base, idempotencyKey: "no-pick", run: { ...base.run, harnessVersions: {} } });
+
+  const [picked, unpicked] = fetchMock.mock.calls.map(([, init]) =>
+    JSON.parse((init as RequestInit).body as string),
+  );
+  expect(picked.comparison_id).toBe("9f7c1e2a-0000-4000-8000-000000000001");
+  expect(picked.run.harness_versions).toEqual({ codex: "0.155.0" });
+  expect(unpicked).not.toHaveProperty("comparison_id");
+  expect(unpicked.run).not.toHaveProperty("harness_versions");
+});
+
 it("reads the server's execution-lane registry with readiness", async () => {
   // Wire shape from RunGroupLaneReadinessRead (routers/run_groups.py).
   const fetchMock = vi.fn().mockResolvedValue(

@@ -466,8 +466,12 @@ export interface SubmitRunGroupInput {
     | { readonly mode: "all" }
     | { readonly mode: "subset"; readonly taskIds: readonly string[] };
   readonly idempotencyKey: string;
+  /** Shared by sibling groups launched together to compare harness versions. */
+  readonly comparisonId?: string;
   readonly run: {
     readonly agents?: readonly string[];
+    /** Harness -> picked CLI release; a harness left out takes the newest. */
+    readonly harnessVersions?: Readonly<Record<string, string>>;
     readonly models?: readonly string[];
     /** Launch options for the single native agent, applied to every child job. */
     readonly agentOptions?: LaunchOptions;
@@ -762,8 +766,13 @@ export async function submitRunGroup(
           ? { mode: "all" }
           : { mode: "subset", task_ids: input.selection.taskIds },
       idempotency_key: input.idempotencyKey,
+      ...(input.comparisonId ? { comparison_id: input.comparisonId } : {}),
       run: {
         ...(input.run.agents ? { agents: input.run.agents } : {}),
+        ...(input.run.harnessVersions &&
+        Object.keys(input.run.harnessVersions).length > 0
+          ? { harness_versions: input.run.harnessVersions }
+          : {}),
         ...(input.run.models ? { models: input.run.models } : {}),
         ...(input.run.agentOptions && Object.keys(input.run.agentOptions).length > 0
           ? { agent_options: input.run.agentOptions }
