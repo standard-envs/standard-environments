@@ -124,6 +124,7 @@ from ge_api.services.docker_output_backfill import (
     backfill_docker_run_outputs,
     remove_shipped_docker_run_outputs,
 )
+from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import (
     NOP_AGENT,
@@ -511,6 +512,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="Report, change nothing."
     )
     outcome_backfill.add_argument(
+        "--after",
+        type=UUID,
+        default=None,
+        help="Resume after this trial id (see 'next page' from a prior run).",
+    )
+
+    evaluation_backfill = sub.add_parser(
+        "evaluation-config-backfill",
+        help="Project comparable settings from retained trial results.",
+    )
+    evaluation_backfill.add_argument(
+        "--limit",
+        type=int,
+        default=500,
+        help="Process at most this many trials; rerun with the printed cursor.",
+    )
+    evaluation_backfill.add_argument("--job-id", type=UUID, default=None)
+    evaluation_backfill.add_argument(
+        "--dry-run", action="store_true", help="Report, change nothing."
+    )
+    evaluation_backfill.add_argument(
         "--after",
         type=UUID,
         default=None,
@@ -2418,6 +2440,33 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_evaluation_config_backfill(args: argparse.Namespace) -> int:
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        report = await backfill_evaluation_configs(
+            session,
+            limit=args.limit,
+            job_id=args.job_id,
+            dry_run=args.dry_run,
+            after=args.after,
+        )
+    verb = "would project" if args.dry_run else "projected"
+    print(
+        f"evaluation configs: considered={report.considered} "
+        f"{verb}={report.projected} unresolved={report.unresolved} "
+        f"raced={report.raced}"
+    )
+    for trial_id in report.unresolved_trial_ids[:50]:
+        print(f"  unresolved: {trial_id}")
+    for trial_id in report.raced_trial_ids[:50]:
+        print(f"  raced: {trial_id}")
+    if report.last_trial_id is not None and not report.page_exhausted:
+        print(f"next page: --after {report.last_trial_id}")
+    return 0
+
+
 def _validate_gate_batch(
     args: argparse.Namespace,
 ) -> tuple[UUID | None, UUID | None, dict[str, str]]:
@@ -3269,6 +3318,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_task_runtime_backfill(args)
         if args.command == "attempt-outcome-backfill":
             return await _run_attempt_outcome_backfill(args)
+        if args.command == "evaluation-config-backfill":
+            return await _run_evaluation_config_backfill(args)
         if args.command == "verifier-details-backfill":
             return await _run_verifier_details_backfill(args)
         if args.command == "docker-output-backfill":

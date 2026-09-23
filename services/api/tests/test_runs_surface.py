@@ -198,6 +198,22 @@ async def _trial(
         credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
+    if rewards:
+        trial.evaluation_config = {
+            "model_provider": "anthropic",
+            "model_name": "claude-sonnet-5",
+            "harness": "claude-code",
+            "harness_version": "1.2.3",
+            "credential_source": "unknown",
+            "reasoning_effort": "high",
+            "agent_options": {"reasoning_effort": "high"},
+            "judge": {
+                "backend": "codex",
+                "model": "gpt-5.2",
+                "effort": "provider_default",
+            },
+        }
+        trial.evaluation_config_digest = _digest("evaluation-config")
     session.add(trial)
     await session.flush()
     for dimension, value in (rewards or {}).items():
@@ -685,6 +701,84 @@ async def test_ingested_trials_are_listed_as_ids(client, corpus) -> None:
     """
     row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
     assert row["trial_ids"] == [str(corpus["succeeded_trial"].trial_id)]
+
+
+async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> None:
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    assert row["evaluation_configurations"] == [
+        {
+            "digest": _digest("evaluation-config"),
+            "model_provider": "anthropic",
+            "model_name": "claude-sonnet-5",
+            "model_quantization": None,
+            "harness": "claude-code",
+            "harness_version": "1.2.3",
+            "credential_source": "unknown",
+            "reasoning_effort": "high",
+            "agent_options": {"reasoning_effort": "high"},
+            "judge": {
+                "backend": "codex",
+                "model": "gpt-5.2",
+                "effort": "provider_default",
+                "model_quantization": None,
+                "credential_source": None,
+            },
+        }
+    ]
+    assert row["evaluation_configuration_unresolved_count"] == 0
+
+
+async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
+    client, session, corpus
+) -> None:
+    job = corpus["private_succeeded"]
+    task = corpus["private_task"]
+    await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.7},
+    )
+    second = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.6},
+    )
+    second.evaluation_config = {
+        **second.evaluation_config,
+        "harness_version": "2.0.0",
+    }
+    second.evaluation_config_digest = _digest("evaluation-config-2")
+    await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+    )
+    malformed = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.5},
+    )
+    malformed.evaluation_config = {
+        **malformed.evaluation_config,
+        "unexpected_future_field": "not-yet-supported",
+    }
+    malformed.evaluation_config_digest = _digest("malformed-evaluation-config")
+    await session.flush()
+
+    row = _row(await _page(client, RUNNER), job)
+    assert len(row["evaluation_configurations"]) == 2
+    assert {config["digest"] for config in row["evaluation_configurations"]} == {
+        _digest("evaluation-config"),
+        _digest("evaluation-config-2"),
+    }
+    assert row["evaluation_configuration_unresolved_count"] == 2
 
 
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:

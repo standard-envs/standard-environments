@@ -1013,6 +1013,7 @@ def _build_frozen_grading_replacement(
         submitted_by=source.submitted_by,
         task_id=slot.task_id,
         status=RunStatus.PENDING,
+        source_agent_job_id=source.source_agent_job_id or source.job_id,
         environment=source.environment,
         sandbox_project_id=source.sandbox_project_id,
         sandbox_region=source.sandbox_region,

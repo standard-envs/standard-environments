@@ -1,0 +1,717 @@
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import (
+    Job,
+    JobCredential,
+    JobEnv,
+    JobGatewayRoute,
+    JobSubmission,
+    Trial,
+    UserCredential,
+)
+from ge_api.services import evaluation_config_backfill as backfill_service
+from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.results import ingest_trial_result
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
+from ge_core.models.market import CredentialSource
+from ge_core.ports.runner import RunStatus
+
+
+async def _bind_judge_credential(
+    session,
+    job_id: UUID,
+    provider: CredentialProvider = CredentialProvider.OPENAI,
+) -> None:
+    credential = UserCredential(
+        user_id="dev-admin",
+        provider=provider,
+        kind=CredentialKind.API_KEY,
+        label=f"judge-{job_id}",
+        secret_ref=f"test:judge-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="test judge credential",
+    )
+    session.add(credential)
+    await session.flush()
+    session.add(
+        JobCredential(
+            job_id=job_id,
+            role=CredentialRole.JUDGE,
+            credential_id=credential.credential_id,
+        )
+    )
+    await session.flush()
+
+
+def _trial(
+    *,
+    trial_id: UUID | None = None,
+    job_id: UUID | None = None,
+    version: str | None = "1.2.3",
+    credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
+) -> Trial:
+    return Trial(
+        trial_id=trial_id or uuid4(),
+        job_id=job_id,
+        trial_name="historical",
+        task_name="org/task",
+        agent_name="codex",
+        model_name="gpt-5.5",
+        model_provider="openai",
+        submitted_by="dev-admin",
+        credential_source=credential_source,
+        harbor_payload={
+            "agent_info": {
+                "name": "codex",
+                "version": version,
+                "model_info": {"provider": "openai", "name": "gpt-5.5"},
+            },
+            "config": {
+                "agent": {
+                    "kwargs": {
+                        "reasoning_effort": "xhigh",
+                        "web_search": "live",
+                    }
+                }
+            },
+        },
+    )
+
+
+async def test_backfill_projects_safe_config_and_judge_selectors(
+    session, users
+) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    await _bind_judge_credential(session, job_id)
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=job_id)
+    session.add(trial)
+    session.add_all(
+        [
+            JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="codex"),
+            JobEnv(job_id=job_id, name="REWARDKIT_MODEL", value="gpt-5.2"),
+            JobEnv(job_id=job_id, name="CODEX_MODEL_EFFORT", value="ultra"),
+        ]
+    )
+    await session.flush()
+
+    preview = await backfill_evaluation_configs(session, dry_run=True)
+    assert preview.projected_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is None
+
+    report = await backfill_evaluation_configs(session)
+    assert (report.considered, report.projected, report.unresolved) == (1, 1, 0)
+    await session.refresh(trial)
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["reasoning_effort"] == "xhigh"
+    assert trial.evaluation_config["credential_source"] == "byo_api_key"
+    assert trial.evaluation_config["agent_options"] == {
+        "reasoning_effort": "xhigh",
+        "web_search": "live",
+    }
+    assert trial.evaluation_config["judge"] == {
+        "backend": "codex",
+        "model": "gpt-5.2",
+        "effort": "ultra",
+        "credential_source": "byo_api_key",
+    }
+    assert trial.evaluation_config_digest.startswith("sha256:")
+    assert (await backfill_evaluation_configs(session)).considered == 0
+
+
+async def test_backfill_carries_task_default_judge_credential_provider(
+    session, users
+) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    await _bind_judge_credential(session, job_id, CredentialProvider.ANTHROPIC)
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected_trial_ids == [trial.trial_id]
+    await session.refresh(trial)
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["judge"]["backend"] == "task_default"
+    assert trial.evaluation_config["judge"]["credential_provider"] == "anthropic"
+
+
+async def test_backfill_excludes_shared_key_judge_only_for_agent_phase(
+    session, users
+) -> None:
+    fresh_job_id = uuid4()
+    grader_job_id = uuid4()
+    session.add_all(
+        [
+            JobSubmission(
+                job_id=fresh_job_id,
+                submitted_by="dev-admin",
+                harbor_job_config={"agents": [{"name": "claude-code"}]},
+                gateway_route=JobGatewayRoute(
+                    gateway_id="https://gateway.test",
+                    key_alias=f"fresh-route-{fresh_job_id}",
+                    model="anthropic/claude-sonnet-5",
+                    judge_model="anthropic/claude-opus-5",
+                    secret_ref=f"secret:fresh-route:{fresh_job_id}",
+                ),
+            ),
+            JobSubmission(
+                job_id=grader_job_id,
+                submitted_by="dev-admin",
+                harbor_job_config={
+                    "source_jobs": [{"source_job_id": str(fresh_job_id)}]
+                },
+                gateway_route=JobGatewayRoute(
+                    gateway_id="https://gateway.test",
+                    key_alias=f"grader-route-{grader_job_id}",
+                    model="anthropic/claude-sonnet-5",
+                    judge_model="anthropic/claude-opus-5",
+                    secret_ref=f"secret:grader-route:{grader_job_id}",
+                ),
+            ),
+        ]
+    )
+    await session.flush()
+    session.add_all(
+        [
+            Job(job_id=fresh_job_id, n_total_trials=1),
+            Job(job_id=grader_job_id, n_total_trials=1),
+        ]
+    )
+    await session.flush()
+
+    def claude_trial(job_id: UUID) -> Trial:
+        trial = _trial(job_id=job_id)
+        trial.harbor_payload["agent_info"] = {
+            "name": "claude-code",
+            "version": "1.2.3",
+            "model_info": {"provider": "anthropic", "name": "claude-sonnet-5"},
+        }
+        trial.harbor_payload["config"] = {
+            "agent": {
+                "name": "claude-code",
+                "model_name": "anthropic/claude-sonnet-5",
+                "kwargs": {},
+            }
+        }
+        return trial
+
+    fresh_trial = claude_trial(fresh_job_id)
+    grader_trial = claude_trial(grader_job_id)
+    session.add_all([fresh_trial, grader_trial])
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert fresh_trial.trial_id in report.unresolved_trial_ids
+    assert grader_trial.trial_id in report.projected_trial_ids
+    await session.refresh(grader_trial)
+    assert grader_trial.evaluation_config is not None
+
+
+async def test_backfill_refuses_gcp_agent_phase_with_judge_credential(
+    session, users
+) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+    )
+    await session.flush()
+    await _bind_judge_credential(session, job_id)
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial.trial_id]
+    assert report.projected == 0
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
+
+
+async def test_backfill_pages_past_unresolved_historical_evidence(
+    session, users
+) -> None:
+    unresolved = _trial(trial_id=UUID(int=1), version=None)
+    resolved = _trial(trial_id=UUID(int=2))
+    session.add_all([unresolved, resolved])
+    await session.flush()
+
+    first = await backfill_evaluation_configs(session, limit=1)
+    assert first.unresolved_trial_ids == [unresolved.trial_id]
+    assert first.page_exhausted is False
+
+    second = await backfill_evaluation_configs(
+        session, limit=1, after=first.last_trial_id
+    )
+    assert second.projected_trial_ids == [resolved.trial_id]
+    assert second.page_exhausted is False
+
+
+async def test_backfill_leaves_unknown_funding_source_unresolved(
+    session, users
+) -> None:
+    trial = _trial(credential_source=CredentialSource.UNKNOWN)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is None
+
+
+async def test_backfill_isolates_malformed_historical_payloads(
+    session, users, monkeypatch
+) -> None:
+    malformed = _trial(trial_id=UUID(int=1))
+    resolved = _trial(trial_id=UUID(int=2))
+    session.add_all([malformed, resolved])
+    await session.flush()
+
+    real_evaluation_config = backfill_service.evaluation_config
+
+    def fail_one_payload(payload, **kwargs):
+        if payload is malformed.harbor_payload:
+            raise TypeError("historical payload shape")
+        return real_evaluation_config(payload, **kwargs)
+
+    monkeypatch.setattr(backfill_service, "evaluation_config", fail_one_payload)
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [malformed.trial_id]
+    assert report.projected_trial_ids == [resolved.trial_id]
+
+
+async def test_backfill_isolates_non_mapping_historical_payloads(
+    session, users
+) -> None:
+    malformed = _trial(trial_id=UUID(int=1))
+    malformed.harbor_payload = []
+    resolved = _trial(trial_id=UUID(int=2))
+    session.add_all([malformed, resolved])
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [malformed.trial_id]
+    assert report.projected_trial_ids == [resolved.trial_id]
+
+
+async def test_backfill_leaves_untracked_agent_options_unresolved(
+    session, users
+) -> None:
+    trial = _trial()
+    trial.harbor_payload["config"]["agent"]["kwargs"]["disallowed_tools"] = (
+        "WebSearch,WebFetch"
+    )
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is None
+
+
+async def test_backfill_uses_the_resolved_cli_model_identity(session, users) -> None:
+    trial = _trial()
+    trial.harbor_payload["config"]["agent"]["model_name"] = "openai/best"
+    trial.harbor_payload["agent_info"]["model_info"] = {
+        "provider": "openai",
+        "name": "best",
+    }
+    trial.resolved_model_name = "gpt-5.5"
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_name"] == "gpt-5.5"
+
+
+async def test_backfill_regrade_uses_durable_source_agent_quantization(
+    session, users
+) -> None:
+    source_job_id = uuid4()
+    regrade_job_id = uuid4()
+    trial_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=source_job_id,
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"source-{source_job_id}",
+                model="model",
+                model_quantization="Q4_K_M",
+                secret_ref=f"secret:source:{source_job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=source_job_id, n_total_trials=1))
+    await session.flush()
+    regrade = JobSubmission(
+        job_id=regrade_job_id,
+        submitted_by="dev-admin",
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"regrade-{regrade_job_id}",
+            model="judge",
+            judge_model_quantization="Q8_0",
+            secret_ref=f"secret:regrade:{regrade_job_id}",
+        ),
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(trial_id=trial_id, job_id=regrade_job_id)
+    session.add(trial)
+    await session.flush()
+    regrade.retry_of_trial_id = trial_id
+    regrade.source_agent_job_id = source_job_id
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected_trial_ids == [trial_id]
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_quantization"] == "Q4_K_M"
+    assert trial.evaluation_config["judge"]["model_quantization"] == "Q8_0"
+
+
+async def test_backfill_regrade_without_source_lineage_is_unresolved(
+    session, users
+) -> None:
+    regrade_job_id = uuid4()
+    trial_id = uuid4()
+    regrade = JobSubmission(
+        job_id=regrade_job_id,
+        submitted_by="dev-admin",
+        harbor_job_config={},
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(trial_id=trial_id, job_id=regrade_job_id)
+    session.add(trial)
+    await session.flush()
+    regrade.retry_of_trial_id = trial_id
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.unresolved_trial_ids == [trial_id]
+    assert trial.evaluation_config is None
+
+
+async def test_backfill_locks_job_before_reading_judge_selectors(
+    session, users, monkeypatch
+) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    session.add(_trial(job_id=job_id))
+    await session.flush()
+
+    original_execute = AsyncSession.execute
+    parent_locked = False
+
+    async def execute_after_lock(self, statement, *args, **kwargs):
+        nonlocal parent_locked
+        if "FROM job_submissions" in str(statement):
+            parent_locked = statement._for_update_arg is not None
+        if "FROM job_env" in str(statement):
+            assert parent_locked
+        return await original_execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", execute_after_lock)
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected == 1
+    assert parent_locked
+
+
+async def test_trial_evaluation_configuration_constraints(session, users) -> None:
+    with pytest.raises(sa.exc.IntegrityError, match="evaluation_config_complete"):
+        async with session.begin_nested():
+            incomplete = _trial()
+            incomplete.evaluation_config = {"model_provider": "openai"}
+            session.add(incomplete)
+            await session.flush()
+
+    with pytest.raises(sa.exc.IntegrityError, match="evaluation_config_digest"):
+        async with session.begin_nested():
+            malformed = _trial()
+            malformed.evaluation_config = {"model_provider": "openai"}
+            malformed.evaluation_config_digest = "not-a-digest"
+            session.add(malformed)
+            await session.flush()
+
+
+async def test_live_ingest_projects_validated_options_and_all_judge_selectors(
+    session, users
+) -> None:
+    job_id = uuid4()
+    trial_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="docker",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    await _bind_judge_credential(session, job_id)
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    session.add_all(
+        [
+            JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="codex"),
+            JobEnv(job_id=job_id, name="REWARDKIT_MODEL", value="gpt-5.2"),
+            JobEnv(job_id=job_id, name="CODEX_MODEL_EFFORT", value="max"),
+        ]
+    )
+    await session.flush()
+
+    payload = _trial(trial_id=trial_id, job_id=job_id).harbor_payload
+    payload["id"] = str(trial_id)
+    payload["trial_name"] = "live"
+    payload["task_name"] = "org/task"
+    await ingest_trial_result(
+        session,
+        payload,
+        job_id=job_id,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["agent_options"] == {
+        "reasoning_effort": "xhigh",
+        "web_search": "live",
+    }
+    assert trial.evaluation_config["judge"] == {
+        "backend": "codex",
+        "model": "gpt-5.2",
+        "effort": "max",
+        "credential_source": "byo_api_key",
+    }
+    assert "secret" not in str(trial.evaluation_config)
+
+
+async def test_backfill_does_not_overwrite_payload_changed_after_its_read(
+    engine, monkeypatch
+) -> None:
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    job_id = uuid4()
+    trial = _trial(job_id=job_id)
+    trial.submitted_by = None
+    async with maker() as setup:
+        setup.add(
+            JobSubmission(
+                job_id=job_id,
+                env=[],
+                credentials=[],
+                submitted_by=None,
+                status=RunStatus.SUCCEEDED,
+                environment="docker",
+                harbor_job_config={},
+            )
+        )
+        await setup.flush()
+        setup.add(Job(job_id=job_id, n_total_trials=1))
+        await setup.flush()
+        setup.add(trial)
+        await setup.commit()
+
+    original_execute = AsyncSession.execute
+    original_scalar = AsyncSession.scalar
+    raced = False
+
+    async with maker() as backfill_session, maker() as ingest_session:
+
+        async def scalar_with_race(self, statement, *args, **kwargs):
+            nonlocal raced
+            if (
+                self is backfill_session
+                and isinstance(statement, sa.sql.dml.Update)
+                and not raced
+            ):
+                raced = True
+                fresh_payload = dict(trial.harbor_payload)
+                fresh_payload["agent_info"] = {
+                    **fresh_payload["agent_info"],
+                    "version": "9.9.9",
+                }
+                await original_execute(
+                    ingest_session,
+                    sa.update(Trial)
+                    .where(Trial.trial_id == trial.trial_id)
+                    .values(harbor_payload=fresh_payload),
+                )
+                await ingest_session.commit()
+            return await original_scalar(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(AsyncSession, "scalar", scalar_with_race)
+        report = await backfill_evaluation_configs(backfill_session)
+        await backfill_session.commit()
+
+    assert report.projected == 0
+    assert report.raced_trial_ids == [trial.trial_id]
+    async with maker() as verify:
+        stored = await verify.get(Trial, trial.trial_id)
+        assert stored is not None
+        assert stored.harbor_payload["agent_info"]["version"] == "9.9.9"
+        assert stored.evaluation_config is None
+        assert stored.evaluation_config_digest is None
+        await verify.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
+        await verify.execute(sa.delete(Job).where(Job.job_id == job_id))
+        await verify.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+        )
+        await verify.commit()
+
+
+async def test_backfill_does_not_overwrite_resolved_model_changed_after_its_read(
+    engine, monkeypatch
+) -> None:
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    job_id = uuid4()
+    trial = _trial(job_id=job_id)
+    trial.submitted_by = None
+    trial.resolved_model_name = "gpt-5.5"
+    async with maker() as setup:
+        setup.add(
+            JobSubmission(
+                job_id=job_id,
+                env=[],
+                credentials=[],
+                submitted_by=None,
+                status=RunStatus.SUCCEEDED,
+                environment="docker",
+                harbor_job_config={},
+            )
+        )
+        await setup.flush()
+        setup.add(Job(job_id=job_id, n_total_trials=1))
+        await setup.flush()
+        setup.add(trial)
+        await setup.commit()
+
+    original_execute = AsyncSession.execute
+    original_scalar = AsyncSession.scalar
+    raced = False
+
+    async with maker() as backfill_session, maker() as ingest_session:
+
+        async def scalar_with_race(self, statement, *args, **kwargs):
+            nonlocal raced
+            if (
+                self is backfill_session
+                and isinstance(statement, sa.sql.dml.Update)
+                and not raced
+            ):
+                raced = True
+                await original_execute(
+                    ingest_session,
+                    sa.update(Trial)
+                    .where(Trial.trial_id == trial.trial_id)
+                    .values(resolved_model_name=None),
+                )
+                await ingest_session.commit()
+            return await original_scalar(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(AsyncSession, "scalar", scalar_with_race)
+        report = await backfill_evaluation_configs(backfill_session)
+        await backfill_session.commit()
+
+    assert report.projected == 0
+    assert report.raced_trial_ids == [trial.trial_id]
+    async with maker() as verify:
+        stored = await verify.get(Trial, trial.trial_id)
+        assert stored is not None
+        assert stored.resolved_model_name is None
+        assert stored.evaluation_config is None
+        assert stored.evaluation_config_digest is None
+        await verify.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
+        await verify.execute(sa.delete(Job).where(Job.job_id == job_id))
+        await verify.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+        )
+        await verify.commit()

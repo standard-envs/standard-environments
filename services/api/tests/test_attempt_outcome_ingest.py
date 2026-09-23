@@ -5,15 +5,30 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Trial, TrialReward
-from ge_api.services.results import ingest_trial_result
+from ge_api.db.tables import (
+    Job,
+    JobCredential,
+    JobGatewayRoute,
+    JobSubmission,
+    Trial,
+    TrialReward,
+    UserCredential,
+)
+from ge_api.services import results as results_service
+from ge_api.services.results import ingest_job_result, ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
 )
+from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
+from ge_core.models.market import CredentialSource
+from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
 
@@ -109,6 +124,7 @@ async def test_canonical_model_identity_preserves_the_funding_provider(
         session,
         _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
         submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
         _canonical_model_name="cheaperinference/gpt-4.1-nano",
         _canonical_model_provider="cheaperinference",
     )
@@ -117,6 +133,430 @@ async def test_canonical_model_identity_preserves_the_funding_provider(
     assert trial is not None
     assert trial.model_name == "cheaperinference/gpt-4.1-nano"
     assert trial.model_provider == "cheaperinference"
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_name"] == "gpt-4.1-nano"
+
+
+async def test_evaluation_identity_keeps_first_persisted_funding_source(
+    session, users
+) -> None:
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["credential_source"] == "byo_oauth"
+
+
+@pytest.mark.parametrize("via_job_ingest", [True, False])
+async def test_task_default_judge_without_credential_has_live_evaluation_config(
+    session, users, via_job_ingest
+) -> None:
+    trial_id = uuid4()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+
+    trial_result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    if via_job_ingest:
+        await ingest_job_result(
+            session,
+            job_id,
+            {"id": str(uuid4()), "trial_results": [trial_result]},
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+    else:
+        session.add(Job(job_id=job_id, harbor_payload={}))
+        await session.flush()
+        await ingest_trial_result(
+            session,
+            trial_result,
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.evaluation_config is not None
+    assert trial.evaluation_config["judge"]["backend"] == "task_default"
+    assert "credential_source" not in trial.evaluation_config["judge"]
+
+
+@pytest.mark.parametrize("via_job_ingest", [True, False])
+async def test_task_default_judge_binding_provider_is_in_live_identity(
+    session, users, via_job_ingest
+) -> None:
+    trial_id = uuid4()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+        )
+    )
+    credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label=f"judge-{job_id}",
+        secret_ref=f"test:judge-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="task default judge",
+    )
+    session.add(credential)
+    await session.flush()
+    session.add(
+        JobCredential(
+            job_id=job_id,
+            role=CredentialRole.JUDGE,
+            credential_id=credential.credential_id,
+        )
+    )
+    await session.flush()
+
+    trial_result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    if via_job_ingest:
+        await ingest_job_result(
+            session,
+            job_id,
+            {"id": str(uuid4()), "trial_results": [trial_result]},
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+    else:
+        session.add(Job(job_id=job_id, harbor_payload={}))
+        await session.flush()
+        await ingest_trial_result(
+            session,
+            trial_result,
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.evaluation_config is not None
+    assert trial.evaluation_config["judge"]["credential_provider"] == "anthropic"
+
+
+async def test_direct_ingest_uses_gateway_route_with_byo_agent_credential(
+    session, users
+) -> None:
+    job_id = uuid4()
+    trial_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"byo-route-{job_id}",
+                model="anthropic/claude-sonnet-5",
+                secret_ref=f"secret:byo-route:{job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+
+    agent_channel = gateway_channel_for("claude-code")
+    agent_env = agent_channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[agent_channel.api_key_env] = f"${{{agent_channel.api_key_env}}}"
+    verifier_channel = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
+    verifier_env = verifier_channel.runtime_env(
+        key="unused", base_url="https://gateway.test"
+    )
+    verifier_env[verifier_channel.api_key_env] = f"${{{verifier_channel.api_key_env}}}"
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"] = {
+        "name": "claude-code",
+        "version": "1.2.3",
+        "model_info": {"provider": "anthropic", "name": "claude-sonnet-5"},
+    }
+    result["config"] = {
+        "agent": {
+            "name": "claude-code",
+            "model_name": "anthropic/claude-sonnet-5",
+            "env": agent_env,
+        },
+        "verifier": {"env": verifier_env},
+    }
+
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.evaluation_config is not None
+
+
+async def test_live_ingest_excludes_shared_gateway_key_with_distinct_judge_model(
+    session, users
+) -> None:
+    job_id = uuid4()
+    trial_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={"agents": [{"name": "claude-code"}]},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"shared-route-{job_id}",
+                model="anthropic/claude-sonnet-5",
+                judge_model="anthropic/claude-opus-5",
+                secret_ref=f"secret:shared-route:{job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
+
+
+async def test_gcp_agent_phase_with_judge_credential_is_not_comparable(
+    session, users
+) -> None:
+    trial_id = uuid4()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            environment="gcpbatch",
+            harbor_job_config={"agents": [{"name": "goose"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+        _judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.evaluation_config is None
+    assert trial.evaluation_config_digest is None
+
+
+async def test_funding_source_recomputation_preserves_self_hosted_quantization(
+    session, users, monkeypatch
+) -> None:
+    trial_id = uuid4()
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"]["name"] = "kimi-code"
+    result["agent_info"]["model_info"] = {"name": alias, "provider": None}
+    result["config"] = {"agent": {"model_name": alias, "kwargs": {}}}
+    captured: list[dict[str, object]] = []
+
+    def capture_evaluation_config(_payload, **kwargs):
+        captured.append(dict(kwargs))
+        return {"credential_source": kwargs["credential_source"].value}, (
+            "sha256:" + "0" * 64
+        )
+
+    monkeypatch.setattr(results_service, "evaluation_config", capture_evaluation_config)
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+        _gateway_quantizations=("Q4_K_M", None),
+    )
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+        _gateway_quantizations=("Q4_K_M", None),
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert captured[-1]["credential_source"] is CredentialSource.BYO_OAUTH
+    assert captured[-1]["model_quantization"] == "Q4_K_M"
+
+
+@pytest.mark.parametrize("replacement_has_gateway_route", [True, False])
+async def test_regrade_keeps_source_agent_quantization_and_uses_replacement_judge(
+    session, users, monkeypatch, replacement_has_gateway_route
+) -> None:
+    trial_id = uuid4()
+    source_job_id = uuid4()
+    regrade_job_id = uuid4()
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    captured_quantizations = []
+
+    def capture_evaluation_config(_payload, **kwargs):
+        quantizations = {
+            "model_quantization": kwargs["model_quantization"],
+            "judge_model_quantization": kwargs["judge_model_quantization"],
+        }
+        captured_quantizations.append(quantizations)
+        return quantizations, "sha256:" + "0" * 64
+
+    monkeypatch.setattr(results_service, "evaluation_config", capture_evaluation_config)
+    source = JobSubmission(
+        job_id=source_job_id,
+        submitted_by=users["contributor"],
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"source-{source_job_id}",
+            model=alias,
+            model_quantization="Q4_K_M",
+            secret_ref=f"secret:source:{source_job_id}",
+        ),
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source_job_id, harbor_payload={}))
+    await session.flush()
+
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"]["name"] = "kimi-code"
+    result["agent_info"]["model_info"] = {"name": alias, "provider": None}
+    result["config"] = {"agent": {"model_name": alias, "kwargs": {}}}
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=source_job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    replacement = JobSubmission(
+        job_id=regrade_job_id,
+        submitted_by=users["contributor"],
+        harbor_job_config={},
+        retry_of_trial_id=trial_id,
+        source_agent_job_id=source_job_id,
+        gateway_route=(
+            JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"regrade-{regrade_job_id}",
+                model="judge-model",
+                judge_model_quantization="Q8_0",
+                secret_ref=f"secret:regrade:{regrade_job_id}",
+            )
+            if replacement_has_gateway_route
+            else None
+        ),
+    )
+    session.add(replacement)
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, harbor_payload={}))
+    await session.flush()
+
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=regrade_job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_OAUTH,
+        _judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=regrade_job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_OAUTH,
+        _judge_credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.evaluation_config is not None
+    assert trial.evaluation_config["model_quantization"] == "Q4_K_M"
+    assert trial.evaluation_config["judge_model_quantization"] == (
+        "Q8_0" if replacement_has_gateway_route else None
+    )
+    assert captured_quantizations[-1] == trial.evaluation_config
+
+
+async def test_cached_absent_judge_credential_is_not_queried_again(
+    session, users, monkeypatch
+) -> None:
+    trial_id = uuid4()
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, harbor_payload={}))
+    await session.flush()
+    original_scalar = AsyncSession.scalar
+
+    async def scalar_without_judge_lookup(self, statement, *args, **kwargs):
+        assert "FROM job_credentials" not in str(statement)
+        return await original_scalar(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "scalar", scalar_without_judge_lookup)
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_API_KEY,
+        _judge_env={},
+        _gateway_quantizations=(None, None),
+        _judge_credential_source=None,
+    )
 
 
 async def test_untrusted_trajectory_steps_cannot_clear_no_model_call_failure(

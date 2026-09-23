@@ -7954,6 +7954,7 @@ async def test_automatic_retry_replaces_a_capacity_unavailable_agent_slot(
     replacement = await session.get(JobSubmission, current.job_id)
     assert replacement is not None
     assert replacement.status is RunStatus.PENDING
+    assert replacement.source_agent_job_id is None
     assert "agents" in replacement.harbor_job_config
 
 
@@ -7991,6 +7992,7 @@ async def test_automatic_retry_regrades_a_grader_stage_capacity_failure(
     replacement = await session.get(JobSubmission, current.job_id)
     assert replacement is not None
     assert replacement.status is RunStatus.PENDING
+    assert replacement.source_agent_job_id == source_id
     assert "agents" not in replacement.harbor_job_config
     assert replacement.harbor_job_config["source_jobs"] == [
         {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
@@ -8042,6 +8044,7 @@ async def test_two_consecutive_grader_stage_capacity_failures_both_regrade(
     assert current is not None and current.job_id != replacement.job_id
     third = await session.get(JobSubmission, current.job_id)
     assert third is not None
+    assert third.source_agent_job_id == source_id
     assert "agents" not in third.harbor_job_config
     assert third.harbor_job_config["source_jobs"] == [
         {"action": "regrade", "type": "cas", "path": retained}

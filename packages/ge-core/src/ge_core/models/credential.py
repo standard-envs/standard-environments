@@ -42,6 +42,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -51,12 +52,14 @@ from ge_core.models.market import CredentialSource
 
 __all__ = [
     "ANTIGRAVITY_REQUIRED_SCOPES",
+    "AGENT_CREDENTIAL_FILES",
     "DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY",
     "EXPIRY_WARNING_WINDOW",
     "PROVIDER_CREDENTIAL_ENV_NAMES",
     "PROVIDER_ENV_SURFACE",
     "SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS",
     "CredentialHealth",
+    "AgentCredentialFile",
     "CredentialKind",
     "CredentialMaterial",
     "CredentialNotMaterialisable",
@@ -73,6 +76,35 @@ __all__ = [
     "subscription_max_concurrency_default",
     "usable_kinds_for",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class AgentCredentialFile:
+    """One runner-owned file credential consumed by a specific harness."""
+
+    harness: str
+    blob_env: str
+    filename: str
+    path_env: str
+    superseded_env: tuple[str, ...]
+
+
+AGENT_CREDENTIAL_FILES = (
+    AgentCredentialFile(
+        harness="codex",
+        blob_env="CODEX_AUTH_JSON",
+        filename="codex-auth.json",
+        path_env="CODEX_AUTH_JSON_PATH",
+        superseded_env=("CODEX_AUTH_JSON", "CODEX_AUTH_JSON_B64"),
+    ),
+    AgentCredentialFile(
+        harness="antigravity-cli",
+        blob_env="AGY_AUTH_JSON",
+        filename="agy-auth.json",
+        path_env="AGY_AUTH_JSON_PATH",
+        superseded_env=("AGY_AUTH_JSON",),
+    ),
+)
 
 
 class CredentialProvider(StrEnum):

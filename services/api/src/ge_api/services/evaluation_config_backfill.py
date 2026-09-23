@@ -1,0 +1,290 @@
+"""Project comparable evaluation settings from retained trial evidence."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    JobCredential,
+    JobEnv,
+    JobGatewayRoute,
+    JobSubmission,
+    Trial,
+    UserCredential,
+)
+from ge_api.services.evaluation_config import (
+    JUDGE_ENV_NAMES,
+    evaluation_config,
+    judge_credential_exposed_to_agent,
+    judge_model_exposed_to_agent,
+)
+from ge_core.models.credential import (
+    CredentialProvider,
+    CredentialRole,
+    credential_source_for,
+)
+from ge_core.models.market import CredentialSource
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluationConfigBackfillReport:
+    considered: int = 0
+    projected: int = 0
+    unresolved: int = 0
+    raced: int = 0
+    projected_trial_ids: list[UUID] = field(default_factory=list)
+    unresolved_trial_ids: list[UUID] = field(default_factory=list)
+    raced_trial_ids: list[UUID] = field(default_factory=list)
+    last_trial_id: UUID | None = None
+    page_exhausted: bool = True
+
+
+async def backfill_evaluation_configs(
+    session: AsyncSession,
+    *,
+    limit: int | None = None,
+    job_id: UUID | None = None,
+    dry_run: bool = False,
+    after: UUID | None = None,
+) -> EvaluationConfigBackfillReport:
+    """Populate only missing trial configuration identities, in stable pages."""
+    query = (
+        sa.select(Trial)
+        .where(
+            Trial.evaluation_config.is_(None),
+            Trial.evaluation_config_digest.is_(None),
+        )
+        .order_by(Trial.trial_id)
+    )
+    if job_id is not None:
+        query = query.where(Trial.job_id == job_id)
+    if after is not None:
+        query = query.where(Trial.trial_id > after)
+    if limit is not None:
+        query = query.limit(limit)
+    trials = list(await session.scalars(query))
+
+    job_ids = {trial.job_id for trial in trials if trial.job_id is not None}
+    env_by_job: dict[UUID, dict[str, str]] = {}
+    quantizations_by_job: dict[UUID, tuple[str | None, str | None]] = {}
+    gateway_models_by_job: dict[UUID, tuple[str | None, str | None]] = {}
+    lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
+    execution_by_job: dict[UUID, tuple[str, dict[str, object]]] = {}
+    source_quantizations_by_job: dict[UUID, str | None] = {}
+    judge_sources_by_job: dict[UUID, CredentialSource] = {}
+    judge_providers_by_job: dict[UUID, CredentialProvider] = {}
+    if job_ids:
+        job_query = (
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.retry_of_trial_id,
+                JobSubmission.source_agent_job_id,
+                JobSubmission.environment,
+                JobSubmission.harbor_job_config,
+            )
+            .where(JobSubmission.job_id.in_(job_ids))
+            .order_by(JobSubmission.job_id)
+        )
+        if not dry_run:
+            job_query = job_query.with_for_update()
+        job_rows = (await session.execute(job_query)).all()
+        lineage_by_job = {
+            row_job_id: (retry_of_trial_id, source_agent_job_id)
+            for (
+                row_job_id,
+                retry_of_trial_id,
+                source_agent_job_id,
+                _,
+                _,
+            ) in job_rows
+        }
+        execution_by_job = {
+            row_job_id: (environment, harbor_job_config)
+            for row_job_id, _, _, environment, harbor_job_config in job_rows
+        }
+        source_job_ids = {
+            source_agent_job_id
+            for _, source_agent_job_id in lineage_by_job.values()
+            if source_agent_job_id is not None
+        }
+        if source_job_ids:
+            source_rows = await session.execute(
+                sa.select(
+                    JobSubmission.job_id,
+                    JobGatewayRoute.model_quantization,
+                )
+                .outerjoin(
+                    JobGatewayRoute,
+                    JobGatewayRoute.job_id == JobSubmission.job_id,
+                )
+                .where(JobSubmission.job_id.in_(source_job_ids))
+            )
+            source_quantizations_by_job = {
+                source_job_id: model_quantization
+                for source_job_id, model_quantization in source_rows
+            }
+    if job_ids:
+        env_rows = await session.execute(
+            sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
+                JobEnv.job_id.in_(job_ids),
+                JobEnv.name.in_(JUDGE_ENV_NAMES),
+            )
+        )
+        for env_job_id, name, value in env_rows.all():
+            env_by_job.setdefault(env_job_id, {})[name] = value
+        route_rows = await session.execute(
+            sa.select(
+                JobGatewayRoute.job_id,
+                JobGatewayRoute.model_quantization,
+                JobGatewayRoute.judge_model_quantization,
+                JobGatewayRoute.model,
+                JobGatewayRoute.judge_model,
+            ).where(JobGatewayRoute.job_id.in_(job_ids))
+        )
+        for (
+            route_job_id,
+            model_quantization,
+            judge_model_quantization,
+            model,
+            judge_model,
+        ) in route_rows:
+            quantizations_by_job[route_job_id] = (
+                model_quantization,
+                judge_model_quantization,
+            )
+            gateway_models_by_job[route_job_id] = (model, judge_model)
+        judge_rows = await session.execute(
+            sa.select(
+                JobCredential.job_id,
+                UserCredential.kind,
+                UserCredential.provider,
+            )
+            .join(
+                UserCredential,
+                UserCredential.credential_id == JobCredential.credential_id,
+            )
+            .where(
+                JobCredential.job_id.in_(job_ids),
+                JobCredential.role == CredentialRole.JUDGE,
+            )
+        )
+        for source_job_id, kind, provider in judge_rows:
+            judge_sources_by_job[source_job_id] = credential_source_for(kind)
+            judge_providers_by_job[source_job_id] = provider
+
+    projected: list[UUID] = []
+    unresolved: list[UUID] = []
+    raced: list[UUID] = []
+    for trial in trials:
+        payload = trial.harbor_payload or {}
+        model_quantization, judge_model_quantization = (
+            quantizations_by_job.get(trial.job_id, (None, None))
+            if trial.job_id is not None
+            else (None, None)
+        )
+        if trial.job_id is not None:
+            retry_of_trial_id, source_agent_job_id = lineage_by_job.get(
+                trial.job_id, (None, None)
+            )
+            if retry_of_trial_id is not None:
+                if (
+                    source_agent_job_id is None
+                    or source_agent_job_id not in source_quantizations_by_job
+                ):
+                    unresolved.append(trial.trial_id)
+                    continue
+                model_quantization = source_quantizations_by_job[source_agent_job_id]
+        try:
+            judge_credential_source = (
+                judge_sources_by_job.get(trial.job_id)
+                if trial.job_id is not None
+                else None
+            )
+            execution = (
+                execution_by_job.get(trial.job_id) if trial.job_id is not None else None
+            )
+            document = evaluation_config(
+                payload,
+                judge_env=(
+                    env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
+                ),
+                credential_source=trial.credential_source,
+                resolved_model_name=trial.resolved_model_name,
+                model_quantization=model_quantization,
+                judge_model_quantization=judge_model_quantization,
+                judge_credential_source=judge_credential_source,
+                judge_credential_provider=(
+                    judge_providers_by_job.get(trial.job_id)
+                    if trial.job_id is not None
+                    else None
+                ),
+                uses_gateway_route=(
+                    trial.job_id in quantizations_by_job
+                    if trial.job_id is not None
+                    else False
+                ),
+                judge_credential_exposed=(
+                    judge_credential_exposed_to_agent(
+                        execution[0],
+                        execution[1],
+                        has_judge_credential=judge_credential_source is not None,
+                    )
+                    if execution is not None
+                    else judge_credential_source is not None
+                ),
+                judge_model_exposed=(
+                    judge_model_exposed_to_agent(
+                        execution[1] if execution is not None else {},
+                        model=gateway_models_by_job[trial.job_id][0],
+                        judge_model=gateway_models_by_job[trial.job_id][1],
+                    )
+                    if trial.job_id is not None
+                    and trial.job_id in gateway_models_by_job
+                    else False
+                ),
+            )
+        except (TypeError, ValueError, OverflowError):
+            document = None
+        if document is None:
+            unresolved.append(trial.trial_id)
+            continue
+        if dry_run:
+            projected.append(trial.trial_id)
+            continue
+        config, digest = document
+        updated = await session.scalar(
+            sa.update(Trial)
+            .where(
+                Trial.trial_id == trial.trial_id,
+                Trial.evaluation_config.is_(None),
+                Trial.evaluation_config_digest.is_(None),
+                Trial.job_id == trial.job_id,
+                Trial.harbor_payload == payload,
+                Trial.credential_source == trial.credential_source,
+                Trial.resolved_model_name == trial.resolved_model_name,
+            )
+            .values(evaluation_config=config, evaluation_config_digest=digest)
+            .returning(Trial.trial_id)
+        )
+        if updated is None:
+            raced.append(trial.trial_id)
+        else:
+            projected.append(trial.trial_id)
+
+    if not dry_run:
+        await session.flush()
+    return EvaluationConfigBackfillReport(
+        considered=len(trials),
+        projected=len(projected),
+        unresolved=len(unresolved),
+        raced=len(raced),
+        projected_trial_ids=projected,
+        unresolved_trial_ids=unresolved,
+        raced_trial_ids=raced,
+        last_trial_id=trials[-1].trial_id if trials else None,
+        page_exhausted=limit is None or len(trials) < limit,
+    )

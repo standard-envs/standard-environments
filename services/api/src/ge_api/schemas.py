@@ -2438,6 +2438,35 @@ class HealthRead(BaseModel):
 # --------------------------------------------------------------------------
 
 
+class EvaluationJudgeConfigurationRead(BaseModel):
+    """Public selectors that determine how the result was judged."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend: str
+    model: str
+    effort: str
+    model_quantization: str | None = None
+    credential_source: CredentialSource | None = None
+
+
+class EvaluationConfigurationRead(BaseModel):
+    """One strict compatibility class for evaluated benchmark trials."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    model_provider: str
+    model_name: str
+    model_quantization: str | None = None
+    harness: str
+    harness_version: str
+    reasoning_effort: str
+    agent_options: dict[str, Any] = Field(default_factory=dict)
+    credential_source: CredentialSource
+    judge: EvaluationJudgeConfigurationRead
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 
@@ -2532,6 +2561,13 @@ class RunRead(BaseModel):
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
+    #: Distinct compatibility classes across authoritative trials; plural
+    #: keeps mixed historical jobs honest instead of guessing one identity.
+    evaluation_configurations: list[EvaluationConfigurationRead] = Field(
+        default_factory=list
+    )
+    #: Authoritative trials whose configuration identity could not be proven.
+    evaluation_configuration_unresolved_count: int = Field(default=0, ge=0)
 
     #: Withheld from non-owners: a pid locally, a GKE job name in cloud.
     external_ref: str | None = None

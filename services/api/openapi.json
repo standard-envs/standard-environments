@@ -5590,6 +5590,117 @@
         "title": "EndpointUpdate",
         "type": "object"
       },
+      "EvaluationConfigurationRead": {
+        "additionalProperties": false,
+        "description": "One strict compatibility class for evaluated benchmark trials.",
+        "properties": {
+          "agent_options": {
+            "additionalProperties": true,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "credential_source": {
+            "$ref": "#/components/schemas/CredentialSource"
+          },
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "harness_version": {
+            "title": "Harness Version",
+            "type": "string"
+          },
+          "judge": {
+            "$ref": "#/components/schemas/EvaluationJudgeConfigurationRead"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_provider": {
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
+          "reasoning_effort": {
+            "title": "Reasoning Effort",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "model_provider",
+          "model_name",
+          "harness",
+          "harness_version",
+          "reasoning_effort",
+          "credential_source",
+          "judge"
+        ],
+        "title": "EvaluationConfigurationRead",
+        "type": "object"
+      },
+      "EvaluationJudgeConfigurationRead": {
+        "additionalProperties": false,
+        "description": "Public selectors that determine how the result was judged.",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effort": {
+            "title": "Effort",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          }
+        },
+        "required": [
+          "backend",
+          "model",
+          "effort"
+        ],
+        "title": "EvaluationJudgeConfigurationRead",
+        "type": "object"
+      },
       "FailureAttributionBucket": {
         "enum": [
           "task",
@@ -10349,6 +10460,19 @@
               }
             ],
             "title": "Estimated Usd"
+          },
+          "evaluation_configuration_unresolved_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Evaluation Configuration Unresolved Count",
+            "type": "integer"
+          },
+          "evaluation_configurations": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationConfigurationRead"
+            },
+            "title": "Evaluation Configurations",
+            "type": "array"
           },
           "external_ref": {
             "anyOf": [
