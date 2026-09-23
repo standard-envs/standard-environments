@@ -7,6 +7,7 @@ import gzip
 import json
 import tarfile
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.dataset_filters import current_publication_ids
 from ge_core.bundle import materialise_bundle
 from ge_core.layer_manifest import digest_bytes
 from ge_core.models.task import TaskProvenance
@@ -36,6 +38,7 @@ from ge_core.task_taxonomy import (
     TAXONOMY_REPORT_FORMAT,
     ClassificationError,
     ClassificationResolution,
+    ClassifierUsage,
     FallbackReason,
     TaxonomyAssignment,
     TaxonomyAxis,
@@ -50,6 +53,22 @@ from ge_core.taxonomy_evidence import (
 
 
 @dataclass(frozen=True, slots=True)
+class ControlledBackfillTaskReport:
+    task_id: str
+    evidence_digest: str
+    status: str
+    resolved_model: str
+    fallback_reason: str | None
+    reused: bool
+    model_calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: Decimal
+    cost_complete: bool
+    request_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ControlledBackfillReport:
     apply: bool
     selected: int
@@ -58,10 +77,29 @@ class ControlledBackfillReport:
     reused: int
     unresolved: int
     remaining: int
+    model_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: Decimal = Decimal(0)
+    cost_complete: bool = True
+    tasks: tuple[ControlledBackfillTaskReport, ...] = ()
 
 
 class ControlledBackfillRetryableError(RuntimeError):
     """A provider-wide failure that should abort and retry the whole batch."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        tasks: tuple[ControlledBackfillTaskReport, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.tasks = tasks
+        self.cost_usd = sum(
+            (task.cost_usd for task in tasks), start=Decimal(0)
+        )
+        self.cost_complete = all(task.cost_complete for task in tasks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +109,87 @@ class _Candidate:
     dataset_name: str
     evidence: TaxonomyEvidence | None
     evidence_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedDecision:
+    resolution: ClassificationResolution
+    fallback_reason: FallbackReason | None
+    resolved_model: str
+    usages: tuple[ClassifierUsage, ...] = ()
+    model_calls: int = 0
+    cost_complete: bool = True
+
+    @property
+    def cost_usd(self) -> Decimal:
+        return sum(
+            (usage.cost_usd for usage in self.usages if usage.cost_usd is not None),
+            start=Decimal(0),
+        )
+
+    @property
+    def input_tokens(self) -> int:
+        return sum(usage.input_tokens or 0 for usage in self.usages)
+
+    @property
+    def output_tokens(self) -> int:
+        return sum(usage.output_tokens or 0 for usage in self.usages)
+
+    @property
+    def request_ids(self) -> tuple[str, ...]:
+        return tuple(
+            usage.request_id for usage in self.usages if usage.request_id is not None
+        )
+
+
+def _usage(response) -> tuple[ClassifierUsage, ...]:
+    return () if response.usage is None else (response.usage,)
+
+
+def _resolved_model(response, default: str) -> str:
+    if response.usage is not None and response.usage.model is not None:
+        return response.usage.model
+    return default
+
+
+def _missing_success_cost(response) -> bool:
+    return response.error is None and (
+        response.usage is None or response.usage.cost_usd is None
+    )
+
+
+def _task_report(
+    candidate: _Candidate,
+    decision: _ResolvedDecision,
+    *,
+    reused: bool,
+    status: str | None = None,
+) -> ControlledBackfillTaskReport:
+    resolution = decision.resolution
+    fallback_reason = decision.fallback_reason
+    return ControlledBackfillTaskReport(
+        task_id=str(candidate.task.task_id),
+        evidence_digest=candidate.evidence_digest,
+        status=(
+            status
+            if status is not None
+            else ("unresolved" if resolution.requires_fallback else "accepted")
+        ),
+        resolved_model=decision.resolved_model,
+        fallback_reason=(
+            resolution.fallback_reason.value
+            if resolution.requires_fallback
+            and resolution.fallback_reason is not None
+            else (None if fallback_reason is None else fallback_reason.value)
+        ),
+        reused=reused,
+        model_calls=0 if reused else decision.model_calls,
+        input_tokens=0 if reused else decision.input_tokens,
+        output_tokens=0 if reused else decision.output_tokens,
+        cost_usd=Decimal(0) if reused else decision.cost_usd,
+        cost_complete=True if reused else decision.cost_complete,
+        request_ids=() if reused else decision.request_ids,
+    )
 
 
 def _digest(value: object) -> str:
@@ -173,9 +292,14 @@ async def backfill_controlled_taxonomy(
     apply: bool,
     limit: int = 100,
     concurrency: int = 4,
+    task_ids: tuple[UUID, ...] | None = None,
 ) -> ControlledBackfillReport:
     if limit < 1 or concurrency < 1:
         raise ValueError("limit and concurrency must be positive")
+    if task_ids is not None and (
+        not task_ids or len(set(task_ids)) != len(task_ids) or len(task_ids) > limit
+    ):
+        raise ValueError("correction task IDs must be unique and fit within the limit")
     last_unresolved = (
         sa.select(
             TaskTaxonomyClassificationRun.task_id,
@@ -199,21 +323,38 @@ async def backfill_controlled_taxonomy(
         )
         .where(CanonicalDatasetTask.task_id == Task.task_id)
     )
+    candidate_filter = (
+        Task.task_id.in_(task_ids)
+        if task_ids is not None
+        else ~sa.exists().where(
+            TaskTaxonomyAssignment.task_id == Task.task_id,
+            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+        )
+    )
     candidate_tasks = (
         sa.select(
             Task.task_id,
             last_unresolved.c.attempted_at,
+            sa.exists(
+                sa.select(1)
+                .select_from(CanonicalDatasetTask)
+                .where(
+                    CanonicalDatasetTask.task_id == Task.task_id,
+                    CanonicalDatasetTask.dataset_id.in_(current_publication_ids()),
+                )
+            ).label("is_current"),
         )
         .outerjoin(last_unresolved, last_unresolved.c.task_id == Task.task_id)
         .where(
             Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
             reachable,
-            ~sa.exists().where(
-                TaskTaxonomyAssignment.task_id == Task.task_id,
-                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-            ),
+            candidate_filter,
         )
-        .order_by(last_unresolved.c.attempted_at.asc().nulls_first(), Task.task_id)
+        .order_by(
+            sa.desc("is_current"),
+            last_unresolved.c.attempted_at.asc().nulls_first(),
+            Task.task_id,
+        )
         .limit(limit)
         .cte("controlled_taxonomy_candidate_tasks")
     )
@@ -262,9 +403,15 @@ async def backfill_controlled_taxonomy(
                 == CanonicalDatasetTask.dataset_id,
             )
             .where(ranked_memberships.c.position == 1)
-            .order_by(candidate_tasks.c.attempted_at.asc().nulls_first(), Task.task_id)
+            .order_by(
+                candidate_tasks.c.is_current.desc(),
+                candidate_tasks.c.attempted_at.asc().nulls_first(),
+                Task.task_id,
+            )
         )
     ).all()
+    if task_ids is not None and {task.task_id for task, _, _ in rows} != set(task_ids):
+        raise ValueError("correction tasks must be reachable benchmark references")
     candidates: list[_Candidate] = []
     for task, membership, dataset_name in rows:
         try:
@@ -299,19 +446,17 @@ async def backfill_controlled_taxonomy(
     semaphore = asyncio.Semaphore(concurrency)
     pending: dict[
         str,
-        asyncio.Task[tuple[ClassificationResolution, FallbackReason | None, str]],
+        asyncio.Task[_ResolvedDecision],
     ] = {}
-    resolved: dict[
-        str, tuple[ClassificationResolution, FallbackReason | None, str]
-    ] = {}
+    resolved: dict[str, _ResolvedDecision] = {}
     reused_digests: set[str] = set()
 
     async def classify(
         candidate: _Candidate,
-    ) -> tuple[ClassificationResolution, FallbackReason | None, str]:
+    ) -> _ResolvedDecision:
         async with semaphore:
             if candidate.evidence is None:
-                return (
+                return _ResolvedDecision(
                     ClassificationResolution(
                         fallback_reason=FallbackReason.EVIDENCE_UNAVAILABLE
                     ),
@@ -324,16 +469,35 @@ async def backfill_controlled_taxonomy(
                     "taxonomy classifier rate limited the batch"
                 )
             if primary_response.error is ClassificationError.PERMANENT:
-                return (
+                return _ResolvedDecision(
                     ClassificationResolution(
                         fallback_reason=FallbackReason.PROVIDER_REJECTED
                     ),
                     None,
-                    OPENROUTER_JEV_MODEL,
+                    _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
+                    _usage(primary_response),
+                    1,
+                )
+            if _missing_success_cost(primary_response):
+                return _ResolvedDecision(
+                    ClassificationResolution(
+                        fallback_reason=FallbackReason.ACCOUNTING_ERROR
+                    ),
+                    None,
+                    _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
+                    _usage(primary_response),
+                    1,
+                    False,
                 )
             first = resolve_classification(primary_response)
             if not first.requires_fallback:
-                return first, None, OPENROUTER_JEV_MODEL
+                return _ResolvedDecision(
+                    first,
+                    None,
+                    _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
+                    _usage(primary_response),
+                    1,
+                )
             fallback_response = await fallback.classify(candidate.evidence)
             if fallback_response.error is ClassificationError.RATE_LIMIT:
                 raise ControlledBackfillRetryableError(
@@ -347,15 +511,34 @@ async def backfill_controlled_taxonomy(
                     "taxonomy classifier routes are unavailable"
                 )
             if fallback_response.error is ClassificationError.PERMANENT:
-                return (
+                return _ResolvedDecision(
                     ClassificationResolution(
                         fallback_reason=FallbackReason.PROVIDER_REJECTED
                     ),
                     first.fallback_reason,
-                    OPENROUTER_FALLBACK_MODEL,
+                    _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
+                    _usage(primary_response) + _usage(fallback_response),
+                    2,
+                )
+            if _missing_success_cost(fallback_response):
+                return _ResolvedDecision(
+                    ClassificationResolution(
+                        fallback_reason=FallbackReason.ACCOUNTING_ERROR
+                    ),
+                    first.fallback_reason,
+                    _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
+                    _usage(primary_response) + _usage(fallback_response),
+                    2,
+                    False,
                 )
             second = resolve_classification(fallback_response)
-            return second, first.fallback_reason, OPENROUTER_FALLBACK_MODEL
+            return _ResolvedDecision(
+                second,
+                first.fallback_reason,
+                _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
+                _usage(primary_response) + _usage(fallback_response),
+                2,
+            )
 
     digests = {candidate.evidence_digest for candidate in candidates}
     ranked = (
@@ -378,16 +561,20 @@ async def backfill_controlled_taxonomy(
         .subquery()
     )
     previous_rows = (
-        await session.scalars(
-            sa.select(TaskTaxonomyClassificationRun)
-            .join(
-                ranked,
-                ranked.c.classification_id
-                == TaskTaxonomyClassificationRun.classification_id,
+        []
+        if task_ids is not None
+        else (
+            await session.scalars(
+                sa.select(TaskTaxonomyClassificationRun)
+                .join(
+                    ranked,
+                    ranked.c.classification_id
+                    == TaskTaxonomyClassificationRun.classification_id,
+                )
+                .where(ranked.c.position == 1)
             )
-            .where(ranked.c.position == 1)
-        )
-    ).all()
+        ).all()
+    )
     for previous in previous_rows:
         try:
             cached = _cached_resolution(json.loads(previous.decision))
@@ -395,7 +582,12 @@ async def backfill_controlled_taxonomy(
             cached = None
         if cached is not None:
             reused_digests.add(previous.evidence_digest)
-            resolved[previous.evidence_digest] = cached
+            resolution, fallback_reason, resolved_model = cached
+            resolved[previous.evidence_digest] = _ResolvedDecision(
+                resolution,
+                fallback_reason,
+                resolved_model,
+            )
 
     for candidate in candidates:
         digest = candidate.evidence_digest
@@ -405,6 +597,34 @@ async def backfill_controlled_taxonomy(
     if pending:
         try:
             decisions = await asyncio.gather(*pending.values())
+        except ControlledBackfillRetryableError as exc:
+            for task in pending.values():
+                task.cancel()
+            outcomes = await asyncio.gather(*pending.values(), return_exceptions=True)
+            completed = {
+                digest: outcome
+                for digest, outcome in zip(pending, outcomes, strict=True)
+                if isinstance(outcome, _ResolvedDecision)
+            }
+            charged: set[str] = set()
+            tasks: list[ControlledBackfillTaskReport] = []
+            for candidate in candidates:
+                decision = completed.get(candidate.evidence_digest)
+                if decision is None:
+                    continue
+                reused = candidate.evidence_digest in charged
+                charged.add(candidate.evidence_digest)
+                tasks.append(
+                    _task_report(
+                        candidate,
+                        decision,
+                        reused=reused,
+                        status="rolled_back",
+                    )
+                )
+            raise ControlledBackfillRetryableError(
+                str(exc), tasks=tuple(tasks)
+            ) from exc
         except BaseException:
             for task in pending.values():
                 task.cancel()
@@ -417,26 +637,37 @@ async def backfill_controlled_taxonomy(
             candidates, key=lambda item: (item.task.org, item.task.name)
         ):
             await lock_task_identity(session, candidate.task.org, candidate.task.name)
-        assigned_task_ids = set(
-            await session.scalars(
-                sa.select(TaskTaxonomyAssignment.task_id).where(
-                    TaskTaxonomyAssignment.task_id.in_(
-                        candidate.task.task_id for candidate in candidates
-                    ),
-                    TaskTaxonomyAssignment.taxonomy_version
-                    == TAXONOMY_REGISTRY.version,
+        if task_ids is None:
+            assigned_task_ids = set(
+                await session.scalars(
+                    sa.select(TaskTaxonomyAssignment.task_id).where(
+                        TaskTaxonomyAssignment.task_id.in_(
+                            candidate.task.task_id for candidate in candidates
+                        ),
+                        TaskTaxonomyAssignment.taxonomy_version
+                        == TAXONOMY_REGISTRY.version,
+                    )
                 )
             )
-        )
     classified = 0
     fallback_total = 0
     unresolved = 0
+    task_reports: list[ControlledBackfillTaskReport] = []
+    charged_digests: set[str] = set()
     for candidate in candidates:
         if candidate.task.task_id in assigned_task_ids:
             continue
         digest = candidate.evidence_digest
         decision = resolved[digest]
-        resolution, fallback_reason, resolved_model = decision
+        reused = digest in reused_digests or digest in charged_digests
+        charged_digests.add(digest)
+        task_report = _task_report(candidate, decision, reused=reused)
+        task_reports.append(task_report)
+        resolution = decision.resolution
+        fallback_reason = decision.fallback_reason
+        resolved_model = decision.resolved_model
+        task_cost = task_report.cost_usd
+        cost_complete = task_report.cost_complete
         if resolution.requires_fallback:
             unresolved += 1
             if apply:
@@ -466,7 +697,7 @@ async def backfill_controlled_taxonomy(
                         decision=json.dumps(
                             unresolved_document, separators=(",", ":"), sort_keys=True
                         ),
-                        cost_usd=None,
+                        cost_usd=(task_cost if cost_complete else None),
                         report_digest=_digest(unresolved_document),
                     )
                 )
@@ -506,6 +737,7 @@ async def backfill_controlled_taxonomy(
                 tasks=[(candidate.membership.harbor_name, candidate.task)],
                 report=report,
                 report_digest=_digest(report),
+                cost_usd_by_task={candidate.task.task_id: task_cost},
             )
     if apply:
         await session.flush()
@@ -530,16 +762,21 @@ async def backfill_controlled_taxonomy(
         selected=len(candidates),
         classified=classified,
         fallback=fallback_total,
-        reused=sum(
-            candidate.evidence_digest in reused_digests for candidate in candidates
-        ),
+        reused=sum(task.reused for task in task_reports),
         unresolved=unresolved,
         remaining=int(remaining or 0),
+        model_calls=sum(task.model_calls for task in task_reports),
+        input_tokens=sum(task.input_tokens for task in task_reports),
+        output_tokens=sum(task.output_tokens for task in task_reports),
+        cost_usd=sum((task.cost_usd for task in task_reports), start=Decimal(0)),
+        cost_complete=all(task.cost_complete for task in task_reports),
+        tasks=tuple(task_reports),
     )
 
 
 __all__ = [
     "ControlledBackfillReport",
     "ControlledBackfillRetryableError",
+    "ControlledBackfillTaskReport",
     "backfill_controlled_taxonomy",
 ]

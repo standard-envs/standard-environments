@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +70,7 @@ async def persist_controlled_taxonomy(
     tasks: Sequence[tuple[str, Task]],
     report: Mapping[str, object],
     report_digest: str,
+    cost_usd_by_task: Mapping[UUID, Decimal | None] | None = None,
 ) -> None:
     try:
         validated = taxonomy_report_from_document(report)
@@ -120,7 +123,11 @@ async def persist_controlled_taxonomy(
                 status="accepted",
                 fallback_reason=document.get("fallback_reason"),
                 decision=json.dumps(document, separators=(",", ":"), sort_keys=True),
-                cost_usd=None,
+                cost_usd=(
+                    None
+                    if cost_usd_by_task is None
+                    else cost_usd_by_task.get(task.task_id)
+                ),
                 report_digest=report_digest,
             )
             session.add(classification)
