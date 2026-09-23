@@ -24,6 +24,7 @@ from ge_core.models.model_providers import (
     JudgeSelector,
     ModelProvider,
     ModelSurface,
+    judge_billed_by_platform_gateway,
 )
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
@@ -127,20 +128,27 @@ async def judge_model_catalogs(
     )
     credentials = await list_credentials(session, user_id=principal.user_id)
     scope = credential_scope(catalogs.providers, credentials)
+    # 441: gateway-billed judges list the platform rows, so their account
+    # catalogs are never fetched only to be discarded.
+    platform_judges = tuple(
+        provider
+        for provider in catalogs.providers_for(ModelSurface.JUDGE)
+        if judge_billed_by_platform_gateway(provider)
+    )
     served, _ = await surface_catalogs(
-        session, catalogs, ModelSurface.JUDGE, scope=scope
+        session,
+        catalogs,
+        ModelSurface.JUDGE,
+        scope=scope,
+        exclude=frozenset(provider.id for provider in platform_judges),
     )
     # Self-hosted judges are the caller's certified endpoint models, not a
     # credential-scoped provider fetch (ticket 144).
     served["self-hosted"] = await endpoint_catalog(
         session, user_id=principal.user_id, judge_only=True
     )
-    for provider in catalogs.providers_for(ModelSurface.JUDGE):
-        if (
-            provider.judge_via_platform_gateway
-            and provider.id in PLATFORM_GATEWAY_PROVIDERS
-        ):
-            served[provider.id] = await _platform_judge_catalog(provider, services)
+    for provider in platform_judges:
+        served[provider.id] = await _platform_judge_catalog(provider, services)
     sources = []
     for provider in catalogs.providers_for(ModelSurface.JUDGE):
         catalog = served[provider.id]
