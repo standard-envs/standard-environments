@@ -5,18 +5,18 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from ge_core.aws_batch.image_schema import (
-    check_manifest_schema,
-    read_runner_image_labels,
-)
-from ge_core.gcp_batch.manifest import (
-    BUILT_AT_LABEL,
-    MANIFEST_SCHEMA_LABEL,
-    SOURCE_COMMIT_LABEL,
-    manifest_schema_hash,
-)
+from ge_core.aws_batch.image_schema import read_runner_image_labels
+from ge_core.gcp_batch.manifest import BUILT_AT_LABEL, SOURCE_COMMIT_LABEL
 from ge_core.gcp_batch.registry import RegistryImageResolver
-from ge_core.runner_contract import HARBOR_COMMIT_LABEL, contract_digest
+from ge_core.runner_contract import (
+    BOOTSTRAP_LABEL,
+    HARBOR_COMMIT_LABEL,
+    REQUIREMENTS_LABEL,
+    bootstrap_ingredient,
+    contract_digest,
+    harbor_commit_ingredient,
+    requirements_ingredient,
+)
 
 IMAGE = (
     "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/runner-us-east-2@sha256:"
@@ -32,22 +32,36 @@ IMAGE_SAME_DIGEST_AS_A = (
     + "a" * 64
 )
 
-#: 426: fake images carry the two ingredient labels the Dockerfile bakes; a
-#: distinct Harbor commit per fixture gives each image its own contract.
+#: Fake images carry the ingredient labels the Dockerfile bakes; a distinct
+#: Harbor commit per fixture gives each image its own contract.
 IMAGE_PIN, WORKER_PIN, SAME_PIN, EAST_PIN = "1" * 40, "2" * 40, "3" * 40, "4" * 40
+REQUIREMENTS, BOOTSTRAP = "r" * 16, "b" * 16
 
 
 def _image_labels(harbor_commit: str) -> dict[str, str]:
     return {
-        MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
         HARBOR_COMMIT_LABEL: harbor_commit,
+        REQUIREMENTS_LABEL: REQUIREMENTS,
+        BOOTSTRAP_LABEL: BOOTSTRAP,
     }
 
 
 def _contract_for(harbor_commit: str) -> str:
     return contract_digest(
-        manifest_schema=manifest_schema_hash(), harbor_commit=harbor_commit
+        harbor_commit=harbor_commit, requirements=REQUIREMENTS, bootstrap=BOOTSTRAP
     )
+
+
+def _current(**labels: object) -> dict[str, object]:
+    """An image built from this checkout, plus `labels`: this worker's contract."""
+    requirements = requirements_ingredient()
+    assert requirements is not None
+    return {
+        HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
+        REQUIREMENTS_LABEL: requirements,
+        BOOTSTRAP_LABEL: bootstrap_ingredient(),
+        **labels,
+    }
 
 
 def _region(name, runner_image):
@@ -77,7 +91,7 @@ def _region(name, runner_image):
 
 
 def _runner(tmp_path, regions, *, home_region="us-east-2"):
-    """An `AwsBatchRunner` wired for `ensure_ready()`, schema check unmocked."""
+    """An `AwsBatchRunner` wired for `ensure_ready()`, label read unmocked."""
     from ge_core.adapters.aws_batch_runner import AwsBatchRunner
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.aws_batch.models import AwsBatchSettings, RegistrySettings
@@ -132,40 +146,6 @@ def _install_resolver(monkeypatch, resolver):
     )
 
 
-async def test_matching_schema_label_is_accepted():
-    async def fetch(url):
-        return json.dumps(
-            {"config": {"Labels": {MANIFEST_SCHEMA_LABEL: manifest_schema_hash()}}}
-        ).encode()
-
-    await check_manifest_schema(_resolver(fetch), IMAGE)
-
-
-async def test_mismatched_schema_label_refuses_the_image():
-    """229a #7: an AWS runner image whose baked schema disagrees with this
-    worker must be refused before launch, the way the GCP lane refuses one."""
-
-    async def fetch(url):
-        return json.dumps(
-            {"config": {"Labels": {MANIFEST_SCHEMA_LABEL: "stale-hash"}}}
-        ).encode()
-
-    with pytest.raises(ValueError, match="different manifest schema"):
-        await check_manifest_schema(_resolver(fetch), IMAGE)
-
-
-async def test_missing_label_is_treated_as_pre_229a_and_allowed():
-    async def fetch(url):
-        return json.dumps({"config": {"Labels": {}}}).encode()
-
-    await check_manifest_schema(_resolver(fetch), IMAGE)
-
-
-async def test_an_unreadable_image_does_not_block_launch():
-    fetch = AsyncMock(side_effect=httpx.ConnectError("registry unavailable"))
-    await check_manifest_schema(_resolver(fetch), IMAGE)
-
-
 async def test_a_null_config_blob_is_treated_as_unreadable():
     """233a review round 2 finding 2: a decoded top-level config that is not
     an object (here: JSON `null`) must fail open, not raise AttributeError."""
@@ -175,7 +155,6 @@ async def test_a_null_config_blob_is_treated_as_unreadable():
 
     labels = await read_runner_image_labels(_resolver(fetch), IMAGE)
     assert labels is None
-    await check_manifest_schema(_resolver(fetch), IMAGE)
 
 
 async def test_a_null_nested_config_is_treated_as_no_labels():
@@ -187,7 +166,6 @@ async def test_a_null_nested_config_is_treated_as_no_labels():
 
     labels = await read_runner_image_labels(_resolver(fetch), IMAGE)
     assert labels == {}
-    await check_manifest_schema(_resolver(fetch), IMAGE)
 
 
 async def test_ensure_ready_continues_past_a_null_config_blob(tmp_path, monkeypatch):
@@ -198,21 +176,35 @@ async def test_ensure_ready_continues_past_a_null_config_blob(tmp_path, monkeypa
 
 
 async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypatch):
-    """229a #7: `ensure_ready()` must check the home region's runner image
-    once, before any job launches, the way the GCP lane does."""
+    """`ensure_ready()` refuses a runner image built for another toolchain
+    before any job launches, the way the GCP lane does."""
     runner = _ensure_ready_runner(tmp_path)
-    checked = []
+    read = []
 
-    async def fake_check(images, image):
-        checked.append(image)
-        raise ValueError("runner image was built for a different manifest schema")
+    async def fake_read(images, image):
+        read.append(image)
+        return _current(**{REQUIREMENTS_LABEL: "0" * 16})
 
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels", fake_read
     )
-    with pytest.raises(ValueError, match="different manifest schema"):
+    with pytest.raises(ValueError, match="runner_image_behind_contract"):
         await runner.ensure_ready()
-    assert checked == [IMAGE]
+    assert read == [IMAGE]
+
+
+async def test_ensure_ready_refuses_an_image_that_still_bakes_code(
+    tmp_path, monkeypatch
+):
+    """An image with no toolchain labels would run its own baked code and
+    ignore the wheels the worker ships."""
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
+        AsyncMock(return_value={"ge.manifest_schema": "2d1b4e740f99fb6f"}),
+    )
+    with pytest.raises(ValueError, match="predates per-job runner code"):
+        await runner.ensure_ready()
 
 
 async def test_read_runner_image_labels_returns_the_raw_label_dict():
@@ -235,12 +227,16 @@ async def test_read_runner_image_labels_is_none_when_unreadable():
 
 
 async def test_ensure_ready_surfaces_runner_image_provenance(tmp_path, monkeypatch):
-    """233a: labels are read into `runner_image_info` after a clean schema
-    check, never a refusal on their own."""
+    """233a: labels are read into `runner_image_info`; provenance alone is
+    never a refusal."""
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc1234", BUILT_AT_LABEL: "t"}),
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
+        AsyncMock(
+            return_value=_current(
+                **{SOURCE_COMMIT_LABEL: "abc1234", BUILT_AT_LABEL: "t"}
+            )
+        ),
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
@@ -256,7 +252,6 @@ async def test_ensure_ready_surfaces_runner_image_provenance(tmp_path, monkeypat
     assert entry["source_commit"] == "abc1234"
     assert entry["source_branch"] is None
     assert entry["built_at"] == "t"
-    # 233c: no `ge.runner_contract` label on this fixture -- tolerated.
     assert entry["contract_mismatch"] is None
 
 
@@ -266,8 +261,8 @@ async def test_ensure_ready_warns_but_still_succeeds_on_a_non_ancestor_commit(
     """233a rescope: a non-ancestor image only warns, never refuses."""
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "bbbbbbb"}),
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
+        AsyncMock(return_value=_current(**{SOURCE_COMMIT_LABEL: "bbbbbbb"})),
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
@@ -315,14 +310,10 @@ async def test_ensure_ready_warns_only_once_per_digest(tmp_path, monkeypatch, ca
 async def test_ensure_ready_tolerates_missing_labels_silently(
     tmp_path, monkeypatch, caplog
 ):
-    """233a: an image built before this change has no labels; no warning."""
+    """233a: an unreadable image records no provenance and warns nothing."""
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value=None),
-    )
-    monkeypatch.setattr(
-        "ge_core.aws_batch.image_schema.read_runner_image_labels",
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
         AsyncMock(return_value=None),
     )
 
@@ -350,8 +341,8 @@ async def test_ensure_ready_tolerates_a_malformed_source_commit_label(
     the awaited provenance probe -- ensure_ready() completes cleanly."""
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: malformed_commit}),
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
+        AsyncMock(return_value=_current(**{SOURCE_COMMIT_LABEL: malformed_commit})),
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
@@ -361,29 +352,6 @@ async def test_ensure_ready_tolerates_a_malformed_source_commit_label(
     await runner.ensure_ready()  # must not raise
 
     assert runner.runner_image_info["us-east-2"]["source_commit"] is None
-
-
-async def test_check_manifest_schema_returns_the_fetched_labels_for_reuse():
-    """233a review finding 1: the caller reuses these labels instead of a
-    second registry round trip for provenance."""
-
-    async def fetch(url):
-        return json.dumps(
-            {
-                "config": {
-                    "Labels": {
-                        MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
-                        SOURCE_COMMIT_LABEL: "abc1234",
-                    }
-                }
-            }
-        ).encode()
-
-    labels = await check_manifest_schema(_resolver(fetch), IMAGE)
-    assert labels == {
-        MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
-        SOURCE_COMMIT_LABEL: "abc1234",
-    }
 
 
 async def test_ensure_ready_fetches_the_runner_image_config_exactly_once(
@@ -399,12 +367,7 @@ async def test_ensure_ready_fetches_the_runner_image_config_exactly_once(
             return httpx.Response(
                 200,
                 json={
-                    "config": {
-                        "Labels": {
-                            MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
-                            SOURCE_COMMIT_LABEL: "abc1234",
-                        }
-                    }
+                    "config": {"Labels": _current(**{SOURCE_COMMIT_LABEL: "abc1234"})}
                 },
             )
         return httpx.Response(200, json={"config": {"digest": "sha256:" + "b" * 64}})
@@ -467,23 +430,15 @@ async def test_ensure_ready_gives_each_region_its_own_provenance_record(
     runner = _runner(
         tmp_path, [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_B)]
     )
-
-    # After PR 291 every region's image is schema-checked, so each check's
-    # labels are that region's provenance; no separate label read happens.
-    async def fake_check(images, image):
-        return {SOURCE_COMMIT_LABEL: "3333333" if image == IMAGE_B else "abc1234"}
-
-    monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
-    )
-    calls = []
+    read = []
 
     async def fake_read(images, image):
-        calls.append(image)
-        return {SOURCE_COMMIT_LABEL: "3333333"}
+        read.append(image)
+        commit = "3333333" if image == IMAGE_B else "abc1234"
+        return _current(**{SOURCE_COMMIT_LABEL: commit})
 
     monkeypatch.setattr(
-        "ge_core.aws_batch.image_schema.read_runner_image_labels", fake_read
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels", fake_read
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
@@ -494,7 +449,7 @@ async def test_ensure_ready_gives_each_region_its_own_provenance_record(
 
     assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc1234"
     assert runner.runner_image_info["us-west-2"]["source_commit"] == "3333333"
-    assert calls == []
+    assert read == [IMAGE, IMAGE_B]
 
 
 async def test_ensure_ready_shares_one_fetch_for_regions_pinning_the_same_digest(
@@ -506,18 +461,14 @@ async def test_ensure_ready_shares_one_fetch_for_regions_pinning_the_same_digest
         tmp_path,
         [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_SAME_DIGEST_AS_A)],
     )
-    monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc1234"}),
-    )
-    calls = []
+    read = []
 
     async def fake_read(images, image):
-        calls.append(image)
-        return {SOURCE_COMMIT_LABEL: "abc1234"}
+        read.append(image)
+        return _current(**{SOURCE_COMMIT_LABEL: "abc1234"})
 
     monkeypatch.setattr(
-        "ge_core.aws_batch.image_schema.read_runner_image_labels", fake_read
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels", fake_read
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
@@ -526,7 +477,7 @@ async def test_ensure_ready_shares_one_fetch_for_regions_pinning_the_same_digest
 
     await runner.ensure_ready()
 
-    assert calls == []  # us-west-2 shares us-east-2's (home) already-fetched labels
+    assert read == [IMAGE]  # us-west-2 shares us-east-2's (home) fetched labels
     assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc1234"
     assert runner.runner_image_info["us-west-2"]["source_commit"] == "abc1234"
 
@@ -542,8 +493,8 @@ async def test_the_info_and_warning_lines_log_once_across_regions_sharing_a_dige
         [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_SAME_DIGEST_AS_A)],
     )
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "bbbbbbb"}),
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
+        AsyncMock(return_value=_current(**{SOURCE_COMMIT_LABEL: "bbbbbbb"})),
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
@@ -576,8 +527,7 @@ async def test_ensure_ready_refuses_a_non_home_region_stale_image(
 ):
     """233b review (Macroscope, PR 291): admission may place a job in any
     enabled region, not only home, so a non-home region still pinned to a
-    pre-233b image must refuse readiness too, naming that region's image --
-    before the fix, only the home region was checked and this passed."""
+    stale image must refuse readiness too, naming that region's image."""
     stale_image = (
         "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/runner-us-west-2@sha256:"
         + "d" * 64
@@ -590,16 +540,15 @@ async def test_ensure_ready_refuses_a_non_home_region_stale_image(
         ],
     )
 
-    async def fake_check(images, image):
+    async def fake_read(images, image):
         if image == stale_image:
-            raise ValueError(
-                f"runner image {image} was built for a different manifest schema"
-            )
+            return _current(**{HARBOR_COMMIT_LABEL: IMAGE_PIN})
+        return _current()
 
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels", fake_read
     )
-    with pytest.raises(ValueError, match=r"different manifest schema") as excinfo:
+    with pytest.raises(ValueError, match="runner_image_behind_contract") as excinfo:
         await runner.ensure_ready()
     assert "us-west-2" in str(excinfo.value)
 
@@ -618,16 +567,17 @@ async def test_ensure_ready_checks_regions_sharing_a_digest_once(tmp_path, monke
         ],
     )
 
-    checked = []
+    read = []
 
-    async def fake_check(images, image):
-        checked.append(image)
+    async def fake_read(images, image):
+        read.append(image)
+        return _current()
 
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels", fake_read
     )
     await runner.ensure_ready()
-    assert checked == [east_image]
+    assert read == [east_image]
 
 
 async def test_ensure_ready_tolerates_registry_credential_failure(
@@ -771,8 +721,8 @@ async def test_contract_reasons_names_one_reason_per_mismatched_region(
 async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     tmp_path, monkeypatch, caplog
 ) -> None:
-    """233c: missing/unknown means no reason, but it is visible in the log at
-    INFO -- never a WARNING."""
+    """233c: an unknown worker contract means no reason, but it is visible in
+    the log at INFO -- never a WARNING."""
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
@@ -893,22 +843,7 @@ async def test_contract_reasons_is_cached_within_the_ttl_and_refreshes_after(
     assert calls == {"manifest": 2, "blob": 2}
 
 
-def test_reset_contract_cache_clears_the_readiness_cache_and_schema_gate(
-    tmp_path,
-) -> None:
-    """233c-2: a rebuilt image must flip readiness without a worker restart --
-    the TODO this closed named `_schema_checked` explicitly (aws-batch.md)."""
-    runner = _ensure_ready_runner(tmp_path)
-    runner._contract_reasons_cache = (999999.0, ["stale reason"])
-    runner._schema_checked = True
-
-    runner.reset_contract_cache()
-
-    assert runner._contract_reasons_cache is None
-    assert runner._schema_checked is False
-
-
-async def test_schema_mismatch_without_contract_label_requests_aws_rebuild(
+async def test_an_image_that_still_bakes_code_is_a_readiness_reason(
     tmp_path, monkeypatch
 ):
     runner = _ensure_ready_runner(tmp_path)
@@ -917,7 +852,7 @@ async def test_schema_mismatch_without_contract_label_requests_aws_rebuild(
         _resolver(
             AsyncMock(
                 return_value=json.dumps(
-                    {"config": {"Labels": {MANIFEST_SCHEMA_LABEL: "old-schema"}}}
+                    {"config": {"Labels": {"ge.manifest_schema": "old-schema"}}}
                 ).encode()
             )
         ),
@@ -925,19 +860,4 @@ async def test_schema_mismatch_without_contract_label_requests_aws_rebuild(
     reasons = await runner.contract_reasons()
     assert len(reasons) == 1
     assert reasons[0].startswith("runner_image_behind_contract:")
-    assert "old-schema" in reasons[0]
-
-
-def test_aws_adoption_repoints_every_enabled_region_and_invalidates_checks(tmp_path):
-    runner = _runner(
-        tmp_path, [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_B)]
-    )
-    runner._schema_checked = True
-    runner._contract_reasons_cache = (999999999.0, ["old"])
-    new_image = IMAGE.replace("a" * 64, "e" * 64)
-    runner.adopt_runner_image(new_image)
-    assert {r.runner_image for r in runner.regions.values()} == {new_image}
-    assert runner.home is runner.regions["us-east-2"]
-    assert runner.home.runner_image == new_image
-    assert runner._schema_checked is False
-    assert runner._contract_reasons_cache is None
+    assert "predates per-job runner code" in reasons[0]

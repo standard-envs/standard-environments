@@ -1,0 +1,141 @@
+"""The code a batch VM runs is this process's own ge-core: built once per process,
+stored in the lane's CAS, and installed by `runner_bootstrap` at phase start."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import subprocess
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from ge_core.ports.storage import ObjectStorage
+from ge_core.runner_bootstrap import CODE_STORE_ENV, CODE_WHEELS_ENV
+from ge_core.runner_contract import repo_root
+
+#: ge-core's runtime closure from `uv.lock`; Harbor travels as the image's wheels.
+REQUIREMENTS_EXPORT_ARGS: tuple[str, ...] = (
+    "export",
+    "--frozen",
+    "--no-hashes",
+    "--no-dev",
+    "--package",
+    "ge-core",
+    "--no-emit-package",
+    "harbor",
+    "--no-emit-package",
+    "harbor-rewardkit",
+)
+
+
+class CodeBundleUnavailable(RuntimeError):
+    """This process cannot build the wheels a batch VM would install."""
+
+
+@dataclass(frozen=True, slots=True)
+class CodeWheel:
+    filename: str
+    digest: str
+    path: Path
+
+
+def uv_export(root: Path, *extra: str) -> str:
+    return subprocess.run(
+        ["uv", *REQUIREMENTS_EXPORT_ARGS, *extra],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def workspace_members(export_text: str) -> list[str]:
+    """Repo-relative paths of the editable (`-e ./...`) members in an export."""
+    members: list[str] = []
+    for raw in export_text.splitlines():
+        line = raw.strip()
+        if not line.startswith("-e "):
+            continue
+        path = line[3:].strip()
+        if not path.startswith("./"):
+            raise CodeBundleUnavailable(f"unexpected editable requirement: {line!r}")
+        members.append(path[2:])
+    return members
+
+
+def export_requirements(root: Path) -> str:
+    """The image's `requirements.txt`: every workspace member left out."""
+    return uv_export(root, "--no-emit-workspace")
+
+
+def requirements_digest(export_text: str) -> str:
+    """Hash of the pinned lines only, so annotations never move the contract."""
+    pins = sorted(
+        line.strip()
+        for line in export_text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    )
+    return hashlib.sha256("\n".join(pins).encode()).hexdigest()[:16]
+
+
+def build_wheels(root: Path, out_dir: Path) -> tuple[CodeWheel, ...]:
+    """ge-core plus the workspace members it depends on, built from `root`."""
+    members = workspace_members(uv_export(root, "--no-emit-project"))
+    for project in ("packages/ge-core", *sorted(members)):
+        subprocess.run(
+            ["uv", "build", "--quiet", "--wheel", "--out-dir", str(out_dir)],
+            cwd=root / project,
+            check=True,
+        )
+    return tuple(
+        CodeWheel(
+            filename=path.name,
+            digest="sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+            path=path,
+        )
+        for path in sorted(out_dir.glob("*.whl"))
+    )
+
+
+@lru_cache(maxsize=1)
+def process_wheels() -> tuple[CodeWheel, ...]:
+    root = repo_root()
+    if root is None:
+        raise CodeBundleUnavailable(
+            "this worker is not running from a checkout, so it cannot ship its code"
+        )
+    try:
+        return build_wheels(root, Path(tempfile.mkdtemp(prefix="ge-runner-code-")))
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise CodeBundleUnavailable(
+            f"building this worker's wheels failed: {exc}"
+        ) from exc
+
+
+class RunnerCode:
+    """Ships this process's wheels to one lane store and names them for the VM."""
+
+    def __init__(
+        self, wheels: Callable[[], tuple[CodeWheel, ...]] = process_wheels
+    ) -> None:
+        self._wheels = wheels
+        self._shipped: set[tuple[str, str]] = set()
+        self._lock = asyncio.Lock()
+
+    async def env(self, storage: ObjectStorage, store_url: str) -> dict[str, str]:
+        async with self._lock:
+            wheels = await asyncio.to_thread(self._wheels)
+            for wheel in wheels:
+                key = (store_url, wheel.digest)
+                if key in self._shipped:
+                    continue
+                if not await storage.exists(wheel.digest):
+                    await storage.put_file(wheel.path, expected_digest=wheel.digest)
+                self._shipped.add(key)
+        return {
+            CODE_STORE_ENV: store_url,
+            CODE_WHEELS_ENV: " ".join(f"{w.filename}={w.digest}" for w in wheels),
+        }

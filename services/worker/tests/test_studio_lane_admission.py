@@ -469,9 +469,9 @@ async def test_a_running_row_with_terminal_status_set_does_not_block(
 async def test_a_job_awaiting_its_image_build_does_not_consume_the_reservation(
     session, users
 ) -> None:
-    """415 finding 5: a PENDING job `store.claim` cannot yet claim (its image
-    build has not succeeded) must not be charged, so it cannot block a ready
-    sibling on the same one-lane endpoint."""
+    """415 finding 5: a PENDING job `store.claim` cannot yet claim (here, a
+    retry backoff not yet elapsed) must not be charged, so it cannot block a
+    ready sibling on the same one-lane endpoint."""
     alias = "sh-00000023-model"
     await _endpoint(session, users, label="studio-i", alias=alias, parallel_slots=1)
     waiting = _job(status=RunStatus.PENDING, environment="gcpbatch", alias=alias)
@@ -480,8 +480,7 @@ async def test_a_job_awaiting_its_image_build_does_not_consume_the_reservation(
     # `waiting` sorts first, so the pre-fix (unfactored) predicate would have
     # consumed the lane on it before ever reaching `ready`.
     waiting.submitted_at = now
-    waiting.available_at = now
-    waiting.runner_contract_digest = "deadbeef"
+    waiting.available_at = now + timedelta(hours=1)
     ready.submitted_at = now + timedelta(microseconds=1)
     ready.available_at = now
     session.add_all([waiting, ready])

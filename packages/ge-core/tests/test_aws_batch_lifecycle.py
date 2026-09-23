@@ -755,3 +755,87 @@ async def test_aws_materialise_replaces_whatever_the_phase_tree_held(tmp_path):
     assert typed.materialised
     assert (out / "result.json").is_file()
     assert not leftover.exists()
+
+
+async def test_a_phase_submission_ships_the_workers_code_under_inputs(tmp_path):
+    """The VM installs the launching worker's wheels from `inputs/`, which
+    the phase role already reads, so a code change needs no new image."""
+    import hashlib
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.aws_batch.models import AwsBatchSettings, RegistrySettings
+    from ge_core.runner_bootstrap import CODE_STORE_ENV, CODE_WHEELS_ENV
+    from ge_core.runner_code import CodeWheel, RunnerCode
+
+    wheel = tmp_path / "ge_core-0.1.0-py3-none-any.whl"
+    wheel.write_bytes(b"PK\x03\x04 a built ge-core wheel")
+    digest = "sha256:" + hashlib.sha256(wheel.read_bytes()).hexdigest()
+    settings = AwsBatchSettings(
+        regions=[region_config("us-east-2")],
+        registry=RegistrySettings(audience="aud", puller_service_account="puller"),
+    )
+    submitted = []
+
+    async def call(service, region, operation, **kwargs):
+        submitted.append((operation, kwargs))
+        return {"jobId": "batch-1"}
+
+    runner = AwsBatchRunner(
+        tmp_path / "runs",
+        settings=settings,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        clients=SimpleNamespace(call=call, settings=settings),
+        code=RunnerCode(lambda: (CodeWheel(wheel.name, digest, wheel),)),
+    )
+    runner.registry_credentials = None
+    inputs = LocalFileStorage(tmp_path / "inputs")
+    stores = []
+
+    def cas(region, prefix):
+        stores.append((region, prefix))
+        return inputs
+
+    runner._cas = cas
+    runner._save = AsyncMock()
+    typed = AwsBatchHandle(
+        job_id=uuid4(),
+        resources=Resources(vcpus=4, memory_mib=8192),
+        agent=AwsPhaseRecord(
+            region="us-east-2",
+            bucket="bucket",
+            instance_id="i-1",
+            allocation_id=uuid4(),
+        ),
+    )
+
+    await runner._submit_phase(typed, datetime.now(UTC))
+
+    [(operation, kwargs)] = submitted
+    assert operation == "submit_job"
+    environment = kwargs["containerOverrides"]["environment"]
+    assert {e["name"]: e["value"] for e in environment} == {
+        CODE_STORE_ENV: "s3://bucket/inputs",
+        CODE_WHEELS_ENV: f"{wheel.name}={digest}",
+    }
+    assert stores == [("us-east-2", "inputs")]
+    assert await inputs.get_bytes(digest) == wheel.read_bytes()
+
+
+async def test_a_worker_that_cannot_build_its_code_fails_the_aws_phase(tmp_path):
+    from ge_core.runner_code import CodeBundleUnavailable
+
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.staged_at = datetime.now(UTC)
+    typed.staged = True
+    typed.agent.job_name = None
+    runner._submit_phase = AsyncMock(
+        side_effect=CodeBundleUnavailable("this worker is not running from a checkout")
+    )
+    runner._fail = AsyncMock(return_value="failed")
+
+    assert await runner.status(runner._handle(typed)) == "failed"
+    runner._fail.assert_awaited_once_with(
+        typed,
+        "runner_code_unavailable",
+        error="this worker is not running from a checkout",
+    )

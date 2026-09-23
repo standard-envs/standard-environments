@@ -147,7 +147,6 @@ from ge_api.db.tables.run_groups import (
     RunGroupTask,
 )
 from ge_api.db.tables.run_purges import RunPurge, RunPurgeJobOutcome
-from ge_api.db.tables.runner_image_builds import RunnerImageBuild
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -249,7 +248,6 @@ __all__ = [
     "RelaySlot",
     "Review",
     "ReviewComment",
-    "RunnerImageBuild",
     "RunGroup",
     "RunGroupAttemptCurrentExecution",
     "RunGroupAttemptExecution",

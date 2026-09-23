@@ -48,7 +48,6 @@ from ge_api.db.tables import (
     JobEnv,
     JobSubmission,
     Model,
-    RunnerImageBuild,
     Trial,
     TrialReward,
 )
@@ -1648,44 +1647,6 @@ async def test_cancel_requested_job_is_never_claimed_for_launch(session, users) 
     await session.flush()
 
     assert await store.claim(session) is None
-
-
-async def test_a_job_behind_a_pending_build_is_not_claimed(session, users) -> None:
-    """233c-2b: the admission gate holds a stamped job until its digest's
-    build succeeds -- a pending or absent row must not admit it early."""
-    job = await store.enqueue(
-        session,
-        harbor_job_config={"jobs": []},
-        submitted_by="dev-contributor",
-    )
-    job.runner_contract_digest = "digest-pending"
-    await session.flush()
-
-    assert await store.claim(session) is None
-
-
-async def test_a_job_is_claimed_once_its_build_succeeds(session, users) -> None:
-    """233c-2b: a SUCCEEDED row for the exact wanted digest opens the gate."""
-    job = await store.enqueue(
-        session,
-        harbor_job_config={"jobs": []},
-        submitted_by="dev-contributor",
-    )
-    job.environment = "gcpbatch"
-    job.runner_contract_digest = "digest-ready"
-    session.add(
-        RunnerImageBuild(
-            contract_digest="digest-ready",
-            executor="beast_ssh",
-            status=RunStatus.SUCCEEDED,
-        )
-    )
-    await session.flush()
-
-    claimed = await store.claim(session)
-
-    assert claimed is not None
-    assert claimed.job_id == job.job_id
 
 
 async def test_cancel_intent_survives_worker_crash_without_duplicate_spend(
@@ -4977,38 +4938,6 @@ async def test_a_recovered_status_poll_clears_its_error_from_the_row(
     outcome = await service.poll(session, job)
     assert outcome.status is RunStatus.RUNNING
     assert job.last_error is None
-
-
-async def test_gcp_image_success_does_not_release_an_aws_job(session, users):
-    job = await store.enqueue(
-        session, harbor_job_config={"jobs": []}, submitted_by="dev-contributor"
-    )
-    job.environment = "awsbatch"
-    job.sandbox_vcpus = 2
-    job.sandbox_memory_mib = 4096
-    job.sandbox_disk_gib = 100
-    job.runner_contract_digest = "shared-contract"
-    session.add(
-        RunnerImageBuild(
-            contract_digest="shared-contract",
-            provider="gcpbatch",
-            executor="beast_ssh",
-            status=RunStatus.SUCCEEDED,
-        )
-    )
-    await session.flush()
-    assert await store.claim(session, environments=("awsbatch",)) is None
-    session.add(
-        RunnerImageBuild(
-            contract_digest="shared-contract",
-            provider="awsbatch",
-            executor="beast_ssh",
-            status=RunStatus.SUCCEEDED,
-        )
-    )
-    await session.flush()
-    claimed = await store.claim(session, environments=("awsbatch",))
-    assert claimed is not None and claimed.job_id == job.job_id
 
 
 async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(

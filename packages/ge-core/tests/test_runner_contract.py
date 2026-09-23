@@ -1,4 +1,5 @@
-"""426: the runner-contract digest (schema + Harbor pin) and its mismatch helpers."""
+"""The runner-image contract: the toolchain the image supplies, never the code,
+which each job ships itself (`ge_core.runner_code`)."""
 
 from __future__ import annotations
 
@@ -7,55 +8,50 @@ from pathlib import Path
 import pytest
 
 from ge_core import runner_contract
-from ge_core.gcp_batch.manifest import MANIFEST_SCHEMA_LABEL, manifest_schema_hash
 from ge_core.runner_contract import (
+    BOOTSTRAP_LABEL,
     HARBOR_COMMIT_LABEL,
-    RUNNER_CONTRACT_LABEL,
+    REQUIREMENTS_LABEL,
+    bootstrap_ingredient,
     contract_digest,
     contract_mismatch_reason,
-    contract_unknown_side,
     harbor_commit_ingredient,
     image_contract_digest,
     repo_root,
+    requirements_ingredient,
     runner_contract_digest,
     worker_runner_contract_digest,
 )
 
-#: Production shape: the labels `images/batch-runner/Dockerfile` bakes.
-_LIVE_GCP_LABELS = {
-    MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
-    HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
-    "ge.source_commit": "66b5410c4ac8b53085e18c7e192233a4299a6fcf",
-    "ge.built_at": "2026-09-16T23:33:51Z",
-    RUNNER_CONTRACT_LABEL: "a6803a9d93a8c204",
-}
+
+def _labels(**overrides: str) -> dict[str, str]:
+    """What `images/batch-runner/Dockerfile` bakes for this checkout."""
+    requirements = requirements_ingredient()
+    assert requirements is not None
+    return {
+        HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
+        REQUIREMENTS_LABEL: requirements,
+        BOOTSTRAP_LABEL: bootstrap_ingredient(),
+        "ge.source_commit": "66b5410c4ac8b53085e18c7e192233a4299a6fcf",
+        "ge.built_at": "2026-09-23T00:00:00Z",
+        **overrides,
+    }
 
 
-def test_the_digest_is_the_schema_and_the_harbor_pin_only() -> None:
+def test_the_digest_is_the_harbor_pin_the_lock_and_the_bootstrap() -> None:
+    requirements = requirements_ingredient()
+    assert requirements is not None
     expected = contract_digest(
-        manifest_schema=manifest_schema_hash(),
         harbor_commit=harbor_commit_ingredient(),
+        requirements=requirements,
+        bootstrap=bootstrap_ingredient(),
     )
     assert runner_contract_digest() == expected
     assert worker_runner_contract_digest() == expected
 
 
-def test_a_source_only_change_does_not_move_the_digest(monkeypatch) -> None:
-    """426: 22 merges since 09-10 touched runner sources without touching the
-    boundary; none of them may flip a lane to `rebuild_required`."""
-    before = runner_contract_digest()
-
-    def _no_reads(self: Path) -> bytes:
-        raise AssertionError(f"the contract read {self}")
-
-    monkeypatch.setattr(Path, "read_bytes", _no_reads)
-    assert runner_contract_digest() == before
-
-
-def test_a_schema_change_moves_the_digest(monkeypatch) -> None:
-    before = runner_contract_digest()
-    monkeypatch.setattr(runner_contract, "manifest_schema_hash", lambda: "0" * 16)
-    assert runner_contract_digest() != before
+def test_an_image_built_from_this_checkout_matches() -> None:
+    assert image_contract_digest(_labels()) == runner_contract_digest()
 
 
 def test_a_harbor_pin_change_moves_the_digest(monkeypatch) -> None:
@@ -64,26 +60,42 @@ def test_a_harbor_pin_change_moves_the_digest(monkeypatch) -> None:
     assert runner_contract_digest() != before
 
 
-def test_an_image_built_before_426_matches_from_its_ingredient_labels() -> None:
-    """The live GCP image carries an old-algorithm `ge.runner_contract`; the
-    ingredient labels alone decide, so it needs no rebuild."""
-    assert image_contract_digest(_LIVE_GCP_LABELS) == runner_contract_digest()
+def test_a_lock_change_moves_the_digest(monkeypatch) -> None:
+    before = runner_contract_digest()
+    monkeypatch.setattr(runner_contract, "requirements_ingredient", lambda: "0" * 16)
+    assert runner_contract_digest() != before
 
 
-def test_an_image_with_an_older_schema_label_is_behind() -> None:
-    labels = {**_LIVE_GCP_LABELS, MANIFEST_SCHEMA_LABEL: "2d1b4e740f99fb6f"}
-    image = image_contract_digest(labels)
+def test_a_bootstrap_change_moves_the_digest(monkeypatch) -> None:
+    before = runner_contract_digest()
+    monkeypatch.setattr(runner_contract, "bootstrap_ingredient", lambda: "0" * 16)
+    assert runner_contract_digest() != before
+
+
+def test_an_image_with_an_older_lock_is_behind() -> None:
+    image = image_contract_digest(_labels(**{REQUIREMENTS_LABEL: "2d1b4e740f99fb6f"}))
     assert image is not None and image != runner_contract_digest()
 
 
-def test_image_contract_is_unknown_without_both_ingredient_labels() -> None:
-    assert image_contract_digest({MANIFEST_SCHEMA_LABEL: "a" * 16}) is None
-    assert image_contract_digest({HARBOR_COMMIT_LABEL: "b" * 40}) is None
-    assert (
-        image_contract_digest({MANIFEST_SCHEMA_LABEL: "", HARBOR_COMMIT_LABEL: "b"})
-        is None
-    )
+def test_an_image_that_still_bakes_code_has_no_contract() -> None:
+    """The labels a pre-per-job image carries (187/426): schema plus Harbor."""
+    before = {
+        "ge.manifest_schema": "2d1b4e740f99fb6f",
+        HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
+        "ge.runner_contract": "a6803a9d93a8c204",
+    }
+    assert image_contract_digest(before) is None
     assert image_contract_digest({}) is None
+    assert image_contract_digest(_labels(**{BOOTSTRAP_LABEL: ""})) is None
+
+
+def test_the_lock_digest_ignores_annotations() -> None:
+    from ge_core.runner_code import requirements_digest
+
+    pinned = "anyio==4.12.0\nhttpx==0.28.1\n"
+    annotated = "# generated by uv\nhttpx==0.28.1\n    # via ge-core\nanyio==4.12.0\n"
+    assert requirements_digest(pinned) == requirements_digest(annotated)
+    assert requirements_digest(pinned) != requirements_digest("anyio==4.12.1\n")
 
 
 def test_repo_root_is_none_outside_any_checkout(tmp_path: Path) -> None:
@@ -108,8 +120,8 @@ def test_contract_mismatch_reason_is_none_on_a_match() -> None:
     assert reason is None
 
 
-def test_contract_mismatch_reason_is_none_when_the_image_label_is_absent() -> None:
-    """A pre-233c image: the schema-label check alone governs it."""
+def test_an_image_that_predates_per_job_code_is_refused() -> None:
+    """Launching it would run the code baked into it, not the worker's."""
     reason = contract_mismatch_reason(
         image_digest="repo@sha256:" + "a" * 64,
         image_contract=None,
@@ -117,7 +129,10 @@ def test_contract_mismatch_reason_is_none_when_the_image_label_is_absent() -> No
         source_commit=None,
         built_at=None,
     )
-    assert reason is None
+    assert reason is not None
+    assert reason.startswith("runner_image_behind_contract:")
+    assert "predates per-job runner code" in reason
+    assert "make build-batch-runner" in reason
 
 
 def test_contract_mismatch_reason_is_none_when_the_worker_digest_is_unknown() -> None:
@@ -148,24 +163,6 @@ def test_contract_mismatch_reason_names_both_digests_commit_and_built_at() -> No
     assert "abc1234" in reason
     assert "2026-09-01T00:00:00Z" in reason
     assert "make build-batch-runner" in reason
-
-
-def test_contract_unknown_side_names_the_worker_when_its_digest_is_missing() -> None:
-    assert (
-        contract_unknown_side(image_contract="abc123", worker_contract=None) == "worker"
-    )
-
-
-def test_contract_unknown_side_names_the_image_when_its_label_is_missing() -> None:
-    assert (
-        contract_unknown_side(image_contract=None, worker_contract="abc123") == "image"
-    )
-
-
-def test_contract_unknown_side_is_none_when_both_are_known() -> None:
-    assert (
-        contract_unknown_side(image_contract="abc123", worker_contract="abc123") is None
-    )
 
 
 def test_contract_mismatch_reason_tells_a_digest_pinned_setting_to_repoint() -> None:

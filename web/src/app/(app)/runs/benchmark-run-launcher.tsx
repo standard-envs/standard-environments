@@ -137,7 +137,6 @@ function BenchmarkRunLauncherIntent({
   const [runLane, setRunLane] = useState<RunLane | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
   const laneReadiness = useQuery({
@@ -251,7 +250,7 @@ function BenchmarkRunLauncherIntent({
         ? "Checking execution lane readiness…"
         : laneReadiness.error
           ? laneReadiness.error.message
-          : selectedLaneStatus?.ready || selectedLaneStatus?.rebuildRequired
+          : selectedLaneStatus?.ready
             ? null
             : (selectedLaneStatus?.reason ?? "Selected execution lane is unavailable.");
   const pageStart = page && page.items.length > 0 ? page.offset + 1 : 0;
@@ -274,7 +273,6 @@ function BenchmarkRunLauncherIntent({
     setIsSubmitting(false);
     setError(null);
     setLaunched(null);
-    setLaunchNotice(null);
   }, [controlledSelectionKey]);
 
   // 429: pre-fill from the registry default until the user edits the field; a
@@ -295,7 +293,6 @@ function BenchmarkRunLauncherIntent({
     idempotencyKey.current = null;
     setError(null);
     setLaunched(null);
-    setLaunchNotice(null);
     change();
   }
 
@@ -380,7 +377,6 @@ function BenchmarkRunLauncherIntent({
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
       setLaunched(group.groupId);
-      setLaunchNotice(group.notice ? "Run queued while the runner image is prepared automatically." : null);
       void Promise.all([
         queryClient.invalidateQueries({
           queryKey: ["run-groups", devUserId, datasetId],
@@ -699,7 +695,7 @@ function BenchmarkRunLauncherIntent({
                   aria-hidden="true"
                   className={lane.ready ? "text-ok" : "text-warn"}
                 >
-                  {lane.ready ? "ready" : lane.rebuildRequired ? "preparing image" : "unavailable"}
+                  {lane.ready ? "ready" : "unavailable"}
                 </span>
               </label>
             ))}
@@ -740,12 +736,6 @@ function BenchmarkRunLauncherIntent({
         </Button>
       </div>
 
-      {selectedLaneStatus?.rebuildRequired ? (
-        <p role="status" className="mb-2 font-mono text-[11px] text-warn">
-          Runner image preparation starts automatically. You can launch now; the run will wait until it is ready.
-        </p>
-      ) : null}
-
       {laneRefusal ? <p className="mb-2 font-mono text-[11px] text-warn">{laneRefusal}</p> : null}
 
       {!refusal && loadNoticeText ? (
@@ -766,7 +756,7 @@ function BenchmarkRunLauncherIntent({
       ) : null}
       {launched ? (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ok">
-          <span>{launchNotice ?? `Run group ${launched} launched.`}</span>
+          <span>{`Run group ${launched} launched.`}</span>
           <Link
             href={`/benchmarks/${datasetId}?view=runs&group=${launched}`}
             className="underline"

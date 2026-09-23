@@ -73,7 +73,6 @@ from ge_core.gcp_batch.manifest import (
     done_object,
     error_object,
     manifest_object,
-    manifest_schema_hash,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.gcp_batch.placement import (
@@ -105,10 +104,10 @@ from ge_core.ports.runner import (
     SettledPlacement,
 )
 from ge_core.ports.storage import ObjectStorage
+from ge_core.runner_code import CodeBundleUnavailable, RunnerCode
 from ge_core.runner_contract import (
     READINESS_CACHE_TTL_SECONDS,
     contract_mismatch_reason,
-    contract_unknown_side,
     image_contract_digest,
     worker_runner_contract_digest,
 )
@@ -318,6 +317,7 @@ class GcpBatchRunner:
         retry_delay: Callable[[int], float] = lambda attempt: (
             min(2.0, 0.25 * (2 ** (attempt - 1))) * _JITTER.uniform(0.8, 1.2)
         ),
+        code: RunnerCode | None = None,
     ) -> None:
         self._work_dir = Path(work_dir).resolve()
         self._work_dir.mkdir(parents=True, exist_ok=True)
@@ -332,8 +332,7 @@ class GcpBatchRunner:
         self._retry_sleep = retry_sleep
         self._retry_delay = retry_delay
         self._waiting_logged: set[tuple[UUID, str, int]] = set()
-        #: 187: the absent-label fail-open warning is logged once, not per submit.
-        self._schema_warning_logged = False
+        self._code = code or RunnerCode()
         #: 233a: digests whose provenance INFO line has already been logged.
         self._provenance_logged: set[str] = set()
         #: 233a review #3: digests whose non-ancestor WARNING has already
@@ -348,9 +347,6 @@ class GcpBatchRunner:
         #: 233c: (expiry, reason) for `contract_reason()` -- a readiness poll
         #: must not add a registry round trip per call.
         self._contract_reason_cache: tuple[float, str | None] | None = None
-        self.contract_cache_reset_at: datetime | None = None
-        #: `finished_at` of the newest succeeded build the API side has applied.
-        self.contract_cache_marker: datetime | None = None
         #: 233a: {digest, source_commit, source_branch, built_at,
         #: contract_mismatch} of the last runner image resolved -- read-only
         #: introspection, not a gate.
@@ -382,8 +378,8 @@ class GcpBatchRunner:
             return reference
 
     async def _runner_image(self) -> str:
-        """187: the digest every phase launches, refused when its baked schema
-        label disagrees with this worker's `PhaseManifest`."""
+        """The digest every phase launches, refused when the image's toolchain
+        is not the one this worker's code expects."""
         reference = self._settings.runner_image
         assert reference
         digest = await self._resolve_image(reference)
@@ -393,7 +389,9 @@ class GcpBatchRunner:
             # Codex review round 1 #4: an unresolvable tag is unknown, never
             # a re-read of whatever the last resolved digest recorded.
             self.runner_image_info = None
-            logger.warning("runner image schema not checked: %s unresolved", reference)
+            logger.warning(
+                "runner image contract not checked: %s unresolved", reference
+            )
             return digest
         if self.runner_image_info is None or self.runner_image_info["digest"] != digest:
             # 233a review round 3 #1: never let a stale record from a
@@ -406,9 +404,10 @@ class GcpBatchRunner:
                 "built_at": None,
                 "contract_mismatch": None,
             }
-        schema_readable = await self._check_manifest_schema(reference, digest)
-        if schema_readable:
-            await self._check_source_commit(reference, digest)
+        await self._check_source_commit(reference, digest)
+        mismatch = self.runner_image_info.get("contract_mismatch")
+        if mismatch is not None:
+            raise GcpBatchRefused(mismatch)
         return digest
 
     async def _check_source_commit(self, reference: str, digest: str) -> None:
@@ -472,16 +471,13 @@ class GcpBatchRunner:
     async def _contract_mismatch(
         self, digest: str, labels: dict[str, str], source_commit: str | None
     ) -> str | None:
-        """233c: `runner_image_behind_contract`, or `None`; logs the unknown
-        side once per digest. Hashing the checkout stays off the event loop."""
+        """233c: `runner_image_behind_contract`, or `None`; logs an unknown
+        worker side once per digest. Reading the lock stays off the event loop."""
         image_contract = image_contract_digest(labels)
         worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
-        side = contract_unknown_side(
-            image_contract=image_contract, worker_contract=worker_contract
-        )
-        if side is not None and digest not in self._contract_unknown_logged:
+        if worker_contract is None and digest not in self._contract_unknown_logged:
             self._contract_unknown_logged.add(digest)
-            logger.info("runner contract not compared for %s: %s unknown", digest, side)
+            logger.info("runner contract not compared for %s: worker unknown", digest)
         return contract_mismatch_reason(
             image_digest=digest,
             image_contract=image_contract,
@@ -493,17 +489,17 @@ class GcpBatchRunner:
         )
 
     async def contract_reason(self) -> str | None:
-        """233c: the readiness-only `runner_image_behind_contract` reason, or
-        `None`; schema incompatibility also requests the automatic rebuild."""
+        """233c: the `runner_image_behind_contract` reason readiness shows, or
+        `None`; cached so a readiness poll adds no registry round trip."""
         now = _monotonic()
         cached = self._contract_reason_cache
         if cached is not None and cached[0] > now:
             return cached[1]
         try:
             await self._runner_image()
-            reason = (self.runner_image_info or {}).get("contract_mismatch")
+            reason = None
         except GcpBatchRefused as exc:
-            reason = f"runner_image_behind_contract: {exc}"
+            reason = str(exc)
         except Exception as exc:  # Codex review round 1 #2: never 500 readiness
             logger.warning(
                 "gcpbatch contract probe failed: %s: %s", type(exc).__name__, exc
@@ -512,57 +508,11 @@ class GcpBatchRunner:
         self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
 
-    def adopt_runner_image(self, reference: str) -> None:
-        self._settings = self._settings.model_copy(update={"runner_image": reference})
-        self.reset_contract_cache()
-
-    def reset_contract_cache(self) -> None:
-        """233c-2: called once a runner-image build succeeds, so the next
-        readiness poll re-reads labels instead of the stale cached reason."""
-        self._contract_reason_cache = None
-        self.contract_cache_reset_at = datetime.now(UTC)
-        clients = self._clients
-        forget = getattr(getattr(clients, "images", None), "forget", None)
-        if forget is not None:  # round 2: the resolver caches the tag for 300 s too
-            forget(self._settings.runner_image)
-
-    async def _check_manifest_schema(self, reference: str, digest: str) -> bool:
-        """`False` when the registry read itself failed (an outage, not just
-        an absent/mismatched label) -- 233a review #3: the caller skips a
-        redundant provenance read for this digest rather than repeating it."""
-        clients = await self._c()
-        if clients.images is None:
-            return True
-        check = getattr(clients.images, "manifest_schema_hash_for", None)
-        if check is None:
-            return True  # an older ImageResolver implementation: nothing to compare
-        try:
-            remote_hash = await check(digest)
-        except (ImageResolveError, ValueError) as exc:
-            logger.warning("runner image schema not checked: %s", exc)
-            return False
-        if remote_hash is None:
-            if not self._schema_warning_logged:
-                self._schema_warning_logged = True
-                logger.warning(
-                    "runner image %s has no ge.manifest_schema label; "
-                    "assuming a pre-187 image and proceeding",
-                    reference,
-                )
-            return True
-        if remote_hash == manifest_schema_hash():
-            return True
-        raise GcpBatchRefused(
-            f"runner image {digest} was built for a different manifest schema "
-            f"(image {remote_hash}, worker {manifest_schema_hash()}); deploy matching "
-            "ge-core for worker and image, e.g. rebuild the image from this checkout: "
-            f"GE_BATCH_REGISTRY={_registry_hint(reference)} "
-            "DOCKER_HOST=ssh://beast make build-batch-runner"
-            + (
-                "; then point GE_GCPBATCH__RUNNER_IMAGE at the newly pushed image"
-                if "@sha256:" in reference
-                else ""
-            )
+    async def _code_env(self) -> dict[str, str]:
+        """Ship this worker's wheels to the batch CAS the VM already reads."""
+        store = f"gs://{self._settings.bucket}"
+        return await self._provider_action(
+            "cas.code", lambda clients: self._code.env(clients.batch_cas, store)
         )
 
     async def _platform_images(self) -> dict[str, str]:
@@ -935,6 +885,7 @@ class GcpBatchRunner:
         skip_quota_check: bool = False,
         runner_image: str | None = None,
         boot_disk_gb: int | None = None,
+        code_env: dict[str, str] | None = None,
     ) -> BatchJobRequest:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
@@ -965,7 +916,7 @@ class GcpBatchRunner:
             image=runner_image,
             args=args,
             secret_env={SECRET_ENV_NAME: secret_version},
-            plain_env={"GE_RUNNER_IMAGE": runner_image},
+            plain_env={"GE_RUNNER_IMAGE": runner_image, **(code_env or {})},
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb or s.boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -1564,19 +1515,26 @@ class GcpBatchRunner:
     ) -> RunHandle:
         try:
             runner_image = await self._runner_image()
-        except GcpBatchRefused as exc:
+            code_env = await self._code_env()
+        except (GcpBatchRefused, CodeBundleUnavailable) as exc:
             if hold is not None:
                 await self._release_reservation(hold.name, zone=hold.zone)
+            reason = (
+                "runner_image_stale"
+                if isinstance(exc, GcpBatchRefused)
+                else "runner_code_unavailable"
+            )
             return await self._terminal(
                 typed,
                 RunStatus.FAILED,
                 str(exc),
-                failure=(typed.phase.value, "runner_image_stale", False),
+                failure=(typed.phase.value, reason, False),
             )
         request = self._job_request(
             typed.job_id,
             typed.phase,
             runner_image=runner_image,
+            code_env=code_env,
             secret_version=await self._secret_version(typed),
             machine_type=hold.machine_type if hold else position.machine_type,
             boot_image=self._boot_image_of(typed),
@@ -1777,8 +1735,8 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
-        # 187: refused before any manifest is written or Batch job created;
-        # `_create` repeats the check for every later phase's own resolution.
+        # A stale toolchain is refused before any manifest is written or Batch
+        # job created; `_create` repeats the check for every later phase.
         await self._runner_image()
 
         regrade = _foreign_regrade_reference(spec.harbor_job_config)
@@ -2884,18 +2842,6 @@ async def _notify_ended(
         next_candidate_index=next_candidate_index,
     )
     return _settled_or_none(chosen)
-
-
-def _registry_hint(reference: str) -> str:
-    """`host/project/repo` prefix for the 187 rebuild hint -- what `--registry`
-    takes, mirroring the Makefile's own derivation from the runner image tag."""
-    named = reference.partition("@")[0]  # a digest reference has no tag to split
-    host, sep, path = named.partition("/")
-    if not sep:
-        return reference
-    repo = path.rpartition(":")[0] if ":" in path.rsplit("/", 1)[-1] else path
-    prefix = "/".join(repo.split("/")[:-1])
-    return f"{host}/{prefix}" if prefix else host
 
 
 def _network_path(name: str | None) -> str | None:

@@ -22,10 +22,7 @@ from ge_core.adapters.s3_storage import S3Storage, copy_bundle
 from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
-from ge_core.aws_batch.image_schema import (
-    check_manifest_schema,
-    read_runner_image_labels,
-)
+from ge_core.aws_batch.image_schema import read_runner_image_labels
 from ge_core.aws_batch.journal import S3AllocationJournal
 from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
@@ -55,7 +52,6 @@ from ge_core.gcp_batch.manifest import (
     SecretPayload,
     done_object,
     manifest_object,
-    manifest_schema_hash,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.registry import RegistryImageResolver
@@ -64,10 +60,10 @@ from ge_core.models.sandbox_images import require_registry_digest
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
+from ge_core.runner_code import CodeBundleUnavailable, RunnerCode
 from ge_core.runner_contract import (
     READINESS_CACHE_TTL_SECONDS,
     contract_mismatch_reason,
-    contract_unknown_side,
     image_contract_digest,
     worker_runner_contract_digest,
 )
@@ -127,15 +123,17 @@ class AwsBatchRunner:
         storage: ObjectStorage,
         clients: AwsClients | None = None,
         journal: AllocationJournal | None = None,
+        code: RunnerCode | None = None,
     ) -> None:
         self.work_dir, self.settings, self.storage = Path(work_dir), settings, storage
+        self._code = code or RunnerCode()
         self.clients = clients or AwsClients(settings)
         self.fleet = AwsFleetClient(self.clients)
         self.regions = {r.region: r for r in settings.regions if r.enabled}
         self.home = self.regions.get(settings.home_region)
         self._handles: dict[UUID, AwsBatchHandle] = {}
         self._allocation_journal = journal
-        self._schema_checked = False
+        self._image_checked = False
         #: 233a review #4: per enabled region -- regions may pin different
         #: digests. {digest, source_commit, source_branch, built_at} each.
         self.runner_image_info: dict[str, dict[str, str | None]] = {}
@@ -152,8 +150,6 @@ class AwsBatchRunner:
         #: own read-only probe -- a readiness poll must not add a per-request
         #: registry round trip.
         self._contract_reasons_cache: tuple[float, list[str]] | None = None
-        #: `finished_at` of the newest succeeded build the API side has applied.
-        self.contract_cache_marker: datetime | None = None
         #: One token source per lane: every registry read and mint shares its
         #: cached pull token instead of impersonating the puller again.
         self._token_source = (
@@ -266,9 +262,9 @@ class AwsBatchRunner:
                 await self.registry_credentials.ensure(
                     region.region, region.registry_secret_arn
                 )
-        if not self._schema_checked:
-            # 229a #7: refuse a runner image whose baked schema disagrees,
-            # the way the GCP lane does before launch.
+        if not self._image_checked:
+            # Refuse a runner image whose toolchain disagrees, the way the
+            # GCP lane does before launch.
             assert self._token_source is not None
             source = self._token_source
 
@@ -276,15 +272,22 @@ class AwsBatchRunner:
                 return (await source()).value
 
             images = RegistryImageResolver(token=token)
-            # 229a #7 / 233b: every enabled region's image is checked once per
-            # digest; 233a: those labels feed provenance with no second read.
+            # 233b: every enabled region's image is read once per digest, and
+            # 233a: those labels feed provenance with no second read.
             labels_by_digest: dict[str, dict[str, str] | None] = {}
             for _, runner_image, digest in _unique_runner_images(self.regions):
-                labels_by_digest[digest] = await check_manifest_schema(
+                labels_by_digest[digest] = await read_runner_image_labels(
                     images, runner_image
                 )
             await self._surface_runner_image_provenance(labels_by_digest)
-            self._schema_checked = True
+            mismatches = [
+                reason
+                for entry in self.runner_image_info.values()
+                if (reason := entry.get("contract_mismatch")) is not None
+            ]
+            if mismatches:
+                raise ValueError("; ".join(mismatches))
+            self._image_checked = True
 
     async def _surface_runner_image_provenance(
         self, by_digest: dict[str, dict[str, str] | None]
@@ -345,12 +348,9 @@ class AwsBatchRunner:
             self._provenance_warned.add(digest)
             logger.warning("%s: %s", image, warning)
         image_contract = image_contract_digest(labels)
-        side = contract_unknown_side(
-            image_contract=image_contract, worker_contract=worker_contract
-        )
-        if side is not None and digest not in self._contract_unknown_logged:
+        if worker_contract is None and digest not in self._contract_unknown_logged:
             self._contract_unknown_logged.add(digest)
-            logger.info("runner contract not compared for %s: %s unknown", image, side)
+            logger.info("runner contract not compared for %s: worker unknown", image)
         return {
             "digest": image,
             "source_commit": image_commit,
@@ -378,21 +378,6 @@ class AwsBatchRunner:
         self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
         return reasons
 
-    def adopt_runner_image(self, reference: str) -> None:
-        self.regions = {
-            name: region.model_copy(update={"runner_image": reference})
-            for name, region in self.regions.items()
-        }
-        self.home = self.regions.get(self.settings.home_region)
-        self.reset_contract_cache()
-
-    def reset_contract_cache(self) -> None:
-        """233c-2: called once a runner-image build succeeds. Clears the
-        readiness cache *and* the one-shot `ensure_ready()` schema gate (233a/
-        229a) so a rebuilt image is re-read without a worker restart."""
-        self._contract_reasons_cache = None
-        self._schema_checked = False
-
     async def _probe_contract_reasons(self) -> list[str]:
         """One label read per distinct digest via the Artifact Registry
         resolver; fail-open on any setup or transport error (round 1 #2)."""
@@ -412,29 +397,17 @@ class AwsBatchRunner:
                 labels = await read_runner_image_labels(images, runner_image)
                 if labels is None:
                     continue
-                schema = labels.get("ge.manifest_schema")
-                if schema is not None and schema != manifest_schema_hash():
-                    reasons.append(
-                        f"runner_image_behind_contract: {runner_image} manifest schema "
-                        f"{schema} differs from worker {manifest_schema_hash()}"
-                    )
-                    continue
-                image_contract = image_contract_digest(labels)
-                side = contract_unknown_side(
-                    image_contract=image_contract, worker_contract=worker_contract
-                )
-                if side is not None:
+                if worker_contract is None:
                     if digest not in self._contract_unknown_logged:
                         self._contract_unknown_logged.add(digest)
                         logger.info(
-                            "runner contract not compared for %s: %s unknown",
+                            "runner contract not compared for %s: worker unknown",
                             runner_image,
-                            side,
                         )
                     continue
                 reason = contract_mismatch_reason(
                     image_digest=runner_image,
-                    image_contract=image_contract,
+                    image_contract=image_contract_digest(labels),
                     worker_contract=worker_contract,
                     source_commit=build_info.validate_commit(
                         labels.get(SOURCE_COMMIT_LABEL)
@@ -992,7 +965,12 @@ class AwsBatchRunner:
             typed.error = "AWS input staging is incomplete"
             return self._handle(typed)
         if record.job_name is None:
-            await self._submit_phase(typed, deadline)
+            try:
+                await self._submit_phase(typed, deadline)
+            except CodeBundleUnavailable as exc:
+                return await self._fail(
+                    typed, "runner_code_unavailable", error=str(exc)
+                )
             return self._handle(typed)
         response = await self.clients.call(
             "batch", record.region, "describe_jobs", jobs=[record.job_name]
@@ -1062,6 +1040,10 @@ class AwsBatchRunner:
                 record.region, config.registry_secret_arn
             )
         assert self.settings.registry is not None
+        # The phase role reads `inputs/` already, so the wheels need no new grant.
+        code_env = await self._code.env(
+            self._cas(record.region, "inputs"), f"s3://{config.bucket}/inputs"
+        )
         record.submission_name = f"ge-{typed.job_id}-{typed.phase.value}"
         record.submission_intended = True
         await self._save(typed)
@@ -1098,6 +1080,9 @@ class AwsBatchRunner:
                     self.settings.registry.puller_service_account,
                     "--start-deadline",
                     deadline.isoformat(),
+                ],
+                "environment": [
+                    {"name": name, "value": value} for name, value in code_env.items()
                 ],
                 "resourceRequirements": [
                     {"type": "VCPU", "value": str(typed.resources.vcpus)},
