@@ -34,6 +34,7 @@ from ge_api.schemas import (
     DatasetDetail,
     DatasetFacets,
     DatasetFacetValue,
+    DatasetLeaderboardPage,
     DatasetPage,
     DatasetRead,
     DatasetTaskRead,
@@ -45,6 +46,7 @@ from ge_api.services.dataset_filters import (
     matching_members,
     publication_conditions,
 )
+from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.dataset_reads import (
     PublicationRow,
     get_publication,
@@ -339,6 +341,38 @@ async def get_dataset(
             DatasetComponentRead.model_validate(component)
             for component in found.components
         ],
+    )
+
+
+@router.get(
+    "/{dataset_id}/leaderboard",
+    response_model=DatasetLeaderboardPage,
+    summary="Complete community benchmark rounds",
+)
+async def get_dataset_leaderboard(
+    _principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    dataset_id: UUID,
+    limit: Annotated[int, Query(ge=1)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DatasetLeaderboardPage:
+    """Strictly comparable full-coverage rounds; contributor identity is absent."""
+    if not await publication_exists(session, dataset_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
+        )
+    limit = min(limit, settings.max_page_size)
+    leaderboard = await dataset_leaderboard(
+        session, dataset_id, limit=limit, offset=offset
+    )
+    return DatasetLeaderboardPage(
+        items=leaderboard.rows,
+        total=leaderboard.total,
+        limit=limit,
+        offset=offset,
+        dataset_id=dataset_id,
+        task_count=leaderboard.task_count,
     )
 
 
