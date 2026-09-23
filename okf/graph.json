@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T05:07:23.833757+00:00",
+    "extracted_at": "2026-09-23T11:45:54.007987+00:00",
     "root_path": ".",
     "node_count": 379,
     "edge_count": 916,
@@ -220,7 +220,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cec309840a08ee3b86b07aa520863b07fdc8e559c73dc1cd781e37c288a334d4",
+        "sha256": "019e13eac249ff0c77f6ffc4ca1272757f39f0bc4f89da1c2b3eaa5dbd34b959",
         "word_count": 1001,
         "verified_count": 1
       }
@@ -620,8 +620,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "97b5d279a8b3ec817e634ef5834a74e790a3df2debb2ed8e2aa76a4be332da31",
-        "word_count": 2786,
+        "sha256": "38cbaafab00fb2f1139f9d9b725347a587680db2733922bb6e501f5534634d4e",
+        "word_count": 2819,
         "verified_count": 1
       }
     },
@@ -702,8 +702,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3130e2061542b631475cdacdf8454744604f81eb018b7f19449c15180d21e0eb",
-        "word_count": 2989,
+        "sha256": "6c4f58f02e7289117fe2982596f114ad223cca0b1f650de43a5fd89a6e607209",
+        "word_count": 3038,
         "verified_count": 1
       }
     },
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "682a40399b8c0fd36774f131b3c75db4edf5b2b26a79ea586902fe6648b4e0a9",
+        "sha256": "a648961aae5dc1c57db2370061e0252209a4bd8af56788f6538ca17fcbd1c9c6",
         "word_count": 6583,
         "verified_count": 1
       }
@@ -12464,7 +12464,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 147,
+        "line_number": 150,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -12479,7 +12479,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 147,
+        "line_number": 150,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -13061,7 +13061,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 364,
+        "line_number": 369,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13075,7 +13075,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 364,
+        "line_number": 369,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13089,7 +13089,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 403,
+        "line_number": 408,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
