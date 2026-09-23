@@ -926,6 +926,43 @@ async def test_platform_gateway_freezes_the_resolved_channel_and_still_refuses_u
     )
 
 
+async def test_platform_route_keeps_openrouters_deepseek_namespace(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """460 review: the roster's platform route offers OpenRouter's DeepSeek
+    models as bare `deepseek/<id>` targets; the native row (a key of its own)
+    must not capture them."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="terminus-2")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "terminus-2", "provider_model_id": "deepseek/deepseek-chat"}
+            ],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {"name": "terminus-2", "model_name": "openai/openrouter/deepseek/deepseek-chat"}
+    ]
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.funding_route == "platform"
+    assert route.model == "openrouter/deepseek/deepseek-chat"
+
+
 async def test_active_legacy_job_without_a_frozen_channel_still_dedupes(
     client, api_app, session, task, tmp_path
 ) -> None:

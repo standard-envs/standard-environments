@@ -54,8 +54,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Restores the CheaperInference-only CHECK, refused while a DeepSeek route
-    exists; Postgres cannot drop an enum value, so 'deepseek' stays a label."""
+    """Restores the CheaperInference-only CHECK; refused while DeepSeek credentials
+    or routes exist, and 'deepseek' stays a label (no DROP VALUE), as 118 did."""
+    op.execute(
+        """
+        DO $$ BEGIN
+          IF EXISTS (
+            SELECT 1 FROM user_credentials WHERE provider::text = 'deepseek'
+          ) THEN
+            RAISE EXCEPTION 'cannot downgrade: DeepSeek credentials exist';
+          END IF;
+        END $$
+        """
+    )
     op.drop_constraint(op.f(_CONSTRAINT), "job_gateway_routes", type_="check")
     op.create_check_constraint(
         op.f(_CONSTRAINT),

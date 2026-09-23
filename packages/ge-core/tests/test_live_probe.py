@@ -5,10 +5,12 @@ import pytest
 
 from ge_core.credentials.live_probe import (
     ANTHROPIC_OAUTH_BETA,
+    LIVE_PROBES,
     ProbeVerdict,
     probe_credential,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
 
 
 def _client(status: int, seen: list[httpx.Request]) -> httpx.AsyncClient:
@@ -123,3 +125,21 @@ async def test_cheaperinference_probe_distinguishes_auth_rejection_from_outage(
         )
 
     assert result is not None and result.verdict is verdict
+
+
+async def test_deepseek_probe_reads_the_rows_catalog_endpoint() -> None:
+    """460 review: a revoked DeepSeek key must fail preflight, not the VM."""
+    seen: list[httpx.Request] = []
+    async with _client(401, seen) as http:
+        result = await probe_credential(
+            CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, "ds-key", http=http
+        )
+    assert result is not None and result.verdict is ProbeVerdict.REJECTED
+    assert seen[0].url == "https://api.deepseek.com/models"
+    assert seen[0].headers["authorization"] == "Bearer ds-key"
+
+
+def test_every_litellm_byok_row_has_a_live_probe() -> None:
+    for row in MODEL_PROVIDERS.values():
+        if row.delivery is DeliveryMode.LITELLM_BYOK and row.credential_kinds:
+            assert (row.credential_provider, CredentialKind.API_KEY) in LIVE_PROBES

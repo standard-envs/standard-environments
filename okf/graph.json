@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T23:54:13.192333+00:00",
+    "extracted_at": "2026-09-23T00:33:13.668457+00:00",
     "root_path": ".",
     "node_count": 377,
     "edge_count": 914,
@@ -702,8 +702,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7c5fece13bcf4a7a53433caea20a953cb270784b91442ffe891207fa1eaec579",
-        "word_count": 2840,
+        "sha256": "3e2c8f0e8ffbd12e5a5dcf75dc06cb684b3b26597256413620787ba3e2287d5f",
+        "word_count": 2950,
         "verified_count": 1
       }
     },
@@ -13023,7 +13023,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 348,
+        "line_number": 358,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13037,7 +13037,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 348,
+        "line_number": 358,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13051,7 +13051,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 387,
+        "line_number": 397,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

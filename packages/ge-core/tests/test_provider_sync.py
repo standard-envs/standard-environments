@@ -1,10 +1,5 @@
-"""460: the generalized sync over `MODEL_PROVIDERS` / `PLATFORM_GATEWAY_PROVIDERS`.
-
-`sync_provider_catalog("cheaperinference", ...)` must be byte-for-byte what
-`sync_cheaperinference_catalog` already produces (proved below by running the
-same fixtures through both); DeepSeek and any future static-priced row run
-the new path this file also covers.
-"""
+"""460: the generalized sync over `MODEL_PROVIDERS`; the CheaperInference path
+must stay byte-for-byte what `sync_cheaperinference_catalog` produced."""
 
 from __future__ import annotations
 

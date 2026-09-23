@@ -12,12 +12,13 @@ from enum import StrEnum
 import httpx
 
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 
 ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
 PROBE_TIMEOUT_SECONDS = 10.0
-CHEAPERINFERENCE_MODELS_URL = "https://api.cheaperinference.com/v1/models"
 
 
 class ProbeVerdict(StrEnum):
@@ -76,26 +77,39 @@ async def probe_anthropic_oauth(secret: str, http: httpx.AsyncClient) -> ProbeRe
     )
 
 
-async def probe_cheaperinference_api_key(
-    secret: str, http: httpx.AsyncClient
-) -> ProbeResult:
-    try:
-        response = await http.get(
-            CHEAPERINFERENCE_MODELS_URL,
-            headers={"Authorization": f"Bearer {secret}"},
-            timeout=PROBE_TIMEOUT_SECONDS,
+def _bearer_catalog_probe(url: str) -> Probe:
+    """An OpenAI-compatible provider's catalog read, on its row's endpoint (460)."""
+
+    async def probe(secret: str, http: httpx.AsyncClient) -> ProbeResult:
+        try:
+            response = await http.get(
+                url,
+                headers={"Authorization": f"Bearer {secret}"},
+                timeout=PROBE_TIMEOUT_SECONDS,
+            )
+        except httpx.HTTPError as exc:
+            return ProbeResult(ProbeVerdict.UNAVAILABLE, type(exc).__name__)
+        return _verdict_for(response)
+
+    return probe
+
+
+def _byok_catalog_probes() -> dict[tuple[CredentialProvider, CredentialKind], Probe]:
+    """One probe per ``LITELLM_BYOK`` row, from the gateway table's endpoint."""
+    probes: dict[tuple[CredentialProvider, CredentialKind], Probe] = {}
+    for row in MODEL_PROVIDERS.values():
+        if row.delivery is not DeliveryMode.LITELLM_BYOK or not row.credential_kinds:
+            continue
+        gateway = PLATFORM_GATEWAY_PROVIDERS[row.id]
+        probes[(row.credential_provider, CredentialKind.API_KEY)] = (
+            _bearer_catalog_probe(f"{gateway.api_base}{gateway.catalog_path}")
         )
-    except httpx.HTTPError as exc:
-        return ProbeResult(ProbeVerdict.UNAVAILABLE, type(exc).__name__)
-    return _verdict_for(response)
+    return probes
 
 
 #: The registry: add a row here, never a branch at the call site.
 LIVE_PROBES: dict[tuple[CredentialProvider, CredentialKind], Probe] = {
-    (
-        CredentialProvider.CHEAPERINFERENCE,
-        CredentialKind.API_KEY,
-    ): probe_cheaperinference_api_key,
+    **_byok_catalog_probes(),
     (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY): probe_anthropic_api_key,
     (
         CredentialProvider.ANTHROPIC,

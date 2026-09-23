@@ -963,6 +963,49 @@ def test_a_deepseek_byok_route_passes_the_funding_route_check(
         engine.dispose()
 
 
+def test_deepseek_enum_downgrade_is_refused_while_credentials_exist(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"deepseek-migration-{uuid4()}"
+    credential_id = uuid4()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO user_credentials "
+                    "(credential_id,user_id,provider,kind,label,secret_ref,"
+                    "fingerprint,hint) "
+                    "VALUES (:id,:user,'deepseek','api_key','migration guard',"
+                    "'opaque','fingerprint','sk-...test')"
+                ),
+                {"id": credential_id, "user": user_id},
+            )
+
+        # 460 review: as 118 does for OpenRouter, a stored DeepSeek credential
+        # refuses the downgrade an older binary could not deserialize.
+        with pytest.raises(sa.exc.DBAPIError, match="DeepSeek credentials exist"):
+            command.downgrade(config, "462a1b2c3d4e")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM user_credentials WHERE credential_id=:id"),
+                {"id": credential_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_live_claude_model_shape_reaches_the_database(migrated_database: str) -> None:
     """A current OAuth alias is accepted without admitting another CLI's model."""
     sync_url = migrated_database.replace("+asyncpg", "+psycopg")
