@@ -128,8 +128,12 @@ export function credentialListingRefusal(
     // A fresh listing is the whole account (Codex r3): the selected model
     // must still be in it and available.
     if (listing.freshness === "fresh" && target.providerModelId) {
+      // A byok gateway target stores the Harbor name; a native target the
+      // provider's own id (Codex, 488). Either names the same listed model.
       const listed = listing.items.find(
-        (model) => model.harborModelName === target.providerModelId,
+        (model) =>
+          model.harborModelName === target.providerModelId ||
+          model.providerModelId === target.providerModelId,
       );
       if (!listed) {
         return `${label}: ${target.providerModelId} is no longer in this account's catalog`;
@@ -384,7 +388,10 @@ export function withSatisfyingCredential(
   agent: AgentRosterEntry | undefined,
   target: RunTargetSelection,
 ): RunTargetSelection {
-  if (!agent || target.gateway === "litellm" || target.credentialId) return target;
+  if (!agent || target.credentialId) return target;
+  // The effective route, not the optional `gateway` field: a self-hosted alias
+  // is a gateway route without it (Codex, 488).
+  if (agentUsesGatewayRoute(agent, target.providerModelId, target.gateway)) return target;
   const credentialId = agent.satisfyingCredentialId;
   if (!credentialId) return target;
   return {

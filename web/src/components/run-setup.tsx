@@ -258,7 +258,7 @@ export function resolveRunTargets(
   );
 }
 
-function withRosterCredentials(
+export function withRosterCredentials(
   roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
 ): readonly RunTargetSelection[] {

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T18:12:55.274241+00:00",
+    "extracted_at": "2026-09-23T18:31:08.340267+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -615,13 +615,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-23T18:12:54Z",
+      "timestamp": "2026-09-23T18:31:07Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b930c0f2ecf0c9f2bfe7080b1948210bf97f09bfc8cc3620cfbd0e4bf277c9c5",
-        "word_count": 2838,
+        "sha256": "0b55fb48378b10854898540422c7bde6fa5835d58aabbcee47c381c085307022",
+        "word_count": 2856,
         "verified_count": 1
       }
     },
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-23T18:12:54Z",
+      "timestamp": "2026-09-23T18:31:07Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "09a1d1f70b77dff2d393f9daf1a79b53b968c8fc4023fbc4d688da6ff6a33f7b",
-        "word_count": 6688,
+        "sha256": "8d0b63b0841d770169a8d173d304ac53bc9b158b6442e144e67f9bcdc26117c2",
+        "word_count": 6723,
         "verified_count": 1
       }
     },
@@ -12590,7 +12590,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 152,
+        "line_number": 153,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -12605,7 +12605,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 152,
+        "line_number": 153,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -13445,7 +13445,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 480,
+        "line_number": 483,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13459,7 +13459,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 481,
+        "line_number": 484,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13474,7 +13474,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 482,
+        "line_number": 485,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13488,7 +13488,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 482,
+        "line_number": 485,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13502,7 +13502,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 492,
+        "line_number": 495,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13516,7 +13516,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 591,
+        "line_number": 594,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
