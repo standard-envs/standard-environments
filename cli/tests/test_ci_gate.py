@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.ci_test_paths import shard_paths
+from scripts.ci_test_paths import collected_weights, shard_paths
 from scripts.ci_test_plan import plan
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,12 +63,44 @@ def test_shards_are_balanced_by_test_count_not_by_file_position(tmp_path):
     assert shards == [shard_paths([str(tmp_path)], index, 2) for index in range(2)]
 
 
+def test_shard_weights_come_from_pytest_collection_when_given(tmp_path):
+    # Static fallback counts nested (class) tests; a collection listing wins over it.
+    (tmp_path / "test_class.py").write_text(
+        "class TestOne:\n    def test_a(self): pass\n    def test_b(self): pass\n"
+    )
+    (tmp_path / "test_params.py").write_text("def test_p(): pass\n")
+    (tmp_path / "test_plain.py").write_text("def test_x(): pass\ndef test_y(): pass\n")
+
+    static = [shard_paths([str(tmp_path)], index, 2) for index in range(2)]
+    assert sorted(len(s) for s in static) == [1, 2]
+    assert str(tmp_path / "test_class.py") not in static[1]  # two nested tests
+
+    listing = "".join(f"{tmp_path}/test_params.py::test_p[{i}]\n" for i in range(9))
+    listing += f"{tmp_path}/test_plain.py::test_x\n"
+    listing += f"{tmp_path}/test_class.py::TestOne::test_a\n"
+    listing += "9 deselected in 0.1s\n"
+    weights = collected_weights(listing)
+    assert weights == {
+        f"{tmp_path}/test_params.py": 9,
+        f"{tmp_path}/test_plain.py": 1,
+        f"{tmp_path}/test_class.py": 1,
+    }
+    weighted = [
+        shard_paths([str(tmp_path)], index, 2, weights=weights) for index in range(2)
+    ]
+    assert weighted[0] == [str(tmp_path / "test_params.py")]
+    assert len(weighted[1]) == 2
+
+
 def test_the_workflow_takes_the_shard_count_from_the_plan():
     job = workflow()["jobs"]["python-tests"]
     command = next(
         step["run"] for step in job["steps"] if step.get("name") == "Python tests"
     )
     assert "--count '${{ matrix.shard_count }}'" in command
+    assert "--collect-only -q" in command
+    assert "--collected test-results/collected.txt" in command
+    assert command.count('-m "$MARKS"') == 2
     api = [row for row in plan([], full=True)["matrix"]["include"] if "shard" in row]
     assert [row["shard"] for row in api] == list(range(len(api)))
     assert {row["shard_count"] for row in api} == {len(api)}
