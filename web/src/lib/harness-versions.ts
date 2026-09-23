@@ -1,0 +1,92 @@
+import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+
+/** Group i takes each harness's i-th card: one run group never holds two
+ *  versions of one harness, so an A/B launches as linked sibling groups. */
+export function siblingRunGroups(
+  targets: readonly RunTargetSelection[],
+): RunTargetSelection[][] {
+  const groups: RunTargetSelection[][] = [];
+  const seen = new Map<string, number>();
+  for (const target of targets) {
+    const occurrence = seen.get(target.harness) ?? 0;
+    seen.set(target.harness, occurrence + 1);
+    (groups[occurrence] ??= []).push(target);
+  }
+  return groups;
+}
+
+/** The release a card runs: its pick, else the newest the launch freezes. */
+export function resolvedHarnessVersion(
+  roster: readonly AgentRosterEntry[],
+  target: RunTargetSelection,
+): string | undefined {
+  if (target.harnessVersion) return target.harnessVersion;
+  const entry = roster.find((candidate) => candidate.name === target.harness);
+  return entry?.harnessVersions?.newestVersion ?? undefined;
+}
+
+/** Refuse two cards that would run the same harness, route, model and release. */
+export function siblingDuplicateRefusal(
+  roster: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[],
+): string | null {
+  const seen = new Set<string>();
+  for (const target of targets) {
+    const version = resolvedHarnessVersion(roster, target);
+    const entry = roster.find((candidate) => candidate.name === target.harness);
+    if (!entry?.harnessVersions && seen.has(`harness:${target.harness}`)) {
+      return `${target.harness} cannot pick a version, so a second card would repeat the first.`;
+    }
+    seen.add(`harness:${target.harness}`);
+    const key = [
+      target.harness,
+      target.gateway ?? "",
+      target.credentialId ?? "",
+      target.providerModelId ?? "",
+      version ?? "",
+    ].join("\u0000");
+    if (seen.has(key)) {
+      return `Two cards run ${target.harness} ${version ?? "unpinned"} on the same route and model; pick a different version.`;
+    }
+    seen.add(key);
+  }
+  return null;
+}
+
+/** A group's explicit picks; a card left on "newest" is frozen by the server. */
+export function harnessVersionsFor(
+  targets: readonly RunTargetSelection[],
+): Record<string, string> {
+  return Object.fromEntries(
+    targets.flatMap((target) =>
+      target.harnessVersion ? [[target.harness, target.harnessVersion]] : [],
+    ),
+  );
+}
+
+/** Keep each card's pick when a route or model control rebuilds the targets. */
+export function carryHarnessVersions(
+  previous: readonly RunTargetSelection[],
+  next: readonly RunTargetSelection[],
+): RunTargetSelection[] {
+  return next.map((target, index) => {
+    const prior = previous[index];
+    return prior?.harness === target.harness &&
+      prior.harnessVersion &&
+      target.harnessVersion === undefined
+      ? { ...target, harnessVersion: prior.harnessVersion }
+      : target;
+  });
+}
+
+/** The same card on a different release; no version means "newest at launch". */
+export function withHarnessVersion(
+  target: RunTargetSelection,
+  version: string | undefined,
+): RunTargetSelection {
+  const next: { -readonly [K in keyof RunTargetSelection]: RunTargetSelection[K] } = {
+    ...target,
+  };
+  delete next.harnessVersion;
+  return version ? { ...next, harnessVersion: version } : next;
+}

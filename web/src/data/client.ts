@@ -379,6 +379,14 @@ const agentRosterWireSchema = z
     credential_choice_required: z.boolean().default(false),
     credential_choice_overflow: z.number().int().nonnegative().default(0),
     launch_options: z.array(launchOptionWireSchema).default([]),
+    harness_versions: z
+      .object({
+        versions: z.array(z.string().min(1)),
+        newest_version: z.string().min(1).nullable(),
+        synced_at: z.string().nullable(),
+      })
+      .nullable()
+      .optional(),
     reason: z.string().min(1).nullable(),
     model_catalog: agentModelCatalogWireSchema,
     routing: harnessRoutingWireSchema,
@@ -1063,6 +1071,15 @@ export async function fetchAgentRoster(
                 ? { catalogField: option.catalog_field }
                 : {}),
             })),
+          }
+        : {}),
+      ...(agent.harness_versions
+        ? {
+            harnessVersions: {
+              versions: agent.harness_versions.versions,
+              newestVersion: agent.harness_versions.newest_version,
+              syncedAt: agent.harness_versions.synced_at,
+            },
           }
         : {}),
       ...(agent.reason ? { reason: agent.reason } : {}),

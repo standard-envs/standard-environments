@@ -610,6 +610,58 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("combobox", { name: "goose model" })).toBeVisible();
   });
 
+  it("launches a harness version A/B as linked sibling run groups", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValueOnce(runGroup())
+      .mockResolvedValueOnce(runGroup());
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "aider version" }),
+      "0.9.0",
+    );
+    await user.selectOptions(harness, "aider");
+    expect(screen.getAllByRole("combobox", { name: "aider version" })).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    const [first, second] = submit.mock.calls.map(([input]) => input);
+    expect(first?.comparisonId).toBeTruthy();
+    expect(second?.comparisonId).toBe(first?.comparisonId);
+    expect(first?.idempotencyKey).not.toBe(second?.idempotencyKey);
+    expect(first?.run.harnessVersions).toEqual({ aider: "0.9.0" });
+    expect(second?.run).not.toHaveProperty("harnessVersions");
+    expect(
+      await screen.findByText(/Launched 2 linked run groups/),
+    ).toBeVisible();
+  });
+
   it.each([["GCP Batch", "gcpbatch"], ["AWS Batch", "awsbatch"]] as const)("requires an explicit ready lane and retains %s", async (label, provider) => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

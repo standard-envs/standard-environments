@@ -14,6 +14,11 @@ import {
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
+import {
+  harnessVersionsFor,
+  siblingDuplicateRefusal,
+  siblingRunGroups,
+} from "@/lib/harness-versions";
 import type { CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
 import {
@@ -140,6 +145,7 @@ function BenchmarkRunLauncherIntent({
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
+  const comparisonKey = useRef<string | null>(null);
   const laneReadiness = useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
@@ -173,12 +179,12 @@ function BenchmarkRunLauncherIntent({
   // later refetch error (see useRunSetupController).
   const credentialSnapshot = judge.vaultCredentials;
   const refusal =
-    resolveRunTargetRefusal(
-      roster,
-      targets,
-      confirmedDelisted,
-      credentialSnapshot,
-    ) ??
+    siblingDuplicateRefusal(roster, targets) ??
+    siblingRunGroups(targets)
+      .map((group) =>
+        resolveRunTargetRefusal(roster, group, confirmedDelisted, credentialSnapshot),
+      )
+      .find(Boolean) ??
     // Raw (possibly-undefined) resource, not the `[]` fallback below: the
     // gate must distinguish "still loading" from "resolved, none registered".
     credentialListingRefusal(roster, targets, credentialListings) ??
@@ -271,6 +277,7 @@ function BenchmarkRunLauncherIntent({
     }
     previousControlledSelectionKey.current = controlledSelectionKey;
     idempotencyKey.current = null;
+    comparisonKey.current = null;
     setIsSubmitting(false);
     setError(null);
     setLaunched(null);
@@ -293,6 +300,7 @@ function BenchmarkRunLauncherIntent({
 
   function changeIntent(change: () => void) {
     idempotencyKey.current = null;
+    comparisonKey.current = null;
     setError(null);
     setLaunched(null);
     setLaunchNotice(null);
@@ -317,9 +325,11 @@ function BenchmarkRunLauncherIntent({
 
   async function launch() {
     if (!runLane || laneRefusal || parallelismRefusal || maxConcurrencyRefusal) return;
-    const configured = configuredRunRequest({
+    const groups = siblingRunGroups(targets);
+    const configuredGroups = groups.map((group) =>
+      configuredRunRequest({
       roster,
-      selectedTargets: targets,
+      selectedTargets: group,
       judgeSources: judge.judgeSources,
       judgeBackend: judge.judgeBackend,
       judgeModel: judge.judgeModel,
@@ -327,11 +337,21 @@ function BenchmarkRunLauncherIntent({
       judgeCredentialId: judge.judgeCredentialId,
       judgeCatalogRefusal: judge.judgeCatalogRefusal,
       sandboxProvider: runLane,
-    });
-    if (!configured || selectedCount === 0 || refusal) return;
+      }),
+    );
+    if (configuredGroups.some((configured) => !configured)) return;
+    if (selectedCount === 0 || refusal) return;
     const submissionSelectionKey = controlledSelectionKey;
     const key = (idempotencyKey.current ??= crypto.randomUUID());
-    const run: SubmitRunGroupInput["run"] = {
+    // Stable across a re-click like the key: it is part of each group's intent.
+    const comparisonId =
+      groups.length > 1
+        ? (comparisonKey.current ??= crypto.randomUUID())
+        : undefined;
+    const runFor = (
+      configured: NonNullable<(typeof configuredGroups)[number]>,
+      group: readonly RunTargetSelection[],
+    ): SubmitRunGroupInput["run"] => ({
       ...(typeof configured.selection === "string"
         ? {
             agents: [configured.selection],
@@ -361,26 +381,43 @@ function BenchmarkRunLauncherIntent({
       ...(hasSubscriptionTarget && maxConcurrency
         ? { maxConcurrency: Number(maxConcurrency) }
         : {}),
+      ...(Object.keys(harnessVersionsFor(group)).length > 0
+        ? { harnessVersions: harnessVersionsFor(group) }
+        : {}),
       automaticRetryMaxRetries: automaticRetries,
       sandbox: runLane,
-    };
+    });
     setIsSubmitting(true);
     setError(null);
     try {
-      const group = await submitRunGroup({
-        datasetId,
-        selection:
-          taskSelection ??
-          (selectionMode === "all"
-            ? { mode: "all" }
-            : { mode: "subset", taskIds: [...selectedIds] }),
-        idempotencyKey: key,
-        run,
-      });
+      const created = [];
+      for (const [index, configured] of configuredGroups.entries()) {
+        created.push(
+          await submitRunGroup({
+            datasetId,
+            selection:
+              taskSelection ??
+              (selectionMode === "all"
+                ? { mode: "all" }
+                : { mode: "subset", taskIds: [...selectedIds] }),
+            idempotencyKey: groups.length > 1 ? `${key}:${index}` : key,
+            ...(comparisonId ? { comparisonId } : {}),
+            run: runFor(configured!, groups[index] ?? []),
+          }),
+        );
+      }
+      const group = created[0]!;
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
+      comparisonKey.current = null;
       setLaunched(group.groupId);
-      setLaunchNotice(group.notice ? "Run queued while the runner image is prepared automatically." : null);
+      setLaunchNotice(
+        created.length > 1
+          ? `Launched ${created.length} linked run groups to compare harness versions.`
+          : group.notice
+            ? "Run queued while the runner image is prepared automatically."
+            : null,
+      );
       void Promise.all([
         queryClient.invalidateQueries({
           queryKey: ["run-groups", devUserId, datasetId],

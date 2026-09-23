@@ -442,6 +442,15 @@ export interface RunTargetSelection {
   /** The pick's own source freshness (PR 236, Greptile P1): lets launch
    *  validation trust a live-fresh pick over a stale embedded snapshot. */
   readonly modelFreshness?: CatalogFreshness;
+  /** The picked harness CLI release; absent freezes the newest at launch. */
+  readonly harnessVersion?: string;
+}
+
+/** The releases a harness card may pick, newest first (roster `harness_versions`). */
+export interface HarnessVersions {
+  readonly versions: readonly string[];
+  readonly newestVersion: string | null;
+  readonly syncedAt: string | null;
 }
 
 export interface HarnessRouting {
@@ -508,6 +517,8 @@ export interface AgentRosterEntry {
   /** The pinned agent's user-facing tunables from Harbor's own declarations;
    *  the launcher renders one control per row (launch-options layer 3). */
   readonly launchOptions?: readonly LaunchOption[];
+  /** Present only while version picking is on and the installer honors a pick. */
+  readonly harnessVersions?: HarnessVersions;
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;

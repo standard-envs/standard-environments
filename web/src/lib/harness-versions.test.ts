@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+
+import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+
+import {
+  carryHarnessVersions,
+  harnessVersionsFor,
+  resolvedHarnessVersion,
+  siblingRunGroups,
+  siblingDuplicateRefusal,
+  withHarnessVersion,
+} from "./harness-versions";
+
+const codex = {
+  name: "codex",
+  harnessVersions: {
+    versions: ["0.156.1", "0.155.0"],
+    newestVersion: "0.156.1",
+    syncedAt: "2026-09-23T20:00:00Z",
+  },
+} as unknown as AgentRosterEntry;
+const claude = { name: "claude-code" } as unknown as AgentRosterEntry;
+const roster = [codex, claude];
+
+const target = (harness: string, extra: Partial<RunTargetSelection> = {}) =>
+  ({ harness, providerModelId: "openai/gpt-5.4-mini", ...extra }) as RunTargetSelection;
+
+describe("siblingRunGroups", () => {
+  it("keeps a selection with each harness once as one group", () => {
+    const targets = [target("codex"), target("claude-code")];
+    expect(siblingRunGroups(targets)).toEqual([targets]);
+  });
+
+  it("splits repeated harnesses into one group per occurrence", () => {
+    const a = target("codex", { harnessVersion: "0.156.1" });
+    const b = target("claude-code");
+    const c = target("codex", { harnessVersion: "0.155.0" });
+    expect(siblingRunGroups([a, b, c])).toEqual([[a, b], [c]]);
+  });
+});
+
+describe("resolvedHarnessVersion", () => {
+  it("reads an empty pick as the roster's newest", () => {
+    expect(resolvedHarnessVersion(roster, target("codex"))).toBe("0.156.1");
+    expect(
+      resolvedHarnessVersion(roster, target("codex", { harnessVersion: "0.155.0" })),
+    ).toBe("0.155.0");
+    expect(resolvedHarnessVersion(roster, target("claude-code"))).toBeUndefined();
+  });
+});
+
+describe("siblingDuplicateRefusal", () => {
+  it("refuses a blank pick beside an explicit pick of the same newest release", () => {
+    const refusal = siblingDuplicateRefusal(roster, [
+      target("codex"),
+      target("codex", { harnessVersion: "0.156.1" }),
+    ]);
+    expect(refusal).toMatch(/codex 0\.156\.1/);
+  });
+
+  it("accepts two different releases of one harness", () => {
+    expect(
+      siblingDuplicateRefusal(roster, [
+        target("codex"),
+        target("codex", { harnessVersion: "0.155.0" }),
+      ]),
+    ).toBeNull();
+  });
+
+  it("refuses a repeated harness that cannot pick a version", () => {
+    expect(
+      siblingDuplicateRefusal(roster, [target("claude-code"), target("claude-code")]),
+    ).toMatch(/claude-code/);
+  });
+});
+
+describe("harnessVersionsFor", () => {
+  it("maps only the group's explicit picks", () => {
+    expect(
+      harnessVersionsFor([
+        target("codex", { harnessVersion: "0.155.0" }),
+        target("claude-code"),
+      ]),
+    ).toEqual({ codex: "0.155.0" });
+    expect(harnessVersionsFor([target("codex")])).toEqual({});
+  });
+});
+
+describe("carryHarnessVersions", () => {
+  it("keeps a card's pick when another control rebuilds the targets", () => {
+    const previous = [target("codex", { harnessVersion: "0.155.0" })];
+    const rebuilt = [target("codex", { providerModelId: "openai/gpt-5.5" })];
+    expect(carryHarnessVersions(previous, rebuilt)[0]?.harnessVersion).toBe(
+      "0.155.0",
+    );
+  });
+
+  it("does not carry a pick onto a different harness", () => {
+    const previous = [target("codex", { harnessVersion: "0.155.0" })];
+    expect(
+      carryHarnessVersions(previous, [target("claude-code")])[0]?.harnessVersion,
+    ).toBeUndefined();
+  });
+});
+
+describe("withHarnessVersion", () => {
+  it("sets, replaces and clears a card's release without touching the rest", () => {
+    const card = target("codex", { credentialId: "c1" });
+    expect(withHarnessVersion(card, "0.155.0")).toEqual({ ...card, harnessVersion: "0.155.0" });
+    expect(withHarnessVersion({ ...card, harnessVersion: "0.155.0" }, undefined)).toEqual(card);
+    expect(withHarnessVersion(card, undefined)).not.toHaveProperty("harnessVersion");
+  });
+});
