@@ -2209,6 +2209,9 @@ class UserCredentialRead(ORMModel):
     last_used_at: datetime | None
     expires_at: datetime | None
     revoked_at: datetime | None
+    #: The launcher's pre-filled cap for a subscription judge (442), from the
+    #: same (provider, kind) registry row as the roster's credential choices.
+    default_max_concurrency: int | None = None
 
 
 class SpendLimitRead(BaseModel):

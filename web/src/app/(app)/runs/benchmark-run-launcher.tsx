@@ -224,6 +224,10 @@ function BenchmarkRunLauncherIntent({
       break;
     }
   }
+  // 442: a subscription judge carries its own registry default; a target's wins.
+  if (subscriptionDefaultMaxConcurrency === null && hasSubscriptionJudge) {
+    subscriptionDefaultMaxConcurrency = judgeCredential?.defaultMaxConcurrency ?? null;
+  }
   const maxConcurrencyRefusal =
     hasSubscriptionTarget && maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)

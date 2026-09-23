@@ -14169,6 +14169,17 @@
           "credential_source": {
             "$ref": "#/components/schemas/CredentialSource"
           },
+          "default_max_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Max Concurrency"
+          },
           "expires_at": {
             "anyOf": [
               {

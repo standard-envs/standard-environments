@@ -2481,6 +2481,32 @@ describe("credentials", () => {
     );
   });
 
+  it("carries a subscription credential's registry concurrency default (442)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify([
+            credentialWire({
+              provider: "openai",
+              kind: "oauth_subscription",
+              credential_source: "byo_oauth",
+              hint: "auth.json",
+              default_max_concurrency: 2,
+            }),
+            credentialWire({ default_max_concurrency: null }),
+          ]),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const [subscription, apiKey] = await client.fetchCredentials();
+
+    expect(subscription?.defaultMaxConcurrency).toBe(2);
+    expect(apiKey).not.toHaveProperty("defaultMaxConcurrency");
+  });
+
   it("registers an OpenRouter API key through the normal credential action without echoing it", async () => {
     const secret = "sk-or-v1-not-a-real-secret";
     const fetch = vi

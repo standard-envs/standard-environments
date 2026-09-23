@@ -119,6 +119,8 @@ function judgeCredential(id: string, label: string): Credential {
     usable: true,
     isDefault: false,
     createdAt: "2026-08-31T12:00:00Z",
+    // As routers/settings.py `_read` serves every subscription row (442).
+    defaultMaxConcurrency: 2,
   };
 }
 
@@ -950,6 +952,58 @@ describe("BenchmarkRunLauncher", () => {
     expect(
       await screen.findByRole("spinbutton", { name: "Max concurrent trials" }),
     ).toBeInTheDocument();
+  });
+
+  it("pre-fills the cap from the judge credential's own registry default, with no roster listing it (442)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    // Only aider on an API key: no roster choice lists the judge credential.
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup({ nAttempts: 1 }));
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "judge effort" }),
+      "ultra",
+    );
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+
+    const cap = await screen.findByRole("spinbutton", {
+      name: "Max concurrent trials",
+    });
+    await waitFor(() => expect(cap).toHaveValue(2));
+
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({
+      run: { maxConcurrency: 2 },
+    });
   });
 
   it("does not show stale success or failure after controlled selection changes", async () => {

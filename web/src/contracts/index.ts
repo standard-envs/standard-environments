@@ -143,6 +143,9 @@ export interface Credential {
   /** Owner-designated selection for this exact provider and kind. */
   readonly isDefault: boolean;
   readonly unusableReason?: string;
+  /** The launcher's pre-filled cap when this subscription is the judge (442);
+   *  set only for `oauth_subscription`, from the same registry row as the roster. */
+  readonly defaultMaxConcurrency?: number;
   readonly createdAt: string;
   readonly lastUsedAt?: string;
   readonly expiresAt?: string;

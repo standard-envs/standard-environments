@@ -71,6 +71,7 @@ from ge_core.models.credential import (
     CredentialShapeRejected,
     credential_source_for,
     provider_display_name,
+    subscription_max_concurrency_default,
 )
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
@@ -247,6 +248,11 @@ def _read(credential: UserCredential) -> UserCredentialRead:
         last_used_at=credential.last_used_at,
         expires_at=credential.expires_at,
         revoked_at=credential.revoked_at,
+        default_max_concurrency=(
+            subscription_max_concurrency_default(credential.provider, credential.kind)
+            if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
+            else None
+        ),
     )
 
 
