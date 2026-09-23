@@ -212,6 +212,57 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
     assert [model["slug"] for model in source["models"]] == ["glm-5.3-flash"]
 
 
+async def test_judge_picker_makes_no_cheaperinference_account_request(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """441: red before -- the picker fetched the caller's account catalog and
+    then discarded it for the platform rows."""
+    import dataclasses
+
+    from ge_api.deps import get_model_catalogs
+    from ge_core.ports.model_gateway import CatalogModel
+
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=_recorded_catalog_now())
+
+    class _PlatformCatalog:
+        async def platform_models(self, provider):
+            return (
+                CatalogModel(
+                    provider_model_id="cheaperinference/glm-5.3-flash",
+                    harbor_model_name="openai/cheaperinference/glm-5.3-flash",
+                    display_name="GLM 5.3 Flash",
+                ),
+            )
+
+    await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, litellm_proxy=_PlatformCatalog()
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(respond)
+    )
+    try:
+        response = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert [model["slug"] for model in source["models"]] == ["glm-5.3-flash"]
+    assert [str(request.url) for request in requests] == []
+
+
 async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

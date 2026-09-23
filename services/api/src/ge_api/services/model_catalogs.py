@@ -166,8 +166,10 @@ async def surface_catalogs(
     *,
     scope: CredentialScope,
     freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    exclude: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, ModelCatalog], frozenset[str]]:
-    """Catalogs by provider id, plus ids revoked while the fetch was in flight."""
+    """Catalogs by provider id, plus ids revoked while the fetch was in flight;
+    `exclude` names rows the caller serves from elsewhere, so none is fetched."""
     # A live CLI enumeration is host I/O; never spawn it for a caller who
     # holds no runnable credential for that path (Devin, PR 103).
     skipped = {
@@ -187,7 +189,7 @@ async def surface_catalogs(
         only=frozenset(
             provider.id
             for provider in service.providers_for(surface)
-            if provider.id not in skipped
+            if provider.id not in skipped and provider.id not in exclude
         ),
     )
     catalogs.update(skipped)

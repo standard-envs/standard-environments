@@ -132,6 +132,7 @@ from ge_core.models.model_providers import (
     ModelProvider,
     ModelSurface,
     gateway_only_credential_providers,
+    judge_billed_by_platform_gateway,
     litellm_byok_provider,
     litellm_byok_provider_for_model,
 )
@@ -139,7 +140,6 @@ from ge_core.models.model_shapes import (
     is_self_hosted_alias,
 )
 from ge_core.models.platform_gateway_providers import (
-    PLATFORM_GATEWAY_PROVIDERS,
     is_platform_gateway_model,
     normalize_platform_gateway_model,
 )
@@ -338,12 +338,11 @@ async def user_spend_cap_usd(
 
 
 def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
-    """A gateway-routed judge the platform pays per token (425); self-hosted
-    judges run on the caller's own endpoint and cost the gateway nothing."""
+    """The gateway-routed judge row the platform pays for, if `selector` names one."""
     provider = _judge_rides_platform_gateway(selector)
     return (
         provider
-        if provider is not None and provider.id in PLATFORM_GATEWAY_PROVIDERS
+        if provider is not None and judge_billed_by_platform_gateway(provider)
         else None
     )
 
