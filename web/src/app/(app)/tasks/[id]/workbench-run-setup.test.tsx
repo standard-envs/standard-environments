@@ -191,6 +191,55 @@ describe("workbench run actions", () => {
   });
 });
 
+describe("run section layout (487)", () => {
+  it("run section bounds the set-up panel", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const task: Task = {
+      id: taskId,
+      org: "acme",
+      name: "scroll-task",
+      version: "1",
+      digest: `sha256:${"a".repeat(64)}`,
+      title: "Scroll task",
+      instruction: "Complete the task.",
+      domain: "finance",
+      state: "draft",
+      harborVersion: "1.4",
+      contributorId: "dev-contributor",
+      updatedAt: "2026-09-23T12:00:00Z",
+      apps: [],
+      gate: [],
+      gatePassed: false,
+      authorRunStatus: "not_run",
+      provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
+    vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    render(<Workbench taskId={taskId} />, { wrapper: Wrapper });
+
+    // The panel scrolls only if its section is a bounded flex column that clips.
+    const panel = (await screen.findByText("Set up a run")).parentElement as HTMLElement;
+    const section = panel.parentElement as HTMLElement;
+    expect(section.tagName).toBe("SECTION");
+    expect([...section.classList]).toEqual(
+      expect.arrayContaining(["flex", "min-h-0", "flex-col", "overflow-hidden"]),
+    );
+    expect([...panel.classList]).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto"]));
+  });
+});
+
 describe("run ingestion", () => {
   it("names a missing grade as an expected ingestion state", () => {
     render(<RunDataPending missing={["grade"]} />);

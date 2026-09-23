@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T20:22:41.283437+00:00",
+    "extracted_at": "2026-09-23T21:06:06.730102+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -754,8 +754,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c7e4c7f8acdc408bbc2d7c9c5f9400430576330a8a8c9cdd0a69238e1551c582",
-        "word_count": 6908,
+        "sha256": "14ee47aba840423e5ef365cae393badf53a1e5ff956ba3a45fc0696fc163898d",
+        "word_count": 6935,
         "verified_count": 1
       }
     },
@@ -13445,7 +13445,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 494,
+        "line_number": 496,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13459,7 +13459,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 495,
+        "line_number": 497,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13474,7 +13474,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 496,
+        "line_number": 498,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13488,7 +13488,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 496,
+        "line_number": 498,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13502,7 +13502,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 517,
+        "line_number": 519,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13516,7 +13516,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 616,
+        "line_number": 618,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

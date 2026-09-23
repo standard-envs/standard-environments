@@ -1111,7 +1111,7 @@ export function EmptyRun({
     : null;
 
   return (
-    <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
+    <div className="grid min-h-0 flex-1 place-content-center-safe justify-items-center gap-3 overflow-y-auto p-10 text-center text-faint">
       <div className="text-[26px] opacity-35">◈</div>
       <h3 className="text-sm font-medium text-muted">
         {running ? "Run in progress" : "Set up a run"}
