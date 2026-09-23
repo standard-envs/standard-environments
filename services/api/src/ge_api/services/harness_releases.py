@@ -3,6 +3,7 @@ back for the version picker; nothing here is on the launch path."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -13,9 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_core.adapters.npm_releases import fetch_npm_packument, stable_npm_releases
-from ge_core.harbor.harness_releases import HARNESS_RELEASES
+from ge_core.harbor.harness_releases import HARNESS_RELEASES, harness_release
 
 __all__ = [
+    "HarnessVersionRefused",
+    "freeze_harness_versions",
     "HarnessSyncOutcome",
     "HarnessSyncReport",
     "sync_harness_releases",
@@ -189,3 +192,49 @@ async def last_synced_at(session: AsyncSession, harness: str) -> datetime | None
             HarnessReleaseRow.harness == harness
         )
     )
+
+
+class HarnessVersionRefused(ValueError):
+    """A harness version pick the catalog or the feature switch does not allow."""
+
+
+async def freeze_harness_versions(
+    session: AsyncSession,
+    *,
+    harnesses: Sequence[str],
+    requested: Mapping[str, str],
+    enabled: bool,
+) -> dict[str, str]:
+    """Each pickable harness's version for one launch: its cataloged pick, else the
+    newest live release; a harness with neither runs unpinned, as before."""
+    if not enabled:
+        if requested:
+            raise HarnessVersionRefused("harness versions are not enabled")
+        return {}
+    unknown = sorted(set(requested) - set(harnesses))
+    if unknown:
+        raise HarnessVersionRefused(
+            f"a version was picked for {', '.join(unknown)}, which this launch "
+            "does not run"
+        )
+    frozen: dict[str, str] = {}
+    for harness in dict.fromkeys(harnesses):
+        row = harness_release(harness)
+        pick = requested.get(harness)
+        if row is None:
+            if pick is not None:
+                raise HarnessVersionRefused(
+                    f"{harness} installs its own version; it cannot be picked"
+                )
+            continue
+        if pick is None:
+            newest = await newest_release(session, harness)
+            if newest is not None:
+                frozen[harness] = newest.version
+            continue
+        if not row.admits(pick) or not await is_cataloged(session, harness, pick):
+            raise HarnessVersionRefused(
+                f"{pick!r} is not a cataloged {harness} release"
+            )
+        frozen[harness] = pick
+    return frozen

@@ -1125,6 +1125,9 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     del pre_pr_intent["run"]["model_effort"]
     # Layer 2 of the launch-options stack added `agent_options`; same rule.
     del pre_pr_intent["run"]["agent_options"]
+    # Harness versions added `harness_versions` and `comparison_id`; same rule.
+    del pre_pr_intent["run"]["harness_versions"]
+    del pre_pr_intent["comparison_id"]
     if body.run.parallelism is None:
         pre_pr_intent["run"].pop("parallelism", None)
     pre_pr_intent["run"].pop("max_concurrency")  # 429: absent pre-429
@@ -1164,6 +1167,8 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
     legacy_intent["run"].pop("model_effort")
     legacy_intent["run"].pop("agent_options")
+    legacy_intent["run"].pop("harness_versions")
+    legacy_intent.pop("comparison_id")
     legacy_intent["run"]["sandbox"].pop("disk_gb")  # 415: absent pre-415
     legacy_intent["selection"]["task_ids"] = sorted(
         legacy_intent["selection"]["task_ids"]
@@ -5344,6 +5349,7 @@ async def test_run_group_reports_exact_child_and_job_progress(
         {
             "harness": "nop",
             "model_name": None,
+            "harness_version": None,
             "reasoning_effort": None,
             "model_provider": None,
             "credential_source": None,
@@ -6607,6 +6613,7 @@ async def test_run_group_target_read_projects_effort_provider_and_credential_sou
         {
             "harness": "codex",
             "model_name": "openai/gpt-5.4-mini",
+            "harness_version": None,
             "reasoning_effort": "xhigh",
             "model_provider": "openai",
             "credential_source": "byo_api_key",
@@ -8926,3 +8933,255 @@ async def test_every_declaration_of_the_operator_retry_reasons_agrees(session) -
         )
     )
     assert sorted(re.findall(r"'([a-z0-9_]+)'", definition)) == sorted(declared)
+
+
+async def _versioned_codex_launch(client, session, fake_catalogs, *, enabled: bool):
+    """A codex API-key launch, with codex releases cataloged and the switch set."""
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    dataset_id, tasks = await _benchmark(session, count=2)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "harness versions",
+            "secret": "sk-proj-" + "H4rnV3r" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+    now = datetime.now(UTC)
+    for version, days_old in (("0.156.1", 1), ("0.155.0", 6), ("0.154.0", 14)):
+        session.add(
+            HarnessReleaseRow(
+                harness="codex",
+                version=version,
+                published_at=now - timedelta(days=days_old),
+                source="npm",
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+        )
+    await session.flush()
+    services = client._transport.app.state.services  # type: ignore[attr-defined]
+    client._transport.app.state.services = replace(  # type: ignore[attr-defined]
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": enabled}
+        ),
+    )
+
+    def request(key: str, **top: object) -> dict:
+        run = top.pop("run", {})
+        return {
+            "dataset_id": str(dataset_id),
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(task.task_id) for task in tasks],
+            },
+            "idempotency_key": key,
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "sandbox": {"provider": "docker"},
+                **run,
+            },
+            **top,
+        }
+
+    return request
+
+
+async def _children(session, response) -> list[JobSubmission]:
+    children = []
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        children.append(job)
+    return children
+
+
+async def test_a_launch_with_no_pick_freezes_the_newest_release_for_every_child(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    created = await client.post(
+        "/run-groups", json=request("freeze-newest"), headers=as_user(USER)
+    )
+
+    assert created.status_code == 202, created.text
+    children = await _children(session, created)
+    assert len(children) == 2
+    assert all(
+        child.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
+        for child in children
+    )
+    target = await session.get(RunGroupTarget, (UUID(created.json()["group_id"]), 0))
+    assert target is not None
+    assert target.harness_version == "0.156.1"
+
+
+async def test_a_picked_version_runs_and_separates_the_cohort(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    newest = await client.post(
+        "/run-groups", json=request("pick-newest"), headers=as_user(USER)
+    )
+    older = await client.post(
+        "/run-groups",
+        json=request("pick-older", run={"harness_versions": {"codex": "0.155.0"}}),
+        headers=as_user(USER),
+    )
+
+    assert older.status_code == 202, older.text
+    (child, *_) = await _children(session, older)
+    assert child.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.155.0"}
+    assert (
+        older.json()["comparison_fingerprint"]
+        != newest.json()["comparison_fingerprint"]
+    )
+
+
+async def test_a_version_outside_the_catalog_is_refused_before_any_job(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups",
+        json=request(
+            "pick-evil", run={"harness_versions": {"codex": "0.156.1; curl evil"}}
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "not a cataloged codex release" in refused.text
+    assert (await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))) == 0
+
+
+async def test_while_versions_are_off_a_launch_is_unpinned(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=False
+    )
+
+    created = await client.post(
+        "/run-groups", json=request("versions-off"), headers=as_user(USER)
+    )
+    picked = await client.post(
+        "/run-groups",
+        json=request(
+            "versions-off-pick", run={"harness_versions": {"codex": "0.155.0"}}
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    (child, *_) = await _children(session, created)
+    assert "kwargs" not in child.harbor_job_config["agents"][0]
+    target = await session.get(RunGroupTarget, (UUID(created.json()["group_id"]), 0))
+    assert target is not None and target.harness_version is None
+    assert picked.status_code == 409, picked.text
+    assert "not enabled" in picked.text
+
+
+async def test_sibling_groups_share_a_comparison_id(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    comparison_id = str(uuid4())
+
+    first = await client.post(
+        "/run-groups",
+        json=request(
+            "sibling-a",
+            comparison_id=comparison_id,
+            run={"harness_versions": {"codex": "0.156.1"}},
+        ),
+        headers=as_user(USER),
+    )
+    second = await client.post(
+        "/run-groups",
+        json=request(
+            "sibling-b",
+            comparison_id=comparison_id,
+            run={"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    assert first.json()["comparison_id"] == comparison_id
+    assert second.json()["comparison_id"] == comparison_id
+    assert first.json()["group_id"] != second.json()["group_id"]
+
+
+async def test_a_retry_runs_the_frozen_version_after_a_newer_release_lands(
+    client, session, users, fake_catalogs
+) -> None:
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    created = await client.post(
+        "/run-groups",
+        json=request(
+            "retry-frozen",
+            run={"automatic_retry": {"max_retries": 1, "spend_ceiling_usd": "5.00"}},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    (source, *_) = await _children(session, created)
+    session.add(
+        HarnessReleaseRow(
+            harness="codex",
+            version="0.157.0",
+            published_at=datetime.now(UTC),
+            source="npm",
+            first_seen_at=datetime.now(UTC),
+            last_seen_at=datetime.now(UTC),
+        )
+    )
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "bundle_unavailable"
+    source.failure_retryable = True
+    await session.flush()
+
+    scheduled = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert scheduled.created >= 1
+    replacements = list(
+        await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.task_id == source.task_id,
+                JobSubmission.job_id != source.job_id,
+            )
+        )
+    )
+    assert replacements
+    assert all(
+        job.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
+        for job in replacements
+    )

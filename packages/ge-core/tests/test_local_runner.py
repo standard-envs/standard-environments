@@ -206,6 +206,55 @@ def test_a_reasoning_effort_kwarg_rides_beside_the_admitted_route(
         )
 
 
+def _unrouted_spec(entry: dict) -> object:
+    return _spec(harbor_job_config={"agents": [entry]})
+
+
+def test_a_harness_version_kwarg_reaches_harbor_beside_launch_options(
+    tmp_path: Path,
+) -> None:
+    entry = {
+        "name": "codex",
+        "model_name": "openai/gpt-5.4-mini",
+        "kwargs": {"reasoning_effort": "xhigh", "version": "0.156.1"},
+    }
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    config = runner._render_config(_unrouted_spec(entry))
+
+    assert config["agents"][0]["kwargs"] == {
+        "reasoning_effort": "xhigh",
+        "version": "0.156.1",
+    }
+
+
+@pytest.mark.parametrize("version", ["0.156.1; curl evil", "$(id)", "latest", ""])
+def test_a_harness_version_outside_its_shape_is_refused(
+    tmp_path: Path, version: str
+) -> None:
+    entry = {
+        "name": "codex",
+        "model_name": "openai/gpt-5.4-mini",
+        "kwargs": {"version": version},
+    }
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match="codex version"):
+        runner._render_config(_unrouted_spec(entry))
+
+
+def test_a_harness_that_ignores_versions_cannot_carry_one(tmp_path: Path) -> None:
+    entry = {
+        "name": "antigravity-cli",
+        "model_name": "antigravity/gemini-3.7-flash-high",
+        "kwargs": {"version": "1.0.0"},
+    }
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match="version"):
+        runner._render_config(_unrouted_spec(entry))
+
+
 async def _await_terminal(runner: LocalHarborRunner, handle, *, timeout: float = 10.0):
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:

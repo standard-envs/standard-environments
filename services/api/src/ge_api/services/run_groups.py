@@ -85,6 +85,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
+from ge_core.harbor.harness_releases import harness_release
 from ge_core.harbor.launch_options import provider_row_for_harness, spelled_scalar
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
@@ -142,6 +143,8 @@ class ExecutionSnapshot:
     agent_kwargs: tuple[tuple[str, str], ...] = ()
     #: GCP Batch boot disk (415); None for historical groups, never fingerprinted.
     sandbox_disk_gb: int | None = None
+    #: (harness, frozen CLI release) per pinned entry; empty for unpinned groups.
+    harness_versions: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +211,10 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("parallelism", None)
     if body.run.max_concurrency is None:
         run.pop("max_concurrency", None)  # 429: an unset cap keeps older digests
+    if not body.run.harness_versions:
+        run.pop("harness_versions", None)  # an unpicked version keeps older digests
+    if body.comparison_id is None:
+        intent.pop("comparison_id", None)
     options = dict(run.get("agent_options") or {})
     targets = body.run.targets or []
     harness = (
@@ -314,6 +321,11 @@ def _group_comparison_fingerprint(
                         if snapshot.agent_kwargs
                         else {}
                     ),
+                    **(
+                        {"harness_versions": dict(snapshot.harness_versions)}
+                        if snapshot.harness_versions
+                        else {}
+                    ),
                 },
             ),
             judge=JudgeIdentity(
@@ -378,14 +390,19 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
     attempts = job.harbor_job_config.get("n_attempts")
     if not isinstance(attempts, int) or attempts < 1:
         raise RunGroupRefused("child job has no normalized attempt policy")
-    kwargs_by_entry = {
-        tuple(sorted((str(k), str(v)) for k, v in (entry.get("kwargs") or {}).items()))
-        for entry in entries
-    }
+    kwargs_by_entry = set()
+    versions: dict[str, str] = {}
+    for entry in entries:
+        kwargs = dict(entry.get("kwargs") or {})
+        release = harness_release(entry["name"])
+        if release is not None and release.version_kwarg in kwargs:
+            versions[entry["name"]] = str(kwargs.pop(release.version_kwarg))
+        kwargs_by_entry.add(tuple(sorted((str(k), str(v)) for k, v in kwargs.items())))
     if len(kwargs_by_entry) != 1:
         raise RunGroupRefused("child job agents carry different kwargs")
     return ExecutionSnapshot(
         targets=targets,
+        harness_versions=tuple(sorted(versions.items())),
         agent_kwargs=next(iter(kwargs_by_entry)),
         credentials=tuple(
             sorted(
@@ -540,6 +557,9 @@ async def finalize_run_group(
             snapshot,
             targets=tuple(targets[0] for _, targets in target_rows),
             n_attempts=body.run.n_attempts,
+            harness_versions=tuple(
+                sorted({item for c in snapshots for item in c.harness_versions})
+            ),
         )
         expected = {
             (task_id, target, sample)
@@ -556,8 +576,14 @@ async def finalize_run_group(
                 "AWS executions do not cover the frozen attempt matrix"
             )
         for candidate, (target, _) in zip(snapshots, job_slots, strict=True):
+            harness = snapshot.targets[target][0]
             if candidate != replace(
-                snapshot, targets=(snapshot.targets[target],), n_attempts=1
+                snapshot,
+                targets=(snapshot.targets[target],),
+                n_attempts=1,
+                harness_versions=tuple(
+                    item for item in snapshot.harness_versions if item[0] == harness
+                ),
             ):
                 raise RunGroupRefused(
                     "AWS child resolved to a different execution plan"
@@ -655,6 +681,7 @@ async def finalize_run_group(
         n_attempts=snapshot.n_attempts,
         parallelism=body.run.parallelism,
         max_concurrency=body.run.max_concurrency,
+        comparison_id=body.comparison_id,
         selected_task_count=len(prepared.tasks),
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),
@@ -678,6 +705,12 @@ async def finalize_run_group(
         sandbox_machine_type=snapshot.sandbox_machine_type,
         sandbox_provisioning_model=snapshot.sandbox_provisioning_model,
     )
+    # A one-target child (AWS) carries only its own harness's version.
+    frozen_versions = {
+        harness: version
+        for candidate in snapshots
+        for harness, version in candidate.harness_versions
+    }
     session.add(group)
     session.add_all(
         [
@@ -696,6 +729,7 @@ async def finalize_run_group(
                 ordinal=ordinal,
                 harness=harness,
                 model_name=model,
+                harness_version=frozen_versions.get(harness),
             )
             for ordinal, (harness, model) in enumerate(snapshot.targets)
         ]
@@ -1359,6 +1393,7 @@ async def _run_group_reads(
             RunGroupTarget.ordinal,
             RunGroupTarget.harness,
             RunGroupTarget.model_name,
+            RunGroupTarget.harness_version,
         )
         .where(RunGroupTarget.group_id.in_(group_ids))
         .order_by(RunGroupTarget.group_id, RunGroupTarget.ordinal)
@@ -1530,7 +1565,7 @@ async def _run_group_reads(
                 ),
             )
         )
-    for group_id, ordinal, harness, model_name in targets:
+    for group_id, ordinal, harness, model_name, harness_version in targets:
         job_id, harbor_job_config, credential_source = launch_snapshot_by_target.get(
             (group_id, ordinal), (None, {}, None)
         )
@@ -1538,6 +1573,7 @@ async def _run_group_reads(
             RunGroupTargetRead(
                 harness=harness,
                 model_name=model_name,
+                harness_version=harness_version,
                 reasoning_effort=_target_reasoning_effort(
                     harbor_job_config, ordinal, harness
                 ),
@@ -1578,6 +1614,7 @@ async def _run_group_reads(
                 and group.comparison_fingerprint_digest is not None
                 else None
             ),
+            comparison_id=group.comparison_id,
             selected_task_count=group.selected_task_count,
             total_task_count=group.total_task_count,
             target_count=group.target_count,

@@ -61,6 +61,10 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_api.services.harness_releases import (
+    HarnessVersionRefused,
+    freeze_harness_versions,
+)
 from ge_api.services.job_logs import (
     LOG_READS,
     JobLogRead,
@@ -275,6 +279,19 @@ async def create_job(
             pending = exc
             environment = GCPBATCH
             environment_kwargs = exc.environment_kwargs
+        try:
+            frozen_versions = await freeze_harness_versions(
+                session,
+                harnesses=(
+                    [target.harness for target in body.targets]
+                    if body.targets
+                    else body.agents
+                ),
+                requested=body.harness_versions,
+                enabled=services.settings.harness_versions_enabled,
+            )
+        except HarnessVersionRefused as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
         job = await submit_task_job(
             session,
             subject,
@@ -314,6 +331,7 @@ async def create_job(
                 services.settings.cheaperinference_byok_enabled
             ),
             environment=environment,
+            harness_versions=frozen_versions,
             environment_kwargs=environment_kwargs,
             pending_image_publish_workflow_id=(
                 pending.workflow_id if pending is not None else None

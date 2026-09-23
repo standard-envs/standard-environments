@@ -112,6 +112,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.harness_releases import harness_release
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
@@ -2282,6 +2283,7 @@ def task_job_config(
     n_attempts: int = 1,
     gateway_channel: GatewayChannel | None = None,
     agent_kwargs: Mapping[str, Any] | None = None,
+    harness_versions: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -2337,6 +2339,12 @@ def task_job_config(
         # the admitted route (agent model effort, 2026-09-14).
         for entry in entries:
             entry["kwargs"] = dict(agent_kwargs)
+    for entry in entries:
+        version = (harness_versions or {}).get(entry["name"])
+        release = harness_release(entry["name"])
+        if version is not None and release is not None:
+            # Harbor's installer reads the pinned CLI release from its own kwarg.
+            entry.setdefault("kwargs", {})[release.version_kwarg] = version
     config: dict[str, Any] = {
         "n_attempts": n_attempts,
         "agents": entries,
@@ -2385,6 +2393,7 @@ async def submit_task_job(
     pending_image_publish_run_id: str | None = None,
     pending_image_publish_dataset: str | None = None,
     sandbox_preflight_pending: bool = False,
+    harness_versions: Mapping[str, str] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -2823,6 +2832,7 @@ async def submit_task_job(
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
         agent_kwargs=agent_kwargs,
+        harness_versions=harness_versions,
     )
     if active is not None:
         incompatible = _incompatible_active_fields(

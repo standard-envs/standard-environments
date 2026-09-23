@@ -45,6 +45,10 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_api.services.harness_releases import (
+    HarnessVersionRefused,
+    freeze_harness_versions,
+)
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import (
     lane_for,
@@ -176,6 +180,20 @@ async def create_run_group(
         prepared = await prepare_run_group(session, principal, body)
         if prepared.replayed:
             return await read_run_group(session, prepared.group_id, principal)
+        # One launch freezes one release per harness, so every child runs the same.
+        try:
+            frozen_versions = await freeze_harness_versions(
+                session,
+                harnesses=(
+                    [target.harness for target in body.run.targets]
+                    if body.run.targets
+                    else body.run.agents
+                ),
+                requested=body.run.harness_versions,
+                enabled=services.settings.harness_versions_enabled,
+            )
+        except HarnessVersionRefused as exc:
+            raise RunGroupRefused(str(exc)) from exc
         # Refuse an oversized fan-out against the lane ceiling before the matrix
         # is expanded or any sandbox resolved (229d).
         is_aws = body.run.sandbox.provider == "awsbatch"
@@ -374,6 +392,7 @@ async def create_run_group(
                             pending.dataset if pending is not None else None
                         ),
                         sandbox_preflight_pending=preflight_pending,
+                        harness_versions=frozen_versions,
                     )
                     jobs.append(job)
                     job_slots.append((target_ordinal, sample_ordinal))
