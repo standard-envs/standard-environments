@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_api.db.gateway_routes_sql import render_funding_route_check
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.gateway_route import GatewayProtocol
 
@@ -65,27 +66,7 @@ class JobGatewayRoute(Base):
             "(released_at IS NULL) OR (release_error IS NULL)",
             name="released_has_no_error",
         ),
-        sa.CheckConstraint(
-            "(funding_route = 'platform' AND credential_id IS NULL AND "
-            "provider IS NULL AND upstream_model IS NULL AND "
-            "deployment_alias IS NULL AND input_cost_per_token IS NULL AND "
-            "output_cost_per_token IS NULL AND cache_read_input_token_cost IS NULL "
-            "AND cache_creation_input_token_cost IS NULL "
-            "AND catalog_endpoint IS NULL AND "
-            "catalog_observed_at IS NULL) OR "
-            "(funding_route = 'byo_api_key' AND credential_id IS NOT NULL AND "
-            "provider::text = 'cheaperinference' AND upstream_model IS NOT NULL "
-            "AND deployment_alias IS NOT NULL AND input_cost_per_token IS NOT NULL "
-            "AND input_cost_per_token >= 0 AND output_cost_per_token IS NOT NULL "
-            "AND output_cost_per_token >= 0 "
-            "AND (cache_read_input_token_cost IS NULL "
-            "OR cache_read_input_token_cost >= 0) "
-            "AND (cache_creation_input_token_cost IS NULL "
-            "OR cache_creation_input_token_cost >= 0) "
-            "AND catalog_endpoint IS NOT NULL AND "
-            "catalog_observed_at IS NOT NULL)",
-            name="funding_route_coherent",
-        ),
+        sa.CheckConstraint(render_funding_route_check(), name="funding_route_coherent"),
         sa.Index(
             "ix_job_gateway_routes_unreleased",
             "created_at",

@@ -59,6 +59,65 @@ def test_openrouter_material_repr_and_ambient_application_are_secret_free() -> N
     assert secret not in str(material)
 
 
+# --- LiteLLM-gateway-only providers (460 generalizes 425's CheaperInference
+# case to every provider a row names, DeepSeek included) ---------------------
+
+
+@pytest.mark.parametrize(
+    "provider", [CredentialProvider.CHEAPERINFERENCE, CredentialProvider.DEEPSEEK]
+)
+def test_gateway_only_providers_never_materialize_their_raw_key(
+    provider: CredentialProvider,
+) -> None:
+    """The whole point of `LITELLM_BYOK` (460's acceptance b): the raw key
+    never reaches Harbor, because `env_for` refuses to hand it out at all."""
+    with pytest.raises(CredentialNotMaterialisable):
+        env_for(provider, CredentialKind.API_KEY, "sk-should-never-reach-an-agent")
+
+
+def test_deepseek_has_a_human_display_name() -> None:
+    from ge_core.models.credential import provider_display_name
+
+    assert provider_display_name(CredentialProvider.DEEPSEEK) == "DeepSeek"
+
+
+def test_gateway_only_providers_derive_from_the_litellm_byok_rows() -> None:
+    """A provider whose every keyed row is ``LITELLM_BYOK`` is gateway-only;
+    one that also has a direct row (OpenRouter) is not swept in."""
+    import dataclasses
+
+    from ge_core.models.model_providers import (
+        MODEL_PROVIDERS,
+        DeliveryMode,
+        gateway_only_credential_providers,
+    )
+
+    assert gateway_only_credential_providers() == frozenset(
+        {CredentialProvider.CHEAPERINFERENCE, CredentialProvider.DEEPSEEK}
+    )
+    byok_openrouter = dataclasses.replace(
+        MODEL_PROVIDERS["openrouter"],
+        id="byok-openrouter",
+        delivery=DeliveryMode.LITELLM_BYOK,
+    )
+    rows = (*MODEL_PROVIDERS.values(), byok_openrouter)
+    assert CredentialProvider.OPENROUTER not in gateway_only_credential_providers(rows)
+    alone = (byok_openrouter,)
+    assert gateway_only_credential_providers(alone) == {CredentialProvider.OPENROUTER}
+
+
+def test_providers_with_their_own_materializing_case_are_not_swept_in() -> None:
+    """Regression guard: the gateway-only `case` is a fallback that only
+    fires for a provider with no earlier, more specific `case` -- it must
+    never shadow a provider that actually hands out a usable key."""
+    assert env_for(
+        CredentialProvider.OPENROUTER, CredentialKind.API_KEY, "sk-or-v1-real"
+    ).env == {"OPENROUTER_API_KEY": "sk-or-v1-real"}
+    assert env_for(
+        CredentialProvider.GOOGLE, CredentialKind.API_KEY, "AIza-real"
+    ).env == {"GOOGLE_API_KEY": "AIza-real", "GEMINI_API_KEY": "AIza-real"}
+
+
 # --- the Antigravity CLI credential (ticket 125 / the agy wiring) ------------
 
 

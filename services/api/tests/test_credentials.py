@@ -128,6 +128,23 @@ async def test_credential_options_are_server_authored_and_include_cheaperinferen
     }
 
 
+async def test_credential_options_include_deepseek(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The route reads the provider table generically (460)."""
+    response = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    deepseek = next(item for item in response.json() if item["provider"] == "deepseek")
+    assert deepseek == {
+        "provider": "deepseek",
+        "label": "DeepSeek",
+        "kinds": ["api_key"],
+        "delivery": "litellm_byok",
+    }
+
+
 async def test_cheaperinference_kill_switch_hides_and_refuses_new_custody(
     client: httpx.AsyncClient,
     api_app,
@@ -167,6 +184,40 @@ async def test_cheaperinference_kill_switch_hides_and_refuses_new_custody(
     assert all(row["provider"] != "cheaperinference" for row in credentials.json())
 
 
+async def test_the_byok_kill_switch_hides_and_refuses_a_deepseek_key(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    """User-funded gateway routing is one switch for every LITELLM_BYOK row (460)."""
+    enabled_services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        enabled_services,
+        settings=enabled_services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": False}
+        ),
+    )
+    try:
+        options = await client.get(
+            "/settings/credential-options", headers=as_user(users["contributor"])
+        )
+        refused = await client.post(
+            "/settings/credentials",
+            json=_body(
+                provider="deepseek",
+                kind="api_key",
+                secret="deepseek-private-key-disabled-A9x_Kd3Qw8",
+            ),
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.state.services = enabled_services
+
+    assert all(item["provider"] != "deepseek" for item in options.json())
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "DeepSeek user-funded routing is not enabled"
+
+
 async def test_cheaperinference_registration_probes_before_storing(
     client: httpx.AsyncClient,
     users: dict[str, str],
@@ -201,6 +252,104 @@ async def test_cheaperinference_registration_probes_before_storing(
     ]
     assert response.json()["label"] == "CheaperInference"
     assert "ci-private-key-for-test" not in response.text
+
+
+async def test_a_deepseek_key_registers_under_provider_deepseek(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[CredentialProvider, CredentialKind, str]] = []
+
+    async def validate(provider, kind, secret, store):
+        seen.append((provider, kind, secret))
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="deepseek",
+            kind="api_key",
+            label=None,
+            secret="deepseek-private-key-for-test",
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["provider"] == "deepseek"
+    assert response.json()["label"] == "DeepSeek"
+    assert seen == [
+        (
+            CredentialProvider.DEEPSEEK,
+            CredentialKind.API_KEY,
+            "deepseek-private-key-for-test",
+        )
+    ]
+    assert "deepseek-private-key-for-test" not in response.text
+
+
+def test_a_deepseek_credential_is_api_key_only() -> None:
+    from pydantic import ValidationError
+
+    from ge_api.schemas import UserCredentialCreate
+
+    with pytest.raises(ValidationError, match="deepseek supports API-key credentials"):
+        UserCredentialCreate(
+            provider=CredentialProvider.DEEPSEEK,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            secret="deepseek-oauth-blob-A9x_Kd3Qw8",
+        )
+
+
+DEEPSEEK_MODELS_BODY = (
+    Path(__file__).resolve().parents[3]
+    / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
+).read_bytes()
+
+
+async def test_deepseek_registration_probes_the_rows_live_catalog(
+    secret_store: LocalFileSecretStore,
+) -> None:
+    from ge_api.services.credentials import validate_credential_material
+
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await validate_credential_material(
+            CredentialProvider.DEEPSEEK,
+            CredentialKind.API_KEY,
+            "sk-deepseek-live-key",
+            secret_store,
+            http=http,
+        )
+
+    assert str(seen[0].url) == "https://api.deepseek.com/models"
+    assert seen[0].headers["authorization"] == "Bearer sk-deepseek-live-key"
+
+
+async def test_a_deepseek_key_the_provider_rejects_is_unusable(
+    secret_store: LocalFileSecretStore,
+) -> None:
+    from ge_api.services.credentials import validate_credential_material
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(401))
+    ) as http:
+        with pytest.raises(CredentialUnusable, match="DeepSeek rejected this API key"):
+            await validate_credential_material(
+                CredentialProvider.DEEPSEEK,
+                CredentialKind.API_KEY,
+                "sk-deepseek-revoked-key",
+                secret_store,
+                http=http,
+            )
 
 
 async def test_cheaperinference_failed_validation_never_stores_material(
