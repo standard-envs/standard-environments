@@ -4043,6 +4043,52 @@ describe("harness versions", () => {
   const pickable = { ...openRouterAgent("claude-code"), harnessVersions: versions };
   const fixed = openRouterAgent("antigravity-cli");
   const card = { harness: "claude-code", providerModelId: "vendor/paid" };
+  const renderSelector = (
+    agents: readonly AgentRosterEntry[],
+    targets: readonly RunTargetSelection[],
+    onTargetsChange = vi.fn(),
+  ) =>
+    render(
+      <AgentSelector
+        agents={agents}
+        targets={targets}
+        onTargetsChange={onTargetsChange}
+        pickHarnessVersions
+      />,
+    );
+
+  it("shows no picker and no second card where picks are not forwarded (Codex, PR 491)", () => {
+    render(<AgentSelector agents={[pickable]} targets={[card]} onTargetsChange={vi.fn()} />);
+    expect(screen.queryByRole("combobox", { name: /version/ })).toBeNull();
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("keeps one card while the release list is empty (Codex, PR 491)", () => {
+    renderSelector(
+      [{ ...pickable, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
+      [card],
+    );
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("leaves the surviving card on its own release after a removal (Codex, PR 491)", async () => {
+    const onTargetsChange = vi.fn();
+    renderSelector([pickable], [{ ...card, harnessVersion: "2.1.270" }, card], onTargetsChange);
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Remove claude-code target" })[0]!,
+    );
+    expect(onTargetsChange).toHaveBeenLastCalledWith([card]);
+  });
+
 
   it("offers the harness's releases, newest first, with the frozen default", () => {
     renderSelector([pickable], [card]);
