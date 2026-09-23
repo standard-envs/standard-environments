@@ -353,7 +353,8 @@ export type CatalogUnavailableReason =
   | "connector_replaced"
   | "cache_expired"
   | "platform_key_missing"
-  | "platform_key_unusable";
+  | "platform_key_unusable"
+  | "listing_unsupported";
 
 export interface AgentModelPrice {
   readonly inputUsdPerToken: string;

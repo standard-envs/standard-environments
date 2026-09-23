@@ -578,6 +578,14 @@ class GatewayCatalogSource:
             )
         return await self._gateway.list_models(credential, freshness)
 
+    async def list_account_models(
+        self,
+        credential: ModelCredentialRef,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        # 488: the account listing forces the caller's key, public catalog or not.
+        return await self._gateway.list_models(credential, freshness)
+
 
 class ModelCatalogService:
     """Catalogs for every provider row, from that row's adapter."""

@@ -566,6 +566,23 @@ describe("route labels name the provider, not the gateway (principal, 2026-09-16
 });
 
 describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
+  it("does not refuse a target whose credential row simply cannot list (488)", () => {
+    const roster = [agent()];
+    const target = {
+      harness: "aider",
+      providerModelId: "acme/one",
+      credentialId: "cred-1",
+      credentialSource: "byo_api_key" as const,
+    };
+    const listings = new Map([
+      [
+        "cred-1",
+        { items: [], total: 0, freshness: "unavailable" as const, reason: "listing_unsupported" as const },
+      ],
+    ]);
+    expect(credentialListingRefusal(roster, [target], listings)).toBeNull();
+  });
+
   const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
   const roster: AgentRosterEntry[] = [
     {
