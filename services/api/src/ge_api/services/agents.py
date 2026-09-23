@@ -24,6 +24,7 @@ from ge_api.schemas import (
     AgentModelRouteRead,
     AgentRosterRead,
     HarnessRoutingRead,
+    HarnessVersionsRead,
     LaunchOptionRead,
 )
 from ge_api.services.credentials import (
@@ -32,6 +33,7 @@ from ge_api.services.credentials import (
     preferred_credential,
     unusable_reason,
 )
+from ge_api.services.harness_releases import last_synced_at, newest_releases
 from ge_api.services.model_catalogs import (
     credential_ref,
     credential_scope,
@@ -41,6 +43,7 @@ from ge_api.services.model_catalogs import (
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+from ge_core.harbor.harness_releases import harness_release
 from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
     user_facing_launch_options,
@@ -265,6 +268,20 @@ def _openrouter_compatible(
     ]
 
 
+async def _harness_versions(
+    session: AsyncSession, harness: str, window: int | None
+) -> HarnessVersionsRead | None:
+    """The picker's releases, or None when versions are off or not pickable."""
+    if window is None or harness_release(harness) is None:
+        return None
+    releases = await newest_releases(session, harness, limit=window)
+    return HarnessVersionsRead(
+        versions=[release.version for release in releases],
+        newest_version=releases[0].version if releases else None,
+        synced_at=await last_synced_at(session, harness),
+    )
+
+
 def _launch_options(definition: NativeAgentDefinition) -> list[LaunchOptionRead]:
     """A degraded definition skips discovery and a loader failure yields none:
     the roster degrades, it never turns into a 500 (Codex, PR 387)."""
@@ -385,6 +402,7 @@ async def list_agent_roster(
     platform_gateway_models: Sequence[CatalogModel] = (),
     self_hosted_catalog: ModelCatalog | None = None,
     cheaperinference_byok_enabled: bool = False,
+    harness_version_window: int | None = None,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
@@ -807,6 +825,9 @@ async def list_agent_roster(
                 credential_choice_required=credential_choice_required,
                 credential_choice_overflow=credential_choice_overflow,
                 launch_options=_launch_options(definition),
+                harness_versions=await _harness_versions(
+                    session, definition.name, harness_version_window
+                ),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 reason=reason,
                 model_catalog=model_catalog,

@@ -113,6 +113,11 @@ async def list_agents(
         platform_gateway_models=tuple(platform_gateway_models),
         self_hosted_catalog=await endpoint_catalog(session, user_id=principal.user_id),
         cheaperinference_byok_enabled=(services.settings.cheaperinference_byok_enabled),
+        harness_version_window=(
+            services.settings.harness_version_window
+            if services.settings.harness_versions_enabled
+            else None
+        ),
     )
     # Opt-in (ticket 236): a client that does not send the flag keeps every
     # list inline, so an older web build never reads an empty `models`.
