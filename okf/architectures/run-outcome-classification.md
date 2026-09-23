@@ -441,14 +441,16 @@ completed-grade and authoritative-retry policy, match the publication's exact
 task id and digest, belong to a public task, and carry a resolved
 evaluation-configuration digest. The board is therefore the same public view for
 every authenticated caller; ownership and admin access do not admit private
-trials. Round ordinals are assigned before completed-grade filtering across the
-broader public, authoritative, resolved-configuration history. Ordering uses
-each trial's lineage-root finish time and trial id, so a regrade keeps the
-original attempt's position. Failed or otherwise ineligible trials consume
-positions, while importing older history can still shift later ordinals. At
-each ordinal, only completed graded trials feed the aggregate. A snapshot is
-returned only when that ordinal covers every published task, so a private
-required task cannot produce an allegedly complete score.
+trials. Round ordinals are assigned per lineage-root submitter before
+completed-grade filtering across that submitter's public, authoritative,
+resolved-configuration history. Ordering uses each trial's lineage-root finish
+time and trial id, so a regrade keeps the original attempt's submitter and
+position. Failed or otherwise ineligible trials consume positions only for their
+submitter, while importing older history can still shift that submitter's later
+ordinals. At each ordinal, only completed graded trials feed the aggregate. A
+snapshot is returned only when one root submitter's ordinal covers every
+published task, so another contributor's failed run or a private required task
+cannot suppress or produce a complete score.
 
 Rows rank by mean primary `reward`, then completion time. They expose model,
 provider, harness/version, reasoning effort, judge selectors, snapshot number,

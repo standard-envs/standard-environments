@@ -247,7 +247,11 @@ async def dataset_leaderboard(
     )
     root_trial = sa.orm.aliased(Trial, name="root_trial")
     ordinal = sa.func.row_number().over(
-        partition_by=(Trial.evaluation_config_digest, Trial.task_id),
+        partition_by=(
+            Trial.evaluation_config_digest,
+            root_trial.submitted_by,
+            Trial.task_id,
+        ),
         order_by=(root_trial.finished_at, root_trial.trial_id),
     )
     numbered = (
@@ -256,6 +260,7 @@ async def dataset_leaderboard(
             roots.c.root_trial_id,
             Trial.evaluation_config_digest.label("config_digest"),
             Trial.evaluation_config.label("config"),
+            root_trial.submitted_by.label("round_submitter"),
             Trial.task_id.label("task_id"),
             ordinal.label("round_number"),
         )
@@ -291,6 +296,7 @@ async def dataset_leaderboard(
         sa.select(
             numbered.c.config_digest,
             numbered.c.config,
+            numbered.c.round_submitter,
             numbered.c.task_id,
             Trial.finished_at.label("finished_at"),
             Trial.cost_usd.label("cost_usd"),
@@ -325,6 +331,7 @@ async def dataset_leaderboard(
         sa.select(
             eligible.c.config_digest,
             eligible.c.config,
+            eligible.c.round_submitter,
             eligible.c.round_number,
             sa.func.avg(eligible.c.reward).label("score"),
             sa.func.max(eligible.c.finished_at).label("completed_at"),
@@ -339,6 +346,7 @@ async def dataset_leaderboard(
         .group_by(
             eligible.c.config_digest,
             eligible.c.config,
+            eligible.c.round_submitter,
             eligible.c.round_number,
         )
         .having(sa.func.count() == task_count)
@@ -355,6 +363,7 @@ async def dataset_leaderboard(
             rounds.c.score.desc(),
             rounds.c.completed_at.desc(),
             rounds.c.config_digest,
+            rounds.c.round_submitter.asc().nulls_last(),
             rounds.c.round_number,
         )
         .limit(limit)
@@ -369,6 +378,7 @@ async def dataset_leaderboard(
             page.c.score.desc(),
             page.c.completed_at.desc(),
             page.c.config_digest,
+            page.c.round_submitter.asc().nulls_last(),
             page.c.round_number,
         )
     )

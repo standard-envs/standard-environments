@@ -201,7 +201,9 @@ rules: only public, complete snapshots spanning every required task are shown,
 and opening the table does not create a run, alter membership, or publish data.
 Rows are separated by the persisted evaluation-configuration identity, including
 reasoning effort and judge selectors, so catalog metadata is not used to guess
-whether two historical evaluations are comparable. The public response projects
+whether two historical evaluations are comparable. Snapshot sequencing is also
+scoped to one submitter, so a contributor's failed trials cannot shift another
+contributor's complete round. The public response projects
 only display-safe model, harness, reasoning, option, and judge selectors; it does
 not expose credential or funding-route fields from that persisted identity.
 Attempt totals include both agent-job retries and grader regrades, while imported

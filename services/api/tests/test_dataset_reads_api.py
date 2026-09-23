@@ -759,7 +759,12 @@ async def test_leaderboard_preserves_import_provenance_after_regrade(
             )
 
     assert imported_trial is not None
-    regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    regrade = await _run(
+        session,
+        tasks[0],
+        status=RunStatus.SUCCEEDED,
+        submitted_by=STRANGER,
+    )
     regrade.retry_of_trial_id = imported_trial.trial_id
     await session.flush()
     await _score(
@@ -868,7 +873,7 @@ async def test_leaderboard_deadline_includes_slot_wait(monkeypatch) -> None:
     assert caught.value.headers == {"Retry-After": "1"}
 
 
-async def test_leaderboard_does_not_backfill_failed_attempt_ordinals(
+async def test_leaderboard_does_not_backfill_failed_attempt_ordinals_for_one_submitter(
     client, session, two_publications
 ) -> None:
     memberships = list(
@@ -912,6 +917,56 @@ async def test_leaderboard_does_not_backfill_failed_attempt_ordinals(
 
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []
+
+
+async def test_leaderboard_failures_do_not_shift_another_submitters_round(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    first_time = datetime(2026, 9, 20, tzinfo=UTC)
+    failed = await _run(session, tasks[0], status=RunStatus.FAILED)
+    await _score(
+        session,
+        failed,
+        tasks[0],
+        seed="unrelated-failure",
+        config_version="1.0.0",
+        finished_at=first_time,
+    )
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.SUCCEEDED,
+            submitted_by=STRANGER,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"stranger-round-{index}",
+            config_version="1.0.0",
+            finished_at=first_time + timedelta(minutes=1),
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 1
+    assert page["items"][0]["round_number"] == 1
+    assert "submitted_by" not in page["items"][0]
 
 
 @pytest.mark.parametrize(
