@@ -350,6 +350,24 @@ def test_a_second_check_list_row_with_other_field_names_needs_no_new_code(
     assert details["reward"]["score"] == 0.5
 
 
+def test_a_fractional_check_verdict_is_not_reported_as_a_binary_pass_or_fail(
+    tmp_path: Path,
+) -> None:
+    checks = [
+        {"type": "score", "passed": 0.5, "excluded": False, "params": {}},
+        {"type": "score", "passed": 0.0, "excluded": False, "params": {}},
+        {"type": "score", "passed": 1, "excluded": False, "params": {}},
+    ]
+    verifier = _trial(tmp_path, "assertion_results.json", checks)
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details is not None
+    rows = parse_reward_details(details)
+    assert [row.raw for row in rows] == ["0.5", "fail", "pass"]
+    assert [row.score for row in rows] == [0.5, 0.0, 1.0]
+
+
 @pytest.mark.parametrize(
     "document",
     [

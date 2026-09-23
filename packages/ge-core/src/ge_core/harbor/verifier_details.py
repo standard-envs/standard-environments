@@ -159,7 +159,7 @@ def _check(fields: CheckListFields, index: int, item: object) -> dict[str, Any]:
     detail = item.get(fields.detail) if fields.detail else None
     summary = _summary(detail) if detail not in (None, {}, []) else ""
     label = f"{name} {summary}" if summary else name
-    verdict = "pass" if value >= 1.0 else "fail"
+    verdict = "pass" if value >= 1.0 else "fail" if value <= 0.0 else f"{value:g}"
     return {
         "id": f"{index}:{name}",
         "name": label[:MAX_CHECK_NAME_CHARS],

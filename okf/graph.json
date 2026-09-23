@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T11:47:56.312901+00:00",
+    "extracted_at": "2026-09-23T12:02:32.712892+00:00",
     "root_path": ".",
     "node_count": 380,
     "edge_count": 917,
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-23T12:02:32Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "87d1b4db58206932b73aff846acccc927f89ef08cf3ee2152c30b4bc601e07b2",
-        "word_count": 8516,
+        "sha256": "5c000ac3fda702d5771f7669596821b26c46dc51e1c443da6e4b97ec00faa381",
+        "word_count": 8567,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-22T21:13:27Z",
+          "at": "2026-09-23T12:02:32Z",
           "tool": null,
           "metadata": {}
         }
@@ -724,13 +724,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-23T05:01:57Z",
+      "timestamp": "2026-09-23T12:02:32Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "920101b44cd460862945bb09d540766b0ea4ad3954a521562be8c3dc703047db",
-        "word_count": 5296,
+        "sha256": "4268bad2b69ab7fe9068cad81f7b2777695840b260a0f032b856d23aec788ec8",
+        "word_count": 5323,
         "verified_count": 1
       }
     },
@@ -12167,7 +12167,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 637,
+        "line_number": 641,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },

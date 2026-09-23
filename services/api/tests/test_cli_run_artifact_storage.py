@@ -1191,6 +1191,50 @@ async def test_missing_reward_details_is_reconstructed_from_exact_result_rewards
 
 
 @pytest.mark.asyncio
+async def test_a_registered_details_file_blocks_the_aggregate_reconstruction(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    (source_trial / "verifier/reward-details.json").unlink()
+    (source_trial / "result.json").write_text(
+        json.dumps({"verifier_result": {"rewards": {"reward": 0.5}}})
+    )
+    (source_trial / "verifier/reward.json").write_text('{"reward": 0.5}\n')
+    # The shape AutomationBench's verifier writes (ticket 480).
+    (source_trial / "verifier/assertion_results.json").write_text(
+        json.dumps(
+            [
+                {
+                    "type": "file_exists",
+                    "passed": True,
+                    "excluded": False,
+                    "params": {"path": "/tmp/a"},
+                },
+                {
+                    "type": "file_exists",
+                    "passed": False,
+                    "excluded": False,
+                    "params": {"path": "/tmp/b"},
+                },
+            ]
+        )
+    )
+
+    stored = await store_cli_trial_artifacts(
+        LocalFileStorage(tmp_path / "object-store"),
+        tmp_path / "artifact-cache",
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+
+    verifier = stored.output_dir / trial_name / "verifier"
+    assert not (verifier / "reward-details.json").exists()
+    assert (verifier / "assertion_results.json").is_file()
+
+
+@pytest.mark.asyncio
 async def test_boolean_reward_sidecar_matches_harbor_numeric_aggregate(
     tmp_path: Path,
 ) -> None:

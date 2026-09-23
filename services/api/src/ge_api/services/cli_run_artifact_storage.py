@@ -316,10 +316,10 @@ def _json_object(path: Path) -> dict[str, object] | None:
 def _reconstruct_missing_reward_details(
     trial_dir: Path, budget: _SnapshotBudget
 ) -> None:
-    """Write an aggregate-only sidecar when clause-level details are absent."""
+    """Write an aggregate-only sidecar when no registered details file exists."""
     verifier_dir = trial_dir / "verifier"
     details_path = verifier_dir / "reward-details.json"
-    if details_path.is_file():
+    if any((verifier_dir / row.filename).is_file() for row in VERIFIER_DETAIL_FORMATS):
         return
     result = _json_object(trial_dir / "result.json")
     if result is None:
