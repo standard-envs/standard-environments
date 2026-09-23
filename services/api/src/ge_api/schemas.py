@@ -2622,6 +2622,45 @@ class RunRead(BaseModel):
     redacted: bool = False
 
 
+class TaskRunBatchRequest(BaseModel):
+    """A bounded first page for several task result groups.
+
+    The product limit caps hydration independently of either input's own limit.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_ids: list[UUID] = Field(min_length=1, max_length=500)
+    limit: int = Field(default=20, ge=1, le=50)
+
+    @field_validator("task_ids")
+    @classmethod
+    def task_ids_are_unique(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("task_ids must be unique")
+        return value
+
+    @model_validator(mode="after")
+    def requested_rows_are_bounded(self) -> TaskRunBatchRequest:
+        if len(self.task_ids) * self.limit > 2_500:
+            raise ValueError("task_ids multiplied by limit must not exceed 2500")
+        return self
+
+
+class TaskRunPage(BaseModel):
+    """A bounded look-ahead page, not the exact-count ``Page`` contract."""
+
+    task_id: UUID
+    items: list[RunRead]
+    has_more: bool
+    limit: int = Field(ge=1)
+    offset: int = Field(default=0, ge=0)
+
+
+class TaskRunBatchRead(BaseModel):
+    tasks: list[TaskRunPage]
+
+
 # --------------------------------------------------------------------------
 # run purge (455) -- admin deletion of failed/cancelled runs
 # --------------------------------------------------------------------------

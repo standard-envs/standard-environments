@@ -203,6 +203,12 @@ Rows are separated by the persisted evaluation-configuration identity, including
 reasoning effort and judge selectors, so catalog metadata is not used to guess
 whether two historical evaluations are comparable.
 
+Inside a benchmark, expanding all results sends only the task ids on the current
+visible membership page to the bounded task-run batch read. The response groups
+completed graded runs back under those tasks and exposes whether an individual
+task has another page. It does not widen task visibility, change publication
+membership, or treat the displayed page as the benchmark's full task set.
+
 ## Beast-Native Publication Pipeline
 
 The publication pipeline transforms raw local benchmark directories into published catalog entries on the central platform:

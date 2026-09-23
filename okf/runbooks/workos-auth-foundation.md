@@ -364,3 +364,10 @@ projection when the original is unavailable. Agent access is determined by sandb
 mounts and injected credentials,
 not by worker-level bucket access. No new bucket, WorkOS/session change, or
 historical evidence migration is required solely to enable numeric repair imports.
+
+## Benchmark task-run batch reads
+
+The additive `POST /runs/by-tasks` OpenAPI contract uses the same authenticated
+principal and run-visibility predicate as the existing runs list. Its bounded
+per-task graded results and evaluation-configuration fields do not change the
+WorkOS session, cookie bridge, API-key identity, or role-resolution boundary.

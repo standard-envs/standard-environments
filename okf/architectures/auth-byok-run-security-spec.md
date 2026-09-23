@@ -3,7 +3,7 @@ type: architecture
 title: "Draft Specification: Identity, BYOK, and Run Credential Security"
 description: "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation."
 status: draft
-timestamp: "2026-09-23T04:05:40Z"
+timestamp: "2026-09-23T11:48:11Z"
 tags:
   - specification
   - security
@@ -13,8 +13,8 @@ tags:
   - consent
 verified:
   by: "controller"
-  at: "2026-09-23T04:05:40Z"
-  details: "PR 473 review follow-up: one AGENT_CREDENTIAL_FILES registry now defines the Codex and Antigravity OAuth blobs, runner-owned filenames, path variables, harnesses, and superseded env names used by both materialization and evaluation projection. Projection accepts only BYO OAuth paths with the matching harness and absolute UUID/secrets/filename shape; contributor paths and wrong funding sources remain unresolved. Grader-only replacements keep an identifier-only source-agent edge, while full retries do not inherit it. Re-read against credential.py, local_runner.py, evaluation_config.py, and run_group_retries.py; make check passed 8286 Python tests and 1799 web tests plus the production build."
+  at: "2026-09-23T11:48:11Z"
+  details: "PR 475 security review: the batched graded-run projection carries the same public evaluation identity as the single-run reader, including coarse agent and optional judge credential-source categories, but no credential identifier, account detail, routing endpoint, or secret. Re-read against runs.py, schemas/runs.py, runs-client.ts, and the benchmark detail projection; focused web tests passed. Earlier PR 473 review follow-up: one AGENT_CREDENTIAL_FILES registry now defines the Codex and Antigravity OAuth blobs, runner-owned filenames, path variables, harnesses, and superseded env names used by both materialization and evaluation projection. Projection accepts only BYO OAuth paths with the matching harness and absolute UUID/secrets/filename shape; contributor paths and wrong funding sources remain unresolved. Grader-only replacements keep an identifier-only source-agent edge, while full retries do not inherit it. Re-read against credential.py, local_runner.py, evaluation_config.py, and run_group_retries.py; make check passed 8286 Python tests and 1799 web tests plus the production build."
   method: "ticket 472 (2026-09-22): service.py changed only in `_recheck_image_publish` (the publish ceiling is applied after the poll, to an in-flight publish only); re-read this note's mapped sections against that change, nothing it documents is affected. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. merged main; re-reviewed, nothing this note documents changed. Earlier: merged main; re-reviewed, nothing this note documents changed. Earlier: 423: service.py's only change here is a new pre-claim Studio-load-failure handler in the tick loop; 420: the worker now resyncs the CheaperInference platform catalog every GE_WORKER_CHEAPERINFERENCE_SYNC_INTERVAL_SECONDS (default 6h) via the existing tick loop, syncing immediately at startup only when recorded prices already outrun that cadence, giving the 24h admission freshness window several refresh attempts before it lapses; failures log and back off without raising, a lock keeps two syncs from ever overlapping (ge_worker/service.py, ge_worker/settings.py); five new red-then-green worker tests green, ge-core cheaperinference-sync and litellm-proxy suites green, ruff and mypy clean.; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. 422 (PR pending): a submission whose only refusal is local-only images is held PENDING on the publish it started (pending_image_publish_* columns, migration 2a95a45b90ec); the worker polls the workflow per claim, remaps and launches in the same claim, fails on workflow failure or after 45 minutes; api sandbox/jobs/dataset-images suites 106 passed, worker job-submission and barrier suites 94 passed, HTTP-level hold tests for /jobs and /run-groups added; then as before: PR348 late security review: optional cache prices remain durable, stale queued prices are refused, and plaintext custody stays confined to vault-to-LiteLLM activation. Focused core/API/worker checks passed."
   status: pass
 sources:
@@ -62,6 +62,12 @@ a different key is needed. Implementation proceeds in the separate
 The user requested a comprehensive specification and two reviews before execution.
 Existing accepted ADRs continue to govern until the conflicting changes proposed
 here are explicitly approved. This draft does not silently supersede them.
+
+The batched graded-run reader adds no credential identifier or secret material to
+its response and does not create or replace runs. It applies the existing task and
+run visibility rules for the authenticated principal. Evaluation identities expose
+the coarse agent and optional judge `credential_source` categories, but no credential
+identifier, provider account detail, routing endpoint, or secret material.
 
 Confirmed user direction:
 

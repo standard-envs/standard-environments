@@ -1392,6 +1392,12 @@ def test_draft_gate_migration_refuses_lossy_downgrade(
                 )
                 == "ix_trials_evaluation_config_task"
             )
+            assert (
+                connection.scalar(
+                    sa.text("SELECT to_regclass('ix_job_submissions_task_recent_runs')")
+                )
+                == "ix_job_submissions_task_recent_runs"
+            )
         with engine.begin() as connection:
             connection.execute(
                 sa.text(

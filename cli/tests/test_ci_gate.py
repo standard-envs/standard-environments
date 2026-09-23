@@ -1,6 +1,7 @@
 """CI selection and failure propagation, evaluated from the actual workflow."""
 
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -105,6 +106,18 @@ def test_the_workflow_takes_the_shard_count_from_the_plan():
     assert [row["shard"] for row in api] == list(range(len(api)))
     assert {row["shard_count"] for row in api} == {len(api)}
     assert len(api) == 3
+
+
+def test_python_gate_retains_runtime_and_diagnostic_headroom():
+    job = workflow()["jobs"]["python-tests"]
+    step = next(step for step in job["steps"] if step.get("name") == "Python tests")
+    match = re.search(r"timeout .*? (\d+)s uv run pytest", step["run"])
+    assert match is not None
+    process_seconds = int(match.group(1))
+
+    assert process_seconds >= 480
+    assert step["timeout-minutes"] * 60 >= process_seconds + 30
+    assert job["timeout-minutes"] >= step["timeout-minutes"] + 2
 
 
 def test_python_type_gate_covers_every_workspace_source_root():

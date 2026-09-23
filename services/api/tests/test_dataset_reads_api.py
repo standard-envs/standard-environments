@@ -276,6 +276,7 @@ async def _score(
             "harness_version": config_version,
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
+            "credential_source": CredentialSource.PLATFORM.value,
             "judge": {
                 "backend": "task_default",
                 "model": "task_default",
@@ -700,8 +701,11 @@ async def test_leaderboard_does_not_backfill_failed_attempt_ordinals(
     assert response.json()["items"] == []
 
 
+@pytest.mark.parametrize(
+    "malformation", ("unexpected_field", "missing_credential_source")
+)
 async def test_leaderboard_skips_malformed_complete_configuration(
-    client, session, two_publications
+    client, session, two_publications, malformation
 ) -> None:
     memberships = list(
         await session.scalars(
@@ -721,10 +725,12 @@ async def test_leaderboard_skips_malformed_complete_configuration(
             seed=f"malformed-{index}",
             config_version="1.0.0",
         )
-        trial.evaluation_config = {
-            **trial.evaluation_config,
-            "unexpected_future_field": True,
-        }
+        configuration = dict(trial.evaluation_config)
+        if malformation == "unexpected_field":
+            configuration["unexpected_future_field"] = True
+        else:
+            configuration.pop("credential_source")
+        trial.evaluation_config = configuration
     await session.flush()
 
     response = await client.get(
