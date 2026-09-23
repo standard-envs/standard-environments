@@ -28,6 +28,7 @@ from ge_api.services.dataset_pipelines import (
 from ge_core.dataset_pipeline import (
     DatasetPipelineDefinition as PipelineContract,
 )
+from ge_core.task_taxonomy import MAX_TAXONOMY_CLASSIFICATION_TASKS
 
 
 def _entry(
@@ -40,6 +41,7 @@ def _entry(
     admission_digest: str | None = None,
     admission_decision: Literal["pass", "blocked"] | None = None,
     task_index: str | None = None,
+    task_count: int = 2,
 ) -> CatalogPipelineEntry:
     manifest_path = PurePosixPath(manifest)
     return CatalogPipelineEntry(
@@ -55,7 +57,7 @@ def _entry(
             source_revision="a" * 40,
             family="test-family",
             readiness=readiness,
-            task_count=2,
+            task_count=task_count,
             adapter_name="catalog-adoption",
             adapter_version="1",
             mapping_digest="sha256:" + "c" * 64,
@@ -75,6 +77,7 @@ def _admitted_entry(
     manifest: str,
     blockers: tuple[str, ...] = (),
     readiness: str = "runnable",
+    task_count: int = 2,
 ) -> CatalogPipelineEntry:
     root = PurePosixPath(manifest).parts[0]
     return _entry(
@@ -82,6 +85,7 @@ def _admitted_entry(
         manifest=manifest,
         blockers=blockers,
         readiness=readiness,
+        task_count=task_count,
         admission_path=f"{root}/admission.json",
         admission_digest="sha256:" + "d" * 64,
         admission_decision="pass",
@@ -647,6 +651,32 @@ async def test_start_run_refuses_generated_definition_without_persisted_blocker(
         )
 
     assert caught.value.reasons == ["catalog_readiness:generated"]
+    assert workflow.starts == []
+
+
+async def test_start_run_refuses_taxonomy_budget_over_platform_ceiling_even_forced(
+    session, users
+) -> None:
+    entry = _admitted_entry(
+        "example/oversized",
+        manifest="oversized/tasks/dataset.toml",
+        task_count=MAX_TAXONOMY_CLASSIFICATION_TASKS + 1,
+    )
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+    workflow = RecordingWorkflowClient()
+
+    with pytest.raises(PipelineBlocked) as caught:
+        await start_run(
+            session,
+            workflow,
+            definition_id=definition.definition_id,
+            requested_by=users["admin"],
+            force_add=True,
+        )
+
+    assert caught.value.reasons == ["taxonomy_budget:task_count_exceeded"]
     assert workflow.starts == []
 
 

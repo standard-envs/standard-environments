@@ -161,6 +161,7 @@ async def test_publication_lock_timeout_escapes_publish_unconverted(
         session_scope=shortened_lock_timeout(
             committed_session_scope(engine), SHORT_LOCK_TIMEOUT
         ),
+        allow_legacy_unclassified=True,
     )
     holder = async_sessionmaker(engine, expire_on_commit=False)()
     try:
@@ -256,6 +257,7 @@ async def test_cancelled_publication_commits_nothing_through_real_session_scope(
         principal=admin_principal(publication_admin),
         storage=valid_storage(),
         session_scope=production_session_scope,
+        allow_legacy_unclassified=True,
     )
 
     publication = asyncio.create_task(publisher.publish(isolation_import))

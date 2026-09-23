@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T13:03:44.852036+00:00",
+    "extracted_at": "2026-09-23T13:39:06.533249+00:00",
     "root_path": ".",
-    "node_count": 380,
-    "edge_count": 917,
-    "density": 0.006367,
+    "node_count": 384,
+    "edge_count": 921,
+    "density": 0.006262,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -558,11 +558,11 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "83b1c4204ce67e0a89c4853cc095d3cc42e8173795a572763922439b2274f511",
+        "sha256": "991364a270129f7b9426d85251fdcf2faf1aaeaf2f51120c0d01dec876e73a13",
         "word_count": 8633,
         "verified_count": 1,
         "generated": {
-          "by": "controller",
+          "by": "codex",
           "at": "2026-09-23T13:02:16Z",
           "tool": null,
           "metadata": {}
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "682a40399b8c0fd36774f131b3c75db4edf5b2b26a79ea586902fe6648b4e0a9",
+        "sha256": "caf421be31f669966b5f9f10db89258595c7154b1e3ff1cc241818c66513ded7",
         "word_count": 6583,
         "verified_count": 1
       }
@@ -896,12 +896,12 @@
       ],
       "description": "Frontend architecture for task authoring, bundle inspection, catalog administration, and live trajectory streaming.",
       "resource": "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx",
-      "timestamp": "2026-09-22T14:15:38Z",
+      "timestamp": "2026-09-22T23:45:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7911ae79391ff00705adea1ea8b8c35934852b9e6e5c5eea1556f4ac75520b97",
+        "sha256": "ac39417775ff76eb11a81f7dcc354102b65d1c7580ed5af5c177397d5636a4fd",
         "word_count": 917,
         "verified_count": 1
       }
@@ -978,13 +978,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-20T20:19:38Z",
+      "timestamp": "2026-09-22T23:38:16Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "717a394852d63eda3862d9b966b2c8eac3c9e9ee2d74055f2f3635a70318790a",
-        "word_count": 697,
+        "sha256": "f3bd1298d3a33c8d88c1565c93f65ef136a11a83309a0a1d2ab68fe069644484",
+        "word_count": 1430,
         "verified_count": 1
       }
     },
@@ -1560,12 +1560,12 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-22T22:32:00Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "efe3bfe64c473d5c6f84e26988d1bcbde41a25736fc6d1367e54ac8c8f378f73",
+        "sha256": "ca39ad94d6752fc5280794e008ebb8d7314cccdb9b48b6d0f47ac04b3ce283c6",
         "word_count": 2177,
         "verified_count": 1
       }
@@ -1699,12 +1699,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-22T17:05:11Z",
+      "timestamp": "2026-09-23T01:18:45Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3275f7eba096de3e627854b484680947df9e7fa18caba7838d3d9c42f37abdf6",
+        "sha256": "7e101eab3add006e3113d2349fcce9d9a16c3fe6092dc6d285673495a15c8b3e",
         "word_count": 2547,
         "verified_count": 1
       }
@@ -1730,7 +1730,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "904cb273417c9d56e423aeced344e5b314d0671acb8a0086bf4d5ed33e5014af",
+        "sha256": "de8501485c03b9930f7ac0d516137e9f7fbcb8319919d8210cb7c7dd8d0aaee7",
         "word_count": 921,
         "verified_count": 1
       }
@@ -5266,6 +5266,82 @@
         "codebase"
       ],
       "description": "Referenced target: services/api/src/ge_api/services/dataset_reads.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/task_taxonomy.py",
+      "label": "Task Taxonomy",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/task_taxonomy.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/task_taxonomy.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/taxonomy_evidence.py",
+      "label": "Taxonomy Evidence",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/taxonomy_evidence.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/taxonomy_evidence.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/taxonomy_report.py",
+      "label": "Taxonomy Report",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/taxonomy_report.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/taxonomy_report.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py",
+      "label": "Taxonomy Classification",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/orchestrator/src/ge_orchestrator/taxonomy_classification.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -15102,6 +15178,54 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "packages/ge-core/src/ge_core/task_taxonomy.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/task_taxonomy.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "packages/ge-core/src/ge_core/taxonomy_evidence.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/taxonomy_evidence.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "packages/ge-core/src/ge_core/taxonomy_report.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/taxonomy_report.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
       "target": "web/src/app/(app)/benchmarks/benchmark-filters.tsx",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -15194,7 +15318,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 139,
+        "line_number": 228,
         "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }

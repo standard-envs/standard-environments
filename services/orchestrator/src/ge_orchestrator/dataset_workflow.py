@@ -32,6 +32,9 @@ class DatasetWorkflowInput:
     run_id: str
     definition_id: str
     definition: dict[str, Any] = field(default_factory=dict)
+    # Frozen in Temporal history at dispatch. None supports replay of histories
+    # created before controlled taxonomy, and fails closed before classification.
+    taxonomy_task_budget: int | None = None
     # Off by default: the auto image build runs a dataset's build.sh on the
     # build host, so it stays explicit until isolated workers land (ticket 175).
     auto_publish_images: bool = False
@@ -54,6 +57,13 @@ class CurationResult:
     manifest_digest: str
     task_total: int
     failure_total: int
+
+
+@dataclass(frozen=True)
+class ClassificationResult:
+    report_digest: str
+    task_total: int
+    unresolved_total: int
 
 
 @dataclass(frozen=True)
@@ -141,6 +151,28 @@ class DatasetPublishWorkflow:
                     non_retryable=True,
                     type="curation_incomplete",
                 )
+            if workflow.patched("dataset-controlled-taxonomy-v1"):
+                classified = await _activity(
+                    "dataset_classify", request, ClassificationResult
+                )
+                if (
+                    classified.task_total != curated.task_total
+                    or classified.unresolved_total != 0
+                ):
+                    await _activity(
+                        "dataset_mark_failed",
+                        DatasetFailureInput(
+                            run_id=request.run_id,
+                            definition_id=request.definition_id,
+                            error_code="taxonomy_classification_incomplete",
+                        ),
+                        type(None),
+                    )
+                    raise ApplicationError(
+                        "taxonomy_classification_incomplete",
+                        non_retryable=True,
+                        type="taxonomy_classification_incomplete",
+                    )
             published = await _activity("dataset_publish", request, PublishResult)
             await _activity("dataset_verify", request, type(None))
             await _start_image_publish(request)
@@ -178,6 +210,7 @@ class DatasetPublishWorkflow:
 
 
 __all__ = [
+    "ClassificationResult",
     "CurationResult",
     "DatasetCancellationInput",
     "DatasetFailureInput",

@@ -239,23 +239,51 @@ function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummar
  */
 export interface DatasetFilters {
   readonly q?: string;
-  readonly domain?: string;
+  readonly domain?: string | readonly string[];
+  readonly capability?: string | readonly string[];
+  /** Deprecated compatibility input for APIs that still expose category. */
   readonly category?: string;
   readonly searchTasks?: boolean;
+}
+
+function appendFilterValues(params: URLSearchParams, key: string, value?: string | readonly string[]) {
+  const values = typeof value === "string" ? [value] : value ?? [];
+  for (const item of values) if (item) params.append(key, item);
 }
 
 export function datasetFilterParams(filters: DatasetFilters): URLSearchParams {
   const params = new URLSearchParams();
   if (filters.q?.trim()) params.set("q", filters.q.trim());
-  if (filters.domain) params.set("domain", filters.domain);
+  appendFilterValues(params, "domain", filters.domain);
+  appendFilterValues(params, "capability", filters.capability);
   if (filters.category) params.set("category", filters.category);
   if (filters.searchTasks) params.set("search_tasks", "true");
   return params;
 }
 
+const datasetFacetSchema = z.object({
+  key: z.string().min(1).optional(),
+  label: z.string().min(1).optional(),
+  value: z.string().min(1).optional(),
+  benchmark_count: z.number().int().nonnegative(),
+}).refine((item) => item.key || item.label || item.value, "Facet requires a key, label, or value")
+  .transform((item) => {
+    const key = item.key ?? item.value ?? item.label!;
+    const label = item.label ?? item.value ?? item.key!;
+    return { key, label, value: item.value ?? key, benchmark_count: item.benchmark_count };
+  });
+
 const datasetFacetsSchema = z.object({
-  domains: z.array(z.object({ value: z.string(), benchmark_count: z.number().int().nonnegative() })),
-  categories: z.array(z.object({ value: z.string(), benchmark_count: z.number().int().nonnegative() })),
+  domains: z.array(datasetFacetSchema),
+  capabilities: z.array(datasetFacetSchema).optional(),
+  categories: z.array(datasetFacetSchema).optional(),
+}).transform((facets) => {
+  const capabilities = facets.capabilities ?? facets.categories ?? [];
+  return {
+    domains: facets.domains,
+    capabilities,
+    categories: facets.categories ?? capabilities,
+  };
 });
 export type DatasetFacets = z.infer<typeof datasetFacetsSchema>;
 
