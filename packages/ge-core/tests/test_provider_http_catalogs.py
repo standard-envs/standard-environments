@@ -1309,7 +1309,8 @@ async def test_a_re_attested_static_price_never_outlives_its_verification_cutoff
     from ge_core.adapters.provider_http_catalogs import STATIC_PRICE_MAX_AGE
     from ge_core.models.model_providers import ProviderPrice
 
-    verified_on = (datetime.now(UTC) - STATIC_PRICE_MAX_AGE + timedelta(hours=3)).date()
+    # Cutoff is tomorrow 00:00 UTC at any run time: in the future, under a day away.
+    verified_on = (datetime.now(UTC) - STATIC_PRICE_MAX_AGE).date() + timedelta(days=1)
     row = MODEL_PROVIDERS["deepseek"]
     edge_row = dc_replace(
         row,
