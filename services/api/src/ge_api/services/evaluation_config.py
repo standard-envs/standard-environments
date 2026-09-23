@@ -6,15 +6,23 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
+from pathlib import PurePath
 from typing import Any
+from uuid import UUID
 
 from ge_core.harbor.launch_options import (
     admit_launch_options,
     provider_row_for_harness,
     user_facing_launch_options,
 )
-from ge_core.harbor.provider_support import gateway_channel_for
-from ge_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
+from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    gateway_channel_for,
+)
+from ge_core.models.credential import (
+    AGENT_CREDENTIAL_FILES,
+    PROVIDER_CREDENTIAL_ENV_NAMES,
+)
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
     judge_provider_for_selector,
@@ -27,6 +35,7 @@ from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
     is_platform_gateway_model,
 )
+from ge_core.ports.gateway_route import GatewayChannel, gateway_protocol_definition
 
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
@@ -90,6 +99,7 @@ _CONFIG_METADATA_KEYS = {
     *_TOP_LEVEL_CONTROL_DEFAULTS,
 }
 _REDACTED_VALUE = re.compile(r"\[redacted:[a-z0-9-]+\]")
+_MISSING = object()
 
 
 def _text(value: object) -> str | None:
@@ -108,29 +118,131 @@ def _uses_only_defaults(value: object, defaults: Mapping[str, object]) -> bool:
     )
 
 
+def _safe_secret_value(name: str, value: str) -> bool:
+    return value == f"${{{name}}}" or _REDACTED_VALUE.fullmatch(value) is not None
+
+
+def _safe_runner_oauth_path(
+    harness: str,
+    name: str,
+    value: str,
+    credential_source: CredentialSource,
+) -> bool:
+    """Recognize the exact job-local file shape minted by LocalHarborRunner."""
+    credential_file = next(
+        (
+            row
+            for row in AGENT_CREDENTIAL_FILES
+            if row.harness == harness and row.path_env == name
+        ),
+        None,
+    )
+    if credential_file is None or credential_source is not CredentialSource.BYO_OAUTH:
+        return False
+    path = PurePath(value)
+    if not path.is_absolute() or ".." in path.parts or len(value) > 2048:
+        return False
+    if path.name != credential_file.filename or path.parent.name != "secrets":
+        return False
+    try:
+        job_id = UUID(path.parent.parent.name)
+    except ValueError:
+        return False
+    return str(job_id) == path.parent.parent.name
+
+
+def _channel_base_url(
+    channel: GatewayChannel, value: Mapping[object, object]
+) -> str | None:
+    endpoint = value.get(channel.base_url_env)
+    if not isinstance(endpoint, str) or not endpoint.strip() or len(endpoint) > 2048:
+        return None
+    suffix = channel.base_url_suffix
+    if suffix:
+        if not endpoint.endswith(suffix):
+            return None
+        base_url = endpoint[: -len(suffix)]
+        if not base_url:
+            return None
+    else:
+        base_url = endpoint
+    return base_url
+
+
 def _safe_retained_env(
-    value: object, *, platform_route_env_names: frozenset[str]
+    value: object,
+    *,
+    harness: str,
+    credential_source: CredentialSource,
+    channel: GatewayChannel | None = None,
+    allow_runner_oauth_path: bool = False,
 ) -> bool:
     if not isinstance(value, Mapping):
         return False
-    return not any(
-        not isinstance(name, str)
-        or not isinstance(item, str)
-        or (
-            name in PROVIDER_CREDENTIAL_ENV_NAMES
-            and item != f"${{{name}}}"
-            and _REDACTED_VALUE.fullmatch(item) is None
-        )
-        or (
-            name not in PROVIDER_CREDENTIAL_ENV_NAMES
-            and (
-                name not in platform_route_env_names
-                or not item.strip()
-                or len(item) > 2048
-            )
-        )
-        for name, item in value.items()
+    base_url = _channel_base_url(channel, value) if channel is not None else None
+    expected_channel_env: Mapping[str, str] = {}
+    if channel is not None and base_url is not None:
+        expected_channel_env = channel.runtime_env(key="unused", base_url=base_url)
+    for name, item in value.items():
+        if not isinstance(name, str) or not isinstance(item, str):
+            return False
+        if name in PROVIDER_CREDENTIAL_ENV_NAMES or (
+            channel is not None and name == channel.api_key_env
+        ):
+            if not _safe_secret_value(name, item):
+                return False
+            continue
+        if allow_runner_oauth_path and _safe_runner_oauth_path(
+            harness, name, item, credential_source
+        ):
+            continue
+        if channel is None or base_url is None:
+            return False
+        if name == channel.base_url_env:
+            continue
+        if name not in channel.extra_env or item != expected_channel_env.get(name):
+            return False
+    return True
+
+
+def _gateway_model(channel: GatewayChannel, requested_model: object) -> str | None:
+    if not isinstance(requested_model, str) or not requested_model:
+        return None
+    prefix = channel.harbor_model_prefix
+    if prefix is None:
+        return requested_model
+    expected_prefix = f"{prefix}/"
+    return (
+        requested_model.removeprefix(expected_prefix)
+        if requested_model.startswith(expected_prefix)
+        else None
     )
+
+
+def _without_fixed_gateway_kwargs(
+    channel: GatewayChannel,
+    agent: Mapping[str, Any],
+    kwargs: Mapping[object, object],
+) -> dict[str, object] | None:
+    if not channel.agent_kwargs:
+        if any(not isinstance(name, str) for name in kwargs):
+            return None
+        return {name: value for name, value in kwargs.items() if isinstance(name, str)}
+    env = agent.get("env")
+    if not isinstance(env, Mapping):
+        return None
+    base_url = _channel_base_url(channel, env)
+    gateway_model = _gateway_model(channel, agent.get("model_name"))
+    if base_url is None or gateway_model is None:
+        return None
+    expected = channel.agent_kwargs_for(base_url=base_url, gateway_model=gateway_model)
+    if any(kwargs.get(name, _MISSING) != value for name, value in expected.items()):
+        return None
+    return {
+        name: value
+        for name, value in kwargs.items()
+        if isinstance(name, str) and name not in expected
+    }
 
 
 def _safe_options(
@@ -152,13 +264,14 @@ def _safe_options(
         config["environment"], _ENVIRONMENT_CONTROL_DEFAULTS
     ):
         return None
-    platform_route_env_names: frozenset[str] = frozenset()
+    agent_channel: GatewayChannel | None = None
+    verifier_channel: GatewayChannel | None = None
     if credential_source is CredentialSource.PLATFORM:
         try:
-            platform_route_env_names = frozenset(
-                {gateway_channel_for(harness).base_url_env}
-            )
-        except ValueError:
+            agent_channel = gateway_channel_for(harness)
+            support = PINNED_HARNESS_PROVIDER_SUPPORT[harness]
+            verifier_channel = gateway_protocol_definition(support.gateway_protocol)
+        except (KeyError, ValueError):
             return None
     if "verifier" in config:
         verifier = config["verifier"]
@@ -171,7 +284,9 @@ def _safe_options(
             "env" in verifier
             and not _safe_retained_env(
                 verifier["env"],
-                platform_route_env_names=platform_route_env_names,
+                harness=harness,
+                credential_source=credential_source,
+                channel=verifier_channel,
             )
         ):
             return None
@@ -213,7 +328,10 @@ def _safe_options(
     env = agent.get("env")
     if env is not None and not _safe_retained_env(
         env,
-        platform_route_env_names=platform_route_env_names,
+        harness=harness,
+        credential_source=credential_source,
+        channel=agent_channel,
+        allow_runner_oauth_path=True,
     ):
         return None
     if "kwargs" not in agent:
@@ -222,12 +340,19 @@ def _safe_options(
     if not isinstance(kwargs, Mapping):
         return None
     try:
+        candidate_kwargs = (
+            _without_fixed_gateway_kwargs(agent_channel, agent, kwargs)
+            if agent_channel is not None
+            else dict(kwargs)
+        )
+        if candidate_kwargs is None:
+            return None
         admitted = {option.name for option in user_facing_launch_options(harness)}
-        if any(not isinstance(name, str) or name not in admitted for name in kwargs):
+        if any(name not in admitted for name in candidate_kwargs):
             return None
         validated = admit_launch_options(
             harness,
-            dict(kwargs),
+            candidate_kwargs,
         )
         return {name: value for name, value in validated.items()}
     except (ImportError, ValueError):

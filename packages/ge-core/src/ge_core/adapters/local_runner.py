@@ -71,6 +71,7 @@ from ge_core.harbor_runtime import (
     write_launch_intent,
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
+from ge_core.models.credential import AGENT_CREDENTIAL_FILES
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_shapes import (
     is_cheaperinference_judge_route,
@@ -111,29 +112,6 @@ _EVIDENCE_HANDOFF_FILE = LOCAL_HANDOFF_FILE
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 
-#: Agent-side credentials Harbor consumes as a *file*, not as a variable.
-#:
-#: `(blob variable, filename under the job's secrets dir, path variable Harbor
-#: reads, variables the file supersedes)`. Written 0600 by
-#: `_materialise_agent_credential_files` and destroyed by `discard_secrets`.
-#: A table rather than two branches because the second entry proved the shape
-#: repeats, and because the *superseded* column is the part that is easy to
-#: forget: leaving the raw bundle in the agent environment beside the path
-#: hands the agent process a second, wider copy of the same secret.
-_AGENT_CREDENTIAL_FILES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    (
-        "CODEX_AUTH_JSON",
-        "codex-auth.json",
-        "CODEX_AUTH_JSON_PATH",
-        ("CODEX_AUTH_JSON", "CODEX_AUTH_JSON_B64"),
-    ),
-    (
-        "AGY_AUTH_JSON",
-        "agy-auth.json",
-        "AGY_AUTH_JSON_PATH",
-        ("AGY_AUTH_JSON",),
-    ),
-)
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
@@ -911,23 +889,23 @@ class LocalHarborRunner:
         the hole one layer down.
         """
         composed = dict(env)
-        for blob_var, filename, path_var, superseded in _AGENT_CREDENTIAL_FILES:
-            blob = env.get(blob_var)
+        for credential_file in AGENT_CREDENTIAL_FILES:
+            blob = env.get(credential_file.blob_env)
             if not blob:
                 continue
             secrets_dir = job_dir / _SECRETS_SUBDIR
             secrets_dir.mkdir(parents=True, exist_ok=True)
             os.chmod(secrets_dir, 0o700)  # mkdir's mode is masked by the umask
-            path = secrets_dir / filename
+            path = secrets_dir / credential_file.filename
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(blob)
             # The agent consumes the owner-only file. Do not also expose the
             # raw or base64 bundle as agent variables when the narrower path is
             # sufficient. The verifier receives its own role's inline material.
-            for name in superseded:
+            for name in credential_file.superseded_env:
                 composed.pop(name, None)
-            composed[path_var] = str(path)
+            composed[credential_file.path_env] = str(path)
         return composed
 
     @staticmethod

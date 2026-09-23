@@ -1,6 +1,15 @@
+from uuid import uuid4
+
+import pytest
+
 from ge_api.db.tables import Trial
 from ge_api.services.evaluation_config import evaluation_config
+from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    gateway_channel_for,
+)
 from ge_core.models.market import CredentialSource
+from ge_core.ports.gateway_route import gateway_protocol_definition
 
 
 def resolved_config(trial: dict, **kwargs):
@@ -148,6 +157,117 @@ def test_platform_gateway_route_env_is_admitted_without_becoming_identity() -> N
         "https://gateway.example.test"
     )
     assert evaluation_config(trial, credential_source=CredentialSource.PLATFORM) is None
+
+
+@pytest.mark.parametrize("harness", ("kimi-code", "grok-build", "openclaw", "vibe"))
+def test_fixed_gateway_injections_are_validated_without_becoming_identity(
+    harness: str,
+) -> None:
+    gateway_model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    channel = gateway_channel_for(harness)
+    verifier_channel = gateway_protocol_definition(
+        PINNED_HARNESS_PROVIDER_SUPPORT[harness].gateway_protocol
+    )
+    agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[channel.api_key_env] = (
+        f"[redacted:{channel.api_key_env.lower().replace('_', '-')}]"
+    )
+    verifier_env = verifier_channel.runtime_env(
+        key="unused", base_url="https://gateway.test"
+    )
+    verifier_env[verifier_channel.api_key_env] = (
+        f"[redacted:{verifier_channel.api_key_env.lower().replace('_', '-')}]"
+    )
+    trial = {
+        "agent_info": {
+            "name": harness,
+            "version": "0.22.0",
+            "model_info": {
+                "provider": channel.harbor_provider,
+                "name": channel.reported_model(gateway_model),
+            },
+        },
+        "config": {
+            "agent": {
+                "name": harness,
+                "model_name": channel.harbor_model(gateway_model),
+                "env": agent_env,
+                "kwargs": channel.agent_kwargs_for(
+                    base_url="https://gateway.test", gateway_model=gateway_model
+                ),
+            },
+            "verifier": {"env": verifier_env},
+        },
+    }
+
+    projected = evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+
+    assert projected is not None
+    assert projected[0]["agent_options"] == {}
+    assert "gateway.test" not in str(projected[0])
+    if channel.extra_env:
+        tampered_env = next(iter(channel.extra_env))
+        trial["config"]["agent"]["env"][tampered_env] = "contributor-value"
+        assert (
+            evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+            is None
+        )
+    elif channel.agent_kwargs:
+        tampered_kwarg = next(iter(channel.agent_kwargs))
+        trial["config"]["agent"]["kwargs"][tampered_kwarg] = "contributor-value"
+        assert (
+            evaluation_config(trial, credential_source=CredentialSource.PLATFORM)
+            is None
+        )
+
+
+@pytest.mark.parametrize(
+    ("harness", "provider", "model", "path_name", "filename"),
+    (
+        ("codex", "openai", "gpt-5.5", "CODEX_AUTH_JSON_PATH", "codex-auth.json"),
+        (
+            "antigravity-cli",
+            "antigravity",
+            "gemini-3.8-flash-high",
+            "AGY_AUTH_JSON_PATH",
+            "agy-auth.json",
+        ),
+    ),
+)
+def test_runner_owned_oauth_paths_are_admitted_only_for_the_matching_route(
+    harness: str,
+    provider: str,
+    model: str,
+    path_name: str,
+    filename: str,
+) -> None:
+    path = f"/var/lib/ge/jobs/{uuid4()}/secrets/{filename}"
+    trial = {
+        "agent_info": {
+            "name": harness,
+            "version": "0.22.0",
+            "model_info": {"provider": provider, "name": model},
+        },
+        "config": {
+            "agent": {
+                "name": harness,
+                "model_name": f"{provider}/{model}",
+                "env": {path_name: path},
+            }
+        },
+    }
+
+    assert (
+        evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH)
+        is not None
+    )
+    assert (
+        evaluation_config(trial, credential_source=CredentialSource.BYO_API_KEY) is None
+    )
+    trial["config"]["agent"]["env"][path_name] = f"/contributor/secrets/{filename}"
+    assert (
+        evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH) is None
+    )
 
 
 def test_unknown_agent_controls_and_non_placeholder_env_are_unresolved() -> None:

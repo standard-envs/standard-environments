@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-23T03:31:01.645650+00:00",
+    "extracted_at": "2026-09-23T04:07:50.082903+00:00",
     "root_path": ".",
     "node_count": 379,
     "edge_count": 916,
@@ -389,12 +389,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-23T03:29:39Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5c98a28f04cbc1410c8e991a7e5d3994400798b79c5aa8cde479fd62f3ba5539",
+        "sha256": "16d7e49096a3638bf26c0a7ef52b0f76dc1e23e5f5b065a40baa5768ea8e63df",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -668,12 +668,12 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-22T20:03:44Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9bf99c79518497db9673cc5d565bc8c2626f29286620557fea9d1f7eca2b9079",
+        "sha256": "4ebe3b52f2ea51fd3e510d2f67168d0366d37243219ac8e7efa4c67963d2625a",
         "word_count": 490,
         "verified_count": 1
       }
@@ -697,12 +697,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-22T23:33:19Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "99a4f7f38b79988cb0e323211466a6d5fddc5c4152dc3f3ddb8e628af0e3c0b6",
+        "sha256": "3130e2061542b631475cdacdf8454744604f81eb018b7f19449c15180d21e0eb",
         "word_count": 2989,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-23T03:07:16Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "91af3f4b40d279b5a9469e8141a3f131578827e35b7a3d93616214cae1af1233",
+        "sha256": "548f19b5581368e264ee984835ce6d3e3acc9dd7ad686386efa21edd41417257",
         "word_count": 5034,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-23T03:29:39Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a7e4c101243c9b035dc4934ea682c4856170449dce321f652fc72643fb415bb4",
+        "sha256": "682a40399b8c0fd36774f131b3c75db4edf5b2b26a79ea586902fe6648b4e0a9",
         "word_count": 6583,
         "verified_count": 1
       }
@@ -1673,12 +1673,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-22T21:13:27Z",
+      "timestamp": "2026-09-23T04:05:40Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6d7691df9d9f9886f85ffe931962042e5d4093682d5d901a449da7a4289c4097",
+        "sha256": "5d2df02a074e2d885026926aae973f3671ae972222d971dd5030111e39ed1a68",
         "word_count": 3747,
         "verified_count": 1
       }
@@ -12663,7 +12663,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "foundation runbook",
-        "line_number": 61,
+        "line_number": 62,
         "raw_target": "../runbooks/workos-auth-foundation.md"
       }
     },
@@ -12677,7 +12677,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-VM boundary",
-        "line_number": 95,
+        "line_number": 96,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -12691,7 +12691,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 95,
+        "line_number": 96,
         "raw_target": "security-threat-model.md"
       }
     },
@@ -12705,7 +12705,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 104,
+        "line_number": 105,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -12719,7 +12719,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 110,
+        "line_number": 111,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12733,7 +12733,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 110,
+        "line_number": 111,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12747,7 +12747,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 117,
+        "line_number": 118,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -13061,7 +13061,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 363,
+        "line_number": 364,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13075,7 +13075,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 363,
+        "line_number": 364,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13089,7 +13089,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 402,
+        "line_number": 403,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -18228,7 +18228,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 58,
+        "line_number": 59,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -18242,7 +18242,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "direct harness qualification record",
-        "line_number": 81,
+        "line_number": 82,
         "raw_target": "../agents/qualification-2026-09-10.md"
       }
     },
@@ -18256,7 +18256,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 201,
+        "line_number": 202,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -18270,7 +18270,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 312,
+        "line_number": 313,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -18284,7 +18284,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 375,
+        "line_number": 376,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

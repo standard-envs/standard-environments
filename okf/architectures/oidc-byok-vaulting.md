@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-09-22T20:03:44Z"
+timestamp: "2026-09-23T04:05:40Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -20,7 +20,8 @@ sources:
   - "web/src/lib/credential-catalog.ts"
 verified:
   by: "lane-460"
-  at: "2026-09-22T20:03:44Z"
+  at: "2026-09-23T04:05:40Z"
+  details: "PR 473 review follow-up added AGENT_CREDENTIAL_FILES as the single contract for each file-based OAuth credential's harness, blob variable, owner-only filename, path variable, and superseded env names. Local materialization is unchanged, while evaluation projection now recognizes only the matching BYO OAuth route and UUID/secrets/filename path shape; arbitrary contributor paths remain unresolved. Re-read against credential.py, local_runner.py, and evaluation_config.py; make check passed 8286 Python tests and 1799 web tests plus the production build."
   method: "ticket 460 lane: the control-plane-only exception now covers every provider whose keyed rows are all LITELLM_BYOK (gateway_only_credential_providers); DeepSeek keys are stored (migration 460a1b2c3d4e), probed against DeepSeek's /models at registration and refused by env_for. The paragraph saying DeepSeek could not be stored was replaced. Read against credential.py, model_providers.py and credentials.py. Earlier: ticket 460: env_for's CheaperInference-only materialization refusal generalized to a _LITELLM_BYOK_ONLY_PROVIDERS set (CredentialProvider.DEEPSEEK joins it); DeepSeek cannot yet be stored (no credential_provider enum migration). web credential-catalog.ts gained a deepseek PROVIDER_DESCRIPTORS entry (glyph, paste hint) -- the provider listing itself needed no web change. ge-core credential suite and web credential-vault suite green, ruff and mypy clean. Earlier: ticket 430: web credential-catalog.ts gains CREDENTIAL_SOURCE_LABEL for the launch-snapshot billing tier already in CredentialSource; ticket 429: reviewed against this note after a change to a file this concept is also mapped to (user-set max concurrency for subscription-routed run groups); nothing this note documents changed; Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
   status: pass
 stale_after: "2027-08-29"
