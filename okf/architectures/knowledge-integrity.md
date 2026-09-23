@@ -8,12 +8,12 @@ covers:
   - "okf/coverage-policy.json"
   - ".github/workflows/ci.yml"
 tags: [okf, documentation, integrity]
-timestamp: "2026-09-11T00:12:12Z"
+timestamp: "2026-09-23T12:32:39Z"
 status: stable
 verified:
   by: "process:okf-integrity-tests"
-  at: "2026-09-11T00:12:12Z"
-  method: "source inspection, focused policy checks, and mocked Terraform tests"
+  at: "2026-09-23T12:32:39Z"
+  method: "source inspection, CI workflow contract tests, impact checks, and static gates"
   status: pass
 ---
 
@@ -103,9 +103,12 @@ config selects all Python suites, while unmapped source paths select everything.
 Main and manual CI retain five complete, disjoint Python partitions and Vitest.
 The `full-tests` aggregate requires planning and static checks to pass and refuses
 failure, cancellation or an unexpected skip in selected test jobs.
-Nine-minute job limits and bounded test commands leave room for the aggregate
-within the principal's ten-minute gate target. Logs and JUnit reports are retained
-for fourteen days; timeouts remain failures, never successful truncation.
+Python test jobs allow eleven minutes, with a nine-minute test step and a bounded
+510-second pytest command. This retains at least thirty seconds for diagnostics
+and two minutes of job-level setup and cleanup headroom. Individual tests retain
+their 60-second hang limit. Web tests retain their nine-minute job, seven-minute
+step, and 390-second command limits. Logs and JUnit reports are retained for
+fourteen days; timeouts remain failures, never successful truncation.
 
 Playwright and its launch/build tooling are retired. `make check-full` aliases
 `make check`; touched-test dispatch supports Python and Vitest. The existing OKF
