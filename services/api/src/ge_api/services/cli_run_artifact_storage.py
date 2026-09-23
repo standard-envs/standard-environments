@@ -316,20 +316,34 @@ def _json_object(path: Path) -> dict[str, object] | None:
 def _reconstruct_missing_reward_details(
     trial_dir: Path, budget: _SnapshotBudget
 ) -> None:
-    """Write an aggregate-only sidecar when clause-level details are absent."""
+    """Write an aggregate-only sidecar when no registered details file exists."""
     verifier_dir = trial_dir / "verifier"
-    details_path = verifier_dir / "reward-details.json"
-    if details_path.is_file():
+    if any((verifier_dir / row.filename).is_file() for row in VERIFIER_DETAIL_FORMATS):
         return
+    payload = historical_aggregate_payload(trial_dir)
+    if payload is None:
+        return
+    if not verifier_dir.exists():
+        budget.reserve()
+        verifier_dir.mkdir(mode=0o755, parents=True)
+    details_path = verifier_dir / "reward-details.json"
+    budget.reserve(size=len(payload.encode()))
+    details_path.write_text(payload)
+    details_path.chmod(0o644)
+
+
+def historical_aggregate_payload(trial_dir: Path) -> str | None:
+    """The exact synthetic sidecar bytes a trial's result.json reconstructs to."""
+    verifier_dir = trial_dir / "verifier"
     result = _json_object(trial_dir / "result.json")
     if result is None:
-        return
+        return None
     verifier_result = result.get("verifier_result")
     if not isinstance(verifier_result, dict):
-        return
+        return None
     raw_rewards = verifier_result.get("rewards")
     if not isinstance(raw_rewards, dict) or not raw_rewards:
-        return
+        return None
     rewards: dict[str, float] = {}
     for dimension, raw_value in raw_rewards.items():
         if (
@@ -380,13 +394,7 @@ def _reconstruct_missing_reward_details(
         }
         for dimension, value in sorted(rewards.items())
     }
-    if not verifier_dir.exists():
-        budget.reserve()
-        verifier_dir.mkdir(mode=0o755, parents=True)
-    payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    budget.reserve(size=len(payload.encode()))
-    details_path.write_text(payload)
-    details_path.chmod(0o644)
+    return json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
 def _protected_projection(
