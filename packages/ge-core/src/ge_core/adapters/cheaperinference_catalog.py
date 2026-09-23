@@ -96,7 +96,10 @@ def _per_token(value: str | None) -> Decimal | None:
     # The provider pads to 24 fractional digits (2026-09-23); bound the quotient
     # to the column scale rather than refuse the whole catalog (481).
     if -cast(int, parsed.as_tuple().exponent) > PRICE_FRACTIONAL_DIGITS:
-        parsed = parsed.quantize(Decimal(1).scaleb(-PRICE_FRACTIONAL_DIGITS))
+        try:
+            parsed = parsed.quantize(Decimal(1).scaleb(-PRICE_FRACTIONAL_DIGITS))
+        except InvalidOperation:  # too many integer digits for the context
+            raise ValueError("CheaperInference catalog price is invalid") from None
     return parsed
 
 
