@@ -80,8 +80,15 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import EnvironmentImage, EnvironmentImageContractCheck
-from ge_api.services.images import ResolvedImage, parse_reference, resolve_image
+from ge_api.db.tables import EnvironmentImageContractCheck
+from ge_api.services.images import (
+    ImageOriginConflict,
+    ImageOriginRequired,
+    ResolvedImage,
+    parse_reference,
+    record_image,
+    resolve_image,
+)
 from ge_core.models.catalog import ContractVerbStatus, ImageOrigin
 
 logger = logging.getLogger(__name__)
@@ -969,41 +976,25 @@ async def record_contract_check(
             tag=tag,
             registry_host=registry_host,
         )
-    image = await session.scalar(
-        sa.select(EnvironmentImage).where(
-            EnvironmentImage.reference == report.reference,
-            EnvironmentImage.resolved_digest == resolved.resolved_digest,
+    try:
+        image = await record_image(
+            session, resolved, origin=origin, reject_other_origin=True
         )
-    )
-    if image is None:
-        if origin is None:
-            raise ContractCheckError(
-                f"{report.reference} is not in the index, so recording this "
-                "check would create its row -- and a row cannot be created "
-                "without stating where the image came from. Pass an origin "
-                "(`--origin imported|platform|composed`), or `--no-record`."
-            )
-        image = EnvironmentImage(
-            reference=resolved.reference,
-            repository=resolved.repository,
-            tag=resolved.tag,
-            registry_host=resolved.registry_host,
-            resolved_digest=resolved.resolved_digest,
-            digest_source=resolved.digest_source,
-            size_bytes=resolved.size_bytes,
-            image_origin=origin,
-            resolved_on_host=resolved.resolved_on_host,
-            resolution_error=resolved.resolution_error,
-        )
-        session.add(image)
-        await session.flush()
-    elif origin is not None and image.image_origin is not origin:
+    except ImageOriginRequired:
         raise ContractCheckError(
-            f"{report.reference} is recorded as {image.image_origin.value} and "
+            f"{report.reference} is not in the index, so recording this "
+            "check would create its row -- and a row cannot be created "
+            "without stating where the image came from. Pass an origin "
+            "(`--origin imported|platform|composed`), or `--no-record`."
+        ) from None
+    except ImageOriginConflict as conflict:
+        assert origin is not None
+        raise ContractCheckError(
+            f"{report.reference} is recorded as {conflict.recorded.value} and "
             f"you said {origin.value}. Lineage is not a checker's to rewrite: "
             "fix the caller, or fix the row, but do not let a capability check "
             "decide whose image this is."
-        )
+        ) from None
 
     image.contract_version = report.contract_version
     image.contract_checked_at = report.checked_at
