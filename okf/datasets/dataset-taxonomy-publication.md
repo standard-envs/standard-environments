@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-20T20:19:38Z"
+timestamp: "2026-09-22T22:43:15Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -105,6 +105,14 @@ including the corpus fallback when the datasets endpoint is unavailable.
 A read-only inspection on 2026-09-08 found 157 current benchmarks, all with
 descriptions, 84,623 task memberships, 230 domains, and 189 categories. These
 are a dated development-database snapshot, not fixed acceptance totals.
+
+Each benchmark card can open a read-only community leaderboard for that exact
+publication. The endpoint keeps the publication's pinned task set and visibility
+rules: only public, complete snapshots spanning every required task are shown,
+and opening the table does not create a run, alter membership, or publish data.
+Rows are separated by the persisted evaluation-configuration identity, including
+reasoning effort and judge selectors, so catalog metadata is not used to guess
+whether two historical evaluations are comparable.
 
 ## Beast-Native Publication Pipeline
 

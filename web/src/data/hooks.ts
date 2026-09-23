@@ -452,6 +452,19 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
+export function useDatasetLeaderboard(
+  datasetId: string,
+  devUserId: string,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.dataset(datasetId, devUserId), "leaderboard"],
+    queryFn: async ({ signal }) =>
+      (await datasetApi.fetchDatasetLeaderboard(datasetId, signal)) ?? null,
+    enabled,
+  });
+}
+
 export function useCorpusTasks(
   devUserId: string,
   query: datasetApi.CorpusQuery,

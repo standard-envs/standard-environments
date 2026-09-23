@@ -160,6 +160,17 @@ only and admits only flat scalar kwargs. Since launch-options layer 3 the web
 sends the effort as `agent_options.reasoning_effort` through the generic
 control described below; `model_effort` remains an API alias for one release.
 
+The submitted effort and other admitted performance-affecting options also feed
+the trial's evaluation-configuration projection after result ingestion. That
+projection records the observed harness version and judge selectors alongside
+the submitted agent settings, so later comparisons do not infer configuration
+from mutable catalog state. It contains no credential or funding-route identity;
+incomplete retained evidence is reported as unresolved rather than guessed.
+The community leaderboard is downstream of this persisted identity and is
+strictly read-only. It neither submits replacement work nor changes retry
+lineage; it groups only completed public trials whose configuration and full
+publication-task coverage can be proven.
+
 ## Launch options (2026-09-14, layer 2)
 
 `agent_options: {kwarg: value}` on `JobSubmitRequest` and

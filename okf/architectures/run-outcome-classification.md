@@ -422,6 +422,34 @@ This opt-in polling stops on unmount and does not poll taxonomy, corpus, or othe
 benchmark queries. The shared Runs hook retains its existing active-row polling
 for callers that do not opt in.
 
+## Community benchmark leaderboard
+
+`GET /datasets/{dataset_id}/leaderboard` assembles community trials into complete
+rounds without requiring one formal run group. Eligible trials satisfy the shared
+completed-grade and authoritative-retry policy, match the publication's exact
+task id and digest, belong to a public task, and carry a resolved
+evaluation-configuration digest. The board is therefore the same public view for
+every authenticated caller; ownership and admin access do not admit private
+trials. Round ordinals are assigned before completed-grade filtering across the
+broader public, authoritative, resolved-configuration history. Ordering uses
+each trial's lineage-root finish time and trial id, so a regrade keeps the
+original attempt's position. Failed or otherwise ineligible trials consume
+positions, while importing older history can still shift later ordinals. At
+each ordinal, only completed graded trials feed the aggregate. A snapshot is
+returned only when that ordinal covers every published task, so a private
+required task cannot produce an allegedly complete score.
+
+Rows rank by mean primary `reward`, then completion time. They expose model,
+provider, harness/version, reasoning effort, judge selectors, snapshot number,
+full-lineage attempt/regrade count, imported-evidence count, and completion time. The library
+also renders every admitted agent option and exposes
+the configuration digest on the row, so identities that differ only by judge or
+option never look identical. Cost and runtime are summed from the trials that
+report them and carry explicit coverage counts, so missing optional telemetry does
+not erase a valid score or masquerade as complete metadata. Submitter identity,
+credentials, funding route, and worker lane are absent. The benchmark library
+opens this table inline from each card and labels partial cost/runtime coverage.
+
 ## Legacy no-answer repair
 
 A trial ingested before score-reason classification can retain a scored zero

@@ -978,7 +978,7 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-20T20:19:38Z",
+      "timestamp": "2026-09-22T22:43:15Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
@@ -15163,7 +15163,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 139,
+        "line_number": 147,
         "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
