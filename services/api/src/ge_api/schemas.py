@@ -2467,6 +2467,7 @@ class EvaluationJudgeConfigurationRead(BaseModel):
     effort: str
     model_quantization: str | None = None
     credential_source: CredentialSource | None = None
+    credential_provider: CredentialProvider | None = Field(default=None, exclude=True)
 
 
 class EvaluationConfigurationRead(BaseModel):
@@ -2483,13 +2484,41 @@ class EvaluationConfigurationRead(BaseModel):
     reasoning_effort: str
     agent_options: dict[str, Any] = Field(default_factory=dict)
     credential_source: CredentialSource
+    environment: dict[str, Any] = Field(default_factory=dict, exclude=True)
     judge: EvaluationJudgeConfigurationRead
+
+
+class DatasetLeaderboardJudgeConfigurationRead(BaseModel):
+    """Public judge identity for one comparable leaderboard configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend: str
+    model: str
+    effort: str
+    model_quantization: str | None = None
+
+
+class DatasetLeaderboardConfigurationRead(BaseModel):
+    """Public compatibility identity with credential-routing metadata removed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    model_provider: str
+    model_name: str
+    model_quantization: str | None = None
+    harness: str
+    harness_version: str
+    reasoning_effort: str
+    agent_options: dict[str, Any] = Field(default_factory=dict)
+    judge: DatasetLeaderboardJudgeConfigurationRead
 
 
 class DatasetLeaderboardRow(BaseModel):
     """One complete community-assembled benchmark round."""
 
-    configuration: EvaluationConfigurationRead
+    configuration: DatasetLeaderboardConfigurationRead
     round_number: int = Field(ge=1)
     score: float
     completed_at: datetime

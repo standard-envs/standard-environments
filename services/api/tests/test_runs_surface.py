@@ -207,10 +207,12 @@ async def _trial(
             "credential_source": "unknown",
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
+            "environment": {"type": "docker", "source_build": False},
             "judge": {
                 "backend": "codex",
                 "model": "gpt-5.2",
                 "effort": "provider_default",
+                "credential_provider": "openai",
             },
         }
         trial.evaluation_config_digest = _digest("evaluation-config")

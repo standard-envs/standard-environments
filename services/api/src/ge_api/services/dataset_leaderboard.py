@@ -20,22 +20,39 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.schemas import (
+    DatasetLeaderboardConfigurationRead,
     DatasetLeaderboardRow,
-    EvaluationConfigurationRead,
-    EvaluationJudgeConfigurationRead,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_api.services.visibility import public_task_trial_clause
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
 
-_CONFIGURATION_KEYS = tuple(
-    key for key in EvaluationConfigurationRead.model_fields if key != "digest"
+_CONFIGURATION_KEYS = (
+    "model_provider",
+    "model_name",
+    "model_quantization",
+    "harness",
+    "harness_version",
+    "reasoning_effort",
+    "agent_options",
+    "credential_source",
+    "environment",
+    "judge",
 )
-_JUDGE_KEYS = tuple(EvaluationJudgeConfigurationRead.model_fields)
+_JUDGE_KEYS = (
+    "backend",
+    "model",
+    "effort",
+    "model_quantization",
+    "credential_source",
+    "credential_provider",
+)
 _CREDENTIAL_SOURCES = tuple(source.value for source in CredentialSource)
+_CREDENTIAL_PROVIDERS = tuple(provider.value for provider in CredentialProvider)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +86,15 @@ def _json_optional_credential_source(value: Any) -> sa.ColumnElement[bool]:
     )
 
 
+def _json_optional_credential_provider(value: Any) -> sa.ColumnElement[bool]:
+    kind = sa.func.jsonb_typeof(value)
+    return sa.or_(
+        kind.is_(None),
+        kind == "null",
+        sa.and_(kind == "string", value.astext.in_(_CREDENTIAL_PROVIDERS)),
+    )
+
+
 def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
     judge = value["judge"]
     return sa.and_(
@@ -80,6 +106,7 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
         sa.func.jsonb_typeof(value["harness_version"]) == "string",
         sa.func.jsonb_typeof(value["reasoning_effort"]) == "string",
         sa.func.jsonb_typeof(value["agent_options"]) == "object",
+        sa.func.jsonb_typeof(value["environment"]) == "object",
         sa.and_(
             sa.func.jsonb_typeof(value["credential_source"]) == "string",
             value["credential_source"].astext.in_(_CREDENTIAL_SOURCES),
@@ -90,6 +117,7 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
         sa.func.jsonb_typeof(judge["effort"]) == "string",
         _json_optional_string(judge["model_quantization"]),
         _json_optional_credential_source(judge["credential_source"]),
+        _json_optional_credential_provider(judge["credential_provider"]),
     )
 
 
@@ -153,25 +181,69 @@ async def dataset_leaderboard(
         .where(lineage.c.parent_trial_id.is_(None))
         .cte("regrade_roots")
     )
+    root_jobs = (
+        sa.select(
+            roots.c.root_trial_id,
+            Trial.job_id.label("root_job_id"),
+        )
+        .select_from(roots)
+        .join(Trial, Trial.trial_id == roots.c.root_trial_id)
+        .distinct()
+        .cte("leaderboard_root_jobs")
+    )
+    root_job = sa.orm.aliased(JobSubmission, name="leaderboard_root_job")
+    agent_lineage = (
+        sa.select(
+            root_jobs.c.root_trial_id,
+            root_job.job_id.label("lineage_job_id"),
+            root_job.retry_of_job_id.label("parent_job_id"),
+        )
+        .select_from(root_jobs)
+        .join(root_job, root_job.job_id == root_jobs.c.root_job_id)
+        .cte("agent_retry_lineage", recursive=True)
+    )
+    parent_job = sa.orm.aliased(JobSubmission, name="agent_retry_parent")
+    # UNION makes malformed historical cycles converge instead of recursing forever.
+    agent_lineage = agent_lineage.union(
+        sa.select(
+            agent_lineage.c.root_trial_id,
+            parent_job.job_id,
+            parent_job.retry_of_job_id,
+        ).join(parent_job, parent_job.job_id == agent_lineage.c.parent_job_id)
+    )
+    agent_attempt_counts = (
+        sa.select(
+            agent_lineage.c.root_trial_id,
+            sa.func.count(sa.distinct(agent_lineage.c.lineage_job_id)).label(
+                "agent_attempt_count"
+            ),
+        )
+        .group_by(agent_lineage.c.root_trial_id)
+        .cte("agent_attempt_counts")
+    )
     regrade_job = sa.orm.aliased(JobSubmission, name="regrade_job")
     attempt_counts = (
         sa.select(
             roots.c.root_trial_id,
-            (sa.func.count(sa.distinct(regrade_job.job_id)) + 1).label("attempt_count"),
+            (
+                agent_attempt_counts.c.agent_attempt_count
+                + sa.func.count(sa.distinct(regrade_job.job_id))
+            ).label("attempt_count"),
         )
         .select_from(roots)
+        .join(
+            agent_attempt_counts,
+            agent_attempt_counts.c.root_trial_id == roots.c.root_trial_id,
+        )
         .outerjoin(
             regrade_job,
             regrade_job.retry_of_trial_id == roots.c.leaf_trial_id,
         )
-        .group_by(roots.c.root_trial_id)
+        .group_by(
+            roots.c.root_trial_id,
+            agent_attempt_counts.c.agent_attempt_count,
+        )
         .cte("regrade_attempt_counts")
-    )
-    imported = sa.exists().where(
-        CliJobImport.job_id == Trial.job_id,
-        CliJobImport.source_trial_id == Trial.trial_id,
-        CliJobImport.canonical_task_id == Trial.task_id,
-        CliJobImport.projection_kind == CLI_TASK_RUN,
     )
     root_trial = sa.orm.aliased(Trial, name="root_trial")
     ordinal = sa.func.row_number().over(
@@ -208,6 +280,12 @@ async def dataset_leaderboard(
             _valid_evaluation_configuration(Trial.evaluation_config),
         )
         .cte("numbered_community_trials")
+    )
+    imported = sa.exists().where(
+        CliJobImport.source_trial_id == numbered.c.root_trial_id,
+        CliJobImport.canonical_task_id == numbered.c.task_id,
+        CliJobImport.dataset_id == dataset_id,
+        CliJobImport.projection_kind == CLI_TASK_RUN,
     )
     eligible = (
         sa.select(
@@ -302,8 +380,25 @@ async def dataset_leaderboard(
         # join; no leaderboard item does.
         if row["config_digest"] is None:
             continue
-        configuration = EvaluationConfigurationRead.model_validate(
-            {"digest": row["config_digest"], **row["config"]}
+        document = row["config"]
+        judge = document["judge"]
+        configuration = DatasetLeaderboardConfigurationRead.model_validate(
+            {
+                "digest": row["config_digest"],
+                "model_provider": document["model_provider"],
+                "model_name": document["model_name"],
+                "model_quantization": document.get("model_quantization"),
+                "harness": document["harness"],
+                "harness_version": document["harness_version"],
+                "reasoning_effort": document["reasoning_effort"],
+                "agent_options": document["agent_options"],
+                "judge": {
+                    "backend": judge["backend"],
+                    "model": judge["model"],
+                    "effort": judge["effort"],
+                    "model_quantization": judge.get("model_quantization"),
+                },
+            }
         )
         rows.append(
             DatasetLeaderboardRow(

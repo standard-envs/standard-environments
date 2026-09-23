@@ -282,10 +282,13 @@ async def _score(
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
             "credential_source": CredentialSource.PLATFORM.value,
+            "environment": {"type": "docker", "source_build": False},
             "judge": {
                 "backend": "task_default",
                 "model": "task_default",
                 "effort": "provider_default",
+                "credential_source": CredentialSource.PLATFORM.value,
+                "credential_provider": "openai",
             },
         }
         if config_version is not None
@@ -613,6 +616,10 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert first["score"] == pytest.approx(0.8)
     assert first["configuration"]["harness_version"] == "1.0.0"
     assert first["configuration"]["reasoning_effort"] == "high"
+    assert "credential_source" not in first["configuration"]
+    assert "environment" not in first["configuration"]
+    assert "credential_source" not in first["configuration"]["judge"]
+    assert "credential_provider" not in first["configuration"]["judge"]
     assert (first["cost_usd"], first["cost_covered_tasks"]) == (4.0, 2)
     assert (first["runtime_seconds"], first["runtime_covered_tasks"]) == (
         120.0,
@@ -658,6 +665,119 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert past_end.status_code == 200, past_end.text
     assert past_end.json()["items"] == []
     assert past_end.json()["total"] == 3
+
+
+async def test_leaderboard_counts_agent_retry_jobs_as_attempts(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+
+    failed = await _run(session, tasks[0], status=RunStatus.FAILED)
+    replacement = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    replacement.retry_of_job_id = failed.job_id
+    await session.flush()
+    await _score(
+        session,
+        replacement,
+        tasks[0],
+        seed="agent-retry-replacement",
+        config_version="1.0.0",
+        finished_at=finished_at,
+    )
+    for index, task in enumerate(tasks[1:], start=1):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"agent-retry-{index}",
+            config_version="1.0.0",
+            finished_at=finished_at,
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"][0]["attempt_count"] == 4
+
+
+async def test_leaderboard_preserves_import_provenance_after_regrade(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+    imported_trial: Trial | None = None
+
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trial = await _score(
+            session,
+            job,
+            task,
+            seed=f"imported-regrade-{index}",
+            config_version="1.0.0",
+            finished_at=finished_at,
+        )
+        if index == 0:
+            imported_trial = trial
+            session.add(
+                CliJobImport(
+                    job_id=job.job_id,
+                    projection_kind=CLI_TASK_RUN,
+                    source_harbor_job_id=uuid4(),
+                    source_trial_id=trial.trial_id,
+                    source_job_digest=_digest("imported-regrade-job"),
+                    source_trial_digest=_digest("imported-regrade-trial"),
+                    source_report_digest=None,
+                    executed_task_digest=task.digest,
+                    canonical_task_id=task.task_id,
+                    canonical_task_digest=task.digest,
+                    dataset_id=two_publications["alpha"],
+                    artifact_ref="gs://benchmark/imported-regrade",
+                    importer_version="test",
+                )
+            )
+
+    assert imported_trial is not None
+    regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    regrade.retry_of_trial_id = imported_trial.trial_id
+    await session.flush()
+    await _score(
+        session,
+        regrade,
+        tasks[0],
+        seed="imported-regrade-replacement",
+        config_version="1.0.0",
+        finished_at=finished_at + timedelta(minutes=1),
+    )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"][0]["imported_task_count"] == 1
 
 
 async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> None:
