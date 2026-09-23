@@ -1,0 +1,168 @@
+"""Sync each harness's stable npm releases into `harness_releases` and read them
+back for the version picker; nothing here is on the launch path."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+import httpx
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables.harness_releases import HarnessReleaseRow
+from ge_core.adapters.npm_releases import fetch_npm_packument, stable_npm_releases
+from ge_core.harbor.harness_releases import HARNESS_RELEASES
+
+__all__ = [
+    "HarnessSyncOutcome",
+    "HarnessSyncReport",
+    "sync_harness_releases",
+    "newest_releases",
+    "newest_release",
+    "is_cataloged",
+    "last_synced_at",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessSyncOutcome:
+    harness: str
+    #: Releases upserted, or `None` when this harness's sync failed.
+    synced: int | None
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessSyncReport:
+    outcomes: tuple[HarnessSyncOutcome, ...]
+
+    @property
+    def failed(self) -> tuple[str, ...]:
+        return tuple(o.harness for o in self.outcomes if o.error is not None)
+
+
+async def _sync_one(
+    session: AsyncSession,
+    *,
+    harness: str,
+    package: str,
+    source: str,
+    http: httpx.AsyncClient,
+) -> HarnessSyncOutcome:
+    row = HARNESS_RELEASES[harness]
+    try:
+        payload = await fetch_npm_packument(package, http=http)
+        releases = stable_npm_releases(payload, row=row)
+    except (ValueError, httpx.HTTPError) as exc:
+        return HarnessSyncOutcome(harness=harness, synced=None, error=str(exc))
+    if not releases:
+        # Fail closed like the CheaperInference sync: a transient empty
+        # or unparseable listing must not retire the working catalog.
+        return HarnessSyncOutcome(
+            harness=harness, synced=None, error=f"{package} lists no stable release"
+        )
+    now = datetime.now(UTC)
+    seen_versions = {release.version for release in releases}
+    for release in releases:
+        withdrawn_at = now if release.deprecated else None
+        stmt = insert(HarnessReleaseRow).values(
+            harness=harness,
+            version=release.version,
+            published_at=release.published_at,
+            source=source,
+            first_seen_at=now,
+            last_seen_at=now,
+            withdrawn_at=withdrawn_at,
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[HarnessReleaseRow.harness, HarnessReleaseRow.version],
+            set_={
+                "published_at": stmt.excluded.published_at,
+                "source": stmt.excluded.source,
+                "last_seen_at": now,
+                # A still-deprecated release keeps the time it was first withdrawn.
+                "withdrawn_at": (
+                    sa.func.coalesce(HarnessReleaseRow.withdrawn_at, now)
+                    if release.deprecated
+                    else None
+                ),
+            },
+        )
+        await session.execute(stmt)
+    # A release the registry body no longer lists is withdrawn, never deleted;
+    # a row already withdrawn keeps its original `withdrawn_at`.
+    await session.execute(
+        sa.update(HarnessReleaseRow)
+        .where(
+            HarnessReleaseRow.harness == harness,
+            HarnessReleaseRow.version.not_in(seen_versions),
+            HarnessReleaseRow.withdrawn_at.is_(None),
+        )
+        .values(withdrawn_at=now)
+    )
+    return HarnessSyncOutcome(harness=harness, synced=len(releases))
+
+
+async def sync_harness_releases(
+    sessions: async_sessionmaker[AsyncSession], *, http: httpx.AsyncClient | None = None
+) -> HarnessSyncReport:
+    """Sync every `HARNESS_RELEASES` row, each in its own transaction, so one
+    harness's failure never stops the rest."""
+    owned = http is None
+    client = http or httpx.AsyncClient(timeout=15.0)
+    outcomes: list[HarnessSyncOutcome] = []
+    try:
+        for row in HARNESS_RELEASES.values():
+            async with sessions() as session, session.begin():
+                outcome = await _sync_one(
+                    session,
+                    harness=row.harness,
+                    package=row.package,
+                    source=row.source.value,
+                    http=client,
+                )
+            outcomes.append(outcome)
+        return HarnessSyncReport(outcomes=tuple(outcomes))
+    finally:
+        if owned:
+            await client.aclose()
+
+
+async def newest_releases(
+    session: AsyncSession, harness: str, limit: int = 10
+) -> list[HarnessReleaseRow]:
+    """*harness*'s live (non-withdrawn) releases, newest `published_at` first."""
+    result = await session.scalars(
+        sa.select(HarnessReleaseRow)
+        .where(
+            HarnessReleaseRow.harness == harness,
+            HarnessReleaseRow.withdrawn_at.is_(None),
+        )
+        .order_by(HarnessReleaseRow.published_at.desc())
+        .limit(limit)
+    )
+    return list(result)
+
+
+async def newest_release(
+    session: AsyncSession, harness: str
+) -> HarnessReleaseRow | None:
+    """*harness*'s newest live release, or `None` when it has none."""
+    rows = await newest_releases(session, harness, limit=1)
+    return rows[0] if rows else None
+
+
+async def is_cataloged(session: AsyncSession, harness: str, version: str) -> bool:
+    """Whether *version* was ever synced for *harness*, withdrawn or not."""
+    return await session.get(HarnessReleaseRow, (harness, version)) is not None
+
+
+async def last_synced_at(session: AsyncSession, harness: str) -> datetime | None:
+    """When *harness* last synced successfully, or `None` if it never has."""
+    return await session.scalar(
+        sa.select(sa.func.max(HarnessReleaseRow.last_seen_at)).where(
+            HarnessReleaseRow.harness == harness
+        )
+    )

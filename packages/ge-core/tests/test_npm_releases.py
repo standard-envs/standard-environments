@@ -1,0 +1,155 @@
+"""npm packument -> stable releases. Fixtures are trimmed copies of the
+real `registry.npmjs.org` packuments for the three Harbor harness CLIs."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+
+from ge_core.adapters.npm_releases import (
+    MAX_PACKUMENT_BYTES,
+    NpmRelease,
+    fetch_npm_packument,
+    stable_npm_releases,
+)
+from ge_core.harbor.harness_releases import HARNESS_RELEASES
+
+FIXTURES = Path(__file__).parent / "fixtures" / "npm"
+
+
+def _load(name: str) -> object:
+    return json.loads((FIXTURES / name).read_text())
+
+
+def test_codex_fixture_keeps_only_stable_versions() -> None:
+    payload = _load("codex-packument.json")
+    releases = stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+    versions = {release.version for release in releases}
+    assert versions == {"0.156.1", "0.155.0", "0.154.0", "0.54.0"}
+    assert "0.156.1-linux-x64" not in versions
+    assert "0.158.0-alpha.3" not in versions
+
+
+def test_gemini_fixture_keeps_only_the_stable_version() -> None:
+    payload = _load("gemini-cli-packument.json")
+    releases = stable_npm_releases(payload, row=HARNESS_RELEASES["gemini-cli"])
+
+    versions = {release.version for release in releases}
+    assert versions == {"0.60.0"}
+    assert "0.61.0-preview.0" not in versions
+    assert not any("nightly" in v for v in versions)
+
+
+def test_claude_code_fixture_keeps_its_stable_versions() -> None:
+    payload = _load("claude-code-packument.json")
+    releases = stable_npm_releases(payload, row=HARNESS_RELEASES["claude-code"])
+
+    versions = {release.version for release in releases}
+    assert versions == {"2.1.0", "2.1.1", "2.1.10"}
+
+
+def test_a_deprecated_version_is_flagged() -> None:
+    payload = _load("codex-packument.json")
+    releases = stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+    by_version = {release.version: release for release in releases}
+    assert by_version["0.54.0"].deprecated is True
+    assert by_version["0.156.1"].deprecated is False
+
+
+def test_published_at_comes_from_the_time_entry() -> None:
+    payload = _load("codex-packument.json")
+    releases = stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+    by_version = {release.version: release for release in releases}
+    assert by_version["0.156.1"].published_at == datetime(
+        2026, 9, 23, 2, 45, 25, 210000, tzinfo=UTC
+    )
+
+
+def test_a_version_missing_from_time_is_dropped() -> None:
+    row = HARNESS_RELEASES["codex"]
+    payload: dict[str, object] = {
+        "versions": {"1.0.0": {}},
+        "time": {},
+    }
+    assert stable_npm_releases(payload, row=row) == []
+
+
+def test_a_non_string_deprecated_field_is_not_a_deprecation() -> None:
+    row = HARNESS_RELEASES["codex"]
+    payload = {
+        "versions": {"1.0.0": {"deprecated": False}},
+        "time": {"1.0.0": "2026-01-01T00:00:00.000Z"},
+    }
+    releases = stable_npm_releases(payload, row=row)
+    assert releases == [
+        NpmRelease(
+            version="1.0.0",
+            published_at=datetime(2026, 1, 1, tzinfo=UTC),
+            deprecated=False,
+        )
+    ]
+
+
+@pytest.mark.parametrize("payload", [None, [], "not-a-packument", 42])
+def test_a_non_object_packument_is_invalid(payload: object) -> None:
+    with pytest.raises(ValueError, match="packument is invalid"):
+        stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"versions": "not-a-dict", "time": {}},
+        {"versions": {}, "time": "not-a-dict"},
+        {"versions": {}},
+    ],
+)
+def test_a_packument_missing_versions_or_time_is_invalid(payload: object) -> None:
+    with pytest.raises(ValueError, match="packument is invalid"):
+        stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
+
+
+async def test_fetch_npm_packument_returns_the_parsed_json() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url == "https://registry.npmjs.org/@openai/codex"
+        return httpx.Response(200, json={"name": "@openai/codex"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        payload = await fetch_npm_packument("@openai/codex", http=http)
+    assert payload == {"name": "@openai/codex"}
+
+
+async def test_fetch_npm_packument_rejects_an_http_error() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(ValueError, match="packument is unavailable"):
+            await fetch_npm_packument("@openai/codex", http=http)
+
+
+async def test_fetch_npm_packument_rejects_invalid_json() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not json")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(ValueError, match="packument is invalid"):
+            await fetch_npm_packument("@openai/codex", http=http)
+
+
+async def test_fetch_npm_packument_rejects_a_packument_over_the_size_cap() -> None:
+    oversized = b"[" + b"0" * (MAX_PACKUMENT_BYTES + 1) + b"]"
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=oversized)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(ValueError, match="packument is too large"):
+            await fetch_npm_packument("@openai/codex", http=http)

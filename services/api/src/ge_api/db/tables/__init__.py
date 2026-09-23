@@ -94,6 +94,7 @@ from ge_api.db.tables.harbor import (
     TrialAnalysis,
     TrialReward,
 )
+from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
     Contributor,
     ContributorDomain,
@@ -217,6 +218,7 @@ __all__ = [
     "GateHistoryRung",
     "GateHistoryTrial",
     "GtGrade",
+    "HarnessReleaseRow",
     "Identity",
     "IdentityDeletion",
     "IdentityEventCursor",
