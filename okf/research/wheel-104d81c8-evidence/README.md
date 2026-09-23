@@ -4,15 +4,15 @@ title: "Reviewed Harbor wheel acceptance at 104d81c8"
 description: "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries."
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags: [research, harbor, wheels, acceptance]
-timestamp: "2026-09-11T19:05:00+00:00"
+timestamp: "2026-09-23T00:02:39Z"
 status: stable
 sources:
   - "okf/research/wheel-104d81c8-evidence/manifest.json"
   - "okf/research/wheel-104d81c8-evidence/trace-review.json"
 verified:
   by: "codex/harbor-agents-16-registry"
-  at: "2026-09-11T19:05:00+00:00"
-  method: "Reconciled the current registry extension against the historical 104d81c8 receipt; source-bound direct-policy and native registry tests pass, while the retained Docker evidence and deployment boundary remain historical."
+  at: "2026-09-23T00:02:39Z"
+  method: "Reconciled the exact 51dfb02b installer-hardening child against this historical 104d81c8 receipt; the retained Docker evidence remains historical and no route semantics changed."
   status: pass
 stale_after: "2027-03-09"
 related:
@@ -23,6 +23,18 @@ supersedes: []
 ---
 
 # Reviewed Harbor wheel acceptance at 104d81c8
+
+## Exact-child revalidation on 2026-09-22
+
+GE's current dependency pin is
+`51dfb02b33672c7b4411c5697a6b7539b17519d9`, an exact child of the historical
+`104d81c8e098c5604a10f609503c6536d19f7516` commit documented here. The child
+only hardens the Antigravity CLI installer download and adds its regression; it
+does not modify route admission, model transformation, credential delivery, or
+the canary artifacts in this receipt. GE refreshed the source attestation for
+the changed adapter and passed its full local pre-push gate (8,169 passed, 2
+skipped). No new Docker image, deployment, or live benchmark acceptance is
+claimed, and the evidence below remains bound to the historical 104d81c8 build.
 
 This receipt accompanies the GE dependency/registry update after PR280. Harbor
 and RewardKit come from private fork commit

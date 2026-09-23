@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-22T21:17:41.842673+00:00",
+    "extracted_at": "2026-09-23T00:03:34.190727+00:00",
     "root_path": ".",
     "node_count": 371,
     "edge_count": 904,
@@ -1060,13 +1060,13 @@
       ],
       "description": "One row per installed Harbor CLI adapter: which platform-gateway route is source-proven with a retained exact-model smoke, and which is blocked by a precise source-bound reason.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-10T22:15:02Z",
+      "timestamp": "2026-09-23T00:02:39Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "59d134d8005014aa7c3d308041398efb470bc7d5211777b5f1f49a8778cb4846",
-        "word_count": 3636,
+        "sha256": "1ebd69ea903bd0a43131ea6817f2eb9af04417cf6dde72aa4a8a5f48d231f330",
+        "word_count": 3757,
         "verified_count": 1
       }
     },
@@ -1333,13 +1333,13 @@
       ],
       "description": "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-11T19:05:00Z",
+      "timestamp": "2026-09-23T00:02:39Z",
       "stale_after": "2027-03-09T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "33cca22b68d15a30fadda44cce22b9584a8dad4cf6a9623bae0df6a7ac9a6f08",
-        "word_count": 727,
+        "sha256": "b8cbb5b4dc1d3653052a029dcb99332a66c574d1f9d76c3ee32446178ed7eb2a",
+        "word_count": 820,
         "verified_count": 1
       }
     },
@@ -15196,7 +15196,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "acceptance manifest",
-        "line_number": 155,
+        "line_number": 171,
         "raw_target": "harness-enablement-evidence/manifest.json"
       }
     },
@@ -15210,7 +15210,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "historical proof ledger",
-        "line_number": 155,
+        "line_number": 171,
         "raw_target": "gateway-smokes-72b1ef55-historical.json"
       }
     },
@@ -15224,7 +15224,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "9239cce6-fc7d-450b-80b4-c39d9f768f82",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/aider/result.json"
       }
     },
@@ -15238,7 +15238,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "8847caa1-07ba-4273-8ab6-9a9e78177aee",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/claude-code/result.json"
       }
     },
@@ -15252,7 +15252,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "11721d2d-a098-49db-bff6-16685b6645c3",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/cline-cli/result.json"
       }
     },
@@ -15266,7 +15266,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "b21094a4-f773-444c-a8bf-5e36a36fe2bd",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/codex/result.json"
       }
     },
@@ -15280,7 +15280,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "6c849d7e-cfd8-46c7-8019-c7588d7a00f8",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/computer-1/result.json"
       }
     },
@@ -15294,7 +15294,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a3227197-d071-462e-aa31-eb52fb94d4ed",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/deerflow/result.json"
       }
     },
@@ -15308,7 +15308,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "81eb60ad-5f5f-4959-b6e7-29c8f1cadada",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/dspy-rlm/result.json"
       }
     },
@@ -15322,7 +15322,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "01b044e3-0b38-4602-8767-8025ed3f04c5",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/goose/result.json"
       }
     },
@@ -15336,7 +15336,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "d67e7211-8e95-4af0-8906-a696a48c24c7",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/grok-build/result.json"
       }
     },
@@ -15350,7 +15350,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "d8fa1fd9-bd13-460a-9d6b-624837797213",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/hermes/result.json"
       }
     },
@@ -15364,7 +15364,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ab1f721c-4852-4826-a1da-929c1c425966",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/kimi-cli/result.json"
       }
     },
@@ -15378,7 +15378,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "f445f3df-5732-4f2b-8513-e232067eb9c9",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/kimi-code/result.json"
       }
     },
@@ -15392,7 +15392,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a852b318-b67b-49c9-b9ef-9acbad397ddd",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/mcode/result.json"
       }
     },
@@ -15406,7 +15406,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "73afb332-b9bd-4a0e-ac91-b3c624d8b121",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/mimo/result.json"
       }
     },
@@ -15420,7 +15420,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "2c525003-f453-4de4-b849-c27d2d3f84d4",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/mini-swe-agent/result.json"
       }
     },
@@ -15434,7 +15434,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "8ba211c7-2d4d-45ae-9021-585f141ca5d3",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/nemo-agent/result.json"
       }
     },
@@ -15448,7 +15448,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "771f2f0e-903f-4865-8329-23e8abe64e48",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/openclaw/result.json"
       }
     },
@@ -15462,7 +15462,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "86a66589-3731-4953-9f7f-227cc02adafa",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/opencode/result.json"
       }
     },
@@ -15476,7 +15476,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "6293858a-df6f-4f89-a415-d5139835576e",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/openhands/result.json"
       }
     },
@@ -15490,7 +15490,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a729f3d6-e7d4-49f4-a245-52bde1021caf",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/openhands-sdk/result.json"
       }
     },
@@ -15504,7 +15504,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "f5d5bc80-569c-41a4-a3b3-fe1e61f319be",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/pi/result.json"
       }
     },
@@ -15518,7 +15518,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "878b3e96-a831-417a-8946-34c30447a1ac",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/qwen-coder/result.json"
       }
     },
@@ -15532,7 +15532,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "c831acdb-4ae2-433a-b18e-0c7e853630d8",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/swe-agent/result.json"
       }
     },
@@ -15546,7 +15546,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "f3a7c1fd-5294-4eff-9410-71b294e31c07",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/terminus-2/result.json"
       }
     },
@@ -15560,7 +15560,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a7b6ce4b-d415-4927-a4e7-c12a6516cbff",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/trae-agent/result.json"
       }
     },
@@ -15574,7 +15574,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "075997c8-5c59-4869-81af-cd318b23331b",
-        "line_number": 165,
+        "line_number": 181,
         "raw_target": "harness-enablement-evidence/vibe/result.json"
       }
     },
@@ -15588,7 +15588,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "current proof ledger",
-        "line_number": 209,
+        "line_number": 225,
         "raw_target": "gateway-smokes.json"
       }
     },
@@ -15602,7 +15602,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "manifest",
-        "line_number": 215,
+        "line_number": 231,
         "raw_target": "wheel-104d81c8-evidence/manifest.json"
       }
     },
@@ -15616,7 +15616,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "archive",
-        "line_number": 215,
+        "line_number": 231,
         "raw_target": "wheel-104d81c8-evidence/traces-and-artifacts.tar.gz"
       }
     },
@@ -15630,7 +15630,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Trace inspection",
-        "line_number": 215,
+        "line_number": 231,
         "raw_target": "wheel-104d81c8-evidence/trace-review.json"
       }
     },
@@ -15644,7 +15644,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "854b7b26-22ed-4b8b-9f5f-15d3cb2c1bfa",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/aider/result.json"
       }
     },
@@ -15658,7 +15658,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "636354ff-fb3b-4ce1-9ad0-7be120e48783",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/claude-code/result.json"
       }
     },
@@ -15672,7 +15672,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "854a22b0-8147-41b2-9fbb-8090949a12dc",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/cline-cli/result.json"
       }
     },
@@ -15686,7 +15686,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "39327285-a3fd-444d-9df5-8b34299a86bf",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/codex/result.json"
       }
     },
@@ -15700,7 +15700,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "e146cabb-c3e1-4aaa-a3d4-90b8b8afcca6",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/computer-1/result.json"
       }
     },
@@ -15714,7 +15714,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "0d082b97-b95c-47a8-9bd2-7865c7c3994f",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/copilot-cli/result.json"
       }
     },
@@ -15728,7 +15728,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "895d4cad-b5b9-49a0-a95a-117d7e5c7f88",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/deerflow/result.json"
       }
     },
@@ -15742,7 +15742,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "5af68a8c-f4b3-496d-9d5d-7c77fbaf14f3",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/dspy-rlm/result.json"
       }
     },
@@ -15756,7 +15756,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "de9edef3-27c9-498c-ade4-ac21ea695d56",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/goose/result.json"
       }
     },
@@ -15770,7 +15770,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "869f2545-ec60-4e09-8a10-695ba9c6dce0",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/grok-build/result.json"
       }
     },
@@ -15784,7 +15784,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "205a5d57-8b09-41eb-9cc3-a7bf1590a570",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/hermes/result.json"
       }
     },
@@ -15798,7 +15798,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "1e761d45-ad85-40ad-a2e4-1980e385e2eb",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/kimi-cli/result.json"
       }
     },
@@ -15812,7 +15812,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "d82af2d6-7a84-45e9-85bf-e5b738bff226",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/kimi-code/result.json"
       }
     },
@@ -15826,7 +15826,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "e1a77379-678c-4804-999c-7831aa6eddf4",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/mcode/result.json"
       }
     },
@@ -15840,7 +15840,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "6a9d7c00-bf2f-44cf-9500-4e41bb5550e9",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/mimo/result.json"
       }
     },
@@ -15854,7 +15854,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "52e92b2c-d6b1-47a3-882e-de8abae2798b",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/mini-swe-agent/result.json"
       }
     },
@@ -15868,7 +15868,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a729a200-6a0e-40c0-9076-c2284cf87f42",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/nemo-agent/result.json"
       }
     },
@@ -15882,7 +15882,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "16c33b9d-16dd-47a9-9453-fe9afbe38b33",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/openclaw/result.json"
       }
     },
@@ -15896,7 +15896,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "f2bc0668-810b-40a3-b684-357e5d709996",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/opencode/result.json"
       }
     },
@@ -15910,7 +15910,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "e0b8e2a6-acbc-46da-82ac-06948bb9e7df",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/openhands/result.json"
       }
     },
@@ -15924,7 +15924,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ce46b888-807f-4c98-837e-cd028cd1973b",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/openhands-sdk/result.json"
       }
     },
@@ -15938,7 +15938,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "c92db25d-a7dd-4980-a89c-63d4264dd891",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/pi/result.json"
       }
     },
@@ -15952,7 +15952,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "b7200b6b-b7f1-46a2-a1d0-3c2d4d10d8e7",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/qwen-coder/result.json"
       }
     },
@@ -15966,7 +15966,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "9838462c-2679-4a96-b84d-aece3d7f069e",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/swe-agent/result.json"
       }
     },
@@ -15980,7 +15980,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "1c12e6bd-02de-4cbc-a26d-8e52764091d5",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/terminus-2/result.json"
       }
     },
@@ -15994,7 +15994,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "34269f11-1b2c-4d54-9268-48059eb5acc5",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/trae-agent/result.json"
       }
     },
@@ -16008,7 +16008,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "fb147388-5361-4087-91db-99f7b8cdf178",
-        "line_number": 231,
+        "line_number": 247,
         "raw_target": "wheel-104d81c8-evidence/vibe/result.json"
       }
     },
@@ -16022,7 +16022,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "wheel receipt",
-        "line_number": 261,
+        "line_number": 277,
         "raw_target": "wheel-104d81c8-evidence/README.md"
       }
     },
@@ -16734,7 +16734,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "traces-and-artifacts.tar.gz",
-        "line_number": 84,
+        "line_number": 96,
         "raw_target": "traces-and-artifacts.tar.gz"
       }
     },

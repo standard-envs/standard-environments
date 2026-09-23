@@ -8,15 +8,15 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-09-10T22:15:02Z"
+timestamp: "2026-09-23T00:02:39Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "codex/harness-enablement"
-  at: "2026-09-10T22:15:02Z"
-  method: "pinned source inspection, scoped credential tests and local gateway canaries; current and historical outcomes separated below"
+  at: "2026-09-23T00:02:39Z"
+  method: "Rechecked the source-bound registry against the exact 51dfb02b installer-hardening child of 104d81c8; route semantics are unchanged and historical canaries remain historical."
   status: pass
 stale_after: "2027-09-02"
 related:
@@ -27,6 +27,22 @@ supersedes: []
 ---
 
 # Harbor gateway route matrix (Ticket 152)
+
+## Current exact-pin installer hardening
+
+GE now pins Harbor and RewardKit to
+`51dfb02b33672c7b4411c5697a6b7539b17519d9`, an exact child of the previously
+reviewed `104d81c8e098c5604a10f609503c6536d19f7516` pin. The child changes only
+the Antigravity CLI installer path: it downloads with compressed-response
+support into a temporary file, requires a nonempty shell-script payload, checks
+the script with `bash -n`, retries invalid responses, and executes only a
+validated file. It does not change model routing, credential delivery, or the
+gateway support matrix below.
+
+GE refreshed the pinned source attestation for `antigravity-cli` and added a
+regression that refuses the old pipe-to-Bash form. The full GE pre-push gate
+passed 8,169 tests with 2 skips. This is local dependency and contract evidence,
+not a new gateway smoke, image publication, deployment, or cloud-run proof.
 
 ## Historical baseline (before harness enablement)
 
