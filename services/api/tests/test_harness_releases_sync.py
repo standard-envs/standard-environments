@@ -256,6 +256,73 @@ async def test_fetch_order_uses_the_database_clock(isolated_engine, monkeypatch)
     assert synced is not None and synced < skewed - timedelta(days=1)
 
 
+async def test_a_fetch_tied_with_the_last_applied_one_changes_nothing(
+    isolated_engine, monkeypatch
+):
+    """Codex, PR 489: equal clock_timestamp() values must not both apply."""
+    from ge_api.services import harness_releases as service
+
+    tie = datetime.now(UTC)
+
+    async def fixed_clock(session):
+        del session
+        return tie
+
+    monkeypatch.setattr(service, "_database_now", fixed_clock)
+    sessions = _sessions(isolated_engine)
+    async with sessions() as session, session.begin():
+        session.add(
+            HarnessReleaseRow(
+                harness="codex",
+                version="0.158.0",
+                published_at=tie,
+                source="npm",
+                first_seen_at=tie,
+                last_seen_at=tie,
+                withdrawn_at=None,
+            )
+        )
+    async with httpx.AsyncClient(
+        transport=_router(
+            codex=_codex_payload(),
+            gemini=_fixture("gemini-cli-packument.json"),
+            claude_code=_fixture("claude-code-packument.json"),
+        )
+    ) as http:
+        await sync_harness_releases(sessions, http=http)
+
+    async with sessions() as session:
+        kept = await session.get(HarnessReleaseRow, ("codex", "0.158.0"))
+    assert kept is not None and kept.withdrawn_at is None
+
+
+async def test_catalog_event_times_use_the_database_clock(isolated_engine, monkeypatch):
+    """Codex, PR 489: first_seen_at must not follow a skewed host clock."""
+    from ge_api.services import harness_releases as service
+
+    skewed = datetime.now(UTC) + timedelta(days=30)
+
+    class SkewedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return skewed
+
+    monkeypatch.setattr(service, "datetime", SkewedClock)
+    sessions = _sessions(isolated_engine)
+    async with httpx.AsyncClient(
+        transport=_router(
+            codex=_codex_payload(),
+            gemini=_fixture("gemini-cli-packument.json"),
+            claude_code=_fixture("claude-code-packument.json"),
+        )
+    ) as http:
+        await sync_harness_releases(sessions, http=http)
+
+    async with sessions() as session:
+        row = await session.get(HarnessReleaseRow, ("codex", "0.156.1"))
+    assert row is not None and row.first_seen_at < skewed - timedelta(days=1)
+
+
 async def test_script_disposes_the_engine_on_its_own_event_loop(monkeypatch):
     """Codex, PR 489: asyncpg connections are bound to the loop that opened them."""
     module = _load_script()

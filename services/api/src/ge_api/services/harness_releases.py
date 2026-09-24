@@ -4,7 +4,7 @@ back for the version picker; nothing here is on the launch path."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
 import httpx
 import sqlalchemy as sa
@@ -43,6 +43,11 @@ class HarnessSyncReport:
         return tuple(o.harness for o in self.outcomes if o.error is not None)
 
 
+async def _database_now(session: AsyncSession) -> datetime:
+    """The database clock, which orders syncs across hosts whose clocks disagree."""
+    return (await session.execute(sa.select(sa.func.clock_timestamp()))).scalar_one()
+
+
 async def _sync_one(
     session: AsyncSession,
     *,
@@ -52,10 +57,7 @@ async def _sync_one(
     http: httpx.AsyncClient,
 ) -> HarnessSyncOutcome:
     row = HARNESS_RELEASES[harness]
-    # The database clock orders fetches across hosts whose clocks disagree.
-    fetched_at = (
-        await session.execute(sa.select(sa.func.clock_timestamp()))
-    ).scalar_one()
+    fetched_at = await _database_now(session)
     try:
         payload = await fetch_npm_packument(package, http=http)
         releases = stable_npm_releases(payload, row=row)
@@ -81,9 +83,10 @@ async def _sync_one(
             HarnessReleaseRow.harness == harness
         )
     )
-    if newest_fetch is not None and newest_fetch > fetched_at:
+    # A tie cannot be ordered, so it is stale too.
+    if newest_fetch is not None and newest_fetch >= fetched_at:
         return HarnessSyncOutcome(harness=harness, synced=0)
-    now = datetime.now(UTC)
+    now = await _database_now(session)
     seen_versions = {release.version for release in releases}
     for release in releases:
         withdrawn_at = now if release.deprecated else None
