@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any, cast
 
 import httpx
@@ -144,6 +145,61 @@ async def test_jev_request_shape_and_probability_parsing() -> None:
     ] == 0.96
     environment = decisions[TaxonomyAxis.ENVIRONMENT]
     assert environment.primary is None
+    assert result.usage is None
+
+
+@pytest.mark.asyncio
+async def test_jev_response_preserves_exact_usage_metadata() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        request_body = json.loads(request.content)
+        payload = json.dumps(
+            {
+                "answers": _jev_answers(request_body),
+                "id": "req-jev-1",
+                "model": "typesafe/jev-1.13",
+            }
+        )
+        content = payload[:-1] + (
+            ', "usage": {"input_tokens": 321, "output_tokens": 12, "cost": 0.0000042}}'
+        )
+        return httpx.Response(200, content=content)
+
+    async with _client(respond) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence()
+        )
+
+    assert result.error is None
+    assert result.usage is not None
+    assert result.usage.input_tokens == 321
+    assert result.usage.output_tokens == 12
+    assert result.usage.cost_usd == Decimal("0.0000042")
+    assert result.usage.model == "typesafe/jev-1.13"
+    assert result.usage.request_id == "req-jev-1"
+
+
+@pytest.mark.asyncio
+async def test_schema_failure_preserves_provider_usage_metadata() -> None:
+    payload = {
+        "answers": {"primary_domain": {"choice": "unknown"}},
+        "id": "req-invalid-1",
+        "model": "typesafe/jev-1.13",
+        "usage": {
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cost": 0.000003,
+        },
+    }
+
+    async with _client(_json_response(payload)) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence()
+        )
+
+    assert result.error is ClassificationError.SCHEMA
+    assert result.usage is not None
+    assert result.usage.cost_usd == Decimal("0.000003")
+    assert result.usage.request_id == "req-invalid-1"
 
 
 def _structured_output() -> dict[str, object]:
@@ -211,6 +267,60 @@ async def test_structured_fallback_uses_strict_registry_schema() -> None:
         if term.key != "natural_sciences"
     }
     assert decisions[TaxonomyAxis.ENVIRONMENT].primary is None
+
+
+@pytest.mark.asyncio
+async def test_structured_response_normalizes_usage_and_requests_it() -> None:
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        payload = json.dumps(
+            {
+                "choices": [{"message": {"content": json.dumps(_structured_output())}}],
+                "id": "req-chat-1",
+                "model": "openai/gpt-5.4-mini",
+            }
+        )
+        content = payload[:-1] + (
+            ', "usage": {"prompt_tokens": 456, "completion_tokens": 78, '
+            '"cost": 0.001234500}}'
+        )
+        return httpx.Response(200, content=content)
+
+    async with _client(respond) as http:
+        result = await OpenRouterStructuredTaxonomyClassifier(
+            http, api_key=API_KEY
+        ).classify(_evidence())
+
+    assert result.error is None
+    assert result.usage is not None
+    assert result.usage.input_tokens == 456
+    assert result.usage.output_tokens == 78
+    assert result.usage.cost_usd == Decimal("0.001234500")
+    assert result.usage.model == "openai/gpt-5.4-mini"
+    assert result.usage.request_id == "req-chat-1"
+    assert json.loads(seen[0].content)["usage"] == {"include": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cost", ["-0.1", "true", '"0.1"', "NaN"])
+async def test_invalid_provider_cost_is_a_schema_failure(cost: str) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        request_body = json.loads(request.content)
+        payload = json.dumps({"answers": _jev_answers(request_body)})
+        content = payload[:-1] + (
+            f', "usage": {{"input_tokens": 1, "output_tokens": 2, "cost": {cost}}}}}'
+        )
+        return httpx.Response(200, content=content)
+
+    async with _client(respond) as http:
+        result = await OpenRouterJevTaxonomyClassifier(http, api_key=API_KEY).classify(
+            _evidence()
+        )
+
+    assert result.error is ClassificationError.SCHEMA
+    assert result.usage is None
 
 
 @pytest.mark.asyncio
@@ -301,6 +411,8 @@ async def test_permanent_provider_rejections_are_not_transport_failures(
         result = await classifier_type(http, api_key=API_KEY).classify(_evidence())
 
     assert result.error is ClassificationError.PERMANENT
+    assert result.usage is not None
+    assert result.usage.cost_usd == Decimal(0)
     assert API_KEY not in repr(result)
 
 
@@ -323,6 +435,8 @@ async def test_route_rejections_allow_structured_fallback(
         result = await classifier_type(http, api_key=API_KEY).classify(_evidence())
 
     assert result.error is ClassificationError.SCHEMA
+    assert result.usage is not None
+    assert result.usage.cost_usd == Decimal(0)
 
 
 @pytest.mark.asyncio

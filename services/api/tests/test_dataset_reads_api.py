@@ -2774,6 +2774,50 @@ async def test_controlled_assignments_override_stale_legacy_filter_scalars(
     assert controlled["total"] == 1
     assert controlled["items"][0]["matching_task_count"] == 2
 
+    facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    facet_keys = {
+        item["key"] for axis in ("domains", "capabilities") for item in facets[axis]
+    }
+    assert "stale-domain" not in facet_keys
+    assert "stale-capability" not in facet_keys
+    assert {item["key"] for item in facets["domains"]} <= {
+        term.key for term in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)
+    }
+    assert {item["key"] for item in facets["capabilities"]} <= {
+        term.key for term in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)
+    }
+
+
+async def test_mixed_rollout_facets_expose_legacy_values_only_for_pending_tasks(
+    client, session, filter_corpus
+) -> None:
+    pending = await session.scalar(
+        sa.select(Task).where(Task.summary == "annual outlook")
+    )
+    assigned = await session.scalar(
+        sa.select(Task).where(Task.summary == "clinical systems")
+    )
+    assert pending is not None
+    assert assigned is not None
+    pending.domain = "pending-only-domain"
+    pending.category = "pending-only-capability"
+    assigned.domain = "assigned-only-domain"
+    assigned.category = "assigned-only-capability"
+    await session.execute(
+        sa.delete(TaskTaxonomyAssignment).where(
+            TaskTaxonomyAssignment.task_id == pending.task_id
+        )
+    )
+    await session.commit()
+
+    facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    assert "pending-only-domain" in {item["key"] for item in facets["domains"]}
+    assert "pending-only-capability" in {item["key"] for item in facets["capabilities"]}
+    assert "assigned-only-domain" not in {item["key"] for item in facets["domains"]}
+    assert "assigned-only-capability" not in {
+        item["key"] for item in facets["capabilities"]
+    }
+
 
 async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
     client, filter_corpus

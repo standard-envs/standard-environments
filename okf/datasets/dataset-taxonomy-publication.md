@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-23T11:43:49Z"
+timestamp: "2026-09-24T14:02:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -18,15 +18,19 @@ sources:
   - "packages/ge-core/src/ge_core/taxonomy_evidence.py"
   - "packages/ge-core/src/ge_core/taxonomy_report.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
+  - "services/api/src/ge_api/cli.py"
+  - "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
-  - ".notes/planning/117-beast-native-publish-spec.md"
-  - ".notes/planning/117-dataset-import-admin-ui-design.md"
-  - ".notes/planning/117-dataset-import-admin-ui-plan.md"
+  - "docs/runbooks/controlled-taxonomy-rollout.md"
+  - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
-  by: "lane-442 codex"
-  at: "2026-09-23T13:30:55Z"
-  details: "Rebased after PR 484, PR 479, and PR 473 merged; taxonomy migration 456 follows evaluation-configuration migration 211 and the API-suite sharding change is preserved. Final review fixes make controlled assignments authoritative over stale compatibility scalars and preserve the union of capability and legacy category URL selections."
-  method: "ticket 442 (2026-09-23): schemas.py/openapi.json gained one nullable field on UserCredentialRead; re-read -- dataset taxonomy and publication unaffected. Earlier: Implemented and reviewed the v1 controlled registry, OpenRouter adapters, resumable bounded evidence classification, strict shared report parser, evidence-bound publication gate, atomic persistence, migration-safe facets and filters, benchmark UI, and deterministic operator backfill. Post-review fixes bind the digest to the exact classifier record, checkpoint and revalidate immutable batches with linear writes, discard stale progress, distinguish authentication rejection from route fallback and retry failures, round-trip and merge facet keys and labels across controlled and legacy rows, offload publication evidence scans, enforce assignment-to-run task identity, select indexed backfill candidates before membership ranking, reauthorize the requesting admin at activity execution, derive legacy backfill evidence from retained immutable bundles while preserving retryable storage and provider-wide failures, freeze and enforce an aggregate classification task budget before model calls, cascade immutable classification history only when its owning task is deleted, cancel and await every in-flight classifier task whenever a concurrent batch fails, suppress legacy filter scalars on classified axes, and merge and deduplicate capability and compatibility-category URL values. Validation evidence is recorded in the PR."
+  by: "taxonomy-live-rollout codex"
+  at: "2026-09-24T14:02:00Z"
+  details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, migration, and benchmark filters. The rollout freezes the full apply scope, retries unresolved canary tasks before fresh ones, keeps frozen task IDs eligible across publication changes, partitions duplicate Harbor names for persistence, accounts for delayed provider usage, records source provenance, and owns reconciled classifications through a durable operation ID."
+  method: "Focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed in the isolated worktree before PR feedback. Feedback regressions and static checks pass locally; deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance have not run."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -40,7 +44,12 @@ covers:
   - "services/api/src/ge_api/services/dataset_reads.py"
   - "services/api/src/ge_api/services/controlled_taxonomy.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
+  - "services/api/src/ge_api/cli.py"
   - "services/api/migrations/versions/20260922_456_controlled_task_taxonomy.py"
+  - "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py"
   - "services/api/src/ge_api/routers/datasets.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/openapi.json"
@@ -55,10 +64,9 @@ covers:
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "docs/runbooks/controlled-taxonomy-rollout.md"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
-supersedes:
-  - ".notes/planning/117-beast-native-publish-spec.md"
 ---
 
 # Dataset Taxonomy and Publication Pipeline
@@ -114,26 +122,66 @@ benchmarks remain discoverable before the controlled backfill reaches them.
 Facet aggregation maps recognized legacy keys and labels onto the controlled
 term and counts each benchmark once, while preserving unmatched legacy strings.
 The backfill records unresolved attempts and orders never-attempted tasks first,
-then the oldest unresolved attempt. An indexed candidate query applies the batch
-limit before ranking memberships, so a large catalog does not rank the entire
-relation for each batch and a full unresolved batch cannot starve later tasks. A
-task in several canonical publications uses its newest publication, with dataset
-id as the stable tie-breaker, as the authoritative evidence context. Classifier
+then the oldest unresolved attempt. A dry run freezes at most `--max-tasks` IDs;
+an apply stage freezes its full eligible scope so unresolved tasks cannot
+underfill the successful-task cap. The CLI retries unresolved tasks before
+fresh tasks on resume and honors frozen IDs if publication scope changes.
+It consumes the frozen worklist in bounded
+pages, so model batches do not repeatedly scan and sort a large catalog. A task
+in several canonical publications uses its newest
+publication, with dataset id as the stable tie-breaker, as the authoritative
+evidence context. Classifier
 evidence is reconstructed from the retained immutable task bundle through the
 same bounded extractor used by new publications. A missing or deterministically
 corrupt bundle is recorded as unresolved and is never classified from database
 metadata alone; transient storage and filesystem failures abort the batch so the
-operator can retry. A rate limit from either classifier route, or transport
-failure from both routes, likewise aborts the batch without recording a
-task-level unresolved result. The operator CLI returns temporary-failure exit
-status 75 for those retryable provider failures.
+operator can retry. A rate limit from either classifier route aborts the batch
+without recording a task-level unresolved result and returns temporary-failure
+exit status 75. A transport failure with unknown provider cost records an
+accounting error and blocks new scheduling until the named batch is reconciled.
 Classifier calls run before task-identity locks are taken. Apply then takes the locks,
 rechecks assignments, and persists only still-unassigned tasks in a short
 database phase. Composite database constraints require every assignment to
 reference a classification run for the same task and taxonomy version.
+Accepted task versions sharing a Harbor name are persisted in separate report
+groups within the batch transaction.
 Classification runs reject direct updates and deletes. Deleting the owning task
 cascades its assignments and classification history so existing task cleanup
 paths remain usable without weakening append-only behavior for live tasks.
+
+Operators run the finite existing-corpus rollout explicitly. OpenRouter
+responses retain exact decimal cost, token counts, resolved model,
+and request identity at the adapter boundary. The rollout CLI requires a
+dedicated key with a provider-side hard cap. Its reported remaining allowance
+must not exceed the positive application budget; a lagging provider usage
+checkpoint cannot relax this guard. Dry runs select deterministic, bounded
+pages across current benchmarks and leave runs,
+assignments, and compatibility projections unchanged. Apply opens and commits
+one bounded batch per session and persists accepted decisions in one database
+transaction. It prioritizes current publications, then historical reachable tasks,
+and resumes from missing v1 assignments.
+
+Before calls, an atomic JSONL journal records the frozen worklist, batch intent,
+and provider usage checkpoint. It records classified task results before
+provider postflight.
+A restart restores cumulative spend and reconciles an open batch against the
+checkpoint or immutable database state and dedicated-key usage. Each applied
+batch records a unique operation ID on its classification runs, so recovery and
+rollback cannot claim a concurrent publisher's assignment. Unknown spend or
+backwards usage blocks new scheduling. When no batch is open, observed provider
+usage advances the journal checkpoint. The CLI does not attribute that usage to
+the journal unless a completed batch still has unresolved accounting. The CLI
+charges later provider settlement to that batch before accepting the accounting
+acknowledgement. One taxonomy-version session advisory lock on a pinned
+connection prevents concurrent model-backed operations without holding a
+database transaction open. A heartbeat cancels the batch if that connection is
+lost. Reported and provider-observed costs remain separate until
+the journal takes their conservative maximum. Explicit correction always
+appends a new run and repoints assignments only after acceptance. Strict status
+requires zero reachable pending tasks and zero unresolved latest attempts, so a
+failed correction remains visible even while its prior accepted assignment is
+still serving reads. The exact commands and acceptance evidence are defined in
+[`controlled-taxonomy-rollout.md`](../../docs/runbooks/controlled-taxonomy-rollout.md).
 
 Every pipeline activity reloads the requesting user's current database role
 before reading curated task data or using the platform taxonomy credential. A

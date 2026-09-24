@@ -902,6 +902,7 @@ describe("BenchmarkDetail", () => {
             items: [
               run({
                 taskName: "world131-ib-05",
+                model: "openai/gpt-5.5",
                 evaluationConfigurations: [{
                   digest: `sha256:${"a".repeat(64)}`,
                   modelProvider: "openai",
@@ -959,7 +960,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("xhigh")).toBeInTheDocument();
     const rows = within(table).getAllByRole("row");
     expect(within(rows[1]).getByText("2m 37s")).toBeInTheDocument();
-    expect(within(rows[2]).getByText("—")).toBeInTheDocument();
+    expect(within(rows[2]).getAllByRole("cell")[1]).toHaveTextContent("—");
     expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next graded runs" })).toBeDisabled();
@@ -1118,7 +1119,7 @@ describe("BenchmarkDetail", () => {
     expect(individual).not.toHaveBeenCalled();
   });
 
-  it("distinguishes unresolved configurations and lists every mixed identity", async () => {
+  it("shows configured metadata when strict comparability is unresolved", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
     vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
@@ -1128,15 +1129,20 @@ describe("BenchmarkDetail", () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
       items: [
         run({
+          agent: "claude-code",
+          model: "anthropic/claude-sonnet-5",
+          reasoningEfforts: ["provider_default"],
           evaluationConfigurations: [],
           evaluationConfigurationUnresolvedCount: 2,
         }),
         run({
           jobId: "mixed",
+          agent: "codex + claude-code + agy",
+          model: "openai/openrouter/inclusionai/ling-3.0 + anthropic/claude-opus-5 + google/gemini-3",
           evaluationConfigurations: [
             {
               digest: `sha256:${"a".repeat(64)}`,
-              modelProvider: "openai", modelName: "gpt-5.5", modelQuantization: null,
+              modelProvider: "openrouter", modelName: "inclusionai/ling-3.0", modelQuantization: null,
               harness: "codex", harnessVersion: "1.2.3", reasoningEffort: "xhigh",
               agentOptions: {}, judge: { backend: "codex", model: "gpt-5.2", effort: "high", modelQuantization: null },
             },
@@ -1159,9 +1165,19 @@ describe("BenchmarkDetail", () => {
     await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
 
     const table = await screen.findByRole("table", { name: "Completed graded runs" });
-    expect(within(table).getAllByText("2 unresolved")).toHaveLength(3);
-    expect(within(table).getByText("openai/gpt-5.5 + anthropic/claude-opus-5")).toBeInTheDocument();
-    expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0")).toBeInTheDocument();
+    expect(within(table).queryByText("2 unresolved")).not.toBeInTheDocument();
+    expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
+    expect(within(table).getByText("claude-code")).toBeInTheDocument();
+    expect(within(table).getByText("provider default")).toBeInTheDocument();
+    expect(
+      within(table).getByText("Not comparable", { selector: "span" }),
+    ).toHaveAttribute(
+      "aria-label",
+      "Evaluation configuration unresolved; not comparable",
+    );
+    expect(within(table).getByText("openrouter/inclusionai/ling-3.0 + anthropic/claude-opus-5 + google/gemini-3")).toBeInTheDocument();
+    expect(within(table).queryByText(/openai\/openrouter/)).not.toBeInTheDocument();
+    expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0 + agy")).toBeInTheDocument();
     expect(within(table).getByText("xhigh + high")).toBeInTheDocument();
   });
 

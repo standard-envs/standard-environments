@@ -56,7 +56,10 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import EvaluationConfigurationRead, JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
-from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.evaluation_config import (
+    public_evaluation_configuration_digest,
+    public_reasoning_effort,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.sandbox_stage import sandbox_stage
@@ -114,6 +117,7 @@ class RunRow:
     trial_ids: tuple[UUID, ...]
     evaluation_configurations: tuple[EvaluationConfigurationRead, ...]
     evaluation_configuration_unresolved_count: int
+    reasoning_efforts: tuple[str, ...]
     replaced_by_job_id: UUID | None
     replaced_by_job_status: str | None
 
@@ -238,6 +242,28 @@ def config_agents(config: dict[str, Any] | None) -> tuple[list[str], list[str]]:
     return (agents, models)
 
 
+def config_reasoning_efforts(config: dict[str, Any] | None) -> list[str]:
+    """Return registry-validated configured efforts in config order.
+
+    Malformed historical values remain absent rather than becoming public strings.
+    """
+    entries = (config or {}).get("agents")
+    if not isinstance(entries, list):
+        return []
+    efforts: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        effort = public_reasoning_effort(
+            harness=entry.get("name"), kwargs=entry.get("kwargs")
+        )
+        if effort is None:
+            continue
+        if effort not in efforts:
+            efforts.append(effort)
+    return efforts
+
+
 def agent_filter(agent: str) -> sa.ColumnElement[bool]:
     """`?agent=` as a predicate, over the JSONB the name lives in.
 
@@ -326,6 +352,7 @@ def run_read(row: RunRow, principal: Principal) -> RunRead:
         dataset_name=row.dataset.name if row.dataset else None,
         agents=agents,
         models=models,
+        reasoning_efforts=list(row.reasoning_efforts),
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
         started_at=job.started_at,
@@ -713,9 +740,12 @@ async def _hydrate_run_rows(
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row.job.job_id for row in fetched]
-    trials, evaluation_configs, unresolved_configs = await _trial_evidence_by_job(
-        session, job_ids
-    )
+    (
+        trials,
+        evaluation_configs,
+        unresolved_configs,
+        observed_efforts,
+    ) = await _trial_evidence_by_job(session, job_ids)
     replacements = await _replacements_by_job(session, job_ids)
     return [
         RunRow(
@@ -728,6 +758,11 @@ async def _hydrate_run_rows(
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
             evaluation_configuration_unresolved_count=unresolved_configs.get(
                 row.job.job_id, 0
+            ),
+            reasoning_efforts=(
+                observed_efforts[row.job.job_id]
+                if row.job.job_id in observed_efforts
+                else tuple(config_reasoning_efforts(row.job.harbor_job_config))
             ),
             replaced_by_job_id=(
                 replacements[row.job.job_id][0]
@@ -750,6 +785,7 @@ async def _trial_evidence_by_job(
     dict[UUID, tuple[UUID, ...]],
     dict[UUID, tuple[EvaluationConfigurationRead, ...]],
     dict[UUID, int],
+    dict[UUID, tuple[str, ...]],
 ]:
     """Ingested trial ids and public configuration identities for a run page.
 
@@ -760,11 +796,15 @@ async def _trial_evidence_by_job(
     nothing that requires touching a disk.
     """
     if not job_ids:
-        return {}, {}, {}
+        return {}, {}, {}, {}
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
             Trial.trial_id,
+            Trial.harbor_payload["agent_info"]["name"].astext.label("observed_harness"),
+            Trial.harbor_payload["config"]["agent"]["kwargs"].label(
+                "observed_agent_kwargs"
+            ),
         )
         .where(
             Trial.job_id.in_(list(job_ids)),
@@ -773,9 +813,18 @@ async def _trial_evidence_by_job(
         .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
     )
     trials: dict[UUID, list[UUID]] = {}
-    for job_id, trial_id in trial_rows.all():
+    observed_efforts: dict[UUID, list[str]] = {}
+    for job_id, trial_id, observed_harness, observed_agent_kwargs in trial_rows.all():
         if job_id is not None:
             trials.setdefault(job_id, []).append(trial_id)
+            effort = public_reasoning_effort(
+                harness=observed_harness,
+                kwargs=observed_agent_kwargs,
+            )
+            if effort is not None and effort not in observed_efforts.setdefault(
+                job_id, []
+            ):
+                observed_efforts[job_id].append(effort)
 
     configuration_rows = await session.execute(
         sa.select(
@@ -822,6 +871,11 @@ async def _trial_evidence_by_job(
         {job_id: tuple(ids) for job_id, ids in trials.items()},
         {job_id: tuple(configs.values()) for job_id, configs in configurations.items()},
         unresolved,
+        {
+            job_id: tuple(efforts)
+            for job_id, efforts in observed_efforts.items()
+            if efforts
+        },
     )
 
 

@@ -96,13 +96,43 @@ filter until the catalog has enough classified coverage to make it useful.
 ### Backfill and rollout
 
 `ge-ingest controlled-taxonomy-backfill` classifies published benchmark-reference tasks in bounded
-batches. It supports dry-run/apply, concurrency limits, evidence-digest reuse, resumability from
-missing v1 assignments, and reports classified, fallback, unresolved, and remaining totals. A task
+batches. It supports deterministic current-benchmark dry-run sampling, independently committed
+apply batches, explicit task correction, concurrency limits, evidence-digest reuse, and resumability
+from missing v1 assignments. The journal freezes the ordered worklist before processing it. Per-task
+reports retain decisions, evidence digests, route metadata, tokens, and exact provider-reported cost.
+A cumulative application budget and the dedicated
+OpenRouter key's hard cap independently stop new calls. A task
 shared by several publications uses the newest publication and a dataset-id tie-breaker as its one
 authoritative evidence context. Model calls run without task locks; apply takes locks afterward,
 rechecks assignments, and writes only tasks that remain unassigned. The
 older `dataset-taxonomy-backfill` remains available only for the legacy free-form projection during
 the transition.
+
+Each model-backed invocation holds a taxonomy-version session advisory lock on a pinned connection
+without keeping a transaction open. A heartbeat cancels batch work if the lock connection is lost.
+Before calls, an atomic JSONL journal records the stage worklist, selected task IDs, and
+dedicated-key usage checkpoint. After commit it records the task-level classified result
+before provider postflight. Every batch uses a fresh transaction; a restart resumes from that result
+or from database assignments and reconciles any open journal batch with immutable runs and provider
+usage. The journal charges the greater of cumulative response cost and provider-observed usage
+for each open batch. Usage observed while no batch is open advances the checkpoint without being
+charged to that journal unless a completed batch still has unresolved accounting. The CLI charges
+later provider settlement to that batch before accepting the accounting acknowledgement. Unknown
+cost, unavailable provider metadata, or
+backwards key usage blocks further scheduling.
+`controlled-taxonomy-status --require-complete` succeeds only
+when every reachable benchmark task has v1 assignments and each task's latest attempt is accepted.
+Migration success does not prove the code is deployed. Deployment does not prove the existing
+corpus is classified, and completed classification does not prove the browser uses those results.
+
+The journal records assignment classification IDs before calls, so crash recovery distinguishes a
+new committed correction from the assignment that existed before it. Only accepted or concurrently
+assigned tasks consume the resumable task budget; any unresolved batch stops the invocation and is
+eligible on an operator-initiated resume. Evidence materialization uses the requested concurrency,
+while budgeted classifier work admits one task decision at a time. The exact
+cost is available only after the decision finishes. The provider hard cap
+therefore limits the cost of that single in-flight task. The CLI refuses a batch
+when the key's remaining hard cap exceeds the remaining application budget.
 
 ## Goals
 
@@ -339,17 +369,27 @@ The implementation must prove:
 
 ## Rollout
 
-1. Merge schema and runtime changes.
-2. Apply migrations, including the two publication dates.
+1. Merge and deploy the runtime changes, then record the merged and deployed revisions separately.
+2. Apply migrations, including the two publication dates; migration success does not classify the
+   existing corpus.
 3. Sync the local progress list without a converter or Git preflight.
-4. Run taxonomy backfill in dry-run mode and retain its report.
-5. Review missing values and semantic suggestions.
-6. Apply the backfill and verify benchmark facets/counts.
-7. Import one small finished dataset through Temporal.
-8. Assign the corrected AgencyBench manifest its next dataset publication version, reimport its
+4. Run the deterministic 200-task controlled-taxonomy dry run with a dedicated capped key and retain
+   its journal. Stop unless both primary axes meet the review threshold and projected spend fits the
+   approved cap.
+5. Apply a 100-task canary, verify committed cost and zero unresolved tasks, then verify facets,
+   filters, and browser behavior.
+6. Apply current-publication batches followed by historical reachable batches, resuming from the
+   same reports after interruption.
+7. Run strict status, database invariants, facet-key validation, single-axis and combined API reads,
+   and browser acceptance. Retain exact web/API origins with the merged commit and provider evidence.
+8. Import one small finished dataset through Temporal.
+9. Assign the corrected AgencyBench manifest its next dataset publication version, reimport its
    14 runnable tasks through Temporal, and verify the current benchmark reference moves to it.
-9. Resume alphabetical imports one at a time, using run history as the operational source of
+10. Resume alphabetical imports one at a time, using run history as the operational source of
    truth.
+
+The operational commands, journal crash windows, exit statuses, correction flow, and final evidence
+contract are in [`controlled-taxonomy-rollout.md`](../../runbooks/controlled-taxonomy-rollout.md).
 
 ## Branch boundaries
 

@@ -70,6 +70,11 @@ it("selects multiple searchable facets by key and clears all filters", async () 
   expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual(["finance_accounting", "health_medicine"]);
   expect(screen.getByRole("button", { name: "Remove Domain Finance & Accounting filter" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Remove Domain Health & Medicine filter" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Remove Domain Finance & Accounting filter" }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual(["health_medicine"]));
+  expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
+    domain: ["health_medicine"],
+  }));
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(window.location.search).toBe("");
 });

@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-24T14:13:06.526620+00:00",
+    "extracted_at": "2026-09-24T22:41:16.228615+00:00",
     "root_path": ".",
-    "node_count": 385,
-    "edge_count": 922,
-    "density": 0.006236,
+    "node_count": 389,
+    "edge_count": 926,
+    "density": 0.006135,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -724,13 +724,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-24T14:05:00Z",
+      "timestamp": "2026-09-24T22:50:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a206136eba007d9569cad20b3e0e76058685b843487b73ecae752f444b440cf0",
-        "word_count": 5929,
+        "sha256": "68e60a3f993ac4fdad9728849b31bd78b047a722fedd61c0c2c28af8aca8321e",
+        "word_count": 6133,
         "verified_count": 1
       }
     },
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-24T14:05:00Z",
+      "timestamp": "2026-09-24T22:50:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1a528251502aac37a7572b3c4220d7a8ac034e1b5b6e2c12dbc44359f19230ca",
-        "word_count": 6983,
+        "sha256": "46ceb1056fe9c09af3edbcd76bb71d52fe92fb6ba1acc5dab512d0db8eddbabf",
+        "word_count": 7013,
         "verified_count": 1
       }
     },
@@ -978,13 +978,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-23T11:43:49Z",
+      "timestamp": "2026-09-24T14:02:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c02c4736407794fe9f96d76b4d9a11d05dd97812551e4353301a5b0a9850c6ca",
-        "word_count": 1701,
+        "sha256": "0c48e21e29e82c6860666e6a93d9b4f2d705494063e9a6cfc7c53d7adf7bb8a3",
+        "word_count": 2069,
         "verified_count": 1
       }
     },
@@ -1725,12 +1725,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-22T17:23:53Z",
+      "timestamp": "2026-09-24T01:25:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f9521e94812e17724f49359adcca73244e5e5d885c7e619190c4e61f1276fed9",
+        "sha256": "d4cfa5e36c866c81aa180e4d4eb85df8c04c98170e791af7fc2a75fb6a52be98",
         "word_count": 954,
         "verified_count": 1
       }
@@ -5236,25 +5236,6 @@
       "metadata": {}
     },
     {
-      "id": ".notes/planning/117-beast-native-publish-spec.md",
-      "label": "117 Beast Native Publish Spec",
-      "concept_type": "LegacyDoc",
-      "file_type": "legacy_doc",
-      "domain": "legacy",
-      "source_file": ".notes/planning/117-beast-native-publish-spec.md",
-      "status": "unverified",
-      "tags": [
-        "legacy"
-      ],
-      "description": "Referenced target: .notes/planning/117-beast-native-publish-spec.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": "services/api/src/ge_api/services/dataset_filters.py",
       "label": "Dataset Filters",
       "concept_type": "SourceCode",
@@ -5369,6 +5350,82 @@
       "metadata": {}
     },
     {
+      "id": "services/api/src/ge_api/services/controlled_taxonomy_rollout.py",
+      "label": "Controlled Taxonomy Rollout",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/controlled_taxonomy_rollout.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/controlled_taxonomy_rollout.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/controlled_taxonomy_reports.py",
+      "label": "Controlled Taxonomy Reports",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/controlled_taxonomy_reports.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/controlled_taxonomy_reports.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/controlled_taxonomy_status.py",
+      "label": "Controlled Taxonomy Status",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/controlled_taxonomy_status.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/controlled_taxonomy_status.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py",
+      "label": "20260924 0100 Taxonomy Rollout Operation",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "web/src/app/(app)/benchmarks/benchmark-filters.tsx",
       "label": "Benchmark Filters",
       "concept_type": "SourceCode",
@@ -5388,17 +5445,36 @@
       "metadata": {}
     },
     {
-      "id": ".notes/planning/117-dataset-import-admin-ui-plan.md",
-      "label": "117 Dataset Import Admin Ui Plan",
+      "id": "docs/runbooks/controlled-taxonomy-rollout.md",
+      "label": "Controlled Taxonomy Rollout",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/planning/117-dataset-import-admin-ui-plan.md",
+      "source_file": "docs/runbooks/controlled-taxonomy-rollout.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/planning/117-dataset-import-admin-ui-plan.md",
+      "description": "Referenced target: docs/runbooks/controlled-taxonomy-rollout.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md",
+      "label": "2026 09 23 1405 Fix Controlled Taxonomy Rollout Plan",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: .notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -13502,7 +13578,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 525,
+        "line_number": 527,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13516,7 +13592,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 624,
+        "line_number": 626,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15173,18 +15249,6 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
-      "target": ".notes/planning/117-beast-native-publish-spec.md",
-      "relation": "supersedes",
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "provenance": "frontmatter:supersedes",
-      "weight": 1.0,
-      "metadata": {
-        "raw_target": ".notes/planning/117-beast-native-publish-spec.md"
-      }
-    },
-    {
-      "source": "okf/datasets/dataset-taxonomy-publication.md",
       "target": "services/api/src/ge_api/services/dataset_filters.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -15257,6 +15321,66 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/services/controlled_taxonomy_rollout.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/services/controlled_taxonomy_reports.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/services/controlled_taxonomy_status.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/controlled_taxonomy_status.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/cli.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/cli.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
       "target": "web/src/app/(app)/benchmarks/benchmark-filters.tsx",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -15269,38 +15393,26 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
-      "target": ".notes/planning/117-beast-native-publish-spec.md",
+      "target": "docs/runbooks/controlled-taxonomy-rollout.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/planning/117-beast-native-publish-spec.md"
+        "raw_target": "docs/runbooks/controlled-taxonomy-rollout.md"
       }
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
-      "target": ".notes/planning/117-dataset-import-admin-ui-design.md",
+      "target": ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/planning/117-dataset-import-admin-ui-design.md"
-      }
-    },
-    {
-      "source": "okf/datasets/dataset-taxonomy-publication.md",
-      "target": ".notes/planning/117-dataset-import-admin-ui-plan.md",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": ".notes/planning/117-dataset-import-admin-ui-plan.md"
+        "raw_target": ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
       }
     },
     {
@@ -15341,6 +15453,20 @@
     },
     {
       "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "docs/runbooks/controlled-taxonomy-rollout.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "controlled-taxonomy-rollout.md",
+        "line_number": 164,
+        "raw_target": "../../docs/runbooks/controlled-taxonomy-rollout.md"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
       "target": "okf/architectures/run-submission.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -15349,7 +15475,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 255,
+        "line_number": 303,
         "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }

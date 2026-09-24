@@ -153,6 +153,10 @@ class TaskTaxonomyClassificationRun(Base):
             "task_id",
             "created_at",
         ),
+        sa.Index(
+            "ix_task_taxonomy_classification_rollout_operation",
+            "rollout_operation_id",
+        ),
     )
 
     classification_id: Mapped[UUID] = mapped_column(
@@ -174,6 +178,7 @@ class TaskTaxonomyClassificationRun(Base):
     decision: Mapped[str] = mapped_column(sa.Text, nullable=False)
     cost_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric(30, 18))
     report_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    rollout_operation_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     created_at: Mapped[datetime] = created_at()
 
 

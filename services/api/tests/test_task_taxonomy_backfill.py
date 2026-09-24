@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from uuid import uuid4
+from dataclasses import replace
+from decimal import Decimal
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from google.api_core.exceptions import ServiceUnavailable
+from sqlalchemy.dialects import postgresql
 
+import ge_api.services.controlled_taxonomy_backfill as controlled_backfill_module
+from ge_api import cli
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -21,7 +27,13 @@ from ge_api.db.tables import (
 from ge_api.services.controlled_taxonomy_backfill import (
     ControlledBackfillRetryableError,
     backfill_controlled_taxonomy,
+    controlled_taxonomy_status,
 )
+from ge_api.services.controlled_taxonomy_rollout import (
+    ControlledTaxonomyJournal,
+    OpenRouterKeyMetadata,
+)
+from ge_api.services.dataset_filters import current_publication_ids
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
 from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance
@@ -29,6 +41,7 @@ from ge_core.task_taxonomy import (
     AxisDecision,
     ClassificationError,
     ClassifierResponse,
+    ClassifierUsage,
     PrimaryChoice,
     SecondaryScore,
     TaxonomyAxis,
@@ -68,7 +81,45 @@ class _FailingConcurrentClassifier:
             raise
 
 
-def _controlled_response() -> ClassifierResponse:
+class _SuccessThenRateLimitClassifier:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.completed = asyncio.Event()
+
+    async def classify(self, request):
+        del request
+        self.calls += 1
+        if self.calls == 1:
+            self.completed.set()
+            return _controlled_response(request_id="completed-before-limit")
+        await self.completed.wait()
+        await asyncio.sleep(0)
+        return ClassifierResponse(error=ClassificationError.RATE_LIMIT)
+
+
+class _ConcurrentFallbackRateLimitClassifier:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.two_started = asyncio.Event()
+
+    async def classify(self, request):
+        del request
+        self.calls += 1
+        if self.calls == 2:
+            self.two_started.set()
+        await self.two_started.wait()
+        return ClassifierResponse(
+            error=ClassificationError.RATE_LIMIT,
+            retry_after_seconds=float(self.calls),
+        )
+
+
+def _controlled_response(
+    *,
+    capability: str = "workflow_execution",
+    cost_usd: str = "0.0000042",
+    request_id: str = "request-1",
+) -> ClassifierResponse:
     return ClassifierResponse(
         decisions=(
             AxisDecision(
@@ -77,13 +128,20 @@ def _controlled_response() -> ClassifierResponse:
             ),
             AxisDecision(
                 TaxonomyAxis.CAPABILITY,
-                primary=PrimaryChoice("workflow_execution", 0.97),
+                primary=PrimaryChoice(capability, 0.97),
             ),
             AxisDecision(
                 TaxonomyAxis.ENVIRONMENT,
                 secondary=(SecondaryScore("text_only", 0.96),),
             ),
-        )
+        ),
+        usage=ClassifierUsage(
+            input_tokens=321,
+            output_tokens=12,
+            cost_usd=Decimal(cost_usd),
+            model="typesafe/jev-1.13",
+            request_id=request_id,
+        ),
     )
 
 
@@ -170,14 +228,15 @@ async def _publish_controlled_task(
     bundle_parent,
     *,
     dataset_name: str,
+    instruction: str = (
+        "Investigate the business workflow and complete the requested operation."
+    ),
 ) -> Task:
     bundle = write_bundle(
         bundle_parent / f"bundle-{uuid4().hex}",
         name=f"example/task-{uuid4().hex}",
     )
-    (bundle / "instruction.md").write_text(
-        "Investigate the business workflow and complete the requested operation."
-    )
+    (bundle / "instruction.md").write_text(instruction)
     (bundle / "README.md").write_text(
         "Use the retained application environment and verify the result."
     )
@@ -292,6 +351,44 @@ def _update_catalog(
     path.write_text(json.dumps(catalog))
 
 
+async def test_large_resume_exclusion_uses_one_postgres_array_bind(
+    tmp_path,
+) -> None:
+    statements = []
+
+    class Rows:
+        def all(self):
+            return []
+
+    class Session:
+        async def execute(self, statement):
+            statements.append(statement)
+            return Rows()
+
+        async def scalars(self, statement):
+            statements.append(statement)
+            return Rows()
+
+    excluded = tuple(uuid4() for _ in range(40_000))
+
+    report = await backfill_controlled_taxonomy(
+        Session(),
+        storage=object(),
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=1,
+        exclude_task_ids=excluded,
+        include_remaining=False,
+    )
+
+    compiled = statements[0].compile(dialect=postgresql.dialect())
+    assert report.selected == 0
+    assert "!= ALL" in str(compiled)
+    assert compiled.params["controlled_taxonomy_excluded_task_ids"] == list(excluded)
+
+
 async def test_backfill_dry_run_and_apply_make_the_same_decisions(
     session, users, tmp_path
 ) -> None:
@@ -338,6 +435,17 @@ async def test_controlled_backfill_dry_run_apply_and_resume(
     )
     assert dry.selected == 1
     assert dry.classified == 1
+    assert dry.cost_usd == Decimal("0.0000042")
+    assert dry.input_tokens == 321
+    assert dry.output_tokens == 12
+    assert dry.tasks[0].request_ids == ("request-1",)
+    assert {
+        (assignment.axis, assignment.key, assignment.primary)
+        for assignment in dry.tasks[0].assignments
+    } >= {
+        ("domain", "business_operations", True),
+        ("capability", "workflow_execution", True),
+    }
     assert task.domain is None
     assert "business workflow" in primary.requests[0].instructions
     assert "retained application environment" in primary.requests[0].readme
@@ -353,8 +461,17 @@ async def test_controlled_backfill_dry_run_apply_and_resume(
         concurrency=2,
     )
     assert applied.classified == 1
+    assert applied.cost_usd == Decimal("0.0000042")
     assert task.domain == "Business & Operations"
     assert task.category == "Workflow Execution"
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id,
+            TaskTaxonomyClassificationRun.status == "accepted",
+        )
+    )
+    assert run is not None
+    assert run.cost_usd == Decimal("0.0000042")
 
     await session.execute(
         sa.delete(TaskTaxonomyAssignment).where(
@@ -374,6 +491,9 @@ async def test_controlled_backfill_dry_run_apply_and_resume(
         concurrency=2,
     )
     assert reused.reused == 1
+    assert reused.cost_usd == 0
+    assert reused.model_calls == 0
+    assert reused.tasks[0].reused is True
     assert failed.calls == 0
 
     resumed = await backfill_controlled_taxonomy(
@@ -387,6 +507,1206 @@ async def test_controlled_backfill_dry_run_apply_and_resume(
         concurrency=2,
     )
     assert resumed.selected == 0
+
+
+async def test_controlled_backfill_persists_accepted_tasks_once_per_batch(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    for index in range(2):
+        await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/batch-persist-{index}-{uuid4().hex}",
+        )
+    calls: list[tuple[int, int, int]] = []
+
+    async def persist(session, *, tasks, report, cost_usd_by_task, **kwargs):
+        del session, kwargs
+        calls.append((len(tasks), len(report["tasks"]), len(cost_usd_by_task)))
+        return {task.task_id: uuid4() for _, task in tasks}
+
+    monkeypatch.setattr(
+        controlled_backfill_module,
+        "persist_controlled_taxonomy",
+        persist,
+    )
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=2,
+    )
+
+    assert report.classified == 2
+    assert calls == [(2, 2, 2)]
+
+
+async def test_retryable_completed_decision_replays_without_another_model_call(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/replay-{uuid4().hex}",
+    )
+    original = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "first-cache",
+        primary=_Classifier(_controlled_response(cost_usd="0.02")),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=1,
+    )
+    replay = replace(original.tasks[0], status="rolled_back")
+    forbidden = _Classifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+
+    resumed = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "resume-cache",
+        primary=forbidden,
+        fallback=forbidden,
+        apply=True,
+        limit=1,
+        resume_tasks=(replay,),
+    )
+    await session.flush()
+
+    assert forbidden.calls == 0
+    assert resumed.classified == 1
+    assert resumed.reused == 1
+    assert resumed.cost_usd == 0
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id,
+            TaskTaxonomyClassificationRun.status == "accepted",
+        )
+    )
+    assert run is not None
+    assert run.cost_usd == Decimal("0.02")
+
+
+async def test_replayed_shared_evidence_keeps_cost_on_the_charged_task(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    dataset_name = f"example/replay-shared-{uuid4().hex}"
+    first = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    assert first.archive_digest is not None
+    second = await _publish_task(
+        session,
+        users["admin"],
+        dataset_name=dataset_name,
+        archive_digest=first.archive_digest,
+    )
+    original = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "first-cache",
+        primary=_Classifier(_controlled_response(cost_usd="0.02")),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=2,
+        task_ids=(first.task_id, second.task_id),
+    )
+    assert original.tasks[0].evidence_digest == original.tasks[1].evidence_digest
+    assert {task.cost_usd for task in original.tasks} == {
+        Decimal("0"),
+        Decimal("0.02"),
+    }
+    replay = tuple(replace(task, status="rolled_back") for task in original.tasks)
+    forbidden = _Classifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+
+    resumed = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "resume-cache",
+        primary=forbidden,
+        fallback=forbidden,
+        apply=True,
+        limit=2,
+        task_ids=(first.task_id, second.task_id),
+        resume_tasks=replay,
+    )
+    await session.flush()
+
+    assert forbidden.calls == 0
+    assert resumed.cost_usd == 0
+    rows = (
+        await session.execute(
+            sa.select(
+                TaskTaxonomyClassificationRun.task_id,
+                TaskTaxonomyClassificationRun.cost_usd,
+            ).where(
+                TaskTaxonomyClassificationRun.task_id.in_(
+                    (first.task_id, second.task_id)
+                ),
+                TaskTaxonomyClassificationRun.status == "accepted",
+            )
+        )
+    ).all()
+    assert {task_id: cost for task_id, cost in rows} == {
+        UUID(original.tasks[0].task_id): original.tasks[0].cost_usd,
+        UUID(original.tasks[1].task_id): original.tasks[1].cost_usd,
+    }
+
+
+async def test_partial_correction_replay_classifies_remaining_task(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    first = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/replay-first-{uuid4().hex}",
+    )
+    second = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/replay-second-{uuid4().hex}",
+    )
+    original = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "first-cache",
+        primary=_Classifier(_controlled_response(cost_usd="0.02")),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=1,
+        task_ids=(first.task_id,),
+    )
+    replay = replace(original.tasks[0], status="rolled_back")
+    primary = _Classifier(_controlled_response(cost_usd="0.03"))
+
+    resumed = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "resume-cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=2,
+        task_ids=(first.task_id, second.task_id),
+        resume_tasks=(replay,),
+    )
+
+    assert resumed.classified == 2
+    assert resumed.reused == 1
+    assert primary.calls == 1
+
+
+async def test_reconciliation_reads_assignments_after_backfill_commit(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/reconcile-commit-{uuid4().hex}",
+    )
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "reconcile.jsonl",
+        {"mode": "apply", "starting_usage": Decimal("1")},
+    )
+    rollout_operation_id = uuid4()
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(task.task_id)],
+            "provider_usage": Decimal("1"),
+            "provider_limit_reset": None,
+            "rollout_operation_id": str(rollout_operation_id),
+        }
+    )
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        rollout_operation_id=rollout_operation_id,
+    )
+    assert report.classified == 1
+    await session.commit()
+
+    await cli._reconcile_taxonomy_batch(
+        session,
+        journal,
+        OpenRouterKeyMetadata(
+            label="taxonomy-test",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("3.99"),
+            usage=Decimal("1.01"),
+            limit_reset=None,
+        ),
+    )
+
+    assert journal.open_batch is None
+    assert journal.processed_tasks == 1
+    assert journal.records[-1]["assigned"] == 1
+    assert journal.records[-1]["accepted_classifications"] == [
+        {
+            "task_id": str(task.task_id),
+            "classification_id": report.tasks[0].classification_id,
+        }
+    ]
+
+
+async def test_reconciliation_does_not_claim_another_operations_assignment(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/reconcile-concurrent-{uuid4().hex}",
+    )
+    journal_operation_id = uuid4()
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "reconcile-concurrent.jsonl",
+        {"mode": "apply", "starting_usage": Decimal("1")},
+    )
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(task.task_id)],
+            "provider_usage": Decimal("1"),
+            "provider_limit_reset": None,
+            "rollout_operation_id": str(journal_operation_id),
+        }
+    )
+    await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        rollout_operation_id=uuid4(),
+    )
+    await session.commit()
+
+    await cli._reconcile_taxonomy_batch(
+        session,
+        journal,
+        OpenRouterKeyMetadata(
+            label="taxonomy-test",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("3.99"),
+            usage=Decimal("1.01"),
+            limit_reset=None,
+        ),
+    )
+
+    assert journal.processed_tasks == 0
+    assert journal.records[-1]["assigned"] == 1
+    assert journal.records[-1]["accepted_task_ids"] == []
+    assert journal.records[-1]["accepted_classifications"] == []
+
+
+async def test_controlled_backfill_prioritizes_current_publications(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    dataset_name = f"example/current-first-{uuid4().hex}"
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    current_task_id = await session.scalar(
+        sa.select(CanonicalDatasetTask.task_id).where(
+            CanonicalDatasetTask.dataset_id.in_(current_publication_ids())
+        )
+    )
+    assert current_task_id is not None
+    primary = _Classifier(_controlled_response())
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=1,
+    )
+
+    assert report.selected == 1
+    assert primary.requests[0].task_id == str(current_task_id)
+
+    all_task_ids = set(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask.task_id).where(
+                CanonicalDatasetTask.dataset_id.in_(
+                    sa.select(CanonicalDatasetPublication.dataset_id).where(
+                        CanonicalDatasetPublication.name == dataset_name
+                    )
+                )
+            )
+        )
+    )
+    historical_task_ids = all_task_ids - {current_task_id}
+    assert len(historical_task_ids) == 1
+    before = await controlled_taxonomy_status(session)
+    assert before.current_total == 1
+    assert before.current_pending == 1
+    assert before.reachable_total == 2
+    assert before.reachable_pending == 2
+    current_only = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=10,
+        scope="current",
+    )
+    historical_only = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=10,
+        scope="historical",
+    )
+
+    assert {task.task_id for task in current_only.tasks} == {str(current_task_id)}
+    assert {task.task_id for task in historical_only.tasks} == {
+        str(next(iter(historical_task_ids)))
+    }
+
+    await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=10,
+        scope="current",
+    )
+    current_complete = await controlled_taxonomy_status(session)
+    assert current_complete.current_pending == 0
+    assert current_complete.reachable_pending == 1
+    assert current_complete.complete is False
+
+    await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=10,
+        scope="historical",
+    )
+    all_complete = await controlled_taxonomy_status(session)
+    assert all_complete.current_pending == 0
+    assert all_complete.reachable_pending == 0
+    assert all_complete.complete is True
+
+
+async def test_frozen_current_worklist_keeps_task_after_publication_moves(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    dataset_name = f"example/frozen-current-{uuid4().hex}"
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    current_task_id = await session.scalar(
+        sa.select(CanonicalDatasetTask.task_id).where(
+            CanonicalDatasetTask.dataset_id.in_(current_publication_ids()),
+            CanonicalDatasetTask.task_id == task.task_id,
+        )
+    )
+    if current_task_id is not None:
+        task = await session.scalar(
+            sa.select(Task)
+            .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+            .where(
+                CanonicalDatasetTask.dataset_id.not_in(current_publication_ids()),
+                CanonicalDatasetTask.dataset_id.in_(
+                    sa.select(CanonicalDatasetPublication.dataset_id).where(
+                        CanonicalDatasetPublication.name == dataset_name
+                    )
+                ),
+            )
+        )
+        assert task is not None
+    assert (
+        await session.scalar(
+            sa.select(CanonicalDatasetTask.task_id).where(
+                CanonicalDatasetTask.dataset_id.in_(current_publication_ids()),
+                CanonicalDatasetTask.task_id == task.task_id,
+            )
+        )
+        is None
+    )
+
+    primary = _Classifier(_controlled_response())
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        candidate_task_ids=(task.task_id,),
+        scope="current",
+    )
+
+    assert report.selected == report.classified == 1
+    assert report.tasks[0].task_id == str(task.task_id)
+    assert primary.calls == 1
+
+
+async def test_backfill_persists_versions_with_the_same_harbor_name(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    dataset_name = f"example/versioned-name-{uuid4().hex}"
+    first = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    second = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+        instruction="Investigate the updated workflow and verify its outcome.",
+    )
+    first_membership = await session.scalar(
+        sa.select(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.task_id == first.task_id
+        )
+    )
+    second_membership = await session.scalar(
+        sa.select(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.task_id == second.task_id
+        )
+    )
+    assert first_membership is not None
+    assert second_membership is not None
+    second_membership.harbor_name = first_membership.harbor_name
+    await session.flush()
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=2,
+        candidate_task_ids=(first.task_id, second.task_id),
+        scope="all",
+    )
+
+    assert report.selected == report.classified == 2
+    assert {task.task_id for task in report.tasks} == {
+        str(first.task_id),
+        str(second.task_id),
+    }
+    assert all(task.classification_id for task in report.tasks)
+    assert len({task.classification_id for task in report.tasks}) == 2
+    report_by_task = {UUID(task.task_id): task for task in report.tasks}
+    assert len({task.evidence_digest for task in report.tasks}) == 2
+    runs = (
+        await session.scalars(
+            sa.select(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.task_id.in_(
+                    (first.task_id, second.task_id)
+                )
+            )
+        )
+    ).all()
+    assert len(runs) == 2
+    assert all(
+        run.evidence_digest == report_by_task[run.task_id].evidence_digest
+        and json.loads(run.decision)["evidence_digest"]
+        == report_by_task[run.task_id].evidence_digest
+        for run in runs
+    )
+
+
+async def test_controlled_backfill_seeded_sample_is_stable_across_current_benchmarks(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(3):
+        await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/seeded-{index}-{uuid4().hex}",
+        )
+
+    async def sample() -> tuple[str, ...]:
+        primary = _Classifier(_controlled_response())
+        report = await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=primary,
+            fallback=_Classifier(_controlled_response()),
+            apply=False,
+            limit=2,
+            scope="current",
+            sample_seed=73,
+        )
+        assert report.selected == 2
+        return tuple(request.task_id for request in primary.requests)
+
+    assert await sample() == await sample()
+
+
+async def test_controlled_backfill_pages_dry_run_without_reselecting_prior_tasks(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(3):
+        await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/dry-page-{index}-{uuid4().hex}",
+        )
+
+    first = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=2,
+        scope="current",
+        sample_seed=73,
+    )
+    first_ids = tuple(UUID(task.task_id) for task in first.tasks)
+    second = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=2,
+        exclude_task_ids=first_ids,
+        scope="current",
+        sample_seed=73,
+    )
+
+    assert first.selected == 2
+    assert second.selected == 1
+    assert {task.task_id for task in first.tasks}.isdisjoint(
+        task.task_id for task in second.tasks
+    )
+
+
+async def test_controlled_backfill_records_intent_before_model_calls(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/intent-{uuid4().hex}",
+    )
+    recorded: tuple[str, ...] = ()
+
+    class Classifier:
+        async def classify(self, request):
+            assert recorded == (request.task_id,)
+            return _controlled_response()
+
+    async def before_model_calls(task_ids: tuple[str, ...]) -> None:
+        nonlocal recorded
+        recorded = task_ids
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=Classifier(),
+        fallback=Classifier(),
+        apply=False,
+        limit=1,
+        before_model_calls=before_model_calls,
+    )
+
+    assert report.selected == 1
+    assert recorded == (report.tasks[0].task_id,)
+
+
+async def test_controlled_backfill_sums_primary_and_fallback_cost(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/fallback-cost-{uuid4().hex}",
+    )
+    primary_response = _controlled_response(
+        cost_usd="0.0000042", request_id="primary-request"
+    )
+    primary_response = replace(
+        primary_response,
+        decisions=tuple(
+            replace(decision, primary=replace(decision.primary, confidence=0.5))
+            if decision.primary is not None
+            else decision
+            for decision in primary_response.decisions
+        ),
+    )
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(primary_response),
+        fallback=_Classifier(
+            _controlled_response(cost_usd="0.0000108", request_id="fallback-request")
+        ),
+        apply=False,
+        limit=1,
+    )
+
+    assert report.classified == report.fallback == 1
+    assert report.model_calls == 2
+    assert report.cost_usd == Decimal("0.0000150")
+    assert report.tasks[0].request_ids == ("primary-request", "fallback-request")
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        None,
+        ClassifierUsage(
+            input_tokens=321,
+            output_tokens=12,
+            model="typesafe/jev-1.13",
+            request_id="missing-cost",
+        ),
+    ],
+)
+async def test_controlled_backfill_rejects_success_without_cost(
+    session, users, bundle_storage, tmp_path, usage
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/missing-cost-{uuid4().hex}",
+    )
+    response = replace(
+        _controlled_response(),
+        usage=usage,
+    )
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(response),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+    )
+    await session.flush()
+
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id
+        )
+    )
+    assert report.unresolved == 1
+    assert report.cost_complete is False
+    assert report.tasks[0].fallback_reason == "accounting_error"
+    assert run is not None
+    assert run.status == "unresolved"
+    assert run.cost_usd is None
+    assert task.domain is None
+
+
+async def test_fallback_with_unknown_primary_cost_stays_unresolved(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/fallback-missing-primary-cost-{uuid4().hex}",
+    )
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(ClassifierResponse(error=ClassificationError.SCHEMA)),
+        fallback=_Classifier(_controlled_response(cost_usd="0.01")),
+        apply=True,
+        limit=1,
+    )
+
+    assignments = await session.scalars(
+        sa.select(TaskTaxonomyAssignment).where(
+            TaskTaxonomyAssignment.task_id == task.task_id
+        )
+    )
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id
+        )
+    )
+    assert report.classified == 0
+    assert report.unresolved == 1
+    assert report.cost_complete is False
+    assert report.tasks[0].fallback_reason == "accounting_error"
+    assert list(assignments) == []
+    assert run is not None and run.status == "unresolved"
+    assert task.domain is None
+
+
+async def test_controlled_backfill_stops_scheduling_after_cost_limit(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(5):
+        task = await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/budget-{index}-{uuid4().hex}",
+        )
+        task.title = f"Unique budget task {index}"
+    await session.flush()
+    primary = _Classifier(_controlled_response(cost_usd="0.01"))
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=5,
+        concurrency=1,
+        max_cost_usd=Decimal("0.015"),
+        include_remaining=False,
+    )
+
+    assert primary.calls == 2
+    assert report.selected == 2
+    assert report.cost_usd == Decimal("0.02")
+
+
+async def test_controlled_backfill_materializes_evidence_concurrently(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(2):
+        task = await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/evidence-concurrency-{index}-{uuid4().hex}",
+        )
+        task.title = f"Evidence concurrency task {index}"
+    await session.flush()
+
+    class ConcurrentStorage:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.both_started = asyncio.Event()
+
+        async def materialise_dir(self, digest, target):
+            self.calls += 1
+            if self.calls == 2:
+                self.both_started.set()
+            await self.both_started.wait()
+            await bundle_storage.materialise_dir(digest, target)
+
+    storage = ConcurrentStorage()
+    report = await asyncio.wait_for(
+        backfill_controlled_taxonomy(
+            session,
+            storage=storage,
+            bundle_root=tmp_path / "cache",
+            primary=_Classifier(_controlled_response()),
+            fallback=_Classifier(_controlled_response()),
+            apply=False,
+            limit=2,
+            concurrency=2,
+            include_remaining=False,
+        ),
+        timeout=2,
+    )
+
+    assert storage.calls == 2
+    assert report.selected == 2
+
+
+async def test_controlled_backfill_limits_budgeted_inflight_requests(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(5):
+        task = await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/concurrent-budget-{index}-{uuid4().hex}",
+        )
+        task.title = f"Unique concurrent budget task {index}"
+    await session.flush()
+    primary = _Classifier(_controlled_response(cost_usd="0.01"))
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=5,
+        concurrency=4,
+        max_cost_usd=Decimal("0.005"),
+        include_remaining=False,
+    )
+
+    assert primary.calls == 1
+    assert report.selected == 1
+    assert report.cost_usd == Decimal("0.01")
+
+
+async def test_controlled_backfill_reports_cost_when_assignment_arrives_concurrently(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/concurrent-assignment-{uuid4().hex}",
+    )
+    original_lock = controlled_backfill_module.lock_task_identity
+    assigned = False
+
+    async def assign_during_lock(current_session, org, name):
+        nonlocal assigned
+        await original_lock(current_session, org, name)
+        if assigned:
+            return
+        assigned = True
+        run = TaskTaxonomyClassificationRun(
+            task_id=task.task_id,
+            evidence_digest=_digest("concurrent-evidence"),
+            taxonomy_version="v1",
+            classifier_version="concurrent-classifier",
+            provider="test",
+            requested_model="test/model",
+            resolved_model="test/model",
+            status="accepted",
+            fallback_reason=None,
+            decision="{}",
+            cost_usd=Decimal("0.02"),
+            report_digest=_digest("concurrent-report"),
+        )
+        current_session.add(run)
+        await current_session.flush()
+        current_session.add(
+            TaskTaxonomyAssignment(
+                task_id=task.task_id,
+                taxonomy_version="v1",
+                axis="domain",
+                term_key="business_operations",
+                classification_id=run.classification_id,
+                confidence=0.99,
+                is_primary=True,
+            )
+        )
+        await current_session.flush()
+
+    monkeypatch.setattr(
+        controlled_backfill_module,
+        "lock_task_identity",
+        assign_during_lock,
+    )
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response(cost_usd="0.01")),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        include_remaining=False,
+    )
+
+    assert report.selected == 1
+    assert report.classified == 0
+    assert report.cost_usd == Decimal("0.01")
+    assert report.model_calls == 1
+    assert report.tasks[0].status == "already_assigned"
+    assert report.tasks[0].cost_usd == Decimal("0.01")
+
+
+async def test_controlled_backfill_correction_appends_and_repoints_assignments(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/correction-{uuid4().hex}",
+    )
+    initial = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+    )
+    assert initial.classified == 1
+    original_ids = set(
+        await session.scalars(
+            sa.select(TaskTaxonomyAssignment.classification_id).where(
+                TaskTaxonomyAssignment.task_id == task.task_id
+            )
+        )
+    )
+
+    corrected = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(
+            _controlled_response(
+                capability="analysis_reasoning",
+                cost_usd="0.0000050",
+                request_id="correction-request",
+            )
+        ),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        task_ids=(task.task_id,),
+    )
+    await session.flush()
+
+    current_ids = set(
+        await session.scalars(
+            sa.select(TaskTaxonomyAssignment.classification_id).where(
+                TaskTaxonomyAssignment.task_id == task.task_id
+            )
+        )
+    )
+    run_count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TaskTaxonomyClassificationRun)
+        .where(TaskTaxonomyClassificationRun.task_id == task.task_id)
+    )
+    assert corrected.classified == 1
+    assert task.category == "Analysis & Reasoning"
+    assert current_ids.isdisjoint(original_ids)
+    assert run_count == 2
+
+
+async def test_failed_correction_retains_current_assignments(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/failed-correction-{uuid4().hex}",
+    )
+    await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+    )
+    assignment_ids = set(
+        await session.scalars(
+            sa.select(TaskTaxonomyAssignment.classification_id).where(
+                TaskTaxonomyAssignment.task_id == task.task_id
+            )
+        )
+    )
+    failure = ClassifierResponse(error=ClassificationError.SCHEMA)
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(failure),
+        fallback=_Classifier(failure),
+        apply=True,
+        limit=1,
+        task_ids=(task.task_id,),
+    )
+    await session.flush()
+
+    assert report.unresolved == 1
+    assert task.category == "Workflow Execution"
+    assert (
+        set(
+            await session.scalars(
+                sa.select(TaskTaxonomyAssignment.classification_id).where(
+                    TaskTaxonomyAssignment.task_id == task.task_id
+                )
+            )
+        )
+        == assignment_ids
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskTaxonomyClassificationRun)
+            .where(TaskTaxonomyClassificationRun.task_id == task.task_id)
+        )
+        == 2
+    )
+
+    unreachable = Task(
+        org="example",
+        name=f"unreachable-{uuid4().hex}",
+        version=1,
+        digest=_digest(f"unreachable-{uuid4().hex}"),
+        contributor_id=users["admin"],
+        title="Unreachable taxonomy task",
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+    session.add(unreachable)
+    await session.flush()
+    session.add(
+        TaskTaxonomyClassificationRun(
+            task_id=unreachable.task_id,
+            evidence_digest=_digest("unreachable-evidence"),
+            taxonomy_version="v1",
+            classifier_version="openrouter-jev-1.13+structured-fallback-v1",
+            provider="openrouter",
+            requested_model="typesafe/jev-1.13",
+            resolved_model="typesafe/jev-1.13",
+            status="unresolved",
+            fallback_reason="schema_error",
+            decision="{}",
+            cost_usd=Decimal("0.01"),
+            report_digest=_digest("unreachable-report"),
+        )
+    )
+    await session.flush()
+
+    failed_status = await controlled_taxonomy_status(session)
+    assert failed_status.reachable_pending == 0
+    assert failed_status.latest_unresolved == 1
+    assert failed_status.unresolved_runs == 1
+    assert failed_status.unknown_cost_runs == 1
+    assert failed_status.complete is False
+
+    accepted_retry = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        task_ids=(task.task_id,),
+    )
+    assert accepted_retry.classified == 1
+    accepted_status = await controlled_taxonomy_status(session)
+    assert accepted_status.latest_unresolved == 0
+    assert accepted_status.unknown_cost_runs == 1
+    assert accepted_status.complete is True
+
+
+async def test_correction_refuses_unknown_task_before_model_work(
+    session, bundle_storage, tmp_path
+) -> None:
+    primary = _Classifier(_controlled_response())
+
+    with pytest.raises(
+        ValueError, match="correction tasks must be reachable benchmark references"
+    ):
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=primary,
+            fallback=_Classifier(_controlled_response()),
+            apply=True,
+            limit=1,
+            task_ids=(uuid4(),),
+        )
+
+    assert primary.calls == 0
 
 
 async def test_controlled_backfill_leaves_missing_retained_evidence_unresolved(
@@ -421,8 +1741,12 @@ async def test_controlled_backfill_leaves_missing_retained_evidence_unresolved(
     assert run.fallback_reason == "evidence_unavailable"
 
 
+@pytest.mark.parametrize(
+    "storage_error",
+    [TimeoutError("object store timeout"), ServiceUnavailable("GCS unavailable")],
+)
 async def test_controlled_backfill_propagates_transient_storage_failures(
-    session, users, tmp_path
+    session, users, tmp_path, storage_error
 ) -> None:
     task = await _publish_task(
         session,
@@ -434,9 +1758,12 @@ async def test_controlled_backfill_propagates_transient_storage_failures(
     class TransientStorage:
         async def materialise_dir(self, digest, target):
             del digest, target
-            raise TimeoutError("object store timeout")
+            raise storage_error
 
-    with pytest.raises(TimeoutError, match="object store timeout"):
+    with pytest.raises(
+        ControlledBackfillRetryableError,
+        match="evidence storage is unavailable",
+    ):
         await backfill_controlled_taxonomy(
             session,
             storage=TransientStorage(),
@@ -537,6 +1864,51 @@ async def test_controlled_backfill_does_not_fallback_on_permanent_provider_error
     assert fallback.calls == 0
 
 
+async def test_controlled_backfill_uses_fallback_after_zero_cost_route_rejection(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/schema-fallback-{uuid4().hex}",
+    )
+    primary = _Classifier(
+        ClassifierResponse(
+            error=ClassificationError.SCHEMA,
+            usage=ClassifierUsage(cost_usd=Decimal(0), model="typesafe/jev-1.13"),
+        )
+    )
+    fallback_response = _controlled_response(cost_usd="0.01")
+    assert fallback_response.usage is not None
+    fallback = _Classifier(
+        replace(
+            fallback_response,
+            usage=replace(
+                fallback_response.usage,
+                model="openai/gpt-5.4-mini",
+            ),
+        )
+    )
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=fallback,
+        apply=True,
+        limit=1,
+    )
+
+    assert report.classified == 1
+    assert report.fallback == 1
+    assert report.cost_complete is True
+    assert report.cost_usd == Decimal("0.01")
+    assert primary.calls == fallback.calls == 1
+
+
 @pytest.mark.parametrize("limited_route", ["primary", "fallback"])
 async def test_controlled_backfill_aborts_on_rate_limit_without_writing_attempt(
     session, users, bundle_storage, tmp_path, limited_route
@@ -549,7 +1921,18 @@ async def test_controlled_backfill_aborts_on_rate_limit_without_writing_attempt(
         dataset_name=f"example/rate-limit-{limited_route}-{uuid4().hex}",
     )
     limited = _Classifier(ClassifierResponse(error=ClassificationError.RATE_LIMIT))
-    schema = _Classifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    schema = _Classifier(
+        ClassifierResponse(
+            error=ClassificationError.SCHEMA,
+            usage=ClassifierUsage(
+                input_tokens=20,
+                output_tokens=2,
+                cost_usd=Decimal("0.01"),
+                model="typesafe/jev-1.13",
+                request_id="schema-response",
+            ),
+        )
+    )
     primary, fallback = (
         (limited, schema) if limited_route == "primary" else (schema, limited)
     )
@@ -575,7 +1958,123 @@ async def test_controlled_backfill_aborts_on_rate_limit_without_writing_attempt(
     )
 
 
-async def test_controlled_backfill_aborts_when_both_routes_are_unavailable(
+async def test_retryable_batch_reports_completed_request_cost(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(2):
+        await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/retry-cost-{index}-{uuid4().hex}",
+        )
+    primary = _SuccessThenRateLimitClassifier()
+
+    with pytest.raises(ControlledBackfillRetryableError) as raised:
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=primary,
+            fallback=_Classifier(_controlled_response()),
+            apply=True,
+            limit=2,
+            concurrency=2,
+        )
+
+    assert primary.calls == 2
+    assert raised.value.cost_usd == Decimal("0.0000042")
+    assert raised.value.cost_complete is True
+    assert len(raised.value.tasks) == 1
+    assert raised.value.tasks[0].status == "rolled_back"
+    assert raised.value.tasks[0].request_ids == ("completed-before-limit",)
+
+
+async def test_retryable_batch_keeps_every_concurrent_rate_limit_audit_entry(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    for index in range(2):
+        await _publish_controlled_task(
+            session,
+            users["admin"],
+            bundle_storage,
+            tmp_path,
+            dataset_name=f"example/concurrent-rate-{index}-{uuid4().hex}",
+        )
+    primary_response = _controlled_response(cost_usd="0.01")
+    primary_response = replace(
+        primary_response,
+        decisions=tuple(
+            replace(decision, primary=replace(decision.primary, confidence=0.5))
+            if decision.primary is not None
+            else decision
+            for decision in primary_response.decisions
+        ),
+    )
+    fallback = _ConcurrentFallbackRateLimitClassifier()
+
+    with pytest.raises(ControlledBackfillRetryableError) as raised:
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=_Classifier(primary_response),
+            fallback=fallback,
+            apply=True,
+            limit=2,
+            concurrency=2,
+        )
+
+    assert fallback.calls == 2
+    assert len(raised.value.tasks) == 2
+    assert len({task.task_id for task in raised.value.tasks}) == 2
+    assert raised.value.cost_usd == Decimal("0.02")
+
+
+async def test_fallback_rate_limit_preserves_primary_cost_and_retry_hint(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/fallback-rate-cost-{uuid4().hex}",
+    )
+    primary_response = _controlled_response(cost_usd="0.01")
+    primary_response = replace(
+        primary_response,
+        decisions=tuple(
+            replace(decision, primary=replace(decision.primary, confidence=0.5))
+            if decision.primary is not None
+            else decision
+            for decision in primary_response.decisions
+        ),
+    )
+    limited = ClassifierResponse(
+        error=ClassificationError.RATE_LIMIT,
+        retry_after_seconds=7,
+    )
+
+    with pytest.raises(ControlledBackfillRetryableError) as raised:
+        await backfill_controlled_taxonomy(
+            session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "cache",
+            primary=_Classifier(primary_response),
+            fallback=_Classifier(limited),
+            apply=True,
+            limit=1,
+        )
+
+    assert raised.value.retry_after_seconds == 7
+    assert raised.value.cost_usd == Decimal("0.01")
+    assert raised.value.tasks[0].status == "rolled_back"
+    assert raised.value.tasks[0].model_calls == 2
+
+
+async def test_controlled_backfill_blocks_unknown_primary_cost_before_fallback(
     session, users, bundle_storage, tmp_path
 ) -> None:
     task = await _publish_controlled_task(
@@ -587,25 +2086,30 @@ async def test_controlled_backfill_aborts_when_both_routes_are_unavailable(
     )
     unavailable = ClassifierResponse(error=ClassificationError.TRANSPORT)
 
-    with pytest.raises(ControlledBackfillRetryableError, match="unavailable"):
-        await backfill_controlled_taxonomy(
-            session,
-            storage=bundle_storage,
-            bundle_root=tmp_path / "cache",
-            primary=_Classifier(unavailable),
-            fallback=_Classifier(unavailable),
-            apply=True,
-            limit=1,
-        )
+    primary = _Classifier(unavailable)
+    fallback = _Classifier(unavailable)
 
-    assert (
-        await session.scalar(
-            sa.select(TaskTaxonomyClassificationRun).where(
-                TaskTaxonomyClassificationRun.task_id == task.task_id
-            )
-        )
-        is None
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=fallback,
+        apply=True,
+        limit=1,
     )
+
+    assert report.unresolved == 1
+    assert report.cost_complete is False
+    assert primary.calls == 1
+    assert fallback.calls == 0
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id
+        )
+    )
+    assert run is not None
+    assert run.cost_usd is None
 
 
 async def test_controlled_backfill_cancels_siblings_on_unexpected_failure(
