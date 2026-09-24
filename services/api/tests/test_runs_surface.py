@@ -32,12 +32,14 @@ one is not a licence to widen the other.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,13 +54,17 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.routers import runs as runs_router
+from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
+from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.runs import HARBOR_RUN_KIND, config_agents, pick_reward
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 RUNNER = "dev-contributor"
@@ -78,6 +84,29 @@ NOW = datetime(2026, 8, 27, 12, 0, tzinfo=UTC)
 
 def _digest(seed: str) -> str:
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+def _public_config_digest(document: dict) -> str:
+    judge = document["judge"]
+    return public_evaluation_configuration_digest(
+        {
+            "model_provider": document["model_provider"],
+            "model_name": document["model_name"],
+            "model_quantization": document.get("model_quantization"),
+            "harness": document["harness"],
+            "harness_version": document["harness_version"],
+            "reasoning_effort": document["reasoning_effort"],
+            "agent_options": document["agent_options"],
+            "credential_source": document["credential_source"],
+            "judge": {
+                "backend": judge["backend"],
+                "model": judge["model"],
+                "effort": judge["effort"],
+                "model_quantization": judge.get("model_quantization"),
+                "credential_source": judge.get("credential_source"),
+            },
+        }
+    )
 
 
 def _config(*, agents: list[str], models: list[str] | None = None) -> dict:
@@ -207,10 +236,12 @@ async def _trial(
             "credential_source": "unknown",
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
+            "environment": {"type": "docker", "source_build": False},
             "judge": {
                 "backend": "codex",
                 "model": "gpt-5.2",
                 "effort": "provider_default",
+                "credential_provider": "openai",
             },
         }
         trial.evaluation_config_digest = _digest("evaluation-config")
@@ -705,9 +736,11 @@ async def test_ingested_trials_are_listed_as_ids(client, corpus) -> None:
 
 async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> None:
     row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    persisted_digest = corpus["succeeded_trial"].evaluation_config_digest
+    public_digest = _public_config_digest(corpus["succeeded_trial"].evaluation_config)
     assert row["evaluation_configurations"] == [
         {
-            "digest": _digest("evaluation-config"),
+            "digest": public_digest,
             "model_provider": "anthropic",
             "model_name": "claude-sonnet-5",
             "model_quantization": None,
@@ -725,6 +758,7 @@ async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> 
             },
         }
     ]
+    assert public_digest != persisted_digest
     assert row["evaluation_configuration_unresolved_count"] == 0
 
 
@@ -752,6 +786,22 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
         "harness_version": "2.0.0",
     }
     second.evaluation_config_digest = _digest("evaluation-config-2")
+    private_variant = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.55},
+    )
+    private_variant.evaluation_config = {
+        **private_variant.evaluation_config,
+        "environment": {"type": "gcpbatch", "source_build": True},
+        "judge": {
+            **private_variant.evaluation_config["judge"],
+            "credential_provider": "anthropic",
+        },
+    }
+    private_variant.evaluation_config_digest = _digest("private-variant")
     await _trial(
         session,
         job=job,
@@ -775,10 +825,211 @@ async def test_run_reports_distinct_and_unresolved_authoritative_configurations(
     row = _row(await _page(client, RUNNER), job)
     assert len(row["evaluation_configurations"]) == 2
     assert {config["digest"] for config in row["evaluation_configurations"]} == {
-        _digest("evaluation-config"),
-        _digest("evaluation-config-2"),
+        _public_config_digest(corpus["succeeded_trial"].evaluation_config),
+        _public_config_digest(second.evaluation_config),
+    }
+    assert _digest("private-variant") not in {
+        config["digest"] for config in row["evaluation_configurations"]
     }
     assert row["evaluation_configuration_unresolved_count"] == 2
+
+
+async def test_batch_lists_one_graded_run_page_per_task(
+    client, session: AsyncSession, corpus
+) -> None:
+    second = await _run(
+        session,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=1),
+    )
+    await _stats(session, second, cost_usd=0.25)
+    second_trial = await _trial(
+        session,
+        job=second,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.75},
+    )
+    third = await _run(
+        session,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=2),
+    )
+    await _stats(session, third, cost_usd=0.5)
+    third_trial = await _trial(
+        session,
+        job=third,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.8},
+    )
+    for trial in (corpus["succeeded_trial"], second_trial, third_trial):
+        trial.finished_at = NOW
+        trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    await session.flush()
+
+    response = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(RUNNER),
+        json={
+            "task_ids": [
+                str(corpus["private_task"].task_id),
+                str(corpus["benchmark_task"].task_id),
+            ],
+            "limit": 1,
+        },
+    )
+
+    assert response.status_code == 200
+    pages = {page["task_id"]: page for page in response.json()["tasks"]}
+    private_page = pages[str(corpus["private_task"].task_id)]
+    benchmark_page = pages[str(corpus["benchmark_task"].task_id)]
+    assert private_page["has_more"] is False
+    assert [row["job_id"] for row in private_page["items"]] == [
+        str(corpus["private_succeeded"].job_id)
+    ]
+    assert benchmark_page["has_more"] is True
+    assert [row["job_id"] for row in benchmark_page["items"]] == [str(third.job_id)]
+    assert (
+        benchmark_page["items"][0]["evaluation_configurations"][0]["reasoning_effort"]
+        == "high"
+    )
+    public_digest = benchmark_page["items"][0]["evaluation_configurations"][0]["digest"]
+    assert public_digest == _public_config_digest(third_trial.evaluation_config)
+    assert public_digest != third_trial.evaluation_config_digest
+    assert benchmark_page["items"][0]["evaluation_configuration_unresolved_count"] == 0
+
+    hidden = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(STRANGER),
+        json={"task_ids": [str(corpus["private_task"].task_id)], "limit": 20},
+    )
+    assert hidden.status_code == 200
+    assert hidden.json()["tasks"] == [
+        {
+            "task_id": str(corpus["private_task"].task_id),
+            "items": [],
+            "has_more": False,
+            "limit": 20,
+            "offset": 0,
+        }
+    ]
+
+    public = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(STRANGER),
+        json={"task_ids": [str(corpus["benchmark_task"].task_id)], "limit": 1},
+    )
+    stranger_digest = public.json()["tasks"][0]["items"][0][
+        "evaluation_configurations"
+    ][0]["digest"]
+    assert stranger_digest == _public_config_digest(third_trial.evaluation_config)
+    assert stranger_digest != third_trial.evaluation_config_digest
+
+
+async def test_batch_rejects_an_unbounded_hydration_product(client) -> None:
+    response = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(RUNNER),
+        json={"task_ids": [str(uuid4()) for _ in range(126)], "limit": 20},
+    )
+
+    assert response.status_code == 422
+    assert "must not exceed 2500" in response.text
+
+
+def test_batch_materializes_completion_checks_before_per_task_limits() -> None:
+    statement = runs_service._graded_runs_by_tasks_statement(
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        task_ids=[uuid4(), uuid4()],
+        limit=20,
+    )
+
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+
+    assert "eligible_runs AS MATERIALIZED" in sql
+    assert "FROM eligible_runs" in sql
+    assert sql.count("job_submissions.status =") == 1
+
+
+async def test_batch_serializes_reads_for_one_principal(monkeypatch) -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    active = 0
+    maximum_active = 0
+    task_id = uuid4()
+
+    async def list_runs(_session, _principal, *, task_ids, limit):
+        nonlocal calls, active, maximum_active
+        assert (task_ids, limit) == ([task_id], 20)
+        calls += 1
+        active += 1
+        maximum_active = max(maximum_active, active)
+        entered.set()
+        await release.wait()
+        active -= 1
+        return {task_id: ([], False)}
+
+    monkeypatch.setattr(runs_router, "list_graded_runs_by_tasks", list_runs)
+    principal = Principal(user_id=f"runs-batch-{uuid4()}", role=Role.CONTRIBUTOR)
+    body = TaskRunBatchRequest(task_ids=[task_id])
+
+    first = asyncio.create_task(
+        runs_router.list_graded_runs_by_tasks_route(body, principal, object())
+    )
+    await entered.wait()
+    second = asyncio.create_task(
+        runs_router.list_graded_runs_by_tasks_route(body, principal, object())
+    )
+    await asyncio.sleep(0)
+    assert calls == 1
+
+    release.set()
+    await asyncio.gather(first, second)
+    assert calls == 2
+    assert maximum_active == 1
+
+
+async def test_batch_deadline_includes_slot_wait(monkeypatch) -> None:
+    principal = Principal(user_id=f"runs-batch-{uuid4()}", role=Role.CONTRIBUTOR)
+    occupied_slot = asyncio.Semaphore(0)
+    runs_router._GRADED_RUN_BATCH_PRINCIPAL_SLOTS[principal.user_id] = occupied_slot
+    monkeypatch.setattr(runs_router, "_GRADED_RUN_BATCH_DEADLINE_SECONDS", 0.01)
+
+    with pytest.raises(HTTPException) as caught:
+        await runs_router.list_graded_runs_by_tasks_route(
+            TaskRunBatchRequest(task_ids=[uuid4()]),
+            principal,
+            object(),
+        )
+
+    assert caught.value.status_code == 503
+    assert caught.value.headers == {"Retry-After": "1"}
+
+
+async def test_batch_query_has_a_deadline(monkeypatch) -> None:
+    task_id = uuid4()
+
+    async def list_runs(_session, _principal, *, task_ids, limit):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(runs_router, "list_graded_runs_by_tasks", list_runs)
+    monkeypatch.setattr(runs_router, "_GRADED_RUN_BATCH_DEADLINE_SECONDS", 0.01)
+
+    with pytest.raises(HTTPException) as caught:
+        await runs_router.list_graded_runs_by_tasks_route(
+            TaskRunBatchRequest(task_ids=[task_id]),
+            Principal(user_id=f"runs-batch-{uuid4()}", role=Role.CONTRIBUTOR),
+            object(),
+        )
+
+    assert caught.value.status_code == 503
+    assert caught.value.headers == {"Retry-After": "1"}
 
 
 async def test_harbor_stats_are_passed_through(client, corpus) -> None:

@@ -33,6 +33,10 @@ The [multi-PR implementation plan](../../docs/plans/2026-09-05-001-feat-auth-byo
 maps these flows to WorkOS, existing Settings/launcher changes, credential custody,
 runtime isolation and release verification. Screen B reuses the existing launcher.
 
+The benchmark detail page's bulk graded-result expansion is a read-only follow-up
+surface, not a launch or credential flow. It does not select tasks, reuse a key, or
+start paid work, so the proposed flows below remain unchanged.
+
 ## Initial scope
 
 The simple case is one selected credential for each required role/provider in a run.

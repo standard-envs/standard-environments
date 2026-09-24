@@ -34,6 +34,11 @@ import {
 } from "./authoring-client";
 import { taskPageWireSchema, taskReadWireSchema, trialWireSchema } from "./client";
 import { listTrials as listCorpusTrials } from "./real";
+import {
+  evaluationConfigurationFromWire,
+  evaluationConfigurationWireSchema,
+  type EvaluationConfiguration,
+} from "./runs-client";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
@@ -167,6 +172,33 @@ export interface DatasetDetail extends DatasetSummary {
   readonly provenance: DatasetProvenance;
 }
 
+export interface DatasetLeaderboardRow {
+  readonly configuration: EvaluationConfiguration;
+  readonly roundNumber: number;
+  readonly score: number;
+  readonly completedAt: string;
+  readonly taskCount: number;
+  readonly costUsd: number | null;
+  readonly costCoveredTasks: number;
+  readonly runtimeSeconds: number | null;
+  readonly runtimeCoveredTasks: number;
+  readonly attemptCount: number;
+  readonly importedTaskCount: number;
+}
+
+export interface DatasetLeaderboardPage {
+  readonly items: readonly DatasetLeaderboardRow[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+  readonly taskCount: number;
+}
+
+export interface DatasetLeaderboardQuery {
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
 /** `UNKNOWN` is a real wire value meaning "no license was found," not a license. */
 export function knownLicense(expression: string | null): string | null {
   return expression && expression !== "UNKNOWN" ? expression : null;
@@ -211,6 +243,26 @@ const datasetDetailWireSchema = datasetWireSchema.extend({
   license_source: z.string().nullable(),
   notices: z.array(z.string()),
   created_at: z.string().datetime({ offset: true }),
+});
+
+const datasetLeaderboardWireSchema = z.object({
+  items: z.array(z.object({
+    configuration: evaluationConfigurationWireSchema,
+    round_number: z.number().int().positive(),
+    score: z.number(),
+    completed_at: z.string().datetime({ offset: true }),
+    task_count: z.number().int().positive(),
+    cost_usd: z.number().nullable(),
+    cost_covered_tasks: z.number().int().nonnegative(),
+    runtime_seconds: z.number().nullable(),
+    runtime_covered_tasks: z.number().int().nonnegative(),
+    attempt_count: z.number().int().positive(),
+    imported_task_count: z.number().int().nonnegative(),
+  })),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+  task_count: z.number().int().nonnegative(),
 });
 
 function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummary {
@@ -470,6 +522,43 @@ export async function fetchDataset(
       notices: wire.notices,
       createdAt: wire.created_at,
     },
+  };
+}
+
+export async function fetchDatasetLeaderboard(
+  datasetId: string,
+  signal?: AbortSignal,
+  query: DatasetLeaderboardQuery = {},
+): Promise<DatasetLeaderboardPage | undefined> {
+  if (datasetId === DERIVED_CORPUS_ID) return undefined;
+  const params = new URLSearchParams({
+    limit: String(query.limit ?? 20),
+    offset: String(query.offset ?? 0),
+  });
+  const payload = await proposedJson(
+    `/datasets/${encodeURIComponent(datasetId)}/leaderboard?${params}`,
+    signal,
+  );
+  if (payload === undefined) return undefined;
+  const page = datasetLeaderboardWireSchema.parse(payload);
+  return {
+    total: page.total,
+    limit: page.limit,
+    offset: page.offset,
+    taskCount: page.task_count,
+    items: page.items.map((row) => ({
+      configuration: evaluationConfigurationFromWire(row.configuration),
+      roundNumber: row.round_number,
+      score: row.score,
+      completedAt: row.completed_at,
+      taskCount: row.task_count,
+      costUsd: row.cost_usd,
+      costCoveredTasks: row.cost_covered_tasks,
+      runtimeSeconds: row.runtime_seconds,
+      runtimeCoveredTasks: row.runtime_covered_tasks,
+      attemptCount: row.attempt_count,
+      importedTaskCount: row.imported_task_count,
+    })),
   };
 }
 

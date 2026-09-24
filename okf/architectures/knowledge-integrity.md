@@ -110,10 +110,14 @@ the earlier positional split did (2026-09-23: three new files moved 78 of 133 an
 one shard at 2,114 tests against 1,609). The shard count is derived from the api rows
 in `scripts/ci_test_plan.py`; the workflow reads it from the matrix.
 The `full-tests` aggregate requires planning and static checks to pass and refuses
-failure, cancellation or an unexpected skip in selected test jobs.
-Nine-minute job limits and bounded test commands leave room for the aggregate
-within the principal's ten-minute gate target. Logs and JUnit reports are retained
-for fourteen days; timeouts remain failures, never successful truncation.
+failure, cancellation or an unexpected skip in selected test jobs. Python test
+jobs allow twelve minutes, with a ten-minute test step and a bounded 510-second
+pytest command. This retains at least sixty seconds for shard preparation plus
+the ten-second termination grace, and two minutes of job-level setup and cleanup
+headroom. Individual tests retain their 60-second hang limit. Web tests retain
+their nine-minute job, seven-minute step, and 390-second command limits. Logs and
+JUnit reports are retained for fourteen days; timeouts remain failures, never
+successful truncation.
 
 Playwright and its launch/build tooling are retired. `make check-full` aliases
 `make check`; touched-test dispatch supports Python and Vitest. The existing OKF

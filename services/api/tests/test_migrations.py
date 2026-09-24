@@ -133,7 +133,7 @@ def test_taxonomy_downgrade_refuses_to_delete_classifier_evidence(
         engine.dispose()
 
         with pytest.raises(RuntimeError, match="taxonomy evidence"):
-            command.downgrade(config, "-1")
+            command.downgrade(config, "211a1b2c3d4e")
 
 
 def test_alembic_commands_share_a_session_advisory_lock(
@@ -1391,6 +1391,12 @@ def test_draft_gate_migration_refuses_lossy_downgrade(
                     sa.text("SELECT to_regclass('ix_trials_evaluation_config_task')")
                 )
                 == "ix_trials_evaluation_config_task"
+            )
+            assert (
+                connection.scalar(
+                    sa.text("SELECT to_regclass('ix_job_submissions_task_recent_runs')")
+                )
+                == "ix_job_submissions_task_recent_runs"
             )
         with engine.begin() as connection:
             connection.execute(

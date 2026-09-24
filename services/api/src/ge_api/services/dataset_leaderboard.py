@@ -1,0 +1,512 @@
+"""Complete benchmark rounds assembled from comparable community trials."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    CLI_TASK_RUN,
+    CanonicalDatasetTask,
+    CliJobImport,
+    Job,
+    JobSubmission,
+    Trial,
+    TrialReward,
+)
+from ge_api.schemas import (
+    DatasetLeaderboardConfigurationRead,
+    DatasetLeaderboardRow,
+)
+from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.visibility import public_task_trial_clause
+from ge_core.models.credential import CredentialProvider
+from ge_core.models.market import CredentialSource
+from ge_core.models.trial import RewardStatus
+from ge_core.ports.runner import RunStatus
+
+_CONFIGURATION_KEYS = (
+    "model_provider",
+    "model_name",
+    "model_quantization",
+    "harness",
+    "harness_version",
+    "reasoning_effort",
+    "agent_options",
+    "credential_source",
+    "environment",
+    "judge",
+)
+_JUDGE_KEYS = (
+    "backend",
+    "model",
+    "effort",
+    "model_quantization",
+    "credential_source",
+    "credential_provider",
+)
+_CREDENTIAL_SOURCES = tuple(source.value for source in CredentialSource)
+_CREDENTIAL_PROVIDERS = tuple(provider.value for provider in CredentialProvider)
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetLeaderboard:
+    rows: list[DatasetLeaderboardRow]
+    total: int
+    task_count: int
+
+
+def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
+    return sa.case(
+        (
+            sa.func.jsonb_typeof(value) == "object",
+            value.op("-")(sa.cast(list(keys), ARRAY(sa.Text()))) == sa.cast({}, JSONB),
+        ),
+        else_=False,
+    )
+
+
+def _json_optional_string(value: Any) -> sa.ColumnElement[bool]:
+    kind = sa.func.jsonb_typeof(value)
+    return sa.or_(
+        kind.is_(None),
+        kind == "null",
+        sa.and_(kind == "string", sa.func.btrim(value.astext) != ""),
+    )
+
+
+def _json_nonempty_string(value: Any) -> sa.ColumnElement[bool]:
+    return sa.and_(
+        sa.func.jsonb_typeof(value) == "string",
+        sa.func.btrim(value.astext) != "",
+    )
+
+
+def _json_optional_credential_source(value: Any) -> sa.ColumnElement[bool]:
+    kind = sa.func.jsonb_typeof(value)
+    return sa.or_(
+        kind.is_(None),
+        kind == "null",
+        sa.and_(kind == "string", value.astext.in_(_CREDENTIAL_SOURCES)),
+    )
+
+
+def _json_optional_credential_provider(value: Any) -> sa.ColumnElement[bool]:
+    kind = sa.func.jsonb_typeof(value)
+    return sa.or_(
+        kind.is_(None),
+        kind == "null",
+        sa.and_(kind == "string", value.astext.in_(_CREDENTIAL_PROVIDERS)),
+    )
+
+
+def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
+    judge = value["judge"]
+    return sa.and_(
+        _json_object_has_only(value, _CONFIGURATION_KEYS),
+        _json_nonempty_string(value["model_provider"]),
+        _json_nonempty_string(value["model_name"]),
+        _json_optional_string(value["model_quantization"]),
+        _json_nonempty_string(value["harness"]),
+        _json_nonempty_string(value["harness_version"]),
+        _json_nonempty_string(value["reasoning_effort"]),
+        sa.func.jsonb_typeof(value["agent_options"]) == "object",
+        sa.func.jsonb_typeof(value["environment"]) == "object",
+        sa.and_(
+            sa.func.jsonb_typeof(value["credential_source"]) == "string",
+            value["credential_source"].astext.in_(_CREDENTIAL_SOURCES),
+        ),
+        _json_object_has_only(judge, _JUDGE_KEYS),
+        _json_nonempty_string(judge["backend"]),
+        _json_nonempty_string(judge["model"]),
+        _json_nonempty_string(judge["effort"]),
+        _json_optional_string(judge["model_quantization"]),
+        _json_optional_credential_source(judge["credential_source"]),
+        _json_optional_credential_provider(judge["credential_provider"]),
+    )
+
+
+async def dataset_leaderboard(
+    session: AsyncSession,
+    dataset_id: UUID,
+    *,
+    limit: int,
+    offset: int,
+) -> DatasetLeaderboard:
+    """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
+    task_count = int(
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        )
+        or 0
+    )
+    if task_count == 0:
+        return DatasetLeaderboard([], 0, 0)
+
+    duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
+    dataset_trials = (
+        sa.select(
+            Trial.trial_id,
+            JobSubmission.retry_of_trial_id.label("parent_trial_id"),
+        )
+        .select_from(Trial)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(
+            CanonicalDatasetTask,
+            sa.and_(
+                CanonicalDatasetTask.dataset_id == dataset_id,
+                CanonicalDatasetTask.task_id == Trial.task_id,
+                CanonicalDatasetTask.task_digest == Trial.task_digest,
+            ),
+        )
+        .where(JobSubmission.kind == HARBOR_RUN_KIND)
+        .cte("dataset_trials")
+    )
+    lineage = sa.select(
+        dataset_trials.c.trial_id.label("leaf_trial_id"),
+        dataset_trials.c.trial_id.label("lineage_trial_id"),
+        dataset_trials.c.parent_trial_id,
+    ).cte("regrade_lineage", recursive=True)
+    parent = dataset_trials.alias("lineage_parent")
+    # UNION (rather than UNION ALL) makes malformed historical cycles converge.
+    lineage = lineage.union(
+        sa.select(
+            lineage.c.leaf_trial_id,
+            parent.c.trial_id,
+            parent.c.parent_trial_id,
+        ).join(parent, parent.c.trial_id == lineage.c.parent_trial_id)
+    )
+    roots = (
+        sa.select(
+            lineage.c.leaf_trial_id,
+            lineage.c.lineage_trial_id.label("root_trial_id"),
+        )
+        .where(lineage.c.parent_trial_id.is_(None))
+        .cte("regrade_roots")
+    )
+    root_jobs = (
+        sa.select(
+            roots.c.root_trial_id,
+            Trial.job_id.label("root_job_id"),
+        )
+        .select_from(roots)
+        .join(Trial, Trial.trial_id == roots.c.root_trial_id)
+        .distinct()
+        .cte("leaderboard_root_jobs")
+    )
+    root_job = sa.orm.aliased(JobSubmission, name="leaderboard_root_job")
+    agent_lineage = (
+        sa.select(
+            root_jobs.c.root_trial_id,
+            root_job.job_id.label("lineage_job_id"),
+            root_job.retry_of_job_id.label("parent_job_id"),
+        )
+        .select_from(root_jobs)
+        .join(root_job, root_job.job_id == root_jobs.c.root_job_id)
+        .cte("agent_retry_lineage", recursive=True)
+    )
+    parent_job = sa.orm.aliased(JobSubmission, name="agent_retry_parent")
+    # UNION makes malformed historical cycles converge instead of recursing forever.
+    agent_lineage = agent_lineage.union(
+        sa.select(
+            agent_lineage.c.root_trial_id,
+            parent_job.job_id,
+            parent_job.retry_of_job_id,
+        ).join(parent_job, parent_job.job_id == agent_lineage.c.parent_job_id)
+    )
+    agent_roots = (
+        sa.select(
+            agent_lineage.c.root_trial_id,
+            agent_lineage.c.lineage_job_id.label("root_job_id"),
+        )
+        .where(agent_lineage.c.parent_job_id.is_(None))
+        .cte("agent_retry_roots")
+    )
+    root_agent_trial = sa.orm.aliased(Trial, name="root_agent_trial")
+    agent_root_order = (
+        sa.select(
+            agent_roots.c.root_trial_id,
+            sa.func.min(root_agent_trial.finished_at).label("finished_at"),
+        )
+        .select_from(agent_roots)
+        .outerjoin(
+            root_agent_trial,
+            root_agent_trial.job_id == agent_roots.c.root_job_id,
+        )
+        .group_by(agent_roots.c.root_trial_id)
+        .cte("agent_retry_root_order")
+    )
+    agent_attempt_counts = (
+        sa.select(
+            agent_lineage.c.root_trial_id,
+            sa.func.count(sa.distinct(agent_lineage.c.lineage_job_id)).label(
+                "agent_attempt_count"
+            ),
+        )
+        .group_by(agent_lineage.c.root_trial_id)
+        .cte("agent_attempt_counts")
+    )
+    regrade_job = sa.orm.aliased(JobSubmission, name="regrade_job")
+    attempt_counts = (
+        sa.select(
+            roots.c.root_trial_id,
+            (
+                agent_attempt_counts.c.agent_attempt_count
+                + sa.func.count(sa.distinct(regrade_job.job_id))
+            ).label("attempt_count"),
+        )
+        .select_from(roots)
+        .join(
+            agent_attempt_counts,
+            agent_attempt_counts.c.root_trial_id == roots.c.root_trial_id,
+        )
+        .outerjoin(
+            regrade_job,
+            regrade_job.retry_of_trial_id == roots.c.leaf_trial_id,
+        )
+        .group_by(
+            roots.c.root_trial_id,
+            agent_attempt_counts.c.agent_attempt_count,
+        )
+        .cte("regrade_attempt_counts")
+    )
+    root_trial = sa.orm.aliased(Trial, name="root_trial")
+    root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
+    # NULL submitters would share a partition and synthesize rounds across jobs.
+    # Preserve user grouping; isolate unattributed history by agent-lineage root.
+    round_submitter = sa.case(
+        (
+            root_agent_job.submitted_by.is_not(None),
+            sa.literal("user:").concat(root_agent_job.submitted_by),
+        ),
+        else_=sa.literal("job:").concat(sa.cast(root_agent_job.job_id, sa.Text)),
+    )
+    successor_lineage = agent_lineage.alias("successful_retry_lineage")
+    successor_roots = root_jobs.alias("successful_retry_roots")
+    successor_job = sa.orm.aliased(JobSubmission, name="successful_retry_job")
+    superseded_by_successful_retry = (
+        sa.select(1)
+        .select_from(successor_lineage)
+        .join(
+            successor_roots,
+            successor_roots.c.root_trial_id == successor_lineage.c.root_trial_id,
+        )
+        .join(successor_job, successor_job.job_id == successor_roots.c.root_job_id)
+        .where(
+            successor_lineage.c.lineage_job_id == root_trial.job_id,
+            successor_job.job_id != root_trial.job_id,
+            successor_job.status == RunStatus.SUCCEEDED,
+        )
+        .correlate(root_trial)
+        .exists()
+    )
+    ordinal = sa.func.row_number().over(
+        partition_by=(
+            Trial.evaluation_config_digest,
+            round_submitter,
+            Trial.task_id,
+        ),
+        order_by=(
+            sa.func.coalesce(agent_root_order.c.finished_at, root_trial.finished_at),
+            root_agent_job.job_id,
+            root_trial.finished_at,
+            root_trial.trial_id,
+        ),
+    )
+    numbered = (
+        sa.select(
+            Trial.trial_id,
+            roots.c.root_trial_id,
+            Trial.evaluation_config_digest.label("config_digest"),
+            Trial.evaluation_config.label("config"),
+            round_submitter.label("round_submitter"),
+            Trial.task_id.label("task_id"),
+            ordinal.label("round_number"),
+        )
+        .select_from(Trial)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(
+            CanonicalDatasetTask,
+            sa.and_(
+                CanonicalDatasetTask.dataset_id == dataset_id,
+                CanonicalDatasetTask.task_id == Trial.task_id,
+                CanonicalDatasetTask.task_digest == Trial.task_digest,
+            ),
+        )
+        .join(roots, roots.c.leaf_trial_id == Trial.trial_id)
+        .join(root_trial, root_trial.trial_id == roots.c.root_trial_id)
+        .join(agent_roots, agent_roots.c.root_trial_id == roots.c.root_trial_id)
+        .join(
+            agent_root_order,
+            agent_root_order.c.root_trial_id == roots.c.root_trial_id,
+        )
+        .join(root_agent_job, root_agent_job.job_id == agent_roots.c.root_job_id)
+        .where(
+            authoritative_trial(Trial),
+            ~superseded_by_successful_retry,
+            public_task_trial_clause(),
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            Trial.evaluation_config.is_not(None),
+            Trial.evaluation_config_digest.is_not(None),
+            _valid_evaluation_configuration(Trial.evaluation_config),
+        )
+        .cte("numbered_community_trials")
+    )
+    imported = sa.exists().where(
+        CliJobImport.source_trial_id == numbered.c.root_trial_id,
+        CliJobImport.canonical_task_id == numbered.c.task_id,
+        CliJobImport.projection_kind == CLI_TASK_RUN,
+    )
+    eligible = (
+        sa.select(
+            numbered.c.config_digest,
+            numbered.c.config,
+            numbered.c.round_submitter,
+            numbered.c.task_id,
+            Trial.finished_at.label("finished_at"),
+            Trial.cost_usd.label("cost_usd"),
+            duration.label("runtime_seconds"),
+            TrialReward.value.label("reward"),
+            attempt_counts.c.attempt_count,
+            sa.cast(imported, sa.Integer).label("is_imported"),
+            numbered.c.round_number,
+        )
+        .select_from(numbered)
+        .join(Trial, Trial.trial_id == numbered.c.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(Job, Job.job_id == Trial.job_id)
+        .join(
+            attempt_counts,
+            attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
+        )
+        .join(
+            TrialReward,
+            sa.and_(
+                TrialReward.trial_id == Trial.trial_id,
+                TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
+                TrialReward.status == RewardStatus.SCORED,
+            ),
+        )
+        .where(
+            completed_graded_run(),
+        )
+        .cte("eligible_community_trials")
+    )
+    rounds = (
+        sa.select(
+            eligible.c.config_digest,
+            eligible.c.config,
+            eligible.c.round_submitter,
+            eligible.c.round_number,
+            sa.func.avg(eligible.c.reward).label("score"),
+            sa.func.max(eligible.c.finished_at).label("completed_at"),
+            sa.func.count().label("covered_tasks"),
+            sa.func.sum(eligible.c.cost_usd).label("cost_usd"),
+            sa.func.count(eligible.c.cost_usd).label("cost_covered_tasks"),
+            sa.func.sum(eligible.c.runtime_seconds).label("runtime_seconds"),
+            sa.func.count(eligible.c.runtime_seconds).label("runtime_covered_tasks"),
+            sa.func.sum(eligible.c.attempt_count).label("attempt_count"),
+            sa.func.sum(eligible.c.is_imported).label("imported_task_count"),
+        )
+        .group_by(
+            eligible.c.config_digest,
+            eligible.c.config,
+            eligible.c.round_submitter,
+            eligible.c.round_number,
+        )
+        .having(sa.func.count() == task_count)
+        .cte("complete_community_rounds")
+    )
+    round_total = (
+        sa.select(sa.func.count().label("total"))
+        .select_from(rounds)
+        .cte("community_round_total")
+    )
+    page = (
+        sa.select(rounds)
+        .order_by(
+            rounds.c.score.desc(),
+            rounds.c.completed_at.desc(),
+            rounds.c.config_digest,
+            rounds.c.round_submitter.asc().nulls_last(),
+            rounds.c.round_number,
+        )
+        .limit(limit)
+        .offset(offset)
+        .lateral("community_round_page")
+    )
+    result = await session.execute(
+        sa.select(round_total.c.total, *page.c)
+        .select_from(round_total)
+        .outerjoin(page, sa.true())
+        .order_by(
+            page.c.score.desc(),
+            page.c.completed_at.desc(),
+            page.c.config_digest,
+            page.c.round_submitter.asc().nulls_last(),
+            page.c.round_number,
+        )
+    )
+    result_rows = result.mappings().all()
+    total = int(result_rows[0]["total"]) if result_rows else 0
+    rows = []
+    for row in result_rows:
+        # The total row survives an offset past the last page through the outer
+        # join; no leaderboard item does.
+        if row["config_digest"] is None:
+            continue
+        document = row["config"]
+        judge = document["judge"]
+        public_document: dict[str, Any] = {
+            "model_provider": document["model_provider"],
+            "model_name": document["model_name"],
+            "model_quantization": document.get("model_quantization"),
+            "harness": document["harness"],
+            "harness_version": document["harness_version"],
+            "reasoning_effort": document["reasoning_effort"],
+            "agent_options": document["agent_options"],
+            "judge": {
+                "backend": judge["backend"],
+                "model": judge["model"],
+                "effort": judge["effort"],
+                "model_quantization": judge.get("model_quantization"),
+            },
+        }
+        configuration = DatasetLeaderboardConfigurationRead.model_validate(
+            {
+                "digest": public_evaluation_configuration_digest(public_document),
+                **public_document,
+            }
+        )
+        rows.append(
+            DatasetLeaderboardRow(
+                configuration=configuration,
+                round_number=row["round_number"],
+                score=float(row["score"]),
+                completed_at=row["completed_at"],
+                task_count=task_count,
+                cost_usd=(
+                    float(row["cost_usd"]) if row["cost_covered_tasks"] else None
+                ),
+                cost_covered_tasks=row["cost_covered_tasks"],
+                runtime_seconds=(
+                    float(row["runtime_seconds"])
+                    if row["runtime_covered_tasks"]
+                    else None
+                ),
+                runtime_covered_tasks=row["runtime_covered_tasks"],
+                attempt_count=row["attempt_count"],
+                imported_task_count=row["imported_task_count"],
+            )
+        )
+    return DatasetLeaderboard(rows, total, task_count)

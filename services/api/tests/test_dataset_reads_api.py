@@ -19,22 +19,28 @@ whether the publisher writes them.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import ge_api.routers.datasets as datasets_router
 from ge_api.db.tables import (
+    CLI_TASK_RUN,
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CatalogApp,
+    CliJobImport,
     Dataset,
     Job,
     JobSubmission,
@@ -50,7 +56,8 @@ from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewSt
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.models.trial import RewardStatus
+from ge_core.models.trial import CostMeasurementSource, RewardStatus
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -227,7 +234,7 @@ async def _run(
     *,
     status: RunStatus,
     kind: str = "harbor_run",
-    submitted_by: str = READER,
+    submitted_by: str | None = READER,
 ) -> JobSubmission:
     job = JobSubmission(
         job_id=uuid4(),
@@ -251,7 +258,12 @@ async def _score(
     seed: str,
     dimension: str = "reward",
     status: RewardStatus = RewardStatus.SCORED,
-) -> None:
+    value: float = 1.0,
+    config_version: str | None = None,
+    finished_at: datetime = datetime(2026, 9, 7, tzinfo=UTC),
+    cost_usd: float | None = None,
+    include_runtime: bool = False,
+) -> Trial:
     session.add(
         Job(
             job_id=job.job_id,
@@ -261,16 +273,47 @@ async def _score(
         )
     )
     await session.flush()
+    configuration = (
+        {
+            "model_provider": "openai",
+            "model_name": "gpt-test",
+            "harness": "codex",
+            "harness_version": config_version,
+            "reasoning_effort": "high",
+            "agent_options": {"reasoning_effort": "high"},
+            "credential_source": CredentialSource.PLATFORM.value,
+            "environment": {"type": "docker", "source_build": False},
+            "judge": {
+                "backend": "task_default",
+                "model": "task_default",
+                "effort": "provider_default",
+                "credential_source": CredentialSource.PLATFORM.value,
+                "credential_provider": "openai",
+            },
+        }
+        if config_version is not None
+        else None
+    )
     trial = Trial(
         trial_id=uuid4(),
         job_id=job.job_id,
         trial_name=f"trial-{seed}",
-        finished_at=datetime(2026, 9, 7, tzinfo=UTC),
+        started_at=finished_at - timedelta(minutes=1) if include_runtime else None,
+        finished_at=finished_at,
         task_id=task.task_id,
         task_name=task.name,
         task_digest=task.digest,
         agent_name="codex",
         model_name="gpt-test",
+        model_provider="openai",
+        evaluation_config=configuration,
+        evaluation_config_digest=(
+            _digest(f"evaluation-{config_version}") if configuration else None
+        ),
+        cost_usd=cost_usd,
+        cost_measurement_source=(
+            CostMeasurementSource.HARBOR_CONTEXT if cost_usd is not None else None
+        ),
         submitted_by=job.submitted_by,
         credential_source=CredentialSource.UNKNOWN,
         harbor_payload={"_ge_evidence_authority": "batch_attested"},
@@ -281,13 +324,14 @@ async def _score(
         TrialReward(
             trial_id=trial.trial_id,
             dimension=dimension,
-            value=1.0 if status is RewardStatus.SCORED else None,
+            value=value if status is RewardStatus.SCORED else None,
             status=status,
             error="verifier failed" if status is RewardStatus.ERRORED else None,
             kind="verifier_error" if status is RewardStatus.ERRORED else None,
         )
     )
     await session.flush()
+    return trial
 
 
 async def _scored_run(session: AsyncSession, task: Task, *, seed: str) -> JobSubmission:
@@ -430,6 +474,748 @@ async def test_scored_run_count_excludes_a_trial_superseded_by_successful_retry(
 
     alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
     assert alpha["scored_run_count"] == 1
+
+
+async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    first_time = datetime(2026, 9, 20, tzinfo=UTC)
+
+    first_trial: Trial | None = None
+    for index, task in enumerate(tasks[:2]):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trial = await _score(
+            session,
+            job,
+            task,
+            seed=f"first-{index}",
+            value=0.8,
+            config_version="1.0.0",
+            finished_at=first_time,
+            cost_usd=1.0 if index == 0 else None,
+            include_runtime=True,
+        )
+        if index == 0:
+            first_trial = trial
+    mismatched = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        mismatched,
+        tasks[2],
+        seed="mismatch",
+        value=1.0,
+        config_version="2.0.0",
+        finished_at=first_time,
+    )
+
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+    empty = await client.get(url, headers=as_user(READER))
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["items"] == []
+
+    completing = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
+    completing_trial = await _score(
+        session,
+        completing,
+        tasks[2],
+        seed="first-2",
+        value=0.8,
+        config_version="1.0.0",
+        finished_at=first_time,
+        cost_usd=3.0,
+    )
+    session.add(
+        CliJobImport(
+            job_id=completing.job_id,
+            projection_kind=CLI_TASK_RUN,
+            source_harbor_job_id=uuid4(),
+            source_trial_id=completing_trial.trial_id,
+            source_job_digest=_digest("imported-source-job"),
+            source_trial_digest=_digest("imported-source-trial"),
+            source_report_digest=None,
+            executed_task_digest=tasks[2].digest,
+            canonical_task_id=tasks[2].task_id,
+            canonical_task_digest=tasks[2].digest,
+            dataset_id=two_publications["alpha"],
+            artifact_ref="gs://benchmark/imported-trial",
+            importer_version="test",
+        )
+    )
+    assert first_trial is not None
+    regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    regrade.retry_of_trial_id = first_trial.trial_id
+    await session.flush()
+    await _score(
+        session,
+        regrade,
+        tasks[0],
+        seed="first-0-regrade",
+        value=0.8,
+        config_version="1.0.0",
+        finished_at=first_time,
+        cost_usd=1.0,
+        include_runtime=True,
+    )
+    second_regrade = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    second_regrade.retry_of_trial_id = first_trial.trial_id
+    await session.flush()
+    await _score(
+        session,
+        second_regrade,
+        tasks[0],
+        seed="first-0-second-regrade",
+        value=0.8,
+        config_version="1.0.0",
+        finished_at=first_time + timedelta(days=3),
+        cost_usd=1.0,
+        include_runtime=True,
+    )
+    failed_regrade = await _run(session, tasks[0], status=RunStatus.FAILED)
+    failed_regrade.retry_of_trial_id = first_trial.trial_id
+    await session.flush()
+    second_time = first_time + timedelta(days=1)
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"second-{index}",
+            value=0.2,
+            config_version="1.0.0",
+            finished_at=second_time,
+        )
+    third_time = second_time + timedelta(days=1)
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"third-{index}",
+            value=0.1,
+            config_version="1.0.0",
+            finished_at=third_time,
+        )
+
+    response = await client.get(url, headers=as_user(READER))
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert (page["task_count"], page["total"]) == (3, 3)
+    first, second, third = page["items"]
+    assert first["round_number"] == 1
+    assert first["score"] == pytest.approx(0.8)
+    assert first["configuration"]["harness_version"] == "1.0.0"
+    assert first["configuration"]["reasoning_effort"] == "high"
+    assert first["configuration"]["digest"].startswith("sha256:")
+    assert first["configuration"]["digest"] != _digest("evaluation-1.0.0")
+    assert "credential_source" not in first["configuration"]
+    assert "environment" not in first["configuration"]
+    assert "credential_source" not in first["configuration"]["judge"]
+    assert "credential_provider" not in first["configuration"]["judge"]
+    assert (first["cost_usd"], first["cost_covered_tasks"]) == (4.0, 2)
+    assert (first["runtime_seconds"], first["runtime_covered_tasks"]) == (
+        120.0,
+        2,
+    )
+    assert (first["attempt_count"], first["imported_task_count"]) == (6, 1)
+    assert second["round_number"] == 2
+    assert second["score"] == pytest.approx(0.2)
+    assert second["configuration"]["digest"] == first["configuration"]["digest"]
+    assert (second["cost_usd"], second["cost_covered_tasks"]) == (None, 0)
+    assert (second["runtime_seconds"], second["runtime_covered_tasks"]) == (None, 0)
+    assert third["round_number"] == 3
+    assert third["score"] == pytest.approx(0.1)
+    assert (third["cost_usd"], third["cost_covered_tasks"]) == (None, 0)
+    assert (third["runtime_seconds"], third["runtime_covered_tasks"]) == (None, 0)
+
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture_sql(
+        _connection, _cursor, statement, _parameters, _context, _executemany
+    ) -> None:
+        statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture_sql)
+    try:
+        window = await client.get(f"{url}?limit=1&offset=1", headers=as_user(READER))
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture_sql)
+    assert window.status_code == 200, window.text
+    assert window.json()["total"] == 3
+    assert window.json()["limit"] == 1
+    assert window.json()["offset"] == 1
+    assert [item["round_number"] for item in window.json()["items"]] == [2]
+    leaderboard_statements = [
+        statement
+        for statement in statements
+        if "complete_community_rounds" in statement
+    ]
+    assert len(leaderboard_statements) == 1
+    assert " LIMIT " in leaderboard_statements[0]
+
+    past_end = await client.get(f"{url}?limit=1&offset=3", headers=as_user(READER))
+    assert past_end.status_code == 200, past_end.text
+    assert past_end.json()["items"] == []
+    assert past_end.json()["total"] == 3
+
+
+async def test_leaderboard_counts_agent_retry_jobs_as_attempts(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+
+    failed = await _run(session, tasks[0], status=RunStatus.FAILED)
+    await _score(
+        session,
+        failed,
+        tasks[0],
+        seed="agent-retry-failed",
+        config_version="1.0.0",
+        finished_at=finished_at - timedelta(minutes=1),
+    )
+    replacement = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    replacement.retry_of_job_id = failed.job_id
+    await session.flush()
+    await _score(
+        session,
+        replacement,
+        tasks[0],
+        seed="agent-retry-replacement",
+        config_version="1.0.0",
+        finished_at=finished_at,
+    )
+    for index, task in enumerate(tasks[1:], start=1):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"agent-retry-{index}",
+            config_version="1.0.0",
+            finished_at=finished_at,
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 1
+    assert page["items"][0]["round_number"] == 1
+    assert page["items"][0]["attempt_count"] == 4
+
+
+async def test_leaderboard_preserves_import_provenance_after_regrade(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+    imported_trial: Trial | None = None
+
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trial = await _score(
+            session,
+            job,
+            task,
+            seed=f"imported-regrade-{index}",
+            config_version="1.0.0",
+            finished_at=finished_at,
+        )
+        if index == 0:
+            imported_trial = trial
+            session.add(
+                CliJobImport(
+                    job_id=job.job_id,
+                    projection_kind=CLI_TASK_RUN,
+                    source_harbor_job_id=uuid4(),
+                    source_trial_id=trial.trial_id,
+                    source_job_digest=_digest("imported-regrade-job"),
+                    source_trial_digest=_digest("imported-regrade-trial"),
+                    source_report_digest=None,
+                    executed_task_digest=task.digest,
+                    canonical_task_id=task.task_id,
+                    canonical_task_digest=task.digest,
+                    dataset_id=two_publications["alpha"],
+                    artifact_ref="gs://benchmark/imported-regrade",
+                    importer_version="test",
+                )
+            )
+
+    assert imported_trial is not None
+    regrade = await _run(
+        session,
+        tasks[0],
+        status=RunStatus.SUCCEEDED,
+        submitted_by=STRANGER,
+    )
+    regrade.retry_of_trial_id = imported_trial.trial_id
+    await session.flush()
+    await _score(
+        session,
+        regrade,
+        tasks[0],
+        seed="imported-regrade-replacement",
+        config_version="1.0.0",
+        finished_at=finished_at + timedelta(minutes=1),
+    )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"][0]["imported_task_count"] == 1
+
+    mirror = await _publication(
+        session,
+        name="alpha-mirror",
+        seed="alpha-mirror",
+        task_count=len(memberships),
+    )
+    for member in memberships:
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=mirror,
+                ordinal=member.ordinal,
+                source_task_id=f"mirror-{member.source_task_id}",
+                harbor_name=member.harbor_name,
+                bundle_path=member.bundle_path,
+                task_id=member.task_id,
+                task_digest=member.task_digest,
+                bundle_manifest_digest=member.bundle_manifest_digest,
+                step_count=member.step_count,
+                verifier_environment_mode=member.verifier_environment_mode,
+                environment_type=member.environment_type,
+                criterion_count=member.criterion_count,
+                dimensions=member.dimensions,
+                app_identities=member.app_identities,
+            )
+        )
+    await session.flush()
+
+    mirrored = await client.get(
+        f"/datasets/{mirror}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert mirrored.status_code == 200, mirrored.text
+    assert mirrored.json()["items"][0]["imported_task_count"] == 1
+
+
+async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    active = 0
+    maximum_active = 0
+
+    async def exists(_session, _dataset_id) -> bool:
+        return True
+
+    async def leaderboard(_session, _dataset_id, *, limit, offset):
+        nonlocal calls, active, maximum_active
+        assert (limit, offset) == (20, 0)
+        calls += 1
+        active += 1
+        maximum_active = max(maximum_active, active)
+        entered.set()
+        await release.wait()
+        active -= 1
+        return SimpleNamespace(rows=[], total=0, task_count=0)
+
+    monkeypatch.setattr(datasets_router, "publication_exists", exists)
+    monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
+    principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
+    settings = SimpleNamespace(max_page_size=100)
+    dataset_id = uuid4()
+
+    first = asyncio.create_task(
+        datasets_router.get_dataset_leaderboard(
+            principal, object(), settings, dataset_id
+        )
+    )
+    await entered.wait()
+    second = asyncio.create_task(
+        datasets_router.get_dataset_leaderboard(
+            principal, object(), settings, dataset_id
+        )
+    )
+    await asyncio.sleep(0)
+    assert calls == 1
+
+    release.set()
+    await asyncio.gather(first, second)
+    assert calls == 2
+    assert maximum_active == 1
+
+
+async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
+    async def exists(_session, _dataset_id) -> bool:
+        return True
+
+    async def leaderboard(_session, _dataset_id, *, limit, offset):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(datasets_router, "publication_exists", exists)
+    monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
+    monkeypatch.setattr(datasets_router, "_LEADERBOARD_DEADLINE_SECONDS", 0.01)
+    principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
+
+    with pytest.raises(HTTPException) as caught:
+        await datasets_router.get_dataset_leaderboard(
+            principal,
+            object(),
+            SimpleNamespace(max_page_size=100),
+            uuid4(),
+        )
+    assert caught.value.status_code == 503
+    assert caught.value.headers == {"Retry-After": "1"}
+
+
+async def test_leaderboard_deadline_includes_slot_wait(monkeypatch) -> None:
+    principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
+    occupied_slot = asyncio.Semaphore(0)
+    datasets_router._LEADERBOARD_PRINCIPAL_SLOTS[principal.user_id] = occupied_slot
+    monkeypatch.setattr(datasets_router, "_LEADERBOARD_DEADLINE_SECONDS", 0.01)
+
+    with pytest.raises(HTTPException) as caught:
+        await datasets_router.get_dataset_leaderboard(
+            principal,
+            object(),
+            SimpleNamespace(max_page_size=100),
+            uuid4(),
+        )
+
+    assert caught.value.status_code == 503
+    assert caught.value.headers == {"Retry-After": "1"}
+
+
+async def test_leaderboard_does_not_backfill_failed_attempt_ordinals_for_one_submitter(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    first_time = datetime(2026, 9, 20, tzinfo=UTC)
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.FAILED if index == 0 else RunStatus.SUCCEEDED,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"attempt-{index}",
+            config_version="1.0.0",
+            finished_at=first_time,
+        )
+    replacement = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        replacement,
+        tasks[0],
+        seed="replacement",
+        config_version="1.0.0",
+        finished_at=first_time + timedelta(minutes=1),
+    )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+async def test_leaderboard_failures_do_not_shift_another_submitters_round(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    first_time = datetime(2026, 9, 20, tzinfo=UTC)
+    failed = await _run(session, tasks[0], status=RunStatus.FAILED)
+    await _score(
+        session,
+        failed,
+        tasks[0],
+        seed="unrelated-failure",
+        config_version="1.0.0",
+        finished_at=first_time,
+    )
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.SUCCEEDED,
+            submitted_by=STRANGER,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"stranger-round-{index}",
+            config_version="1.0.0",
+            finished_at=first_time + timedelta(minutes=1),
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 1
+    assert page["items"][0]["round_number"] == 1
+    assert "submitted_by" not in page["items"][0]
+
+
+async def test_leaderboard_does_not_combine_unattributed_jobs_into_one_round(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.SUCCEEDED,
+            submitted_by=None,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"anonymous-job-{index}",
+            config_version="1.0.0",
+            finished_at=finished_at,
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+@pytest.mark.parametrize(
+    "malformation",
+    (
+        "unexpected_field",
+        "missing_credential_source",
+        "empty_model_name",
+        "empty_quantization",
+    ),
+)
+async def test_leaderboard_skips_malformed_complete_configuration(
+    client, session, two_publications, malformation
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trial = await _score(
+            session,
+            job,
+            task,
+            seed=f"malformed-{index}",
+            config_version="1.0.0",
+        )
+        configuration = dict(trial.evaluation_config)
+        if malformation == "unexpected_field":
+            configuration["unexpected_future_field"] = True
+        elif malformation == "missing_credential_source":
+            configuration.pop("credential_source")
+        elif malformation == "empty_model_name":
+            configuration["model_name"] = "  "
+        else:
+            configuration["model_quantization"] = " "
+        trial.evaluation_config = configuration
+    await session.flush()
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+async def test_leaderboard_ignores_unrelated_cyclic_retry_lineage(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["beta"])
+        .limit(1)
+    )
+    first = await _run(session, task, status=RunStatus.SUCCEEDED)
+    first_trial = await _score(
+        session, first, task, seed="cycle-first", config_version="1.0.0"
+    )
+    second = await _run(session, task, status=RunStatus.SUCCEEDED)
+    second_trial = await _score(
+        session, second, task, seed="cycle-second", config_version="1.0.0"
+    )
+    first.retry_of_trial_id = second_trial.trial_id
+    second.retry_of_trial_id = first_trial.trial_id
+    await session.flush()
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+
+
+async def test_leaderboard_does_not_count_a_callers_hidden_task_run(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    tasks[-1].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    for index, task in enumerate(tasks):
+        job_task = tasks[0] if task is tasks[-1] else task
+        job = await _run(
+            session,
+            job_task,
+            status=RunStatus.SUCCEEDED,
+            submitted_by=STRANGER,
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"hidden-{index}",
+            config_version="1.0.0",
+        )
+
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+    for viewer in (READER, STRANGER, CURATOR):
+        response = await client.get(url, headers=as_user(viewer))
+        assert response.status_code == 200, response.text
+        assert response.json()["items"] == []
+        assert response.json()["task_count"] == 3
+
+
+async def test_leaderboard_excludes_non_run_job_kinds(
+    client, session, two_publications
+) -> None:
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+
+    for index, task in enumerate(tasks):
+        job = await _run(
+            session,
+            task,
+            status=RunStatus.SUCCEEDED,
+            kind="harbor_gate" if index == 2 else "harbor_run",
+        )
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"kind-{index}",
+            config_version="1.0.0",
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(CURATOR),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+async def test_leaderboard_returns_not_found_for_unknown_dataset(client) -> None:
+    response = await client.get(
+        f"/datasets/{uuid4()}/leaderboard", headers=as_user(READER)
+    )
+    assert response.status_code == 404
 
 
 async def test_only_the_latest_successful_regrade_of_a_trial_is_graded(

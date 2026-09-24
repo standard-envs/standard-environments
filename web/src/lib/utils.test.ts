@@ -38,16 +38,10 @@ describe("formatDuration", () => {
     expect(formatDuration(125_400)).toBe("2m 5s");
   });
 
-  /**
-   * Characterization, not endorsement. `toFixed(1)` rounds up across the
-   * minute boundary and the seconds remainder rounds independently of the
-   * minutes, so both boundaries can render a value that reads as the next
-   * unit. Pinned so a fix is a deliberate change with a failing test, not a
-   * silent one.
-   */
-  it("rounds up across unit boundaries (known rough edge)", () => {
-    expect(formatDuration(59_999)).toBe("60.0s");
-    expect(formatDuration(119_600)).toBe("1m 60s");
+  it("carries rounded seconds across minute boundaries", () => {
+    expect(formatDuration(59_949)).toBe("59.9s");
+    expect(formatDuration(59_950)).toBe("1m 0s");
+    expect(formatDuration(119_600)).toBe("2m 0s");
   });
 });
 

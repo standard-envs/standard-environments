@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -146,6 +147,128 @@ describe("BenchmarksPage", () => {
 
     expect(await screen.findByText("7 scored runs")).toBeInTheDocument();
     expect(screen.getByText("0 scored runs")).toBeInTheDocument();
+  });
+
+  it("opens a complete-round leaderboard inline with reasoning and coverage", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const leaderboardPage: datasetApi.DatasetLeaderboardPage = {
+      total: 22,
+      limit: 20,
+      offset: 0,
+      taskCount: 480,
+      items: [{
+        configuration: {
+          digest: `sha256:${"a".repeat(64)}`,
+          modelProvider: "openai",
+          modelName: "gpt-5.5",
+          modelQuantization: "fp8",
+          harness: "codex",
+          harnessVersion: "1.2.3",
+          reasoningEffort: "xhigh",
+          agentOptions: { max_turns: 12 },
+          judge: {
+            backend: "codex",
+            model: "gpt-5.2",
+            effort: "high",
+            modelQuantization: "int8",
+          },
+        },
+        roundNumber: 1,
+        score: 0.73,
+        completedAt: "2026-09-22T10:00:00Z",
+        taskCount: 480,
+        costUsd: 18.5,
+        costCoveredTasks: 470,
+        runtimeSeconds: 3600,
+        runtimeCoveredTasks: 480,
+        attemptCount: 482,
+        importedTaskCount: 0,
+      }, {
+        configuration: {
+          digest: `sha256:${"b".repeat(64)}`,
+          modelProvider: "openai",
+          modelName: "gpt-5.5",
+          modelQuantization: null,
+          harness: "codex",
+          harnessVersion: "1.2.3",
+          reasoningEffort: "xhigh",
+          agentOptions: { max_turns: 24 },
+          judge: {
+            backend: "claude-code",
+            model: "claude-opus-5",
+            effort: "max",
+            modelQuantization: null,
+          },
+        },
+        roundNumber: 1,
+        score: 0.72,
+        completedAt: "2026-09-22T11:00:00Z",
+        taskCount: 480,
+        costUsd: null,
+        costCoveredTasks: 0,
+        runtimeSeconds: null,
+        runtimeCoveredTasks: 0,
+        attemptCount: 480,
+        importedTaskCount: 12,
+      }],
+    };
+    const leaderboard = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(
+      async (_datasetId, _signal, query) => ({
+        ...leaderboardPage,
+        offset: query?.offset ?? 0,
+      }),
+    );
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+
+    expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
+    expect(screen.getAllByText("xhigh")).toHaveLength(2);
+    expect(screen.getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
+    expect(screen.getByText("codex/gpt-5.2 · int8 · high")).toBeInTheDocument();
+    expect(screen.getByText("claude-code/claude-opus-5 · max")).toBeInTheDocument();
+    expect(screen.getByText("max_turns=12")).toBeInTheDocument();
+    expect(screen.getByText("max_turns=24")).toBeInTheDocument();
+    expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
+    expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
+    expect(screen.getByText("482 (2 extra attempts)")).toBeInTheDocument();
+    expect(screen.getByText("attested")).toBeInTheDocument();
+    expect(screen.getByText("12/480 imported")).toBeInTheDocument();
+    expect(screen.getByText("1–2 of 22 complete snapshots")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await vi.waitFor(() => expect(leaderboard).toHaveBeenLastCalledWith(
+      APEX_AGENTS.id,
+      expect.anything(),
+      { limit: 20, offset: 20 },
+    ));
+    expect(await screen.findByText("21–22 of 22 complete snapshots")).toBeInTheDocument();
+  });
+
+  it("shows the compatibility fallback when the leaderboard route is absent", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(undefined);
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+
+    expect(await screen.findByText("Leaderboard unavailable.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Benchmark leaderboard" })).toBeNull();
+  });
+
+  it("shows a leaderboard request error inline", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockRejectedValue(
+      new Error("leaderboard failed"),
+    );
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("leaderboard failed");
   });
 
   it("uses the server total instead of the number of loaded cards", async () => {
