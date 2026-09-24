@@ -1502,6 +1502,64 @@ async def test_revocation_waits_for_a_concurrent_route_insert(engine, tmp_path) 
             await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
+async def test_replace_waits_for_a_submission_holding_admission(
+    engine, tmp_path
+) -> None:
+    from ge_api.services.credentials import replace_credential_secret
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"replace-admission-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "replace-admission")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            kind=CredentialKind.API_KEY,
+            secret="ci-admission-private-key-A9x_Kd3Qw8Ex2m",
+            salt="ci-replace-admission",
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+        admitted_ref = credential.secret_ref
+
+    try:
+        async with factory() as submitter:
+            await lock_credential_admission_scope(
+                submitter, credential_id=credential_id
+            )
+
+            async def edit() -> None:
+                async with factory() as editor:
+                    await replace_credential_secret(
+                        editor,
+                        store,
+                        credential_id=credential_id,
+                        user_id=user_id,
+                        secret="ci-admission-replacement-B7y_Lm4Rt9Fz",
+                        salt="ci-replace-admission",
+                    )
+                    await editor.commit()
+
+            editing = asyncio.create_task(edit())
+            await asyncio.sleep(0.1)
+            assert not editing.done()
+            row = await submitter.get(UserCredential, credential_id)
+            assert row is not None and row.secret_ref == admitted_ref
+            await submitter.commit()
+            await editing
+
+        async with factory() as observer:
+            edited = await observer.get(UserCredential, credential_id)
+            assert edited is not None and edited.secret_ref != admitted_ref
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
 async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
     engine, tmp_path
 ) -> None:

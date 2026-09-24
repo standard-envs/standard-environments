@@ -1332,6 +1332,8 @@ async def replace_credential_secret(
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
+    # As revoke does: a submission under this lock admits the old key or the new.
+    await lock_credential_admission_scope(session, credential_id=credential_id)
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": f"ge:credential-refresh:{credential_id}"},

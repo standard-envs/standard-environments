@@ -5754,6 +5754,148 @@ async def test_cheaperinference_revalidates_credential_after_submission_lock(
     )
 
 
+async def test_cheaperinference_refuses_a_key_edited_while_submission_waits(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.services.jobs as jobs_service
+
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+
+    async def edit_while_submission_waits(locked_session, *, credential_id):
+        locked = await locked_session.get(UserCredential, credential_id)
+        assert locked is not None
+        locked.secret_ref = "file:edited-in-place"
+        await locked_session.flush()
+
+    monkeypatch.setattr(
+        jobs_service,
+        "lock_credential_admission_scope",
+        edit_while_submission_waits,
+    )
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {
+                    "harness": "goose",
+                    "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                }
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "CheaperInference credential became unusable before enqueue"
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_cheaperinference_refuses_a_key_edited_during_catalog_admission(
+    client, api_app, session, task, tmp_path
+) -> None:
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+    catalogs = api_app.state.model_catalogs
+    fetch = catalogs.catalog
+
+    async def edit_mid_fetch(*args, **kwargs):
+        fetched = await fetch(*args, **kwargs)
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == credential.credential_id)
+            .values(secret_ref="file:edited-in-place")
+        )
+        return fetched
+
+    catalogs.catalog = edit_mid_fetch
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {
+                    "harness": "goose",
+                    "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                }
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "CheaperInference credential became unusable during admission"
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_openrouter_refuses_a_key_edited_during_route_preparation(
+    client, api_app, session, task, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import UsageDisposition
+
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+
+    class EditingGateway(_PreparedOpenRouterGateway):
+        async def prepare_run(
+            self, selection, credential, ceiling, *, spent_usd: float = 0.0
+        ):
+            await session.execute(
+                sa.update(UserCredential)
+                .where(UserCredential.credential_id == credential.credential_id)
+                .values(secret_ref="file:edited-in-place")
+            )
+            return await super().prepare_run(
+                selection, credential, ceiling, spent_usd=spent_usd
+            )
+
+    gateway = EditingGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "edited route key",
+            "secret": "sk-or-v1-edited-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "credential_id": created.json()["credential_id"],
+            "n_attempts": 1,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "OpenRouter credential became unusable during route preparation"
+    )
+    assert [usage.disposition for _, usage in gateway.finished] == [
+        UsageDisposition.ABANDONED_BEFORE_ENQUEUE
+    ]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
 async def test_cheaperinference_gateway_intent_freezes_certified_self_hosted_judge(
     client, api_app, session, task, tmp_path, monkeypatch
 ) -> None:

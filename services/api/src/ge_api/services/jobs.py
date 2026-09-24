@@ -260,6 +260,8 @@ class PlatformGatewayIntent:
     cache_creation_input_token_cost: float | None = None
     catalog_endpoint: str | None = None
     catalog_observed_at: datetime | None = None
+    #: The user key this route was admitted on; an in-place edit swaps it.
+    credential_secret_ref: str | None = None
 
     @property
     def identity(self) -> tuple[object, ...]:
@@ -596,6 +598,7 @@ async def _litellm_byok_intent(
             judge_model=judge_model,
             judge_model_quantization=judge_model_quantization,
             credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
             provider=credential.provider,
             upstream_model=replay_route.upstream_model,
             deployment_alias=replay_route.deployment_alias,
@@ -608,13 +611,17 @@ async def _litellm_byok_intent(
             catalog_endpoint=replay_route.catalog_endpoint,
             catalog_observed_at=replay_route.catalog_observed_at,
         )
+    admitted_ref = credential.secret_ref
     catalog = await catalogs.catalog(
         row.id,
         credential=credential_ref(credential),
         freshness=FreshnessRequirement.ADMISSION_FRESH,
     )
     await session.refresh(credential)
-    if credential_health(credential) not in RUNNABLE_HEALTH:
+    if (
+        credential_health(credential) not in RUNNABLE_HEALTH
+        or credential.secret_ref != admitted_ref
+    ):
         raise JobSubmissionRefused(
             f"{name} credential became unusable during admission"
         )
@@ -647,6 +654,7 @@ async def _litellm_byok_intent(
         judge_model=judge_model,
         judge_model_quantization=judge_model_quantization,
         credential_id=credential.credential_id,
+        credential_secret_ref=admitted_ref,
         provider=credential.provider,
         upstream_model=upstream_model,
         deployment_alias=alias,
@@ -2687,6 +2695,7 @@ async def submit_task_job(
             )
         assert submitted_by is not None and model_gateway is not None
         assert selection is not None
+        admitted_ref = route_credential.secret_ref
         try:
             ceiling = await meter.ceiling_for(submitted_by)
             spent_usd = await meter.total_spend(user_id=submitted_by)
@@ -2710,6 +2719,7 @@ async def submit_task_job(
         if (
             credential_health(route_credential) not in RUNNABLE_HEALTH
             or route_credential.provider is not prepared_route.provider
+            or route_credential.secret_ref != admitted_ref
         ):
             await _abandon_prepared_route(model_gateway, prepared_route)
             raise JobSubmissionRefused(
@@ -2746,6 +2756,12 @@ async def submit_task_job(
             if (
                 route_credential.provider not in gateway_only_credential_providers()
                 or credential_health(route_credential) not in RUNNABLE_HEALTH
+                or (
+                    gateway_intent is not None
+                    and gateway_intent.credential_secret_ref is not None
+                    and route_credential.secret_ref
+                    != gateway_intent.credential_secret_ref
+                )
             ):
                 raise JobSubmissionRefused(
                     f"{provider_display_name(route_credential.provider)} "
