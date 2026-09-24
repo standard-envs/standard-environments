@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TrialSummary as TaskTrialSummary,
   CredentialDraft,
+  CredentialPatch,
   EndpointDraft,
   EndpointPatch,
   StudioLoadRequest,
@@ -2065,6 +2066,11 @@ export function useVault(
       },
       "credentials.setDefault": async (credentialId: string) => {
         await api.setDefaultCredential(credentialId);
+        await invalidatePrivateMetadata();
+      },
+      // A patch may carry a secret, so no useMutation here either.
+      "credentials.update": async (credentialId: string, patch: CredentialPatch) => {
+        await api.updateCredential(credentialId, patch);
         await invalidatePrivateMetadata();
       },
       // The upstream key in a draft is write-only, so no useMutation here

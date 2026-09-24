@@ -160,6 +160,13 @@ export interface CredentialDraft {
   readonly secret: string;
 }
 
+/** What the edit form sends. A field left out is kept; a `secret` replaces
+ *  the stored one in place, and provider and kind never change. */
+export interface CredentialPatch {
+  readonly label?: string;
+  readonly secret?: string;
+}
+
 /**
  * The artifact-scrubber floor (SPEC §8.4j), restated client-side so a paste
  * that will be refused is refused before it travels.

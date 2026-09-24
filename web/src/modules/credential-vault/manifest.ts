@@ -46,6 +46,7 @@ export const credentialVaultManifest = defineModule({
     "credentials.add",
     "credentials.revoke",
     "credentials.setDefault",
+    "credentials.update",
   ],
   load: () => import("./module"),
 });

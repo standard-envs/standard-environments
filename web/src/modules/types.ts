@@ -36,6 +36,7 @@ import type {
   Credential,
   CredentialOption,
   CredentialDraft,
+  CredentialPatch,
   CriteriaSet,
   EndpointCreated,
   EndpointDraft,
@@ -142,6 +143,7 @@ export interface ActionMap {
   "credentials.add": (draft: CredentialDraft) => Promise<void>;
   "credentials.revoke": (credentialId: string) => Promise<void>;
   "credentials.setDefault": (credentialId: string) => Promise<void>;
+  "credentials.update": (credentialId: string, patch: CredentialPatch) => Promise<void>;
   /** Resolves to the connector bundle (shown once); `undefined` when the
    *  host no-oped the write. */
   "endpoints.create": (draft: EndpointDraft) => Promise<EndpointCreated | undefined>;
@@ -218,6 +220,7 @@ export const ACTION_CAPABILITY: Readonly<
   "credentials.add": null,
   "credentials.revoke": null,
   "credentials.setDefault": null,
+  "credentials.update": null,
   // Same reasoning as credentials: an endpoint has no owner but the caller.
   "endpoints.create": null,
   "endpoints.revoke": null,
