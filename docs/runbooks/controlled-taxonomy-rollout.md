@@ -33,9 +33,13 @@ Obtain the deployed web and API revisions from their deployment providers and
 append them to `provenance.txt`. They must contain the merged commit before any
 live acceptance result is retained.
 
-Use a dedicated `GE_API_TAXONOMY_OPENROUTER_API_KEY`. Its OpenRouter key must
-have a non-null hard spend limit no greater than the approved application
-budget. After authorizing the admin and taking the database lock, the CLI calls
+Use a dedicated `GE_API_TAXONOMY_OPENROUTER_API_KEY` with a non-null hard spend
+limit. Each dry run, canary, current, historical, and correction stage has its
+own `--max-cost-usd`. Before starting each stage, set the dedicated key's hard
+limit so its reported remaining allowance is no greater than that stage's
+budget. For a key whose limit uses the same usage period, this means setting
+the hard limit to at most its current usage plus the stage budget. After
+authorizing the admin and taking the database lock, the CLI calls
 `GET /api/v1/key` before storage or model work. It records the key label, cap,
 remaining allowance, reset policy, and starting usage, and never records the
 secret. Missing, uncapped, or exhausted keys are refused.
