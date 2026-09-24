@@ -389,8 +389,7 @@ async def test_controlled_taxonomy_batch_requires_provider_cap_within_budget(
         )
 
 
-async def test_controlled_taxonomy_batch_allows_unsettled_reported_cost(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_controlled_taxonomy_batch_refuses_unsettled_provider_allowance(
     tmp_path: Path,
 ) -> None:
     args = cli.build_parser().parse_args(
@@ -432,14 +431,10 @@ async def test_controlled_taxonomy_batch_allows_unsettled_reported_cost(
         }
     )
 
-    @asynccontextmanager
-    async def entered(settings):
-        del settings
-        raise RuntimeError("cap check passed")
-        yield
-
-    monkeypatch.setattr(cli, "session_scope", entered)
-    with pytest.raises(RuntimeError, match="cap check passed"):
+    with pytest.raises(
+        ControlledTaxonomyRolloutRefused,
+        match="remaining hard cap exceeds the remaining application budget",
+    ):
         await cli._taxonomy_batch(
             args,
             settings=object(),

@@ -2342,7 +2342,7 @@ async def _taxonomy_batch(
     int | None,
     OpenRouterKeyMetadata,
 ]:
-    if metadata.limit_remaining - journal.unsettled_reported_cost_usd > max_cost_usd:
+    if metadata.limit_remaining > max_cost_usd:
         raise ControlledTaxonomyRolloutRefused(
             "OpenRouter remaining hard cap exceeds the remaining application budget"
         )

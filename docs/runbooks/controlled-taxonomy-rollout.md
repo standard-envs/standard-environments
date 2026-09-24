@@ -192,9 +192,13 @@ the classifier admits one task decision at a time. The exact response cost is
 known only after that decision completes. The dedicated provider key's hard cap
 therefore limits the cost of the single task in flight when the spend stop is
 reached.
-The command refuses a batch when the key's remaining hard cap, adjusted for
-response cost not yet reflected in key usage, exceeds the remaining
-`--max-cost-usd` budget.
+The command refuses a batch when the key's reported remaining hard cap exceeds
+the remaining `--max-cost-usd` budget. Response cost can appear before the key
+usage endpoint reflects it. If that blocks a later batch, wait for key usage to
+settle and rerun the same command. If the difference persists, inspect the
+journal and key usage, then lower the dedicated key's hard cap to fit the
+remaining application budget before retrying. Do not acknowledge an accounting
+block merely to bypass the cap check.
 
 ## Applied canary
 

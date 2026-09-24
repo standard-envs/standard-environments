@@ -152,10 +152,10 @@ paths remain usable without weakening append-only behavior for live tasks.
 Operators run the finite existing-corpus rollout explicitly. OpenRouter
 responses retain exact decimal cost, token counts, resolved model,
 and request identity at the adapter boundary. The rollout CLI requires a
-dedicated key with a provider-side hard cap. The cap remaining after estimated
-unsettled response cost must not exceed the positive application budget. Dry
-runs select
-deterministic, bounded pages across current benchmarks and leave runs,
+dedicated key with a provider-side hard cap. Its reported remaining allowance
+must not exceed the positive application budget; a lagging provider usage
+checkpoint cannot relax this guard. Dry runs select deterministic, bounded
+pages across current benchmarks and leave runs,
 assignments, and compatibility projections unchanged. Apply opens and commits
 one bounded batch per session and persists accepted decisions in one database
 transaction. It prioritizes current publications, then historical reachable tasks,

@@ -303,7 +303,7 @@ def test_late_provider_usage_replaces_reported_cost_floor(tmp_path: Path) -> Non
             "cost_complete": True,
         }
     )
-    assert journal.unsettled_reported_cost_usd == Decimal("0.10")
+    assert journal.cumulative_cost_usd == Decimal("0.10")
 
     cli._reconcile_taxonomy_spend(
         journal,
@@ -317,7 +317,6 @@ def test_late_provider_usage_replaces_reported_cost_floor(tmp_path: Path) -> Non
     )
 
     assert journal.cumulative_cost_usd == Decimal("0.10")
-    assert journal.unsettled_reported_cost_usd == Decimal(0)
     reset = ControlledTaxonomyJournal(
         journal.path,
         {
@@ -327,7 +326,7 @@ def test_late_provider_usage_replaces_reported_cost_floor(tmp_path: Path) -> Non
         },
         acknowledge_accounting_change=True,
     )
-    assert reset.unsettled_reported_cost_usd == Decimal(0)
+    assert reset.cumulative_cost_usd == Decimal("0.10")
 
 
 def test_journal_records_changed_limits_and_requires_reset_acknowledgement(

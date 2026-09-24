@@ -228,14 +228,15 @@ async def _publish_controlled_task(
     bundle_parent,
     *,
     dataset_name: str,
+    instruction: str = (
+        "Investigate the business workflow and complete the requested operation."
+    ),
 ) -> Task:
     bundle = write_bundle(
         bundle_parent / f"bundle-{uuid4().hex}",
         name=f"example/task-{uuid4().hex}",
     )
-    (bundle / "instruction.md").write_text(
-        "Investigate the business workflow and complete the requested operation."
-    )
+    (bundle / "instruction.md").write_text(instruction)
     (bundle / "README.md").write_text(
         "Use the retained application environment and verify the result."
     )
@@ -979,6 +980,15 @@ async def test_frozen_current_worklist_keeps_task_after_publication_moves(
             )
         )
         assert task is not None
+    assert (
+        await session.scalar(
+            sa.select(CanonicalDatasetTask.task_id).where(
+                CanonicalDatasetTask.dataset_id.in_(current_publication_ids()),
+                CanonicalDatasetTask.task_id == task.task_id,
+            )
+        )
+        is None
+    )
 
     primary = _Classifier(_controlled_response())
     report = await backfill_controlled_taxonomy(
@@ -1015,6 +1025,7 @@ async def test_backfill_persists_versions_with_the_same_harbor_name(
         bundle_storage,
         tmp_path,
         dataset_name=dataset_name,
+        instruction="Investigate the updated workflow and verify its outcome.",
     )
     first_membership = await session.scalar(
         sa.select(CanonicalDatasetTask).where(
@@ -1050,6 +1061,24 @@ async def test_backfill_persists_versions_with_the_same_harbor_name(
     }
     assert all(task.classification_id for task in report.tasks)
     assert len({task.classification_id for task in report.tasks}) == 2
+    report_by_task = {UUID(task.task_id): task for task in report.tasks}
+    assert len({task.evidence_digest for task in report.tasks}) == 2
+    runs = (
+        await session.scalars(
+            sa.select(TaskTaxonomyClassificationRun).where(
+                TaskTaxonomyClassificationRun.task_id.in_(
+                    (first.task_id, second.task_id)
+                )
+            )
+        )
+    ).all()
+    assert len(runs) == 2
+    assert all(
+        run.evidence_digest == report_by_task[run.task_id].evidence_digest
+        and json.loads(run.decision)["evidence_digest"]
+        == report_by_task[run.task_id].evidence_digest
+        for run in runs
+    )
 
 
 async def test_controlled_backfill_seeded_sample_is_stable_across_current_benchmarks(
