@@ -143,16 +143,19 @@ The finite existing-corpus rollout is an explicit operator workflow. OpenRouter
 responses retain exact decimal cost, token counts, resolved model, and request
 identity at the adapter boundary. The rollout CLI requires a dedicated key with
 a provider-side hard cap plus a positive application budget. Dry runs select a
-deterministic sample across current benchmarks and leave runs, assignments, and
-compatibility projections unchanged. Apply opens and commits one bounded batch
-per session, prioritizes current publications, then historical reachable tasks,
+deterministic, bounded pages across current benchmarks and leave runs,
+assignments, and compatibility projections unchanged. Apply opens and commits
+one bounded batch per session, persists accepted decisions in one database
+operation, prioritizes current publications, then historical reachable tasks,
 and resumes from missing v1 assignments.
 
 An atomic JSONL journal records batch intent and the provider usage checkpoint
-before calls. A restart restores cumulative spend and reconciles an open batch
-against immutable database state and dedicated-key usage; unknown spend or a
-changed reset epoch blocks new scheduling. One taxonomy-version advisory lock
-prevents concurrent apply or correction operations. Explicit correction always
+before calls, then records classified task results before provider postflight.
+A restart restores cumulative spend and reconciles an open batch against the
+checkpoint or immutable database state and dedicated-key usage; unknown spend
+or backwards usage blocks new scheduling. One taxonomy-version session advisory
+lock on a pinned connection prevents concurrent model-backed operations without
+holding a database transaction open. Explicit correction always
 appends a new run and repoints assignments only after acceptance. Strict status
 requires zero reachable pending tasks and zero unresolved latest attempts, so a
 failed correction remains visible even while its prior accepted assignment is

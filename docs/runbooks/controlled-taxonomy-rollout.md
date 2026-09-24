@@ -39,6 +39,11 @@ stage. After authorizing the admin and taking the database lock, the CLI calls
 remaining allowance, reset policy, and starting usage, and never records the
 secret. Missing, uncapped, or exhausted keys are refused.
 
+Keep the key exclusive to taxonomy work while a journal has an open batch.
+Usage by another process during that interval cannot be separated from the
+batch's provider delta. Usage may advance between terminal batches or stages;
+the next batch starts from the current provider checkpoint.
+
 The report path is part of the operation. Keep using the same path to resume a
 stage. Do not copy a report between modes, commits, scopes, limits, keys, or
 budgets.
@@ -81,6 +86,10 @@ delete current `v1` assignments only for that cohort, and restore its saved
 Re-run status, API, and browser checks against staging before using the same
 procedure for a larger cohort.
 
+If the rollback corrects a bad model decision, rerun those IDs through the
+explicit correction command. A broad rerun may reuse the retained accepted
+classification run and restore the same decision.
+
 ```bash
 jq -r \
   'select(.type == "batch_started") | .task_ids[] | [.] | @csv' \
@@ -117,6 +126,9 @@ one seeded task from each current benchmark before filling the remaining sample
 from current tasks. It writes per-task evidence digests, decisions, confidence,
 model route, fallback reason, request identifiers, tokens, and cost to the
 report without writing classification runs, assignments, or scalar projections.
+Selections are materialized in `--batch-size` pages. Each completed page stores
+its task-level result before provider postflight, so resuming does not pay to
+classify the same accepted page again.
 
 ```bash
 uv run ge-ingest controlled-taxonomy-backfill \
@@ -138,8 +150,9 @@ systematic error remains. Use the measured per-task cost to set the canary and
 full-rollout caps.
 
 `--concurrency` bounds evidence materialization. When a spend stop is active,
-the classifier admits at most two simultaneous paid requests, so reaching the
-observed cost stop can finish at most one already in-flight request beyond it.
+the classifier admits at most two simultaneous task decisions. Each decision
+can make a primary and fallback call, so size the key's hard cap for at most
+four calls already in flight when the observed stop is reached.
 
 ## Applied canary
 
@@ -204,12 +217,16 @@ pay for the same failed tasks again. Accepted and concurrently assigned tasks
 consume `--max-tasks`; unresolved attempts do not. After correcting the shared
 cause, rerun the exact command and report path to retry them.
 
-The journal atomically records `batch_started` before model calls and a terminal
-record after commit. A restart reconciles an open batch from current assignments
-relative to the assignment IDs captured before its model calls, plus the
-dedicated key's usage delta. The transaction-scoped advisory lock releases on
-commit or rollback. The command exits `7` when provider metadata is
-unavailable, usage moved backwards, the reset epoch changed, or cost cannot be
+The journal atomically records `batch_started` before model calls, a classified
+checkpoint after the database transaction commits, and a terminal record after
+provider postflight. A restart uses the classified checkpoint when present and
+otherwise reconciles current assignments relative to the assignment IDs
+captured before model calls, plus the dedicated key's usage delta. Accepted
+assignments are never published when either route's cost is unknown. The
+session advisory lock uses a pinned connection without holding a database
+transaction open, and releases after rollback on every exit. The command exits
+`7` when provider metadata is
+unavailable, usage moved backwards, the reset policy changed, or cost cannot be
 proved. Do not delete or recreate the report to bypass that block.
 
 ## Explicit correction

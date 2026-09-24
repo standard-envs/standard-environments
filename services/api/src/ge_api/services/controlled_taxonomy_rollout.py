@@ -208,6 +208,7 @@ class ControlledTaxonomyJournal:
             "batch_reconciled",
             "batch_retryable",
         }
+        classified: set[int] = set()
         for index, record in enumerate(self.records):
             kind = record.get("type")
             if index == 0:
@@ -215,7 +216,7 @@ class ControlledTaxonomyJournal:
             if kind == "summary":
                 self._record_decimal(record, "cost_usd")
                 continue
-            if kind not in {"batch_started", *terminal_types}:
+            if kind not in {"batch_started", "batch_classified", *terminal_types}:
                 raise ControlledTaxonomyRolloutRefused(
                     "taxonomy report is not valid JSONL"
                 )
@@ -277,6 +278,19 @@ class ControlledTaxonomyJournal:
                     "invalid taxonomy journal selected count"
                 )
             self._record_decimal(record, "cost_usd")
+            if kind == "batch_classified":
+                if batch in classified:
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal batch sequence"
+                    )
+                committed = self._record_int(record, "committed")
+                report = record.get("report")
+                if committed > selected or not isinstance(report, dict):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal classified checkpoint"
+                    )
+                classified.add(batch)
+                continue
             if kind == "batch_completed":
                 committed = self._record_int(record, "committed")
                 if committed > selected:
@@ -383,7 +397,7 @@ class ControlledTaxonomyJournal:
         if record.get("type") == "batch_completed":
             return int(record.get("committed", 0))
         if record.get("type") == "batch_reconciled":
-            return int(record.get("assigned", 0))
+            return int(record.get("committed", record.get("assigned", 0)))
         return 0
 
     @property
@@ -418,6 +432,67 @@ class ControlledTaxonomyJournal:
             ):
                 return record
         return None
+
+    @property
+    def classified_batch(self) -> dict[str, Any] | None:
+        opened = self.open_batch
+        if opened is None:
+            return None
+        batch = int(opened["batch"])
+        for record in reversed(self.records):
+            if (
+                record.get("type") == "batch_classified"
+                and int(record.get("batch", 0)) == batch
+            ):
+                return record
+        return None
+
+    @property
+    def completed_task_ids(self) -> tuple[UUID, ...]:
+        completed: set[UUID] = set()
+        terminal_batches = {
+            int(record["batch"])
+            for record in self.records
+            if record.get("type") in {"batch_completed", "batch_reconciled"}
+        }
+        for record in self.records:
+            if (
+                record.get("type") != "batch_classified"
+                or int(record.get("batch", 0)) not in terminal_batches
+            ):
+                continue
+            report = record.get("report")
+            tasks = report.get("tasks") if isinstance(report, dict) else None
+            if not isinstance(tasks, list):
+                continue
+            for task in tasks:
+                if not isinstance(task, dict) or task.get("status") not in {
+                    "accepted",
+                    "already_assigned",
+                }:
+                    continue
+                try:
+                    completed.add(UUID(task["task_id"]))
+                except (KeyError, TypeError, ValueError):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal classified checkpoint"
+                    ) from None
+        return tuple(sorted(completed, key=str))
+
+    @property
+    def last_provider_usage(self) -> Decimal:
+        for record in reversed(self.records):
+            if (
+                record.get("type")
+                in {
+                    "batch_completed",
+                    "batch_reconciled",
+                    "batch_retryable",
+                }
+                and "provider_usage" in record
+            ):
+                return Decimal(str(record["provider_usage"]))
+        return Decimal(str(self.identity["starting_usage"]))
 
 
 __all__ = [

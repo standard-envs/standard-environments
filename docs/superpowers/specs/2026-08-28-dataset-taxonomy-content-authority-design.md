@@ -107,11 +107,13 @@ rechecks assignments, and writes only tasks that remain unassigned. The
 older `dataset-taxonomy-backfill` remains available only for the legacy free-form projection during
 the transition.
 
-Each model-backed invocation holds a taxonomy-version advisory lock. Before calls, an atomic JSONL
-journal records the selected task ids and dedicated-key usage checkpoint. Every batch uses a fresh
-transaction; a restart resumes from database assignments and reconciles any open journal batch with
-immutable runs and provider usage. Unknown cost, unavailable provider metadata, or a changed key
-reset epoch blocks further scheduling. `controlled-taxonomy-status --require-complete` succeeds only
+Each model-backed invocation holds a taxonomy-version session advisory lock on a pinned connection
+without keeping a transaction open. Before calls, an atomic JSONL journal records the selected task
+ids and dedicated-key usage checkpoint. After commit it records the task-level classified result
+before provider postflight. Every batch uses a fresh transaction; a restart resumes from that result
+or from database assignments and reconciles any open journal batch with immutable runs and provider
+usage. Unknown cost, unavailable provider metadata, or backwards key usage blocks further scheduling.
+`controlled-taxonomy-status --require-complete` succeeds only
 when every reachable benchmark task has v1 assignments and each task's latest attempt is accepted.
 Schema migration, deployed code, completed classification coverage, and browser acceptance are
 separate evidence states.
@@ -120,8 +122,8 @@ The journal records assignment classification IDs before calls, so crash recover
 new committed correction from the assignment that existed before it. Only accepted or concurrently
 assigned tasks consume the resumable task budget; any unresolved batch stops the invocation and is
 eligible on an operator-initiated resume. Evidence materialization uses the requested concurrency,
-while budgeted classifier work admits at most two simultaneous paid requests so overshoot is bounded
-to one request already in flight.
+while budgeted classifier work admits at most two simultaneous task decisions. Because each decision
+can call both routes, the provider hard cap allows for at most four calls already in flight.
 
 ## Goals
 

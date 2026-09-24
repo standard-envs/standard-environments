@@ -24,6 +24,21 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.controlled_taxonomy_reports import (
+    ControlledBackfillAssignmentReport,
+    ControlledBackfillReport,
+    ControlledBackfillTaskReport,
+    ControlledTaxonomyStatus,
+)
+from ge_api.services.controlled_taxonomy_status import (
+    controlled_taxonomy_status,
+)
+from ge_api.services.controlled_taxonomy_status import (
+    current_task as _current_task,
+)
+from ge_api.services.controlled_taxonomy_status import (
+    reachable_task as _reachable_task,
+)
 from ge_api.services.dataset_filters import current_publication_ids
 from ge_core.bundle import materialise_bundle
 from ge_core.layer_manifest import digest_bytes
@@ -51,68 +66,6 @@ from ge_core.taxonomy_evidence import (
     taxonomy_evidence_digest,
     taxonomy_evidence_from_bundle,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class ControlledBackfillAssignmentReport:
-    axis: str
-    key: str
-    confidence: float
-    primary: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ControlledBackfillTaskReport:
-    task_id: str
-    evidence_digest: str
-    status: str
-    resolved_model: str
-    fallback_reason: str | None
-    reused: bool
-    model_calls: int
-    input_tokens: int
-    output_tokens: int
-    cost_usd: Decimal
-    cost_complete: bool
-    request_ids: tuple[str, ...]
-    assignments: tuple[ControlledBackfillAssignmentReport, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class ControlledBackfillReport:
-    apply: bool
-    selected: int
-    classified: int
-    fallback: int
-    reused: int
-    unresolved: int
-    remaining: int
-    model_calls: int = 0
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cost_usd: Decimal = Decimal(0)
-    cost_complete: bool = True
-    tasks: tuple[ControlledBackfillTaskReport, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class ControlledTaxonomyStatus:
-    current_total: int
-    current_assigned: int
-    current_pending: int
-    reachable_total: int
-    reachable_assigned: int
-    reachable_pending: int
-    accepted_runs: int
-    unresolved_runs: int
-    latest_unresolved: int
-    reused_runs: int
-    fallback_runs: int
-    recorded_cost_usd: Decimal
-
-    @property
-    def complete(self) -> bool:
-        return self.reachable_pending == 0 and self.latest_unresolved == 0
 
 
 class ControlledBackfillRetryableError(RuntimeError):
@@ -187,6 +140,7 @@ def _missing_completed_cost(response) -> bool:
         None,
         ClassificationError.PERMANENT,
         ClassificationError.SCHEMA,
+        ClassificationError.TRANSPORT,
     } and (response.usage is None or response.usage.cost_usd is None)
 
 
@@ -235,136 +189,6 @@ def _task_report(
 def _digest(value: object) -> str:
     raw = json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
     return digest_bytes(raw)
-
-
-def _reachable_task() -> sa.ColumnElement[bool]:
-    return sa.exists(
-        sa.select(1)
-        .select_from(CanonicalDatasetTask)
-        .join(
-            CanonicalDatasetPublication,
-            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
-        )
-        .where(CanonicalDatasetTask.task_id == Task.task_id)
-    )
-
-
-def _current_task() -> sa.ColumnElement[bool]:
-    return sa.exists(
-        sa.select(1)
-        .select_from(CanonicalDatasetTask)
-        .where(
-            CanonicalDatasetTask.task_id == Task.task_id,
-            CanonicalDatasetTask.dataset_id.in_(current_publication_ids()),
-        )
-    )
-
-
-def _assigned_task() -> sa.ColumnElement[bool]:
-    return sa.exists().where(
-        TaskTaxonomyAssignment.task_id == Task.task_id,
-        TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-    )
-
-
-async def controlled_taxonomy_status(
-    session: AsyncSession,
-) -> ControlledTaxonomyStatus:
-    async def counts(*, current: bool) -> tuple[int, int]:
-        conditions = [
-            Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
-            _reachable_task(),
-        ]
-        if current:
-            conditions.append(_current_task())
-        row = (
-            await session.execute(
-                sa.select(
-                    sa.func.count(Task.task_id),
-                    sa.func.count(Task.task_id).filter(_assigned_task()),
-                ).where(*conditions)
-            )
-        ).one()
-        return int(row[0] or 0), int(row[1] or 0)
-
-    current_total, current_assigned = await counts(current=True)
-    reachable_total, reachable_assigned = await counts(current=False)
-    run_counts = (
-        await session.execute(
-            sa.select(
-                sa.func.count().filter(
-                    TaskTaxonomyClassificationRun.status == "accepted"
-                ),
-                sa.func.count().filter(
-                    TaskTaxonomyClassificationRun.status == "unresolved"
-                ),
-                sa.func.count().filter(
-                    sa.and_(
-                        TaskTaxonomyClassificationRun.status == "accepted",
-                        TaskTaxonomyClassificationRun.cost_usd == 0,
-                    )
-                ),
-                sa.func.count().filter(
-                    TaskTaxonomyClassificationRun.fallback_reason.is_not(None)
-                ),
-                sa.func.coalesce(
-                    sa.func.sum(TaskTaxonomyClassificationRun.cost_usd), 0
-                ),
-            )
-            .select_from(TaskTaxonomyClassificationRun)
-            .join(Task, Task.task_id == TaskTaxonomyClassificationRun.task_id)
-            .where(
-                TaskTaxonomyClassificationRun.taxonomy_version
-                == TAXONOMY_REGISTRY.version,
-                TaskTaxonomyClassificationRun.classifier_version
-                == TAXONOMY_CLASSIFIER_VERSION,
-                Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
-                _reachable_task(),
-            )
-        )
-    ).one()
-    latest = (
-        sa.select(
-            TaskTaxonomyClassificationRun.status,
-            sa.func.row_number()
-            .over(
-                partition_by=TaskTaxonomyClassificationRun.task_id,
-                order_by=(
-                    TaskTaxonomyClassificationRun.created_at.desc(),
-                    TaskTaxonomyClassificationRun.classification_id.desc(),
-                ),
-            )
-            .label("position"),
-        )
-        .join(Task, Task.task_id == TaskTaxonomyClassificationRun.task_id)
-        .where(
-            TaskTaxonomyClassificationRun.taxonomy_version == TAXONOMY_REGISTRY.version,
-            TaskTaxonomyClassificationRun.classifier_version
-            == TAXONOMY_CLASSIFIER_VERSION,
-            Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
-            _reachable_task(),
-        )
-        .subquery()
-    )
-    latest_unresolved = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(latest)
-        .where(latest.c.position == 1, latest.c.status == "unresolved")
-    )
-    return ControlledTaxonomyStatus(
-        current_total=current_total,
-        current_assigned=current_assigned,
-        current_pending=current_total - current_assigned,
-        reachable_total=reachable_total,
-        reachable_assigned=reachable_assigned,
-        reachable_pending=reachable_total - reachable_assigned,
-        accepted_runs=int(run_counts[0] or 0),
-        unresolved_runs=int(run_counts[1] or 0),
-        latest_unresolved=int(latest_unresolved or 0),
-        reused_runs=int(run_counts[2] or 0),
-        fallback_runs=int(run_counts[3] or 0),
-        recorded_cost_usd=Decimal(run_counts[4] or 0),
-    )
 
 
 async def _evidence(
@@ -463,6 +287,7 @@ async def backfill_controlled_taxonomy(
     limit: int = 100,
     concurrency: int = 4,
     task_ids: tuple[UUID, ...] | None = None,
+    exclude_task_ids: tuple[UUID, ...] = (),
     scope: str = "all",
     sample_seed: int | None = None,
     max_cost_usd: Decimal | None = None,
@@ -475,6 +300,8 @@ async def backfill_controlled_taxonomy(
         not task_ids or len(set(task_ids)) != len(task_ids) or len(task_ids) > limit
     ):
         raise ValueError("correction task IDs must be unique and fit within the limit")
+    if task_ids is not None and exclude_task_ids:
+        raise ValueError("correction task IDs cannot be combined with exclusions")
     if scope not in {"all", "current", "historical"}:
         raise ValueError("scope must be all, current, or historical")
     if task_ids is not None and scope != "all":
@@ -502,9 +329,12 @@ async def backfill_controlled_taxonomy(
     candidate_filter = (
         Task.task_id.in_(task_ids)
         if task_ids is not None
-        else ~sa.exists().where(
-            TaskTaxonomyAssignment.task_id == Task.task_id,
-            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+        else sa.and_(
+            ~sa.exists().where(
+                TaskTaxonomyAssignment.task_id == Task.task_id,
+                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            ),
+            Task.task_id.not_in(exclude_task_ids) if exclude_task_ids else sa.true(),
         )
     )
     sample_priority = None
@@ -809,6 +639,17 @@ async def backfill_controlled_taxonomy(
                 False,
             )
         second = resolve_classification(fallback_response)
+        if _missing_completed_cost(primary_response):
+            return _ResolvedDecision(
+                ClassificationResolution(
+                    fallback_reason=FallbackReason.ACCOUNTING_ERROR
+                ),
+                first.fallback_reason,
+                _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
+                _usage(primary_response) + _usage(fallback_response),
+                2,
+                False,
+            )
         return _ResolvedDecision(
             second,
             first.fallback_reason,
@@ -903,6 +744,19 @@ async def backfill_controlled_taxonomy(
             charged: set[str] = set()
             tasks = list(exc.tasks)
             reported_task_ids = {task.task_id for task in tasks}
+            retry_after_seconds = exc.retry_after_seconds
+            for outcome in outcomes:
+                if not isinstance(outcome, ControlledBackfillRetryableError):
+                    continue
+                if outcome.retry_after_seconds is not None:
+                    retry_after_seconds = max(
+                        retry_after_seconds or 0,
+                        outcome.retry_after_seconds,
+                    )
+                for task_report in outcome.tasks:
+                    if task_report.task_id not in reported_task_ids:
+                        tasks.append(task_report)
+                        reported_task_ids.add(task_report.task_id)
             for candidate in candidates:
                 decision = completed.get(candidate.evidence_digest)
                 if decision is None or str(candidate.task.task_id) in reported_task_ids:
@@ -920,7 +774,7 @@ async def backfill_controlled_taxonomy(
             raise ControlledBackfillRetryableError(
                 str(exc),
                 tasks=tuple(tasks),
-                retry_after_seconds=exc.retry_after_seconds,
+                retry_after_seconds=retry_after_seconds,
             ) from exc
         except BaseException:
             for task in pending.values():
@@ -957,6 +811,9 @@ async def backfill_controlled_taxonomy(
     fallback_total = 0
     unresolved = 0
     task_reports: list[ControlledBackfillTaskReport] = []
+    accepted_tasks: list[tuple[str, Task]] = []
+    accepted_documents: list[dict[str, object]] = []
+    accepted_costs: dict[UUID, Decimal] = {}
     charged_digests: set[str] = set()
     for candidate in candidates:
         digest = candidate.evidence_digest
@@ -1016,7 +873,7 @@ async def backfill_controlled_taxonomy(
         classified += 1
         if fallback_reason is not None:
             fallback_total += 1
-        task_document = {
+        task_document: dict[str, object] = {
             "harbor_name": candidate.membership.harbor_name,
             "source_task_id": candidate.membership.source_task_id,
             "evidence_digest": candidate.evidence_digest,
@@ -1036,22 +893,26 @@ async def backfill_controlled_taxonomy(
                 for item in resolution.assignments
             ],
         }
-        report = {
-            "format_version": TAXONOMY_REPORT_FORMAT,
-            "taxonomy_version": TAXONOMY_REGISTRY.version,
-            "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
-            "tasks": [task_document],
-        }
         if apply:
+            accepted_tasks.append((candidate.membership.harbor_name, candidate.task))
+            accepted_documents.append(task_document)
+            accepted_costs[candidate.task.task_id] = task_cost
+    if apply:
+        if accepted_tasks:
+            report = {
+                "format_version": TAXONOMY_REPORT_FORMAT,
+                "taxonomy_version": TAXONOMY_REGISTRY.version,
+                "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+                "tasks": accepted_documents,
+            }
             await persist_controlled_taxonomy(
                 session,
-                tasks=[(candidate.membership.harbor_name, candidate.task)],
+                tasks=accepted_tasks,
                 report=report,
                 report_digest=_digest(report),
-                cost_usd_by_task={candidate.task.task_id: task_cost},
+                cost_usd_by_task=accepted_costs,
                 reuse_existing_runs=task_ids is None,
             )
-    if apply:
         await session.flush()
     remaining = 0
     if include_remaining:
