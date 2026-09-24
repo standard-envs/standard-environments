@@ -57,8 +57,6 @@ from ge_api.db.tables import (
 from ge_api.schemas import EvaluationConfigurationRead, JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.evaluation_config import (
-    PROVIDER_DEFAULT,
-    PUBLIC_REASONING_EFFORTS,
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
@@ -66,7 +64,6 @@ from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_rewar
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -259,27 +256,10 @@ def config_reasoning_efforts(config: dict[str, Any] | None) -> list[str]:
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        harness = entry.get("name")
-        if not isinstance(harness, str) or not harness:
-            continue
-        provider = provider_row_for_harness(harness)
-        kwargs = entry.get("kwargs")
-        if kwargs is not None and not isinstance(kwargs, dict):
-            continue
-        if provider is None:
-            if isinstance(kwargs, dict) and "reasoning_effort" in kwargs:
-                continue
-            effort = PROVIDER_DEFAULT
-            if effort not in efforts:
-                efforts.append(effort)
-            continue
-        key = provider.effort_agent_kwarg or "reasoning_effort"
-        raw_effort = kwargs.get(key) if isinstance(kwargs, dict) and key else None
-        if raw_effort is None:
-            effort = PROVIDER_DEFAULT
-        elif isinstance(raw_effort, str) and raw_effort in PUBLIC_REASONING_EFFORTS:
-            effort = raw_effort
-        else:
+        effort = public_reasoning_effort(
+            harness=entry.get("name"), kwargs=entry.get("kwargs")
+        )
+        if effort is None:
             continue
         if effort not in efforts:
             efforts.append(effort)

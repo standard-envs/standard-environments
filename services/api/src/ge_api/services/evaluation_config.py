@@ -11,7 +11,6 @@ from typing import Any
 from uuid import UUID
 
 from ge_core.harbor.launch_options import (
-    LaunchOptionRefused,
     admit_launch_options,
     provider_row_for_harness,
     user_facing_launch_options,
@@ -794,7 +793,7 @@ def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
             ),
             None,
         )
-    except LaunchOptionRefused:
+    except (ImportError, ValueError):
         launch_option = None
     if launch_option is not None:
         accepted_efforts.update(launch_option.choices)

@@ -1,3 +1,4 @@
+from importlib import import_module
 from uuid import uuid4
 
 import pytest
@@ -10,12 +11,15 @@ from ge_api.services.evaluation_config import (
     public_reasoning_effort,
     retained_reasoning_effort,
 )
+from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.harbor.provider_support import (
     gateway_channel_for,
 )
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
+
+evaluation_config_module = import_module("ge_api.services.evaluation_config")
 
 
 def resolved_config(trial: dict, **kwargs):
@@ -55,6 +59,38 @@ def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> Non
     assert retained_reasoning_effort(claude_tier) == "ultracode"
     assert public_reasoning_effort(harness="codex", kwargs=None) == "provider_default"
     assert public_reasoning_effort(harness=None, kwargs={}) is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ImportError("agent unavailable"),
+        ValueError("agent unavailable"),
+        LaunchOptionRefused("agent unavailable"),
+    ],
+)
+def test_public_reasoning_uses_global_vocabulary_when_harness_options_are_unavailable(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    unavailable: list[str] = []
+
+    def unavailable_options(_harness: str) -> list[object]:
+        unavailable.append(_harness)
+        raise error
+
+    monkeypatch.setattr(
+        evaluation_config_module,
+        "user_facing_launch_options",
+        unavailable_options,
+    )
+
+    assert (
+        public_reasoning_effort(
+            harness="custom-agent", kwargs={"reasoning_effort": "high"}
+        )
+        == "high"
+    )
+    assert unavailable == ["custom-agent"]
 
 
 def payload(*, effort: str | None = "high", version: str | None = "1.2.3") -> dict:

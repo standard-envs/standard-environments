@@ -726,12 +726,13 @@ def test_config_reasoning_efforts_exposes_only_registry_values() -> None:
         {
             "agents": [
                 {"name": "codex", "kwargs": {"reasoning_effort": "xhigh"}},
+                {"name": "claude-code", "kwargs": {"reasoning_effort": "ultracode"}},
                 {"name": "claude-code"},
                 {"name": "codex", "kwargs": {"reasoning_effort": "secret"}},
                 {"name": "unknown", "kwargs": {"reasoning_effort": "high"}},
             ]
         }
-    ) == ["xhigh", "provider_default"]
+    ) == ["xhigh", "ultracode", "provider_default", "high"]
     assert config_reasoning_efforts({"agents": [{"name": "opencode"}]}) == [
         "provider_default"
     ]
