@@ -57,6 +57,7 @@ export function CompletedRunsTable({
     "Model",
     "Harness",
     "Reasoning",
+    "Configuration",
     "Best grade",
     "Trials",
     "Cost",
@@ -108,6 +109,17 @@ export function CompletedRunsTable({
                 <td className="px-3 py-2 text-muted">{runModelLabel(run)}</td>
                 <td className="px-3 py-2 text-muted">{runHarnessLabel(run)}</td>
                 <td className="px-3 py-2 text-muted">{runReasoningLabel(run)}</td>
+                <td className="px-3 py-2 text-muted">
+                  {(run.evaluationConfigurationUnresolvedCount ?? 0) > 0 ? (
+                    <span aria-label="Evaluation configuration unresolved; not comparable">
+                      Not comparable
+                    </span>
+                  ) : run.evaluationConfigurations?.length ? (
+                    "Configuration recorded"
+                  ) : (
+                    "Configuration unavailable"
+                  )}
+                </td>
                 <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>
                 <td className="px-3 py-2">

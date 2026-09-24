@@ -959,7 +959,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("xhigh")).toBeInTheDocument();
     const rows = within(table).getAllByRole("row");
     expect(within(rows[1]).getByText("2m 37s")).toBeInTheDocument();
-    expect(within(rows[2]).getAllByText("—").length).toBeGreaterThan(0);
+    expect(within(rows[2]).getAllByRole("cell")[1]).toHaveTextContent("—");
     expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next graded runs" })).toBeDisabled();
@@ -1166,6 +1166,12 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
     expect(within(table).getByText("claude-code")).toBeInTheDocument();
     expect(within(table).getByText("provider default")).toBeInTheDocument();
+    expect(
+      within(table).getByText("Not comparable", { selector: "span" }),
+    ).toHaveAttribute(
+      "aria-label",
+      "Evaluation configuration unresolved; not comparable",
+    );
     expect(within(table).getByText("openai/gpt-5.5 + anthropic/claude-opus-5")).toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0")).toBeInTheDocument();
     expect(within(table).getByText("xhigh + high")).toBeInTheDocument();

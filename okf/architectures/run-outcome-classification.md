@@ -389,8 +389,11 @@ visible; a no-answer zero does not establish a completed grade.
 
 The benchmark-library card's **Show leaderboard** disclosure lists all completed
 graded runs for that dataset through the ordinary bounded `GET /runs` projection,
-ordered by best grade. It includes task, model, harness, reasoning, grade, trials,
-cost, runtime, date, and trial links. This is distinct from the strict community
+ordered by best grade for review. It includes task, model, harness, reasoning,
+configuration status, grade, trials, cost, runtime, date, and trial links. Rows
+with unresolved evaluation configuration are marked not comparable and shown
+in a separate table, so the view does not rank them with other runs. This is
+distinct from the strict community
 leaderboard endpoint, whose complete-publication and comparable-identity rules
 remain unchanged.
 

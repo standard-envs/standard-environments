@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from ge_core.harbor.launch_options import (
+    LaunchOptionRefused,
     admit_launch_options,
     provider_row_for_harness,
     user_facing_launch_options,
@@ -783,7 +784,21 @@ def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
     effort = kwargs.get(effort_key)
     if effort is None:
         return PROVIDER_DEFAULT
-    if not isinstance(effort, str) or effort not in PUBLIC_REASONING_EFFORTS:
+    accepted_efforts = set(PUBLIC_REASONING_EFFORTS)
+    try:
+        launch_option = next(
+            (
+                option
+                for option in user_facing_launch_options(harness)
+                if option.name == effort_key
+            ),
+            None,
+        )
+    except LaunchOptionRefused:
+        launch_option = None
+    if launch_option is not None:
+        accepted_efforts.update(launch_option.choices)
+    if not isinstance(effort, str) or effort not in accepted_efforts:
         return None
     return effort
 

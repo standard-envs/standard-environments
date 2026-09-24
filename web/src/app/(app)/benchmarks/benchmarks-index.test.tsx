@@ -205,6 +205,7 @@ describe("BenchmarksPage", () => {
           startedAt: null,
           finishedAt: null,
           trialIds: ["a9e0665a-8b89-48f0-9d46-15ae31c9f440"],
+          evaluationConfigurationUnresolvedCount: 0,
         }),
       ],
     };
@@ -218,7 +219,12 @@ describe("BenchmarksPage", () => {
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
-    expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("table", { name: "Runs with unresolved configuration" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("table", { name: "Other completed graded runs" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("xhigh")).toBeInTheDocument();
     expect(screen.getByText("provider default")).toBeInTheDocument();
     expect(screen.getByText("openai/gpt-5.5")).toBeInTheDocument();

@@ -237,13 +237,37 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   const pageSummary = shown === 0
     ? `0 of ${page.total} completed graded runs`
     : `${first}–${last} of ${page.total} completed graded runs`;
+  const unresolvedRuns = page.items.filter(
+    (run) => (run.evaluationConfigurationUnresolvedCount ?? 0) > 0,
+  );
+  const otherRuns = page.items.filter(
+    (run) => (run.evaluationConfigurationUnresolvedCount ?? 0) === 0,
+  );
   return (
     <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
-      <CompletedRunsTable
-        runs={page.items}
-        ariaLabel="Benchmark leaderboard"
-        showTask
-      />
+      <p className="mb-3 text-faint">
+        Runs are ordered by best grade within each configuration status. Runs with unresolved configuration are shown separately and marked “Not comparable”.
+      </p>
+      {otherRuns.length > 0 ? (
+        <section aria-label="Other completed graded runs" className="mb-4">
+          <h3 className="mb-2 text-faint">Other completed graded runs</h3>
+          <CompletedRunsTable
+            runs={otherRuns}
+            ariaLabel="Other completed graded runs"
+            showTask
+          />
+        </section>
+      ) : null}
+      {unresolvedRuns.length > 0 ? (
+        <section aria-label="Runs with unresolved configuration" className="mb-4">
+          <h3 className="mb-2 text-faint">Runs with unresolved configuration — not comparable</h3>
+          <CompletedRunsTable
+            runs={unresolvedRuns}
+            ariaLabel="Runs with unresolved configuration"
+            showTask
+          />
+        </section>
+      ) : null}
       <nav
         aria-label="Leaderboard pages"
         className="flex items-center justify-end gap-2 px-2 pt-3 font-mono text-[11px] text-faint"
