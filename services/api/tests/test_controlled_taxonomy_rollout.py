@@ -514,6 +514,42 @@ def test_journal_tracks_all_dry_run_attempts_without_marking_failures_complete(
     assert journal.completed_task_ids == (accepted_id,)
 
 
+def test_journal_appends_validate_incrementally(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "taxonomy.jsonl",
+        {"mode": "apply", "max_tasks": 2, "starting_usage": Decimal("1.00")},
+    )
+
+    def forbidden() -> None:
+        pytest.fail("append replayed the full journal validation")
+
+    monkeypatch.setattr(journal, "_validate_records", forbidden)
+    journal.append(
+        {"type": "worklist_planned", "task_ids": [str(uuid4()), str(uuid4())]}
+    )
+    journal.append({"type": "summary", "cost_usd": Decimal(0)})
+
+
+def test_journal_worklist_tracks_tasks_assigned_by_another_writer(
+    tmp_path: Path,
+) -> None:
+    task_ids = (uuid4(), uuid4())
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "taxonomy.jsonl",
+        {"mode": "apply", "max_tasks": 2, "starting_usage": Decimal("1.00")},
+    )
+    journal.append(
+        {"type": "worklist_planned", "task_ids": [str(value) for value in task_ids]}
+    )
+    journal.append({"type": "worklist_skipped", "task_ids": [str(task_ids[0])]})
+
+    assert journal.planned_task_ids == task_ids
+    assert journal.completed_task_ids == (task_ids[0],)
+
+
 async def test_open_batch_reconciliation_records_provider_delta(
     tmp_path: Path,
 ) -> None:
@@ -821,3 +857,5 @@ async def test_reconciliation_allows_acknowledged_reset_change(tmp_path: Path) -
 
     assert journal.records[-1]["type"] == "batch_reconciled"
     assert journal.records[-1]["provider_cost_usd"] == "0"
+    assert journal.records[-1]["cost_complete"] is False
+    assert journal.accounting_blocked_batch == 1

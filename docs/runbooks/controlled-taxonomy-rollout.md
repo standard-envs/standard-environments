@@ -14,12 +14,13 @@ claiming production completion.
 ```bash
 git fetch origin main
 export TAXONOMY_COMMIT_SHA="$(git rev-parse HEAD)"
-git merge-base --is-ancestor "$TAXONOMY_COMMIT_SHA" origin/main
+git merge-base --is-ancestor "$TAXONOMY_COMMIT_SHA" origin/main || exit 1
 
 export TAXONOMY_WEB_ORIGIN="https://<production-web-origin>"
 export TAXONOMY_API_ORIGIN="https://<production-api-origin>"
 export TAXONOMY_RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-${TAXONOMY_COMMIT_SHA}"
 export TAXONOMY_EVIDENCE_DIR=".ge-data/taxonomy-rollout/${TAXONOMY_RUN_ID}"
+umask 077
 mkdir -p "$TAXONOMY_EVIDENCE_DIR"
 printf '%s\n' \
   "commit_sha=${TAXONOMY_COMMIT_SHA}" \
@@ -48,7 +49,7 @@ The report path is part of the operation. Keep using the same path to resume a
 stage. Do not copy a report between modes, commits, scopes, task limits, keys,
 or concurrency settings. A changed application budget or provider cap is
 recorded in the journal. A changed provider reset policy also requires
-`--acknowledge-accounting-block`.
+`--acknowledge-provider-reset`.
 
 ## Baseline
 
@@ -65,11 +66,13 @@ output is authoritative. `recorded_cost_usd` is the subtotal of known row costs;
 
 Before the canary, export the legacy scalar values for every benchmark task.
 Keep this file access-controlled beside the rollout evidence and retain its
-digest. Use a PostgreSQL-compatible URL, not the async application URL.
+digest. Configure a libpq service plus a mode-`0600` password file, then expose
+only the service name to the shell. Do not put the database password in a URL,
+command argument, or shell history.
 
 ```bash
-export TAXONOMY_DATABASE_URL="postgresql://<rollout-operator-connection>"
-psql "$TAXONOMY_DATABASE_URL" --csv -c \
+export TAXONOMY_PSQL_SERVICE="service=ge-taxonomy-rollout"
+psql "$TAXONOMY_PSQL_SERVICE" --csv -c \
   "SELECT task_id, domain, category FROM tasks
    WHERE provenance = 'benchmark_reference'" \
   >"$TAXONOMY_EVIDENCE_DIR/legacy-scalars.csv"
@@ -82,12 +85,15 @@ This restore recipe assumes the baseline status reports zero `v1` assignments.
 If it does not, export the assignment rows too and extend the transaction to
 restore them. Do not delete pre-existing assignments.
 
-If the canary must be rolled back, derive its exact task IDs from the journal.
-Load those IDs and the scalar backup into temporary tables in one transaction,
-delete current `v1` assignments only for that cohort, and restore its saved
-`domain` and `category` values. Preserve classification runs as audit history.
-Re-run status, API, and browser checks against staging before using the same
-procedure for a larger cohort.
+If the canary must be rolled back, derive only accepted task IDs from the
+journal. Immediately after the canary, export the current assignment IDs for
+those tasks. Load that assignment snapshot and the scalar backup into temporary
+tables in one transaction. Delete an assignment only when its task and
+classification IDs still match the snapshot. This preserves any replacement
+published later. Restore the saved `domain` and `category` values for those
+tasks. Preserve classification runs as audit history. Re-run status, API, and
+browser checks against staging before using the same procedure for a larger
+cohort.
 
 If the rollback corrects a bad model decision, rerun those IDs through the
 explicit correction command. A broad rerun may reuse the retained accepted
@@ -95,29 +101,45 @@ classification run and restore the same decision.
 
 ```bash
 jq -r \
-  'select(.type == "batch_started") | .task_ids[] | [.] | @csv' \
+  'if .type == "batch_classified" then
+     .report.tasks[] | select(.status == "accepted") | [.task_id] | @csv
+   elif .type == "batch_reconciled" then
+     .accepted_task_ids[] | [.] | @csv
+   else empty end' \
   "$TAXONOMY_EVIDENCE_DIR/canary.jsonl" \
   | sort -u \
   >"$TAXONOMY_EVIDENCE_DIR/canary-task-ids.csv"
+
+psql "$TAXONOMY_PSQL_SERVICE" --no-psqlrc <<SQL
+CREATE TEMP TABLE taxonomy_canary_ids (task_id uuid PRIMARY KEY);
+\copy taxonomy_canary_ids FROM '$TAXONOMY_EVIDENCE_DIR/canary-task-ids.csv' CSV
+\copy (SELECT DISTINCT assignment.task_id, assignment.classification_id FROM task_taxonomy_assignments AS assignment JOIN taxonomy_canary_ids AS canary USING (task_id) WHERE assignment.taxonomy_version = 'v1' ORDER BY assignment.task_id, assignment.classification_id) TO '$TAXONOMY_EVIDENCE_DIR/canary-assignment-ids.csv' CSV HEADER
+SQL
 ```
 
 ```sql
 BEGIN;
-CREATE TEMP TABLE taxonomy_rollback_ids (task_id uuid PRIMARY KEY);
+CREATE TEMP TABLE taxonomy_rollback_assignments (
+  task_id uuid,
+  classification_id uuid,
+  PRIMARY KEY (task_id, classification_id)
+);
 CREATE TEMP TABLE taxonomy_legacy_restore (
   task_id uuid PRIMARY KEY,
   domain text,
   category text
 );
-\copy taxonomy_rollback_ids FROM '<canary-task-ids.csv>' CSV
+\copy taxonomy_rollback_assignments FROM '<canary-assignment-ids.csv>' CSV HEADER
 \copy taxonomy_legacy_restore FROM '<legacy-scalars.csv>' CSV HEADER
 DELETE FROM task_taxonomy_assignments AS assignment
-USING taxonomy_rollback_ids AS rollback
+USING taxonomy_rollback_assignments AS rollback
 WHERE assignment.task_id = rollback.task_id
+  AND assignment.classification_id = rollback.classification_id
   AND assignment.taxonomy_version = 'v1';
 UPDATE tasks AS task
 SET domain = restore.domain, category = restore.category
-FROM taxonomy_legacy_restore AS restore, taxonomy_rollback_ids AS rollback
+FROM taxonomy_legacy_restore AS restore,
+     (SELECT DISTINCT task_id FROM taxonomy_rollback_assignments) AS rollback
 WHERE task.task_id = restore.task_id
   AND task.task_id = rollback.task_id;
 COMMIT;
@@ -130,9 +152,10 @@ one seeded task from each current benchmark before filling the remaining sample
 from current tasks. It writes per-task evidence digests, decisions, confidence,
 model route, fallback reason, request identifiers, tokens, and cost to the
 report without writing classification runs, assignments, or scalar projections.
-Selections are materialized in `--batch-size` pages. Each completed page stores
-its task-level result before provider postflight, so resuming does not pay to
-classify the same accepted page again.
+The journal freezes the ordered sample once. The command consumes it in
+`--batch-size` pages. Each completed page records its task-level result before
+provider postflight, so a resumed command does not classify the same accepted
+page again.
 
 ```bash
 uv run ge-ingest controlled-taxonomy-backfill \
@@ -212,14 +235,15 @@ uv run ge-ingest controlled-taxonomy-backfill \
 
 Each model-backed taxonomy operation holds a database advisory lock. A second
 dry run, apply, or correction exits `6` before model calls. Exit `75` is a
-retryable provider-wide failure. Honor the journal's `retry_after_seconds`
-value, then fix shared evidence, storage, accounting, or classifier failures
-before retrying unresolved work. Decisions that completed before a retryable
-batch failed are replayed from the journal and persisted without another model
-call. Provider usage that settles after the failure is added to the journal on
-the next invocation. The cumulative charge is the greater of total
-provider-observed usage and total per-response cost, so late provider settlement
-does not charge the same work twice.
+retryable provider-wide rate limit or evidence-storage failure. An ambiguous
+transport failure exits `7` because its provider cost is unknown. Honor the
+journal's `retry_after_seconds` value, then fix shared evidence, storage,
+accounting, or classifier failures before retrying unresolved work. The command
+replays decisions completed before a retryable batch failure and persists them
+without another model call. The next invocation adds provider usage that
+settled after the failure to the journal. The cumulative charge uses the greater
+of total provider-observed usage and total per-response cost, without charging
+late provider settlement twice.
 
 An apply invocation stops after any unresolved batch so it cannot immediately
 pay for the same failed tasks again. Accepted and concurrently assigned tasks
@@ -234,14 +258,14 @@ captured before model calls, plus the dedicated key's usage delta. Accepted
 assignments are never published when either route's cost is unknown. The
 session advisory lock uses a pinned connection without holding a database
 transaction open. A heartbeat cancels in-flight batch work if that connection
-is lost, and the lock releases after rollback on every exit. The command exits
-`7` when provider metadata is
-unavailable, usage moved backwards, the reset policy changed, or cost cannot be
-proved. That block is durable. Reconcile the dedicated key's provider usage and
-the status output's `unknown_cost_runs`, then rerun the same command with
-`--acknowledge-accounting-block` to record the operator decision before the
-failed task can be retried. Do not delete or recreate the report to bypass the
-block.
+is lost. The CLI rolls back before releasing the lock on every exit. The command
+exits `7` when provider metadata is unavailable, usage moved backwards, the
+reset policy changed, or cost cannot be proved. That block is durable. Reconcile
+the dedicated key's provider usage and the status output's `unknown_cost_runs`,
+then rerun the same command with the blocked batch number shown by the CLI, for
+example `--acknowledge-accounting-block 7`. The acknowledgement applies only to
+that batch. Do not retain it in a generic retry wrapper. Do not delete or
+recreate the report to bypass the block.
 
 Each batch materializes evidence in a temporary directory that is removed when
 the batch closes, so the full rollout does not retain the complete downloaded

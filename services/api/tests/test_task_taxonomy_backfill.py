@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from google.api_core.exceptions import ServiceUnavailable
 from sqlalchemy.dialects import postgresql
 
 import ge_api.services.controlled_taxonomy_backfill as controlled_backfill_module
@@ -1479,8 +1480,12 @@ async def test_controlled_backfill_leaves_missing_retained_evidence_unresolved(
     assert run.fallback_reason == "evidence_unavailable"
 
 
+@pytest.mark.parametrize(
+    "storage_error",
+    [TimeoutError("object store timeout"), ServiceUnavailable("GCS unavailable")],
+)
 async def test_controlled_backfill_propagates_transient_storage_failures(
-    session, users, tmp_path
+    session, users, tmp_path, storage_error
 ) -> None:
     task = await _publish_task(
         session,
@@ -1492,7 +1497,7 @@ async def test_controlled_backfill_propagates_transient_storage_failures(
     class TransientStorage:
         async def materialise_dir(self, digest, target):
             del digest, target
-            raise TimeoutError("object store timeout")
+            raise storage_error
 
     with pytest.raises(
         ControlledBackfillRetryableError,
@@ -1610,7 +1615,18 @@ async def test_controlled_backfill_aborts_on_rate_limit_without_writing_attempt(
         dataset_name=f"example/rate-limit-{limited_route}-{uuid4().hex}",
     )
     limited = _Classifier(ClassifierResponse(error=ClassificationError.RATE_LIMIT))
-    schema = _Classifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+    schema = _Classifier(
+        ClassifierResponse(
+            error=ClassificationError.SCHEMA,
+            usage=ClassifierUsage(
+                input_tokens=20,
+                output_tokens=2,
+                cost_usd=Decimal("0.01"),
+                model="typesafe/jev-1.13",
+                request_id="schema-response",
+            ),
+        )
+    )
     primary, fallback = (
         (limited, schema) if limited_route == "primary" else (schema, limited)
     )
@@ -1752,7 +1768,7 @@ async def test_fallback_rate_limit_preserves_primary_cost_and_retry_hint(
     assert raised.value.tasks[0].model_calls == 2
 
 
-async def test_controlled_backfill_aborts_when_both_routes_are_unavailable(
+async def test_controlled_backfill_blocks_unknown_primary_cost_before_fallback(
     session, users, bundle_storage, tmp_path
 ) -> None:
     task = await _publish_controlled_task(
@@ -1764,25 +1780,30 @@ async def test_controlled_backfill_aborts_when_both_routes_are_unavailable(
     )
     unavailable = ClassifierResponse(error=ClassificationError.TRANSPORT)
 
-    with pytest.raises(ControlledBackfillRetryableError, match="unavailable"):
-        await backfill_controlled_taxonomy(
-            session,
-            storage=bundle_storage,
-            bundle_root=tmp_path / "cache",
-            primary=_Classifier(unavailable),
-            fallback=_Classifier(unavailable),
-            apply=True,
-            limit=1,
-        )
+    primary = _Classifier(unavailable)
+    fallback = _Classifier(unavailable)
 
-    assert (
-        await session.scalar(
-            sa.select(TaskTaxonomyClassificationRun).where(
-                TaskTaxonomyClassificationRun.task_id == task.task_id
-            )
-        )
-        is None
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=fallback,
+        apply=True,
+        limit=1,
     )
+
+    assert report.unresolved == 1
+    assert report.cost_complete is False
+    assert primary.calls == 1
+    assert fallback.calls == 0
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id
+        )
+    )
+    assert run is not None
+    assert run.cost_usd is None
 
 
 async def test_controlled_backfill_cancels_siblings_on_unexpected_failure(

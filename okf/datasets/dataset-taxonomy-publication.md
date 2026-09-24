@@ -118,19 +118,20 @@ benchmarks remain discoverable before the controlled backfill reaches them.
 Facet aggregation maps recognized legacy keys and labels onto the controlled
 term and counts each benchmark once, while preserving unmatched legacy strings.
 The backfill records unresolved attempts and orders never-attempted tasks first,
-then the oldest unresolved attempt. An indexed candidate query applies the batch
-limit before ranking memberships, so a large catalog does not rank the entire
-relation for each batch and a full unresolved batch cannot starve later tasks. A
-task in several canonical publications uses its newest publication, with dataset
-id as the stable tie-breaker, as the authoritative evidence context. Classifier
+then the oldest unresolved attempt. Each rollout stage evaluates that ordering
+once and freezes at most `--max-tasks` IDs in its journal. It consumes the frozen
+worklist in bounded pages, so model batches do not repeatedly scan and sort a
+large catalog. A task in several canonical publications uses its newest
+publication, with dataset id as the stable tie-breaker, as the authoritative
+evidence context. Classifier
 evidence is reconstructed from the retained immutable task bundle through the
 same bounded extractor used by new publications. A missing or deterministically
 corrupt bundle is recorded as unresolved and is never classified from database
 metadata alone; transient storage and filesystem failures abort the batch so the
-operator can retry. A rate limit from either classifier route, or transport
-failure from both routes, likewise aborts the batch without recording a
-task-level unresolved result. The operator CLI returns temporary-failure exit
-status 75 for those retryable provider failures.
+operator can retry. A rate limit from either classifier route aborts the batch
+without recording a task-level unresolved result and returns temporary-failure
+exit status 75. A transport failure with unknown provider cost records an
+accounting error and blocks new scheduling until the named batch is reconciled.
 Classifier calls run before task-identity locks are taken. Apply then takes the locks,
 rechecks assignments, and persists only still-unassigned tasks in a short
 database phase. Composite database constraints require every assignment to
@@ -149,8 +150,9 @@ one bounded batch per session, persists accepted decisions in one database
 operation, prioritizes current publications, then historical reachable tasks,
 and resumes from missing v1 assignments.
 
-An atomic JSONL journal records batch intent and the provider usage checkpoint
-before calls, then records classified task results before provider postflight.
+Before calls, an atomic JSONL journal records the frozen worklist, batch intent,
+and provider usage checkpoint. It records classified task results before
+provider postflight.
 A restart restores cumulative spend and reconciles an open batch against the
 checkpoint or immutable database state and dedicated-key usage; unknown spend
 or backwards usage blocks new scheduling. One taxonomy-version session advisory

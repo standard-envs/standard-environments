@@ -25,6 +25,7 @@ from ge_api.services.controlled_taxonomy_backfill import (
 )
 from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyJournal,
+    ControlledTaxonomyRolloutRefused,
     OpenRouterKeyMetadata,
 )
 from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
@@ -274,6 +275,9 @@ def test_controlled_taxonomy_backfill_cli_parses_batch_limits(tmp_path: Path) ->
             "10",
             "--concurrency",
             "3",
+            "--acknowledge-accounting-block",
+            "7",
+            "--acknowledge-provider-reset",
             "--apply",
         ]
     )
@@ -283,7 +287,27 @@ def test_controlled_taxonomy_backfill_cli_parses_batch_limits(tmp_path: Path) ->
     assert args.max_cost_usd == Decimal("1.50")
     assert args.batch_size == 10
     assert args.concurrency == 3
+    assert args.acknowledge_accounting_block == 7
+    assert args.acknowledge_provider_reset is True
     assert args.apply is True
+
+
+def test_taxonomy_commit_sha_must_be_reachable_from_origin_main(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        cli.subprocess,
+        "run",
+        lambda *args, **kwargs: type(
+            "Completed", (), {"returncode": 1, "stdout": "", "stderr": ""}
+        )(),
+    )
+
+    with pytest.raises(
+        ControlledTaxonomyRolloutRefused,
+        match="not reachable from origin/main",
+    ):
+        cli._taxonomy_commit_sha("a" * 40)
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "NaN", "Infinity", "invalid"])
@@ -457,6 +481,10 @@ async def test_controlled_taxonomy_correction_resume_only_retries_pending_task(
             del statement
             return _EmptyRows()
 
+        async def scalars(self, statement):
+            del statement
+            return []
+
     @asynccontextmanager
     async def scope(settings):
         del settings
@@ -548,9 +576,17 @@ async def test_controlled_taxonomy_backfill_requires_key_before_opening_dependen
     assert await cli._run_controlled_taxonomy_backfill(args) == 2
 
 
-async def test_controlled_taxonomy_metadata_outage_is_accounting_block(
+@pytest.mark.parametrize(
+    "metadata_error",
+    [
+        cli.httpx.ConnectError("OpenRouter unavailable"),
+        ControlledTaxonomyRolloutRefused("OpenRouter taxonomy key is uncapped"),
+    ],
+)
+async def test_controlled_taxonomy_metadata_failure_is_accounting_block(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    metadata_error: Exception,
 ) -> None:
     class Secret:
         def get_secret_value(self) -> str:
@@ -577,7 +613,7 @@ async def test_controlled_taxonomy_metadata_outage_is_accounting_block(
 
     async def metadata(client, *, api_key):
         del client, api_key
-        raise cli.httpx.ConnectError("OpenRouter unavailable")
+        raise metadata_error
 
     @asynccontextmanager
     async def rollout_lock(settings):
@@ -615,6 +651,85 @@ async def test_controlled_taxonomy_metadata_outage_is_accounting_block(
     assert await cli._run_controlled_taxonomy_backfill(args) == 7
 
 
+async def test_controlled_taxonomy_journal_failure_uses_accounting_exit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    class Secret:
+        def get_secret_value(self) -> str:
+            return "test-key"
+
+    class Client:
+        async def __aenter__(self) -> object:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            del args
+
+    class Session:
+        async def execute(self, statement):
+            del statement
+            return _EmptyRows()
+
+    @asynccontextmanager
+    async def scope(settings):
+        del settings
+        yield Session()
+
+    async def ensure_user(session, user_id):
+        del session, user_id
+        return type("User", (), {"is_admin": True})()
+
+    async def metadata(client, *, api_key):
+        del client, api_key
+        return OpenRouterKeyMetadata(
+            label="taxonomy-test",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("4"),
+            usage=Decimal("1"),
+            limit_reset=None,
+        )
+
+    async def failed_batch(*args, **kwargs):
+        del args, kwargs
+        raise ControlledTaxonomyRolloutRefused("taxonomy report could not be written")
+
+    monkeypatch.setattr(
+        cli,
+        "get_api_settings",
+        lambda: type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})(),
+    )
+    monkeypatch.setattr(
+        cli,
+        "get_settings",
+        lambda: type("Core", (), {"bundle_root": tmp_path / "bundles"})(),
+    )
+    monkeypatch.setattr(cli.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
+    monkeypatch.setattr(cli, "_taxonomy_batch", failed_batch)
+    monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "f" * 40)
+    task_id = uuid4()
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "controlled.jsonl"),
+            "--limit",
+            "1",
+            "--max-cost-usd",
+            "1",
+            "--apply",
+            "--task-id",
+            str(task_id),
+        ]
+    )
+
+    assert await cli._run_controlled_taxonomy_backfill(args) == 7
+
+
 async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -639,6 +754,10 @@ async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
             del statement
             return _EmptyRows()
 
+        async def scalars(self, statement):
+            del statement
+            return []
+
         async def rollback(self):
             return None
 
@@ -662,6 +781,11 @@ async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
         )
 
     limits = []
+    planned = (uuid4(), uuid4())
+
+    async def candidates(session, **kwargs):
+        del session, kwargs
+        return planned
 
     async def batch(*args, **kwargs):
         del args
@@ -708,6 +832,7 @@ async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "_ensure_user", ensure_user)
     monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(cli, "controlled_taxonomy_candidate_task_ids", candidates)
     monkeypatch.setattr(cli, "_taxonomy_batch", batch)
     monkeypatch.setattr(cli, "controlled_taxonomy_status", status)
     monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "a" * 40)
@@ -759,6 +884,10 @@ async def test_controlled_taxonomy_backfill_reports_retryable_provider_failure(
             del statement
             return _EmptyRows()
 
+        async def scalars(self, statement):
+            del statement
+            return []
+
         async def rollback(self):
             return None
 
@@ -772,12 +901,17 @@ async def test_controlled_taxonomy_backfill_reports_retryable_provider_failure(
         return type("User", (), {"is_admin": True})()
 
     attempts = 0
+    planned_task_id = uuid4()
+
+    async def candidates(session, **kwargs):
+        del session, kwargs
+        return (planned_task_id,)
 
     async def backfill(session, **kwargs):
         nonlocal attempts
         del session
         attempts += 1
-        task_id = uuid4()
+        task_id = kwargs["candidate_task_ids"][0]
         await kwargs["before_model_calls"]((str(task_id),))
         if attempts == 1:
             raise ControlledBackfillRetryableError(
@@ -843,6 +977,7 @@ async def test_controlled_taxonomy_backfill_reports_retryable_provider_failure(
     monkeypatch.setattr(cli, "_ensure_user", ensure_user)
     monkeypatch.setattr(cli, "backfill_controlled_taxonomy", backfill)
     monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(cli, "controlled_taxonomy_candidate_task_ids", candidates)
     monkeypatch.setattr(cli, "controlled_taxonomy_status", status)
     monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "b" * 40)
     report_path = tmp_path / "controlled.json"
@@ -1217,6 +1352,10 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
             del statement
             return _EmptyRows()
 
+        async def scalars(self, statement):
+            del statement
+            return []
+
         async def rollback(self):
             return None
 
@@ -1255,12 +1394,17 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
         )
 
     batches = 0
+    planned_task_ids = tuple(uuid4() for _ in range(75))
+
+    async def candidates(session, **kwargs):
+        del session, kwargs
+        return planned_task_ids
 
     async def backfill(session, **kwargs):
         nonlocal batches
         del session
         batches += 1
-        task_ids = tuple(uuid4() for _ in range(kwargs["limit"]))
+        task_ids = kwargs["candidate_task_ids"]
         await kwargs["before_model_calls"](tuple(str(value) for value in task_ids))
         return ControlledBackfillReport(
             apply=True,
@@ -1301,6 +1445,7 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "_ensure_user", ensure_user)
     monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(cli, "controlled_taxonomy_candidate_task_ids", candidates)
     monkeypatch.setattr(cli, "backfill_controlled_taxonomy", backfill)
     monkeypatch.setattr(cli, "controlled_taxonomy_status", status)
     monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "c" * 40)
@@ -1327,7 +1472,7 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
         record["batch"] for record in records if record["type"] == "batch_completed"
     ] == [1, 2, 3]
     assert batches == 3
-    assert scopes == 6
+    assert scopes == 10
 
 
 async def test_controlled_taxonomy_lock_uses_pinned_connection_without_open_transaction(
@@ -1608,6 +1753,10 @@ async def test_controlled_taxonomy_backfill_incomplete_and_budget_exit_codes(
             del statement
             return True
 
+        async def scalars(self, statement):
+            del statement
+            return []
+
         async def rollback(self):
             return None
 
@@ -1630,10 +1779,16 @@ async def test_controlled_taxonomy_backfill_incomplete_and_budget_exit_codes(
             limit_reset=None,
         )
 
+    planned_task_ids = (uuid4(), uuid4())
+
+    async def candidates(session, **kwargs):
+        del session, kwargs
+        return planned_task_ids
+
     async def batch(*args, **kwargs):
         del args
         journal = kwargs["journal"]
-        task_id = str(uuid4())
+        task_id = str(kwargs["candidate_task_ids"][0])
         journal.append(
             {
                 "type": "batch_started",
@@ -1641,6 +1796,16 @@ async def test_controlled_taxonomy_backfill_incomplete_and_budget_exit_codes(
                 "task_ids": [task_id],
                 "provider_usage": Decimal("1"),
                 "provider_limit_reset": None,
+            }
+        )
+        journal.append(
+            {
+                "type": "batch_classified",
+                "batch": journal.open_batch["batch"],
+                "selected": 1,
+                "committed": 1,
+                "cost_usd": batch_cost,
+                "report": {"tasks": [{"task_id": task_id, "status": "accepted"}]},
             }
         )
         journal.append(
@@ -1695,6 +1860,7 @@ async def test_controlled_taxonomy_backfill_incomplete_and_budget_exit_codes(
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "_ensure_user", ensure_user)
     monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(cli, "controlled_taxonomy_candidate_task_ids", candidates)
     monkeypatch.setattr(cli, "_taxonomy_batch", batch)
     monkeypatch.setattr(cli, "controlled_taxonomy_status", status)
     monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "f" * 40)
@@ -1711,6 +1877,153 @@ async def test_controlled_taxonomy_backfill_incomplete_and_budget_exit_codes(
     )
 
     assert await cli._run_controlled_taxonomy_backfill(args) == expected
+
+
+async def test_correction_budget_exit_requires_every_requested_task(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    class Secret:
+        def get_secret_value(self) -> str:
+            return "test-key"
+
+    class Client:
+        async def __aenter__(self) -> object:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            del args
+
+    class Session:
+        async def execute(self, statement):
+            del statement
+            return _EmptyRows()
+
+    @asynccontextmanager
+    async def scope(settings):
+        del settings
+        yield Session()
+
+    async def ensure_user(session, user_id):
+        del session, user_id
+        return type("User", (), {"is_admin": True})()
+
+    metadata_value = OpenRouterKeyMetadata(
+        label="taxonomy-test",
+        limit=Decimal("5"),
+        limit_remaining=Decimal("4"),
+        usage=Decimal("1"),
+        limit_reset=None,
+    )
+
+    async def metadata(client, *, api_key):
+        del client, api_key
+        return metadata_value
+
+    async def batch(*args, **kwargs):
+        operation_args = args[0]
+        journal = kwargs["journal"]
+        task_id = operation_args.task_id[0]
+        batch_number = journal.next_batch
+        journal.append(
+            {
+                "type": "batch_started",
+                "batch": batch_number,
+                "task_ids": [str(task_id)],
+                "provider_usage": Decimal("1"),
+                "provider_limit_reset": None,
+            }
+        )
+        journal.append(
+            {
+                "type": "batch_classified",
+                "batch": batch_number,
+                "selected": 1,
+                "committed": 1,
+                "cost_usd": Decimal("1"),
+                "report": {"tasks": [{"task_id": str(task_id), "status": "accepted"}]},
+            }
+        )
+        journal.append(
+            {
+                "type": "batch_completed",
+                "batch": batch_number,
+                "selected": 1,
+                "committed": 1,
+                "cost_usd": Decimal("1"),
+                "provider_usage": Decimal("2"),
+                "cost_complete": True,
+            }
+        )
+        return (
+            ControlledBackfillReport(
+                apply=True,
+                selected=1,
+                classified=1,
+                fallback=0,
+                reused=0,
+                unresolved=0,
+                remaining=0,
+                cost_usd=Decimal("1"),
+            ),
+            None,
+            metadata_value,
+        )
+
+    async def status(session):
+        del session
+        return ControlledTaxonomyStatus(
+            current_total=2,
+            current_assigned=2,
+            current_pending=0,
+            reachable_total=2,
+            reachable_assigned=2,
+            reachable_pending=0,
+            accepted_runs=2,
+            unresolved_runs=0,
+            latest_unresolved=0,
+            reused_runs=0,
+            fallback_runs=0,
+            recorded_cost_usd=Decimal("1"),
+        )
+
+    monkeypatch.setattr(
+        cli,
+        "get_api_settings",
+        lambda: type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})(),
+    )
+    monkeypatch.setattr(
+        cli,
+        "get_settings",
+        lambda: type("Core", (), {"bundle_root": tmp_path / "bundles"})(),
+    )
+    monkeypatch.setattr(cli.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
+    monkeypatch.setattr(cli, "_taxonomy_batch", batch)
+    monkeypatch.setattr(cli, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "d" * 40)
+    task_ids = (uuid4(), uuid4())
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "correction.jsonl"),
+            "--limit",
+            "2",
+            "--max-cost-usd",
+            "1",
+            "--apply",
+            "--task-id",
+            str(task_ids[0]),
+            "--task-id",
+            str(task_ids[1]),
+        ]
+    )
+
+    assert await cli._run_controlled_taxonomy_backfill(args) == 5
 
 
 async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(

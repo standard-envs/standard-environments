@@ -98,8 +98,9 @@ filter until the catalog has enough classified coverage to make it useful.
 `ge-ingest controlled-taxonomy-backfill` classifies published benchmark-reference tasks in bounded
 batches. It supports deterministic current-benchmark dry-run sampling, independently committed
 apply batches, explicit task correction, concurrency limits, evidence-digest reuse, and resumability
-from missing v1 assignments. Per-task reports retain decisions, evidence digests, route metadata,
-tokens, and exact provider-reported cost. A cumulative application budget and the dedicated
+from missing v1 assignments. The journal freezes the ordered worklist before processing it. Per-task
+reports retain decisions, evidence digests, route metadata, tokens, and exact provider-reported cost.
+A cumulative application budget and the dedicated
 OpenRouter key's hard cap independently stop new calls. A task
 shared by several publications uses the newest publication and a dataset-id tie-breaker as its one
 authoritative evidence context. Model calls run without task locks; apply takes locks afterward,
@@ -109,8 +110,8 @@ the transition.
 
 Each model-backed invocation holds a taxonomy-version session advisory lock on a pinned connection
 without keeping a transaction open. A heartbeat cancels batch work if the lock connection is lost.
-Before calls, an atomic JSONL journal records the selected task
-ids and dedicated-key usage checkpoint. After commit it records the task-level classified result
+Before calls, an atomic JSONL journal records the stage worklist, selected task IDs, and
+dedicated-key usage checkpoint. After commit it records the task-level classified result
 before provider postflight. Every batch uses a fresh transaction; a restart resumes from that result
 or from database assignments and reconciles any open journal batch with immutable runs and provider
 usage. The journal charges the greater of cumulative response cost and provider-observed usage

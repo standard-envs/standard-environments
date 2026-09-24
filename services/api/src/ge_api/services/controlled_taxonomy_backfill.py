@@ -10,9 +10,18 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from google.api_core.exceptions import (
+    BadGateway,
+    DeadlineExceeded,
+    GatewayTimeout,
+    InternalServerError,
+    ServiceUnavailable,
+    TooManyRequests,
+)
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,6 +76,15 @@ from ge_core.taxonomy_evidence import (
     TaxonomyEvidenceError,
     taxonomy_evidence_digest,
     taxonomy_evidence_from_bundle,
+)
+
+_TRANSIENT_STORAGE_ERRORS = (
+    BadGateway,
+    DeadlineExceeded,
+    GatewayTimeout,
+    InternalServerError,
+    ServiceUnavailable,
+    TooManyRequests,
 )
 
 
@@ -278,6 +296,105 @@ def _cached_resolution(
     return ClassificationResolution(tuple(assignments)), reason, model
 
 
+async def controlled_taxonomy_candidate_task_ids(
+    session: AsyncSession,
+    *,
+    limit: int,
+    scope: str,
+    sample_seed: int | None = None,
+) -> tuple[UUID, ...]:
+    """Return the ordered candidate task IDs to freeze in the rollout journal."""
+    if limit < 1 or scope not in {"all", "current", "historical"}:
+        raise ValueError("invalid controlled taxonomy candidate selection")
+    if sample_seed is not None and scope != "current":
+        raise ValueError("seeded sampling is limited to current selections")
+    last_unresolved = (
+        sa.select(
+            TaskTaxonomyClassificationRun.task_id,
+            sa.func.max(TaskTaxonomyClassificationRun.created_at).label("attempted_at"),
+        )
+        .where(
+            TaskTaxonomyClassificationRun.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyClassificationRun.classifier_version
+            == TAXONOMY_CLASSIFIER_VERSION,
+            TaskTaxonomyClassificationRun.status == "unresolved",
+        )
+        .group_by(TaskTaxonomyClassificationRun.task_id)
+        .subquery()
+    )
+    reachable = _reachable_task()
+    current = _current_task()
+    unassigned = ~sa.exists().where(
+        TaskTaxonomyAssignment.task_id == Task.task_id,
+        TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+    )
+    seeded_order = sa.func.md5(
+        sa.cast(Task.task_id, sa.String) + sa.literal(f":{sample_seed}")
+    )
+    sample_priority = None
+    if sample_seed is not None:
+        ranked_memberships = (
+            sa.select(
+                CanonicalDatasetTask.task_id,
+                sa.func.row_number()
+                .over(
+                    partition_by=CanonicalDatasetTask.dataset_id,
+                    order_by=seeded_order,
+                )
+                .label("benchmark_position"),
+            )
+            .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+            .where(
+                CanonicalDatasetTask.dataset_id.in_(current_publication_ids()),
+                Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+                reachable,
+                unassigned,
+            )
+            .subquery()
+        )
+        sample_priority = (
+            sa.select(
+                ranked_memberships.c.task_id,
+                sa.func.min(ranked_memberships.c.benchmark_position).label(
+                    "benchmark_position"
+                ),
+            )
+            .group_by(ranked_memberships.c.task_id)
+            .subquery()
+        )
+    query = (
+        sa.select(Task.task_id)
+        .outerjoin(last_unresolved, last_unresolved.c.task_id == Task.task_id)
+        .where(
+            Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+            reachable,
+            unassigned,
+            (
+                current
+                if scope == "current"
+                else ~current
+                if scope == "historical"
+                else sa.true()
+            ),
+        )
+    )
+    order: list[Any] = [
+        sa.desc(current),
+        last_unresolved.c.attempted_at.asc().nulls_first(),
+        Task.task_id,
+    ]
+    if sample_priority is not None:
+        query = query.outerjoin(
+            sample_priority,
+            sample_priority.c.task_id == Task.task_id,
+        )
+        order[0:0] = [
+            sample_priority.c.benchmark_position.asc().nulls_last(),
+            seeded_order,
+        ]
+    return tuple(await session.scalars(query.order_by(*order).limit(limit)))
+
+
 async def backfill_controlled_taxonomy(
     session: AsyncSession,
     *,
@@ -289,6 +406,7 @@ async def backfill_controlled_taxonomy(
     limit: int = 100,
     concurrency: int = 4,
     task_ids: tuple[UUID, ...] | None = None,
+    candidate_task_ids: tuple[UUID, ...] | None = None,
     exclude_task_ids: tuple[UUID, ...] = (),
     scope: str = "all",
     sample_seed: int | None = None,
@@ -303,13 +421,23 @@ async def backfill_controlled_taxonomy(
         not task_ids or len(set(task_ids)) != len(task_ids) or len(task_ids) > limit
     ):
         raise ValueError("correction task IDs must be unique and fit within the limit")
-    if task_ids is not None and exclude_task_ids:
-        raise ValueError("correction task IDs cannot be combined with exclusions")
+    if candidate_task_ids is not None and (
+        task_ids is not None
+        or not candidate_task_ids
+        or len(set(candidate_task_ids)) != len(candidate_task_ids)
+        or len(candidate_task_ids) > limit
+    ):
+        raise ValueError("candidate task IDs must be unique and fit within the limit")
+    if (task_ids is not None or candidate_task_ids is not None) and exclude_task_ids:
+        raise ValueError("explicit task IDs cannot be combined with exclusions")
     resume_by_id = {UUID(report.task_id): report for report in resume_tasks}
     if len(resume_by_id) != len(resume_tasks) or len(resume_tasks) > limit:
         raise ValueError("resumed task reports must be unique and fit within the limit")
-    if task_ids is not None and not set(resume_by_id).issubset(task_ids):
-        raise ValueError("resumed task IDs must belong to the correction")
+    explicit_task_ids = task_ids or candidate_task_ids
+    if explicit_task_ids is not None and not set(resume_by_id).issubset(
+        explicit_task_ids
+    ):
+        raise ValueError("resumed task IDs must belong to the selected tasks")
     if scope not in {"all", "current", "historical"}:
         raise ValueError("scope must be all, current, or historical")
     if task_ids is not None and scope != "all":
@@ -356,6 +484,8 @@ async def backfill_controlled_taxonomy(
     candidate_filter = (
         Task.task_id.in_(task_ids)
         if task_ids is not None
+        else sa.and_(Task.task_id.in_(candidate_task_ids), unassigned_filter)
+        if candidate_task_ids is not None
         else sa.or_(Task.task_id.in_(tuple(resume_by_id)), unassigned_filter)
         if resume_by_id
         else unassigned_filter
@@ -551,7 +681,7 @@ async def backfill_controlled_taxonomy(
     ]
     try:
         candidates = list(await asyncio.gather(*evidence_tasks))
-    except (OSError, TimeoutError) as exc:
+    except (OSError, TimeoutError, *_TRANSIENT_STORAGE_ERRORS) as exc:
         for evidence_task in evidence_tasks:
             evidence_task.cancel()
         await asyncio.gather(*evidence_tasks, return_exceptions=True)
@@ -641,6 +771,17 @@ async def backfill_controlled_taxonomy(
                 _usage(primary_response),
                 1,
             )
+        if _missing_completed_cost(primary_response):
+            return _ResolvedDecision(
+                ClassificationResolution(
+                    fallback_reason=FallbackReason.ACCOUNTING_ERROR
+                ),
+                first.fallback_reason,
+                _resolved_model(primary_response, OPENROUTER_JEV_MODEL),
+                _usage(primary_response),
+                1,
+                False,
+            )
         fallback_response = await fallback.classify(candidate.evidence)
         if fallback_response.error is ClassificationError.RATE_LIMIT:
             partial = _ResolvedDecision(
@@ -696,17 +837,6 @@ async def backfill_controlled_taxonomy(
                 False,
             )
         second = resolve_classification(fallback_response)
-        if _missing_completed_cost(primary_response):
-            return _ResolvedDecision(
-                ClassificationResolution(
-                    fallback_reason=FallbackReason.ACCOUNTING_ERROR
-                ),
-                first.fallback_reason,
-                _resolved_model(fallback_response, OPENROUTER_FALLBACK_MODEL),
-                _usage(primary_response) + _usage(fallback_response),
-                2,
-                False,
-            )
         return _ResolvedDecision(
             second,
             first.fallback_reason,
@@ -1025,5 +1155,6 @@ __all__ = [
     "ControlledBackfillTaskReport",
     "ControlledTaxonomyStatus",
     "backfill_controlled_taxonomy",
+    "controlled_taxonomy_candidate_task_ids",
     "controlled_taxonomy_status",
 ]
