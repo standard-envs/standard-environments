@@ -1501,7 +1501,7 @@ describe("BenchmarkDetail scoping", () => {
 });
 
 describe("BenchmarkDetail sectors", () => {
-  it("renders independent domain and category controls that compose", async () => {
+  it("renders independent domain and capability controls that compose", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
       async (_datasetId, field) =>
@@ -1521,7 +1521,7 @@ describe("BenchmarkDetail sectors", () => {
     await user.click(screen.getByRole("button", { name: "Research · 12" }));
 
     expect(screen.getByRole("group", { name: "Domains" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Categories" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Capabilities" })).toBeInTheDocument();
     await waitFor(() => {
       expect(load.mock.calls.at(-1)?.[0]).toMatchObject({
         domain: "Investment Banking",
