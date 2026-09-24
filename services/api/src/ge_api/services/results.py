@@ -632,7 +632,7 @@ def _trajectory_agent(trial_dir: Path) -> Mapping[str, Any] | None:
         if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
             return None
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
     if not isinstance(document, Mapping):
         return None

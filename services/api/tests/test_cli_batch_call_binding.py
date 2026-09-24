@@ -420,3 +420,26 @@ def test_a_batch_trials_version_report_comes_from_the_agent_phase(tmp_path):
 
     assert candidate.evidence.authority == "batch_attested"
     assert candidate.evidence.reported_agent_version == "2.1.279"
+
+
+def test_an_undecodable_agent_trajectory_is_a_missing_report(tmp_path):
+    """Codex, PR 492: invalid UTF-8 must not abort the batch's ingestion."""
+    fixture_path = (
+        Path(__file__).parents[3] / "packages/ge-core/tests/test_gcp_batch_evidence.py"
+    )
+    spec = importlib.util.spec_from_file_location("batch_fixture", fixture_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    tree = module.Tree(tmp_path)
+    source = next(tree.agent_out.glob("trial-*"))
+    (source / "agent").mkdir()
+    (source / "agent/trajectory.json").write_bytes(
+        b'{"agent": {"version": "\xff\xfe"}}'
+    )
+    tree.write_handle()
+
+    candidate = _read_trial_results(
+        tree.grader_out, expected_platform_job_id=tree.job_id
+    ).candidates[0]
+
+    assert candidate.evidence.reported_agent_version is None
