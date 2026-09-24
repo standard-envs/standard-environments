@@ -181,9 +181,10 @@ function harnessReason(
     return "gate probe — use Run gate on the task";
   }
   if (agent.state !== "available") return agent.reason;
-  if (targets.some((target) => target.harness === agent.name)) {
-    // A second card of a pickable harness is a version A/B (sibling groups).
-    return pickHarnessVersions && agent.harnessVersions?.versions.length
+  const cards = targets.filter((target) => target.harness === agent.name).length;
+  if (cards > 0) {
+    // Another card of a pickable harness is a version A/B while a release is unused.
+    return pickHarnessVersions && cards < (agent.harnessVersions?.versions.length ?? 0)
       ? undefined
       : "already selected";
   }
@@ -842,7 +843,7 @@ export function AgentSelector({
       return;
     }
     const sibling = peers.find((target) => target.harness === name);
-    if (sibling && pickHarnessVersions && agent.harnessVersions?.versions.length) {
+    if (sibling && pickHarnessVersions && agent.harnessVersions) {
       // Same route and model, a second release to pick.
       emitTargets([...peers, withHarnessVersion(sibling, undefined)]);
       setPendingHarness("");
