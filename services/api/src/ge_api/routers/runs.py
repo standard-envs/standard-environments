@@ -89,15 +89,6 @@ async def list_runs_route(
         bool,
         Query(description="Only successful runs with complete authoritative grades"),
     ] = False,
-    evaluation_configuration_resolved: Annotated[
-        bool | None,
-        Query(
-            description=(
-                "Filter to runs whose authoritative trials all have resolved "
-                "evaluation configuration, or to runs with any unresolved trial"
-            )
-        ),
-    ] = None,
     agent: Annotated[
         str | None, Query(description="Harness name, as the run was configured")
     ] = None,
@@ -162,7 +153,6 @@ async def list_runs_route(
         dataset_id=dataset,
         grouped=grouped,
         graded_only=graded_only,
-        evaluation_configuration_resolved=evaluation_configuration_resolved,
         agent=agent,
         submitted_by=submitted_by,
         q=q,

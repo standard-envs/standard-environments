@@ -389,17 +389,14 @@ links to each retained trial. It no longer mixes recent activity into results
 or combines jobs into a model/harness leaderboard. A real graded zero remains
 visible; a no-answer zero does not establish a completed grade.
 
-The benchmark-library card's **Show leaderboard** disclosure lists all completed
-graded runs for that dataset through the ordinary bounded `GET /runs` projection,
-ordered by best grade for review. It includes task, model, harness, reasoning,
-configuration status, grade, trials, cost, runtime, date, and trial links. The
-`evaluation_configuration_resolved` filter separates resolved and unresolved
-run populations in the database before each population is independently sorted
-and paginated; missing required identity keys count as unresolved. Rows with
-unresolved evaluation configuration are marked not comparable and shown in a
-separate table. This is distinct from the strict community
-leaderboard endpoint, whose complete-publication and comparable-identity rules
-remain unchanged.
+The benchmark-library card's **Show leaderboard** disclosure keeps two read-only
+views separate. The ranked table uses the strict community leaderboard endpoint,
+which admits only complete-publication snapshots with a comparable persisted
+configuration identity. A second, unranked activity table pages all completed
+graded runs for the dataset through `GET /runs`, ordered by submission time. It
+shows task, model, harness, reasoning, configuration status, grade, trials, cost,
+runtime, date, and trial links without treating individual task results as a
+benchmark ranking.
 
 The Tasks view can expand every task on the visible membership page at once.
 Its first pages come from one bounded `POST /runs/by-tasks` read: the server

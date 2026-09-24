@@ -1138,11 +1138,11 @@ describe("BenchmarkDetail", () => {
         run({
           jobId: "mixed",
           agent: "codex + claude-code + agy",
-          model: "openai/gpt-5.5 + anthropic/claude-opus-5 + google/gemini-3",
+          model: "openai/openrouter/inclusionai/ling-3.0 + anthropic/claude-opus-5 + google/gemini-3",
           evaluationConfigurations: [
             {
               digest: `sha256:${"a".repeat(64)}`,
-              modelProvider: "openai", modelName: "gpt-5.5", modelQuantization: null,
+              modelProvider: "openrouter", modelName: "inclusionai/ling-3.0", modelQuantization: null,
               harness: "codex", harnessVersion: "1.2.3", reasoningEffort: "xhigh",
               agentOptions: {}, judge: { backend: "codex", model: "gpt-5.2", effort: "high", modelQuantization: null },
             },
@@ -1175,7 +1175,8 @@ describe("BenchmarkDetail", () => {
       "aria-label",
       "Evaluation configuration unresolved; not comparable",
     );
-    expect(within(table).getByText("openai/gpt-5.5 + anthropic/claude-opus-5 + google/gemini-3")).toBeInTheDocument();
+    expect(within(table).getByText("openrouter/inclusionai/ling-3.0 + anthropic/claude-opus-5 + google/gemini-3")).toBeInTheDocument();
+    expect(within(table).queryByText(/openai\/openrouter/)).not.toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0 + agy")).toBeInTheDocument();
     expect(within(table).getByText("xhigh + high")).toBeInTheDocument();
   });

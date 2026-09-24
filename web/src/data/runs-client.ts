@@ -46,7 +46,6 @@ export const RUN_PARAM = {
   dataset: "dataset",
   grouped: "grouped",
   gradedOnly: "graded_only",
-  evaluationConfigurationResolved: "evaluation_configuration_resolved",
   agent: "agent",
   since: "since",
   submittedBy: "submitted_by",
@@ -279,7 +278,6 @@ export interface RunQuery {
   readonly dataset?: string;
   readonly grouped?: boolean;
   readonly gradedOnly?: boolean;
-  readonly evaluationConfigurationResolved?: boolean;
   readonly agent?: string;
   readonly since?: string;
   readonly submittedBy?: string;
@@ -408,12 +406,6 @@ export function runQueryString(query: RunQuery): string {
     params.set(RUN_PARAM.grouped, String(query.grouped));
   }
   if (query.gradedOnly) params.set(RUN_PARAM.gradedOnly, "true");
-  if (query.evaluationConfigurationResolved !== undefined) {
-    params.set(
-      RUN_PARAM.evaluationConfigurationResolved,
-      String(query.evaluationConfigurationResolved),
-    );
-  }
   if (query.agent) params.set(RUN_PARAM.agent, query.agent);
   if (query.since) params.set(RUN_PARAM.since, query.since);
   if (query.submittedBy) params.set(RUN_PARAM.submittedBy, query.submittedBy);

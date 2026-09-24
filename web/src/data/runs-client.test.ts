@@ -107,16 +107,6 @@ describe("runQueryString", () => {
     });
   });
 
-  it("sends evaluation configuration status as a server-side filter", () => {
-    const params = new URLSearchParams(runQueryString({
-      gradedOnly: true,
-      evaluationConfigurationResolved: false,
-    }));
-
-    expect(params.get("graded_only")).toBe("true");
-    expect(params.get("evaluation_configuration_resolved")).toBe("false");
-  });
-
   it("clamps the window to the server's own page ceiling", () => {
     const params = new URLSearchParams(runQueryString({ limit: 5_000 }));
     expect(params.get("limit")).toBe(String(MAX_RUN_PAGE));

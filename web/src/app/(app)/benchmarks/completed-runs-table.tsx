@@ -12,7 +12,9 @@ function targetLabel(
   const resolvedTargets = new Set(configurations.map(key));
   const labels = [...new Set(configurations.map(value))];
   for (const target of submitted?.split(" + ") ?? []) {
-    if (target && !resolvedTargets.has(target) && !labels.includes(target)) {
+    const routedTarget = target.includes("/") ? target.slice(target.indexOf("/") + 1) : target;
+    const alreadyResolved = resolvedTargets.has(target) || resolvedTargets.has(routedTarget);
+    if (target && !alreadyResolved && !labels.includes(target)) {
       labels.push(target);
     }
   }

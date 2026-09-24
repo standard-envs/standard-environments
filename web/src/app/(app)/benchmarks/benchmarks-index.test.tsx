@@ -184,10 +184,45 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("0 scored runs")).toBeInTheDocument();
   });
 
-  it("opens every completed graded run inline with configured metadata", async () => {
+  it("keeps complete snapshot rankings separate from completed run activity", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    const comparablePage: runsApi.RunPage = {
+    const leaderboardPage: datasetApi.DatasetLeaderboardPage = {
+      total: 1,
+      limit: 20,
+      offset: 0,
+      taskCount: 480,
+      items: [{
+        configuration: {
+          digest: `sha256:${"a".repeat(64)}`,
+          modelProvider: "openai",
+          modelName: "gpt-5.5",
+          modelQuantization: "fp8",
+          harness: "codex",
+          harnessVersion: "1.2.3",
+          reasoningEffort: "xhigh",
+          agentOptions: { max_turns: 12 },
+          judge: {
+            backend: "codex",
+            model: "gpt-5.2",
+            effort: "high",
+            modelQuantization: null,
+          },
+        },
+        roundNumber: 1,
+        score: 0.73,
+        completedAt: "2026-09-22T10:00:00Z",
+        taskCount: 480,
+        costUsd: 18.5,
+        costCoveredTasks: 470,
+        runtimeSeconds: 3600,
+        runtimeCoveredTasks: 480,
+        attemptCount: 482,
+        importedTaskCount: 0,
+      }],
+    };
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(leaderboardPage);
+    const activityPage: runsApi.RunPage = {
       total: 22,
       limit: 20,
       offset: 0,
@@ -206,94 +241,66 @@ describe("BenchmarksPage", () => {
           trialIds: ["a9e0665a-8b89-48f0-9d46-15ae31c9f440"],
           evaluationConfigurationUnresolvedCount: 0,
         }),
+        completedRun(),
       ],
     };
-    const unresolvedPage: runsApi.RunPage = {
-      total: 1,
-      limit: 20,
-      offset: 0,
-      items: [completedRun({
-        evaluationConfigurations: [{
-          digest: `sha256:${"a".repeat(64)}`,
-          modelProvider: "openai",
-          modelName: "gpt-5.5",
-          modelQuantization: null,
-          harness: "codex",
-          harnessVersion: "1.0.0",
-          reasoningEffort: "high",
-          agentOptions: {},
-          judge: {
-            backend: "codex",
-            model: "gpt-5.5",
-            effort: "provider_default",
-            modelQuantization: null,
-          },
-        }],
-      })],
-    };
-    const leaderboard = vi.spyOn(runsApi, "fetchRuns").mockImplementation(
-      async (query) => ({
-        ...(query?.evaluationConfigurationResolved
-          ? comparablePage
-          : unresolvedPage),
-        offset: query?.offset ?? 0,
-      }),
+    const activity = vi.spyOn(runsApi, "fetchRuns").mockImplementation(
+      async (query) => ({ ...activityPage, offset: query?.offset ?? 0 }),
     );
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
-    expect(
-      await screen.findByRole("table", {
-        name: "Runs with unresolved configuration — not comparable",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("table", { name: "Comparable completed graded runs" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("high + xhigh")).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Completed graded run activity" })).toBeInTheDocument();
+    expect(screen.getByText("0.730")).toBeInTheDocument();
+    expect(screen.getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
+    expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
+    expect(screen.getByText("max_turns=12")).toBeInTheDocument();
+    expect(screen.getByText("1–1 of 1 complete snapshots")).toBeInTheDocument();
     expect(screen.getByText("provider default")).toBeInTheDocument();
-    expect(screen.getByText("openai/gpt-5.5")).toBeInTheDocument();
     expect(screen.getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
     expect(screen.getByText("apex-agents/world131-ib-05")).toBeInTheDocument();
     expect(screen.getByText("$18.50")).toBeInTheDocument();
     expect(screen.getByText("60m 0s")).toBeInTheDocument();
-    expect(screen.getByText("1–1 of 22")).toBeInTheDocument();
-    expect(screen.getByText("1–1 of 1")).toBeInTheDocument();
+    expect(screen.getByText("1–2 of 22")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Next comparable" }));
-    await vi.waitFor(() => expect(leaderboard).toHaveBeenLastCalledWith(
+    await user.click(screen.getByRole("button", { name: "Next activity" }));
+    await vi.waitFor(() => expect(activity).toHaveBeenLastCalledWith(
       expect.objectContaining({
         dataset: APEX_AGENTS.id,
         gradedOnly: true,
-        evaluationConfigurationResolved: true,
-        sort: "reward",
+        sort: "submitted_at",
         order: "desc",
         limit: 20,
         offset: 20,
       }),
       expect.anything(),
     ));
-    expect(await screen.findByText("21–21 of 22")).toBeInTheDocument();
+    expect(await screen.findByText("21–22 of 22")).toBeInTheDocument();
   });
 
   it("shows the compatibility fallback when the leaderboard route is absent", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(undefined);
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(undefined);
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
 
-    expect(await screen.findByText("Comparable completed graded runs unavailable.")).toBeInTheDocument();
-    expect(screen.getByText("Runs with unresolved configuration — not comparable unavailable.")).toBeInTheDocument();
+    expect(await screen.findByText("Leaderboard unavailable.")).toBeInTheDocument();
+    expect(screen.getByText("Completed graded run activity unavailable.")).toBeInTheDocument();
   });
 
   it("shows a leaderboard request error inline", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(runsApi, "fetchRuns").mockRejectedValue(
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockRejectedValue(
       new Error("leaderboard failed"),
+    );
+    vi.spyOn(runsApi, "fetchRuns").mockRejectedValue(
+      new Error("activity failed"),
     );
 
     renderPage();
@@ -301,6 +308,7 @@ describe("BenchmarksPage", () => {
 
     expect(await screen.findAllByRole("alert")).toHaveLength(2);
     expect(screen.getAllByRole("alert")[0]).toHaveTextContent("leaderboard failed");
+    expect(screen.getAllByRole("alert")[1]).toHaveTextContent("activity failed");
   });
 
   it("uses the server total instead of the number of loaded cards", async () => {
@@ -453,6 +461,7 @@ describe("BenchmarksPage", () => {
 
     expect(await screen.findByText("GET /datasets")).toBeInTheDocument();
     expect(screen.getByText("derived")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show leaderboard" })).not.toBeInTheDocument();
   });
 
   it("reports a failure as an alert rather than an empty index", async () => {

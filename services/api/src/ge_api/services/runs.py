@@ -40,7 +40,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import ValidationError
-from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
 
@@ -64,12 +64,10 @@ from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_rewar
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_core.models.credential import CredentialProvider
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
-from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -464,120 +462,6 @@ def _order_by(
     return [directed.nullslast(), JobSubmission.job_id.desc()]
 
 
-def _json_object_has_only_keys(
-    value: Any, allowed: Sequence[str]
-) -> sa.ColumnElement[bool]:
-    object_value = sa.case(
-        (sa.func.jsonb_typeof(value) == "object", value),
-        else_=sa.cast(sa.literal("{}"), JSONB),
-    )
-    keys = (
-        sa.select(sa.func.jsonb_object_keys(object_value).label("key"))
-        .correlate(Trial)
-        .subquery()
-    )
-    return sa.and_(
-        sa.func.jsonb_typeof(value) == "object",
-        ~sa.exists(
-            sa.select(1)
-            .select_from(keys)
-            .where(keys.c.key.not_in(allowed))
-            .correlate(Trial)
-        ),
-    )
-
-
-def _json_string(value: sa.ColumnElement[Any]) -> sa.ColumnElement[bool]:
-    return sa.func.jsonb_typeof(value) == "string"
-
-
-def _optional_json_string(document: Any, key: str) -> sa.ColumnElement[bool]:
-    value = document[key]
-    return sa.or_(
-        ~document.has_key(key),  # noqa: W601 - PostgreSQL JSONB key existence
-        sa.func.jsonb_typeof(value).in_(("null", "string")),
-    )
-
-
-def _resolved_evaluation_configuration(trial: type[Trial]) -> sa.ColumnElement[bool]:
-    """Match the structural validation used by EvaluationConfigurationRead."""
-    document = trial.evaluation_config
-    judge = document["judge"]
-    source_values = [source.value for source in CredentialSource]
-    provider_values = [provider.value for provider in CredentialProvider]
-    judge_source = judge["credential_source"]
-    judge_provider = judge["credential_provider"]
-
-    valid = sa.and_(
-        trial.evaluation_config_digest.op("~")(r"^sha256:[0-9a-f]{64}$"),
-        _json_object_has_only_keys(
-            document,
-            (
-                "model_provider",
-                "model_name",
-                "model_quantization",
-                "harness",
-                "harness_version",
-                "reasoning_effort",
-                "agent_options",
-                "credential_source",
-                "environment",
-                "judge",
-            ),
-        ),
-        *(
-            _json_string(document[field])
-            for field in (
-                "model_provider",
-                "model_name",
-                "harness",
-                "harness_version",
-                "reasoning_effort",
-            )
-        ),
-        document["credential_source"].astext.in_(source_values),
-        _optional_json_string(document, "model_quantization"),
-        sa.or_(
-            ~document.has_key("agent_options"),  # noqa: W601
-            sa.func.jsonb_typeof(document["agent_options"]) == "object",
-        ),
-        sa.or_(
-            ~document.has_key("environment"),  # noqa: W601
-            sa.func.jsonb_typeof(document["environment"]) == "object",
-        ),
-        _json_object_has_only_keys(
-            judge,
-            (
-                "backend",
-                "model",
-                "effort",
-                "model_quantization",
-                "credential_source",
-                "credential_provider",
-            ),
-        ),
-        *(_json_string(judge[field]) for field in ("backend", "model", "effort")),
-        _optional_json_string(judge, "model_quantization"),
-        sa.or_(
-            ~judge.has_key("credential_source"),  # noqa: W601
-            sa.func.jsonb_typeof(judge_source) == "null",
-            sa.and_(
-                _json_string(judge_source),
-                judge_source.astext.in_(source_values),
-            ),
-        ),
-        sa.or_(
-            ~judge.has_key("credential_provider"),  # noqa: W601
-            sa.func.jsonb_typeof(judge_provider) == "null",
-            sa.and_(
-                _json_string(judge_provider),
-                judge_provider.astext.in_(provider_values),
-            ),
-        ),
-    )
-    return valid.is_(True)
-
-
 async def list_runs(
     session: AsyncSession,
     principal: Principal,
@@ -587,7 +471,6 @@ async def list_runs(
     dataset_id: UUID | None = None,
     grouped: bool | None = None,
     graded_only: bool = False,
-    evaluation_configuration_resolved: bool | None = None,
     agent: str | None = None,
     submitted_by: str | None = None,
     q: str | None = None,
@@ -619,36 +502,6 @@ async def list_runs(
     ]
     if graded_only:
         conditions.append(completed_graded_run())
-    if evaluation_configuration_resolved is not None:
-        has_authoritative_trials = (
-            sa.exists()
-            .where(
-                sa.and_(
-                    Trial.job_id == JobSubmission.job_id,
-                    authoritative_trial(Trial),
-                )
-            )
-            .correlate(JobSubmission)
-        )
-        unresolved_configuration = (
-            sa.exists()
-            .where(
-                sa.and_(
-                    Trial.job_id == JobSubmission.job_id,
-                    authoritative_trial(Trial),
-                    sa.or_(
-                        Trial.evaluation_config_digest.is_(None),
-                        ~_resolved_evaluation_configuration(Trial),
-                    ),
-                )
-            )
-            .correlate(JobSubmission)
-        )
-        conditions.append(
-            sa.and_(has_authoritative_trials, ~unresolved_configuration)
-            if evaluation_configuration_resolved
-            else unresolved_configuration
-        )
     if not include_purged:
         # 455: a purged run's files are gone; it is listed only when asked for.
         conditions.append(JobSubmission.purged_at.is_(None))
