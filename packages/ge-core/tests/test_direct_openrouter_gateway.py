@@ -4,6 +4,7 @@ credential reach the live platform catalog through the one fetch path."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -298,3 +299,19 @@ def test_every_catalog_bounds_prices_with_the_one_port_quantizer() -> None:
     assert bound_price(quoted) == expected
     assert _rate(str(quoted)) == expected
     assert _per_token(str(quoted * 1_000_000)) == expected
+
+
+async def test_a_replaced_secret_misses_the_credentials_cached_catalog() -> None:
+    """Editing a credential's key keeps its id; the cache must follow the ref."""
+    transport = _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes())
+    store = _SecretStore()
+    gateway = _gateway(transport, secret_store=store)
+    old = _credential()
+    new = dataclasses.replace(old, secret_ref="vault/replaced")
+
+    await gateway.list_models(old, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await gateway.list_models(new, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await gateway.list_models(new, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert len(transport.calls) == 2
+    assert store.gets == ["vault/ref", "vault/replaced"]

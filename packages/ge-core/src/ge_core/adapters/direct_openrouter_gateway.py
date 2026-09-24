@@ -403,6 +403,13 @@ def _ceiling_float(value: Decimal) -> float:
     return result
 
 
+def _credential_key(credential: ModelCredentialRef | None) -> object:
+    """Cache identity: the ref too, since an edited credential keeps its id."""
+    if credential is None:
+        return None
+    return (credential.credential_id, credential.secret_ref)
+
+
 class DirectOpenRouterGateway(ModelGateway):
     def __init__(
         self,
@@ -460,10 +467,7 @@ class DirectOpenRouterGateway(ModelGateway):
                 credential, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             )
         try:
-            key = (
-                self._endpoint(),
-                credential.credential_id if credential is not None else None,
-            )
+            key = (self._endpoint(), _credential_key(credential))
         except _Failure as exc:
             return self._unavailable(credential, exc.reason)
         now = self._clock()
@@ -515,7 +519,7 @@ class DirectOpenRouterGateway(ModelGateway):
                     f"{selected.harness}/{selected.provider_model_id}"
                 )
         endpoint = self._endpoint()
-        key = (endpoint, credential.credential_id)
+        key = (endpoint, _credential_key(credential))
         cached = self._cache.get(key)
         now = self._clock()
         catalog = (
