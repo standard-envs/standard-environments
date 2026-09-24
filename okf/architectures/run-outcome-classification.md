@@ -393,8 +393,9 @@ ordered by best grade for review. It includes task, model, harness, reasoning,
 configuration status, grade, trials, cost, runtime, date, and trial links. The
 `evaluation_configuration_resolved` filter separates resolved and unresolved
 run populations in the database before each population is independently sorted
-and paginated. Rows with unresolved evaluation configuration are marked not
-comparable and shown in a separate table. This is distinct from the strict community
+and paginated; missing required identity keys count as unresolved. Rows with
+unresolved evaluation configuration are marked not comparable and shown in a
+separate table. This is distinct from the strict community
 leaderboard endpoint, whose complete-publication and comparable-identity rules
 remain unchanged.
 

@@ -826,6 +826,54 @@ async def test_configuration_status_filter_precedes_run_pagination(
     assert not_comparable["items"][0]["evaluation_configuration_unresolved_count"] == 2
 
 
+async def test_missing_required_configuration_key_is_only_unresolved(
+    client, session, users
+) -> None:
+    task = await _task(
+        session,
+        name="missing-model-config",
+        visibility=TaskVisibility.PRIVATE,
+        contributor_id=RUNNER,
+    )
+    job = await _run(
+        session, task=task, submitted_by=RUNNER, status=RunStatus.SUCCEEDED
+    )
+    await _stats(session, job, cost_usd=1.0)
+    trial = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.7},
+    )
+    assert trial.evaluation_config is not None
+    trial.evaluation_config = {
+        key: value
+        for key, value in trial.evaluation_config.items()
+        if key != "model_name"
+    }
+    await session.flush()
+
+    base_filter = f"status=succeeded&task_id={task.task_id}&limit=10"
+    all_runs = await _page(client, RUNNER, f"?{base_filter}")
+    comparable = await _page(
+        client,
+        RUNNER,
+        f"?{base_filter}&evaluation_configuration_resolved=true",
+    )
+    unresolved = await _page(
+        client,
+        RUNNER,
+        f"?{base_filter}&evaluation_configuration_resolved=false",
+    )
+
+    assert all_runs["total"] == 1
+    assert comparable["total"] == 0
+    assert unresolved["total"] == 1
+    assert unresolved["items"][0]["job_id"] == str(job.job_id)
+    assert unresolved["items"][0]["evaluation_configuration_unresolved_count"] == 1
+
+
 async def test_the_row_names_its_task(client, corpus) -> None:
     """A runs table with no task column is a list of opaque ids."""
     row = _row(await _page(client, RUNNER), corpus["own_failed"])

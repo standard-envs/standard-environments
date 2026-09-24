@@ -508,7 +508,7 @@ def _resolved_evaluation_configuration(trial: type[Trial]) -> sa.ColumnElement[b
     judge_source = judge["credential_source"]
     judge_provider = judge["credential_provider"]
 
-    return sa.and_(
+    valid = sa.and_(
         trial.evaluation_config_digest.op("~")(r"^sha256:[0-9a-f]{64}$"),
         _json_object_has_only_keys(
             document,
@@ -575,6 +575,7 @@ def _resolved_evaluation_configuration(trial: type[Trial]) -> sa.ColumnElement[b
             ),
         ),
     )
+    return valid.is_(True)
 
 
 async def list_runs(
