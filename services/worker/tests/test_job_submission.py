@@ -5451,3 +5451,73 @@ async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
         masked = scrub(f"agent printed {injected} then {replacement}")
         assert injected not in masked
         assert replacement not in masked
+
+
+async def test_an_uncertified_capture_skips_the_live_preview(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Revoking erases the launch capture; a preview is best-effort, so it is
+    skipped rather than published through a scrubber missing those values."""
+    from ge_api.db.tables import JobCredential
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "uncertified-capture-data",
+        storage=bundle_storage,
+    )
+    injected = "Unc3rtKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="revoked mid-run",
+        secret=injected,
+        salt="uncertified-capture-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        job.job_id,
+        [injected],
+        credential_ids=(credential.credential_id,),
+    )
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_materials,
+    )
+
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        )
+    assert await service._live_preview_scrubber(session, job) is None
+    # The terminal path keeps its pre-capture behaviour: the uncertified capture
+    # adds nothing, and the scrubber still builds from what the vault holds.
+    _, terminal_scrub, _ = await service._credential_provenance(session, job)
+    assert "[redacted" in terminal_scrub("key sk-ant-api03-" + "Zq7Wm2p" * 8)
