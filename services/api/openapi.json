@@ -10912,6 +10912,13 @@
             ],
             "title": "Purged At"
           },
+          "reasoning_efforts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoning Efforts",
+            "type": "array"
+          },
           "redacted": {
             "default": false,
             "title": "Redacted",
