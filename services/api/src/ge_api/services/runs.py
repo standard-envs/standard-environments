@@ -40,7 +40,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import ValidationError
-from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
 
@@ -487,9 +487,12 @@ def _order_by(
 def _json_object_has_only_keys(
     value: Any, allowed: Sequence[str]
 ) -> sa.ColumnElement[bool]:
+    object_value = sa.case(
+        (sa.func.jsonb_typeof(value) == "object", value),
+        else_=sa.cast(sa.literal("{}"), JSONB),
+    )
     keys = (
-        sa.select(sa.func.jsonb_object_keys(value).label("key"))
-        .where(sa.func.jsonb_typeof(value) == "object")
+        sa.select(sa.func.jsonb_object_keys(object_value).label("key"))
         .correlate(Trial)
         .subquery()
     )

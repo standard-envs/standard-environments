@@ -795,6 +795,14 @@ async def test_configuration_status_filter_precedes_run_pagination(
         **unresolved.evaluation_config,
         "unexpected_future_field": "not yet supported",
     }
+    scalar = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.6},
+    )
+    scalar.evaluation_config = ["malformed persisted document"]
     await session.flush()
 
     base_filter = f"status=succeeded&task_id={task.task_id}&sort=reward&limit=1"
@@ -814,7 +822,7 @@ async def test_configuration_status_filter_precedes_run_pagination(
     assert comparable["total"] == 0
     assert not_comparable["total"] == 1
     assert not_comparable["items"][0]["job_id"] == str(job.job_id)
-    assert not_comparable["items"][0]["evaluation_configuration_unresolved_count"] == 1
+    assert not_comparable["items"][0]["evaluation_configuration_unresolved_count"] == 2
 
 
 async def test_the_row_names_its_task(client, corpus) -> None:
