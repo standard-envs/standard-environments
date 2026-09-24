@@ -207,6 +207,25 @@ async def test_ensure_ready_refuses_an_image_that_still_bakes_code(
         await runner.ensure_ready()
 
 
+async def test_an_unreadable_registry_does_not_skip_the_next_contract_check(
+    tmp_path, monkeypatch
+):
+    """A registry outage fails open for that call only; the next
+    `ensure_ready()` still refuses an image built for another toolchain."""
+    runner = _ensure_ready_runner(tmp_path)
+    replies = iter([None, _current(**{REQUIREMENTS_LABEL: "0" * 16})])
+
+    async def fake_read(images, image):
+        return next(replies)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels", fake_read
+    )
+    await runner.ensure_ready()
+    with pytest.raises(ValueError, match="runner_image_behind_contract"):
+        await runner.ensure_ready()
+
+
 async def test_read_runner_image_labels_returns_the_raw_label_dict():
     async def fetch(url):
         return json.dumps(

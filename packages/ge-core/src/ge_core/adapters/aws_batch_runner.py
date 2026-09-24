@@ -287,7 +287,8 @@ class AwsBatchRunner:
             ]
             if mismatches:
                 raise ValueError("; ".join(mismatches))
-            self._image_checked = True
+            # An unreadable registry fails open for this call only.
+            self._image_checked = None not in labels_by_digest.values()
 
     async def _surface_runner_image_provenance(
         self, by_digest: dict[str, dict[str, str] | None]
