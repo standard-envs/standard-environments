@@ -12,7 +12,6 @@ import pytest
 
 from ge_core.adapters.npm_releases import (
     MAX_PACKUMENT_BYTES,
-    NpmRelease,
     fetch_npm_packument,
     stable_npm_releases,
 )
@@ -93,22 +92,6 @@ def test_an_unadmitted_version_without_a_publish_time_is_ignored() -> None:
         "time": {"1.0.1": "2026-09-01T00:00:00.000Z"},
     }
     assert [r.version for r in stable_npm_releases(payload, row=row)] == ["1.0.1"]
-
-
-def test_a_non_string_deprecated_field_is_not_a_deprecation() -> None:
-    row = HARNESS_RELEASES["codex"]
-    payload = {
-        "versions": {"1.0.0": {"deprecated": False}},
-        "time": {"1.0.0": "2026-01-01T00:00:00.000Z"},
-    }
-    releases = stable_npm_releases(payload, row=row)
-    assert releases == [
-        NpmRelease(
-            version="1.0.0",
-            published_at=datetime(2026, 1, 1, tzinfo=UTC),
-            deprecated=False,
-        )
-    ]
 
 
 @pytest.mark.parametrize("payload", [None, [], "not-a-packument", 42])
@@ -247,3 +230,14 @@ async def test_a_trickled_packument_hits_the_total_deadline(monkeypatch) -> None
             await asyncio.wait_for(
                 fetch_npm_packument("@openai/codex", http=http), timeout=5
             )
+
+
+@pytest.mark.parametrize("deprecated", [False, None, 3, ["x"]])
+def test_a_malformed_deprecation_field_rejects_the_listing(deprecated: object) -> None:
+    """Codex, PR 489: a corrupt field must not re-enable a withdrawn release."""
+    payload = {
+        "versions": {"1.0.0": {"deprecated": deprecated}},
+        "time": {"1.0.0": "2026-09-01T00:00:00.000Z"},
+    }
+    with pytest.raises(ValueError, match="deprecation"):
+        stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])

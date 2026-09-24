@@ -9,7 +9,7 @@ tags:
   - agent-harness
   - harness-versions
   - catalog
-timestamp: "2026-09-24T09:00:00Z"
+timestamp: "2026-09-24T14:00:00Z"
 status: draft
 sources:
   - resource: "packages/ge-core/src/ge_core/harbor/harness_releases.py"
@@ -19,8 +19,8 @@ sources:
   - resource: "services/api/scripts/sync_harness_releases.py"
 verified:
   by: "controller"
-  at: "2026-09-24T09:00:00Z"
-  method: "harness versions PR 489 review 3 (2026-09-24): fetch_npm_packument now has a 120-second total deadline (FETCH_DEADLINE_SECONDS) around the stream; sentence added; npm test red then green. Earlier: harness versions PR 489 review 2 (2026-09-24): fetch order uses the database clock (clock_timestamp), a listing with non-object metadata or a naive publish time is refused, an empty deprecated message counts as live, and the fetch checks the size cap before buffering a chunk. Three sentences updated; npm and sync tests red then green. Earlier: harness versions PR 489 review (2026-09-24): the sync refuses a listing with an admitted version lacking a publish time, serializes per harness with an advisory lock and skips a stale fetch (last_seen_at is now the fetch time), and the script disposes the engine inside run(). Refreshing it section updated; npm, sync and script tests red then green. Earlier: harness versions layer 1 (2026-09-23): written against the registry, npm adapter, table, migration 463a1b2c3d4e, sync service and script as committed; test_harness_releases.py, test_npm_releases.py and test_harness_releases_sync.py green on a fresh ge_test database."
+  at: "2026-09-24T14:00:00Z"
+  method: "harness versions PR 489 review 4 (2026-09-24): a present non-string deprecated field now rejects the listing; sentence updated; npm test red then green (the superseded non-string-is-live test removed). Earlier: harness versions PR 489 review 3 (2026-09-24): fetch_npm_packument now has a 120-second total deadline (FETCH_DEADLINE_SECONDS) around the stream; sentence added; npm test red then green. Earlier: harness versions PR 489 review 2 (2026-09-24): fetch order uses the database clock (clock_timestamp), a listing with non-object metadata or a naive publish time is refused, an empty deprecated message counts as live, and the fetch checks the size cap before buffering a chunk. Three sentences updated; npm and sync tests red then green. Earlier: harness versions PR 489 review (2026-09-24): the sync refuses a listing with an admitted version lacking a publish time, serializes per harness with an advisory lock and skips a stale fetch (last_seen_at is now the fetch time), and the script disposes the engine inside run(). Refreshing it section updated; npm, sync and script tests red then green. Earlier: harness versions layer 1 (2026-09-23): written against the registry, npm adapter, table, migration 463a1b2c3d4e, sync service and script as committed; test_harness_releases.py, test_npm_releases.py and test_harness_releases_sync.py green on a fresh ge_test database."
   status: pass
 stale_after: "2027-03-23"
 related:
@@ -60,4 +60,4 @@ Installers splice the version into shell unquoted, so `HarnessRelease.admits()` 
 
 ## Refreshing it
 
-`services/api/scripts/sync_harness_releases.py` syncs every row from `registry.npmjs.org`, keeping only versions the row admits, which drops alpha, nightly, preview and per-platform builds. Each download is capped at 64 MB and 120 seconds in total, since HTTPX's own timeout is per read. Each harness syncs in its own transaction; an empty or failed listing, or one where an admitted version has non-object metadata or no timezone-aware publish time, leaves that harness's rows untouched, and the script exits non-zero naming it. Overlapping syncs take a per-harness advisory lock, `last_seen_at` records when the applied body was fetched by the database clock, and a sync whose fetch began before the last applied one changes nothing. Nothing on the launch path waits for the sync. Where the scheduled run lives is not decided yet.
+`services/api/scripts/sync_harness_releases.py` syncs every row from `registry.npmjs.org`, keeping only versions the row admits, which drops alpha, nightly, preview and per-platform builds. Each download is capped at 64 MB and 120 seconds in total, since HTTPX's own timeout is per read. Each harness syncs in its own transaction; an empty or failed listing, or one where an admitted version has non-object metadata, a non-string `deprecated` field, or no timezone-aware publish time, leaves that harness's rows untouched, and the script exits non-zero naming it. Overlapping syncs take a per-harness advisory lock, `last_seen_at` records when the applied body was fetched by the database clock, and a sync whose fetch began before the last applied one changes nothing. Nothing on the launch path waits for the sync. Where the scheduled run lives is not decided yet.

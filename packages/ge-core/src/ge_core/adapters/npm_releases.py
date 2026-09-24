@@ -85,12 +85,14 @@ def stable_npm_releases(payload: object, *, row: HarnessRelease) -> list[NpmRele
                 f"{row.package} {version} has no valid publish time"
             ) from None
         # `npm deprecate <pkg>@<v> ""` undeprecates by writing an empty message.
-        deprecation = meta.get("deprecated")
+        deprecation = meta.get("deprecated", "")
+        if not isinstance(deprecation, str):
+            raise ValueError(f"{row.package} {version} has an invalid deprecation")
         releases.append(
             NpmRelease(
                 version=version,
                 published_at=published_at,
-                deprecated=isinstance(deprecation, str) and deprecation != "",
+                deprecated=deprecation != "",
             )
         )
     return releases
