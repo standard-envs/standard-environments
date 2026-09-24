@@ -2236,14 +2236,24 @@ class SpendLimitRead(BaseModel):
     max_spend_per_run_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
-class UserCredentialRename(BaseModel):
-    """Rename a stored credential. The only field this credential exposes for
-    editing after registration -- see `services.credentials.rename_credential`
-    for why: the secret itself is one-way, `register` then `revoke`, never
-    `update`.
-    """
+class UserCredentialUpdate(BaseModel):
+    """Rename a stored credential, replace its secret, or both; a field left
+    out is kept. Provider and kind are fixed: a different pair is a new credential."""
 
-    label: str = Field(min_length=1, max_length=120)
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=120)
+    secret: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def some_field_was_set(self) -> UserCredentialUpdate:
+        if not self.model_fields_set:
+            raise ValueError("nothing to change")
+        if "label" in self.model_fields_set and self.label is None:
+            raise ValueError("label cannot be cleared")
+        if "secret" in self.model_fields_set and self.secret is None:
+            raise ValueError("secret cannot be cleared")
+        return self
 
 
 # --------------------------------------------------------------------------

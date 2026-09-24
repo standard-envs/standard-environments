@@ -4991,3 +4991,250 @@ async def test_a_refresh_staged_before_a_replace_does_not_overwrite_it(
         await _publish_credential_refresh(session, secret_store, staged)
 
     assert await secret_store.get(credential.secret_ref) == fresh
+
+
+async def _accept_probe(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    seen: list[str] = []
+
+    async def validate(provider, kind, secret, store):
+        seen.append(secret)
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    return seen
+
+
+async def _cheaperinference(client, headers, secret: str) -> dict:
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="cheaperinference", kind="api_key", label="CI", secret=secret
+        ),
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+async def test_patch_replaces_the_label_and_secret_in_one_request(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    before = (
+        await client.post("/settings/credentials", json=_body(), headers=headers)
+    ).json()
+    new_secret = "sk-ant-oat01-" + "Hy5_Lp9" * 8
+
+    edited = await client.patch(
+        f"/settings/credentials/{before['credential_id']}",
+        json={"label": "rotated subscription", "secret": new_secret},
+        headers=headers,
+    )
+
+    assert edited.status_code == 200, edited.text
+    after = edited.json()
+    assert after["label"] == "rotated subscription"
+    assert after["credential_id"] == before["credential_id"]
+    assert after["fingerprint"] != before["fingerprint"]
+    assert after["hint"] != before["hint"]
+    assert new_secret not in edited.text
+
+
+async def test_patch_with_a_short_secret_is_the_scrubber_refusal(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    before = (
+        await client.post("/settings/credentials", json=_body(), headers=headers)
+    ).json()
+
+    refused = await client.patch(
+        f"/settings/credentials/{before['credential_id']}",
+        json={"secret": "12345"},
+        headers=headers,
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert "scrubber" in refused.json()["detail"].lower()
+    current = await client.get(
+        f"/settings/credentials/{before['credential_id']}", headers=headers
+    )
+    assert current.json()["hint"] == before["hint"]
+
+
+async def test_patch_probes_a_gateway_key_before_replacing_it(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = as_user(users["contributor"])
+    seen = await _accept_probe(monkeypatch)
+    before = await _cheaperinference(client, headers, "ci-key-before-probe-A9x_Kd3")
+
+    async def reject(*args, **kwargs):
+        raise CredentialUnusable("CheaperInference rejected this API key")
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", reject)
+    rejected = await client.patch(
+        f"/settings/credentials/{before['credential_id']}",
+        json={"secret": "ci-key-the-provider-rejects-Qw8Ex2m"},
+        headers=headers,
+    )
+
+    async def unavailable(*args, **kwargs):
+        raise CredentialValidationUnavailable("validation is temporarily unavailable")
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", unavailable
+    )
+    outage = await client.patch(
+        f"/settings/credentials/{before['credential_id']}",
+        json={"secret": "ci-key-during-a-provider-outage-Zq7Wm2p"},
+        headers=headers,
+    )
+
+    assert seen == ["ci-key-before-probe-A9x_Kd3"]
+    assert rejected.status_code == 422, rejected.text
+    assert "ci-key-the-provider-rejects" not in rejected.text
+    assert outage.status_code == 503, outage.text
+    current = await client.get(
+        f"/settings/credentials/{before['credential_id']}", headers=headers
+    )
+    assert current.json()["fingerprint"] == before["fingerprint"]
+
+
+async def test_patch_refuses_a_gateway_secret_while_byok_is_disabled(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = as_user(users["contributor"])
+    seen = await _accept_probe(monkeypatch)
+    before = await _cheaperinference(
+        client, headers, "ci-key-before-kill-switch-Hy5_Lp9"
+    )
+    enabled = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        enabled,
+        settings=enabled.settings.model_copy(
+            update={"cheaperinference_byok_enabled": False}
+        ),
+    )
+    try:
+        refused = await client.patch(
+            f"/settings/credentials/{before['credential_id']}",
+            json={"secret": "ci-key-after-kill-switch-Vb4Tn8r"},
+            headers=headers,
+        )
+        renamed = await client.patch(
+            f"/settings/credentials/{before['credential_id']}",
+            json={"label": "still nameable"},
+            headers=headers,
+        )
+    finally:
+        api_app.state.services = enabled
+
+    assert refused.status_code == 409, refused.text
+    assert "not enabled" in refused.json()["detail"]
+    assert seen == ["ci-key-before-kill-switch-Hy5_Lp9"]
+    assert renamed.status_code == 200, renamed.text
+
+
+async def test_patch_refuses_a_revoked_credential_before_any_provider_call(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = as_user(users["contributor"])
+    await _accept_probe(monkeypatch)
+    before = await _cheaperinference(client, headers, "ci-key-before-revoke-Kd3Qw8E")
+    await client.delete(
+        f"/settings/credentials/{before['credential_id']}", headers=headers
+    )
+
+    async def must_not_probe(*args, **kwargs):
+        raise AssertionError("a revoked credential reached the provider probe")
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", must_not_probe
+    )
+    refused = await client.patch(
+        f"/settings/credentials/{before['credential_id']}",
+        json={"secret": "ci-key-after-revoke-Tn8rVb4"},
+        headers=headers,
+    )
+
+    assert refused.status_code == 409, refused.text
+
+
+async def test_patch_refuses_another_live_credentials_secret(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    edited = (
+        await client.post(
+            "/settings/credentials", json=_body(label="A"), headers=headers
+        )
+    ).json()
+    other_secret = "sk-ant-oat01-" + "Mw2pZq7" * 8
+    await client.post(
+        "/settings/credentials",
+        json=_body(label="B", secret=other_secret),
+        headers=headers,
+    )
+
+    refused = await client.patch(
+        f"/settings/credentials/{edited['credential_id']}",
+        json={"secret": other_secret},
+        headers=headers,
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "'B'" in refused.json()["detail"]
+
+
+async def test_patch_scopes_a_secret_replace_to_the_owner(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    created = (
+        await client.post(
+            "/settings/credentials", json=_body(), headers=as_user(users["contributor"])
+        )
+    ).json()
+    new_secret = "sk-ant-oat01-" + "Lp9Hy5_" * 8
+
+    foreign = await client.patch(
+        f"/settings/credentials/{created['credential_id']}",
+        json={"secret": new_secret},
+        headers=as_user(users["admin"]),
+    )
+    missing = await client.patch(
+        f"/settings/credentials/{uuid4()}",
+        json={"secret": new_secret},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert foreign.status_code == 403, foreign.text
+    assert missing.status_code == 404, missing.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"provider": "openai"}, {"label": None}, {"secret": None}],
+    ids=["empty", "provider", "null-label", "null-secret"],
+)
+async def test_patch_refuses_a_body_that_changes_nothing_editable(
+    client: httpx.AsyncClient, users: dict[str, str], body: dict
+) -> None:
+    headers = as_user(users["contributor"])
+    created = (
+        await client.post("/settings/credentials", json=_body(), headers=headers)
+    ).json()
+
+    refused = await client.patch(
+        f"/settings/credentials/{created['credential_id']}", json=body, headers=headers
+    )
+
+    assert refused.status_code == 422, refused.text

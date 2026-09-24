@@ -14710,20 +14710,37 @@
         "title": "UserCredentialRead",
         "type": "object"
       },
-      "UserCredentialRename": {
-        "description": "Rename a stored credential. The only field this credential exposes for\nediting after registration -- see `services.credentials.rename_credential`\nfor why: the secret itself is one-way, `register` then `revoke`, never\n`update`.",
+      "UserCredentialUpdate": {
+        "additionalProperties": false,
+        "description": "Rename a stored credential, replace its secret, or both; a field left\nout is kept. Provider and kind are fixed: a different pair is a new credential.",
         "properties": {
           "label": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Label",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
           }
         },
-        "required": [
-          "label"
-        ],
-        "title": "UserCredentialRename",
+        "title": "UserCredentialUpdate",
         "type": "object"
       },
       "ValidationError": {
@@ -20202,8 +20219,8 @@
         ]
       },
       "patch": {
-        "description": "Change the display name. **The name is the only thing this can touch.**\n\n`UserCredentialRename` carries one field and there is no branch here that\nreaches `services.secrets` -- a rename that could also accept `secret`\nwould turn the one write path that goes through `register_credential`'s\nshape refusals into two, and the second one would be the one nobody\nremembers to gate. Rotating a key is `POST` then `DELETE`, on purpose.\n\nThis exists because a display name is the only part of a credential a\nperson ever needs to correct after the fact: a row named after the script\nthat created it is unreadable to its owner, and until now the only fix was\nrevoke-and-re-register, which throws away the material and the row's\nhistory with it.",
-        "operationId": "renameUserCredential",
+        "description": "Edit in place: the id, default flag and history stay.\n\nA new secret meets every refusal `POST` applies, in the same order.",
+        "operationId": "updateUserCredential",
         "parameters": [
           {
             "in": "path",
@@ -20220,7 +20237,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UserCredentialRename"
+                "$ref": "#/components/schemas/UserCredentialUpdate"
               }
             }
           },
@@ -20248,7 +20265,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Rename one of your own credentials",
+        "summary": "Rename one of your own credentials or replace its secret",
         "tags": [
           "settings"
         ]
