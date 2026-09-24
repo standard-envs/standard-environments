@@ -1342,7 +1342,8 @@ async def replace_credential_secret(
     )
     await session.refresh(credential)
     if credential.revoked_at is not None:
-        raise CredentialUnusable(unusable_reason(credential, CredentialHealth.REVOKED))
+        # A conflict, so a revoke racing the edit answers the router's own 409.
+        raise CredentialConflict(unusable_reason(credential, CredentialHealth.REVOKED))
     _reject_inadmissible_secret(credential.provider, credential.kind, secret)
     printed = await reject_duplicate_credential(
         session,

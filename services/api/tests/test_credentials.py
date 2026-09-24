@@ -4822,7 +4822,12 @@ async def test_resubmitting_the_current_secret_writes_nothing(
 async def test_a_revoked_credential_cannot_be_replaced(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
-    from ge_api.services.credentials import replace_credential_secret
+    """A conflict, so a revoke that races an edit answers 409 like the router's
+    own pre-check does, not a 422."""
+    from ge_api.services.credentials import (
+        CredentialConflict,
+        replace_credential_secret,
+    )
 
     credential = await _anthropic_key(session, secret_store, users)
     await revoke_credential(
@@ -4833,7 +4838,7 @@ async def test_a_revoked_credential_cannot_be_replaced(
     )
     files_before = sorted(p.name for p in secret_store._root.iterdir())
 
-    with pytest.raises(CredentialUnusable):
+    with pytest.raises(CredentialConflict):
         await replace_credential_secret(
             session,
             secret_store,
@@ -5238,3 +5243,39 @@ async def test_patch_refuses_a_body_that_changes_nothing_editable(
     )
 
     assert refused.status_code == 422, refused.text
+
+
+async def test_patch_answers_409_when_a_revoke_races_the_edit(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The router's unlocked read can see the row live; the service's locked
+    re-read sees the revoke, and must answer the same 409."""
+    from ge_api.routers import settings as settings_router
+
+    headers = as_user(users["contributor"])
+    created = (
+        await client.post("/settings/credentials", json=_body(), headers=headers)
+    ).json()
+    await client.delete(
+        f"/settings/credentials/{created['credential_id']}", headers=headers
+    )
+    real_read = settings_router.read_credential
+
+    async def stale_read(*args, **kwargs):
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        credential = await real_read(*args, **kwargs)
+        # What a read before the revoke saw; committed, so nothing flushes it back.
+        set_committed_value(credential, "revoked_at", None)
+        return credential
+
+    monkeypatch.setattr(settings_router, "read_credential", stale_read)
+    raced = await client.patch(
+        f"/settings/credentials/{created['credential_id']}",
+        json={"secret": "sk-ant-oat01-" + "Rc3Race" * 8},
+        headers=headers,
+    )
+
+    assert raced.status_code == 409, raced.text
