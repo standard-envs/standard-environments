@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 import ge_api.services.controlled_taxonomy_backfill as controlled_backfill_module
 from ge_api import cli
@@ -362,6 +363,44 @@ def _update_catalog(
     path.write_text(json.dumps(catalog))
 
 
+async def test_large_resume_exclusion_uses_one_postgres_array_bind(
+    tmp_path,
+) -> None:
+    statements = []
+
+    class Rows:
+        def all(self):
+            return []
+
+    class Session:
+        async def execute(self, statement):
+            statements.append(statement)
+            return Rows()
+
+        async def scalars(self, statement):
+            statements.append(statement)
+            return Rows()
+
+    excluded = tuple(uuid4() for _ in range(40_000))
+
+    report = await backfill_controlled_taxonomy(
+        Session(),
+        storage=object(),
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=1,
+        exclude_task_ids=excluded,
+        include_remaining=False,
+    )
+
+    compiled = statements[0].compile(dialect=postgresql.dialect())
+    assert report.selected == 0
+    assert "!= ALL" in str(compiled)
+    assert compiled.params["controlled_taxonomy_excluded_task_ids"] == list(excluded)
+
+
 async def test_backfill_dry_run_and_apply_make_the_same_decisions(
     session, users, tmp_path
 ) -> None:
@@ -517,6 +556,54 @@ async def test_controlled_backfill_persists_accepted_tasks_once_per_batch(
 
     assert report.classified == 2
     assert calls == [(2, 2, 2)]
+
+
+async def test_retryable_completed_decision_replays_without_another_model_call(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/replay-{uuid4().hex}",
+    )
+    original = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "first-cache",
+        primary=_Classifier(_controlled_response(cost_usd="0.02")),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=1,
+    )
+    replay = replace(original.tasks[0], status="rolled_back")
+    forbidden = _Classifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+
+    resumed = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "resume-cache",
+        primary=forbidden,
+        fallback=forbidden,
+        apply=True,
+        limit=1,
+        resume_tasks=(replay,),
+    )
+    await session.flush()
+
+    assert forbidden.calls == 0
+    assert resumed.classified == 1
+    assert resumed.reused == 1
+    assert resumed.cost_usd == 0
+    run = await session.scalar(
+        sa.select(TaskTaxonomyClassificationRun).where(
+            TaskTaxonomyClassificationRun.task_id == task.task_id,
+            TaskTaxonomyClassificationRun.status == "accepted",
+        )
+    )
+    assert run is not None
+    assert run.cost_usd == Decimal("0.02")
 
 
 async def test_reconciliation_reads_assignments_after_backfill_commit(
@@ -1236,6 +1323,7 @@ async def test_failed_correction_retains_current_assignments(
     assert failed_status.reachable_pending == 0
     assert failed_status.latest_unresolved == 1
     assert failed_status.unresolved_runs == 1
+    assert failed_status.unknown_cost_runs == 1
     assert failed_status.complete is False
 
     accepted_retry = await backfill_controlled_taxonomy(
@@ -1251,6 +1339,7 @@ async def test_failed_correction_retains_current_assignments(
     assert accepted_retry.classified == 1
     accepted_status = await controlled_taxonomy_status(session)
     assert accepted_status.latest_unresolved == 0
+    assert accepted_status.unknown_cost_runs == 1
     assert accepted_status.complete is True
 
 

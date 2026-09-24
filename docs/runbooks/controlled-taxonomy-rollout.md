@@ -58,7 +58,8 @@ uv run ge-ingest controlled-taxonomy-status \
 
 The dated planning snapshot was 100,045 current tasks and 111,998 reachable
 tasks with no `v1` assignments. Those figures are context only. The live status
-output is authoritative.
+output is authoritative. `recorded_cost_usd` is the subtotal of known row costs;
+`unknown_cost_runs` reports rows excluded from that subtotal.
 
 Before the canary, export the legacy scalar values for every benchmark task.
 Keep this file access-controlled beside the rollout evidence and retain its
@@ -94,6 +95,7 @@ classification run and restore the same decision.
 jq -r \
   'select(.type == "batch_started") | .task_ids[] | [.] | @csv' \
   "$TAXONOMY_EVIDENCE_DIR/canary.jsonl" \
+  | sort -u \
   >"$TAXONOMY_EVIDENCE_DIR/canary-task-ids.csv"
 ```
 
@@ -210,7 +212,10 @@ Each model-backed taxonomy operation holds a database advisory lock. A second
 dry run, apply, or correction exits `6` before model calls. Exit `75` is a
 retryable provider-wide failure. Honor the journal's `retry_after_seconds`
 value, then fix shared evidence, storage, accounting, or classifier failures
-before retrying unresolved work.
+before retrying unresolved work. Decisions that completed before a retryable
+batch failed are replayed from the journal and persisted without another model
+call. Provider usage that settles after the failure is added to the journal on
+the next invocation.
 
 An apply invocation stops after any unresolved batch so it cannot immediately
 pay for the same failed tasks again. Accepted and concurrently assigned tasks
@@ -227,7 +232,15 @@ session advisory lock uses a pinned connection without holding a database
 transaction open, and releases after rollback on every exit. The command exits
 `7` when provider metadata is
 unavailable, usage moved backwards, the reset policy changed, or cost cannot be
-proved. Do not delete or recreate the report to bypass that block.
+proved. That block is durable. Reconcile the dedicated key's provider usage and
+the status output's `unknown_cost_runs`, then rerun the same command with
+`--acknowledge-accounting-block` to record the operator decision before the
+failed task can be retried. Do not delete or recreate the report to bypass the
+block.
+
+Each batch materializes evidence in a temporary directory that is removed when
+the batch closes, so the full rollout does not retain the complete downloaded
+corpus on the operator host.
 
 ## Explicit correction
 

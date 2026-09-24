@@ -115,8 +115,8 @@ or from database assignments and reconciles any open journal batch with immutabl
 usage. Unknown cost, unavailable provider metadata, or backwards key usage blocks further scheduling.
 `controlled-taxonomy-status --require-complete` succeeds only
 when every reachable benchmark task has v1 assignments and each task's latest attempt is accepted.
-Schema migration, deployed code, completed classification coverage, and browser acceptance are
-separate evidence states.
+Migration success does not prove the code is deployed. Deployment does not prove the existing
+corpus is classified, and completed classification does not prove the browser uses those results.
 
 The journal records assignment classification IDs before calls, so crash recovery distinguishes a
 new committed correction from the assignment that existed before it. Only accepted or concurrently

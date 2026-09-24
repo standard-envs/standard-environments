@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import errno
 import json
+import math
 import os
 import stat
 import tempfile
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import asdict, dataclass, is_dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -15,6 +17,16 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+
+from ge_api.services.controlled_taxonomy_reports import (
+    ControlledBackfillAssignmentReport,
+    ControlledBackfillTaskReport,
+)
+
+_TERMINAL_RECORD_TYPES = frozenset(
+    {"batch_completed", "batch_reconciled", "batch_retryable"}
+)
+_SUCCESSFUL_TERMINAL_RECORD_TYPES = frozenset({"batch_completed", "batch_reconciled"})
 
 
 class ControlledTaxonomyRolloutRefused(ValueError):
@@ -196,6 +208,98 @@ class ControlledTaxonomyJournal:
             raise ControlledTaxonomyRolloutRefused(f"invalid taxonomy journal {field}")
         return parsed
 
+    @classmethod
+    def _task_report(cls, value: object) -> ControlledBackfillTaskReport:
+        if not isinstance(value, Mapping):
+            raise ControlledTaxonomyRolloutRefused(
+                "invalid taxonomy journal task report"
+            )
+        try:
+            task_id = str(UUID(value["task_id"]))
+            evidence_digest = value["evidence_digest"]
+            status = value["status"]
+            resolved_model = value["resolved_model"]
+            fallback_reason = value.get("fallback_reason")
+            reused = value["reused"]
+            model_calls = value["model_calls"]
+            input_tokens = value["input_tokens"]
+            output_tokens = value["output_tokens"]
+            cost_complete = value["cost_complete"]
+            request_ids = value["request_ids"]
+            raw_assignments = value["assignments"]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ControlledTaxonomyRolloutRefused(
+                "invalid taxonomy journal task report"
+            ) from exc
+        if (
+            not isinstance(evidence_digest, str)
+            or not isinstance(status, str)
+            or not isinstance(resolved_model, str)
+            or (fallback_reason is not None and not isinstance(fallback_reason, str))
+            or not isinstance(reused, bool)
+            or isinstance(model_calls, bool)
+            or not isinstance(model_calls, int)
+            or model_calls < 0
+            or isinstance(input_tokens, bool)
+            or not isinstance(input_tokens, int)
+            or input_tokens < 0
+            or isinstance(output_tokens, bool)
+            or not isinstance(output_tokens, int)
+            or output_tokens < 0
+            or not isinstance(cost_complete, bool)
+            or not isinstance(request_ids, list)
+            or not all(isinstance(request_id, str) for request_id in request_ids)
+            or not isinstance(raw_assignments, list)
+        ):
+            raise ControlledTaxonomyRolloutRefused(
+                "invalid taxonomy journal task report"
+            )
+        assignments: list[ControlledBackfillAssignmentReport] = []
+        for assignment in raw_assignments:
+            if not isinstance(assignment, Mapping):
+                raise ControlledTaxonomyRolloutRefused(
+                    "invalid taxonomy journal task report"
+                )
+            axis = assignment.get("axis")
+            key = assignment.get("key")
+            confidence = assignment.get("confidence")
+            primary = assignment.get("primary")
+            if (
+                not isinstance(axis, str)
+                or not isinstance(key, str)
+                or isinstance(confidence, bool)
+                or not isinstance(confidence, (int, float))
+                or not math.isfinite(confidence)
+                or not 0 <= confidence <= 1
+                or not isinstance(primary, bool)
+            ):
+                raise ControlledTaxonomyRolloutRefused(
+                    "invalid taxonomy journal task report"
+                )
+            assignments.append(
+                ControlledBackfillAssignmentReport(
+                    axis=axis,
+                    key=key,
+                    confidence=float(confidence),
+                    primary=primary,
+                )
+            )
+        return ControlledBackfillTaskReport(
+            task_id=task_id,
+            evidence_digest=evidence_digest,
+            status=status,
+            resolved_model=resolved_model,
+            fallback_reason=fallback_reason,
+            reused=reused,
+            model_calls=model_calls,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cost_usd=cls._record_decimal(value, "cost_usd"),
+            cost_complete=cost_complete,
+            request_ids=tuple(request_ids),
+            assignments=tuple(assignments),
+        )
+
     def _validate_records(self) -> None:
         if self.records[0].get("type") != "header":
             raise ControlledTaxonomyRolloutRefused("taxonomy report is not valid JSONL")
@@ -203,12 +307,8 @@ class ControlledTaxonomyJournal:
         selected_by_batch: dict[int, int] = {}
         terminal: set[int] = set()
         last_started = 0
-        terminal_types = {
-            "batch_completed",
-            "batch_reconciled",
-            "batch_retryable",
-        }
         classified: set[int] = set()
+        accounting_blocked: set[int] = set()
         for index, record in enumerate(self.records):
             kind = record.get("type")
             if index == 0:
@@ -216,7 +316,24 @@ class ControlledTaxonomyJournal:
             if kind == "summary":
                 self._record_decimal(record, "cost_usd")
                 continue
-            if kind not in {"batch_started", "batch_classified", *terminal_types}:
+            if kind == "provider_usage_reconciled":
+                self._record_decimal(record, "cost_usd")
+                self._record_decimal(record, "provider_usage")
+                continue
+            if kind == "accounting_acknowledged":
+                batch = self._record_int(record, "batch")
+                if batch < 1 or batch not in accounting_blocked:
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal batch"
+                    )
+                self._record_decimal(record, "provider_usage")
+                accounting_blocked.remove(batch)
+                continue
+            if kind not in {
+                "batch_started",
+                "batch_classified",
+                *_TERMINAL_RECORD_TYPES,
+            }:
                 raise ControlledTaxonomyRolloutRefused(
                     "taxonomy report is not valid JSONL"
                 )
@@ -263,6 +380,26 @@ class ControlledTaxonomyJournal:
                     raise ControlledTaxonomyRolloutRefused(
                         "invalid taxonomy journal baseline assignments"
                     ) from None
+                raw_classifications = record.get("baseline_classifications", {})
+                if not isinstance(raw_classifications, dict) or not all(
+                    isinstance(task_id, str)
+                    and task_id in task_ids
+                    and isinstance(classification_ids, list)
+                    and len(classification_ids) == len(set(classification_ids))
+                    and all(isinstance(value, str) for value in classification_ids)
+                    for task_id, classification_ids in raw_classifications.items()
+                ):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal baseline classifications"
+                    )
+                try:
+                    for classification_ids in raw_classifications.values():
+                        for value in classification_ids:
+                            UUID(value)
+                except ValueError:
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal baseline classifications"
+                    ) from None
                 self._record_decimal(record, "provider_usage")
                 started.add(batch)
                 selected_by_batch[batch] = len(task_ids)
@@ -278,6 +415,19 @@ class ControlledTaxonomyJournal:
                     "invalid taxonomy journal selected count"
                 )
             self._record_decimal(record, "cost_usd")
+            if kind in _TERMINAL_RECORD_TYPES:
+                self._record_decimal(record, "provider_usage")
+            if kind in {"batch_completed", "batch_retryable"} and not isinstance(
+                record.get("cost_complete"), bool
+            ):
+                raise ControlledTaxonomyRolloutRefused(
+                    "invalid taxonomy journal cost completeness"
+                )
+            if (
+                kind in {"batch_completed", "batch_retryable"}
+                and record.get("cost_complete") is False
+            ):
+                accounting_blocked.add(batch)
             if kind == "batch_classified":
                 if batch in classified:
                     raise ControlledTaxonomyRolloutRefused(
@@ -286,6 +436,43 @@ class ControlledTaxonomyJournal:
                 committed = self._record_int(record, "committed")
                 report = record.get("report")
                 if committed > selected or not isinstance(report, dict):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal classified checkpoint"
+                    )
+                tasks = report.get("tasks")
+                if not isinstance(tasks, list) or len(tasks) != selected:
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal classified checkpoint"
+                    )
+                started_task_ids = self._started_task_ids(batch)
+                accepted = 0
+                checkpoint_task_ids: list[UUID] = []
+                for task in tasks:
+                    if not isinstance(task, Mapping):
+                        raise ControlledTaxonomyRolloutRefused(
+                            "invalid taxonomy journal classified checkpoint"
+                        )
+                    try:
+                        task_id = UUID(task["task_id"])
+                    except (KeyError, TypeError, ValueError):
+                        raise ControlledTaxonomyRolloutRefused(
+                            "invalid taxonomy journal classified checkpoint"
+                        ) from None
+                    status = task.get("status")
+                    if status not in {"accepted", "already_assigned", "unresolved"}:
+                        raise ControlledTaxonomyRolloutRefused(
+                            "invalid taxonomy journal classified checkpoint"
+                        )
+                    if str(task_id) not in started_task_ids:
+                        raise ControlledTaxonomyRolloutRefused(
+                            "invalid taxonomy journal classified checkpoint"
+                        )
+                    checkpoint_task_ids.append(task_id)
+                    accepted += status in {"accepted", "already_assigned"}
+                if (
+                    len(checkpoint_task_ids) != len(set(checkpoint_task_ids))
+                    or committed != accepted
+                ):
                     raise ControlledTaxonomyRolloutRefused(
                         "invalid taxonomy journal classified checkpoint"
                     )
@@ -303,7 +490,45 @@ class ControlledTaxonomyJournal:
                     raise ControlledTaxonomyRolloutRefused(
                         "invalid taxonomy journal assigned count"
                     )
+                committed = self._record_int(record, "committed")
+                if committed > selected:
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal committed count"
+                    )
+                for field in ("accepted_task_ids", "unresolved_task_ids"):
+                    raw_task_ids = record.get(field, [])
+                    if not isinstance(raw_task_ids, list):
+                        raise ControlledTaxonomyRolloutRefused(
+                            "invalid taxonomy journal reconciled tasks"
+                        )
+                    try:
+                        parsed = [UUID(value) for value in raw_task_ids]
+                    except (AttributeError, TypeError, ValueError):
+                        raise ControlledTaxonomyRolloutRefused(
+                            "invalid taxonomy journal reconciled tasks"
+                        ) from None
+                    if len(parsed) != len(set(parsed)) or any(
+                        str(task_id) not in self._started_task_ids(batch)
+                        for task_id in parsed
+                    ):
+                        raise ControlledTaxonomyRolloutRefused(
+                            "invalid taxonomy journal reconciled tasks"
+                        )
+            elif kind == "batch_retryable":
+                tasks = record.get("tasks", [])
+                if not isinstance(tasks, list):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal retryable tasks"
+                    )
+                for task in tasks:
+                    self._task_report(task)
             terminal.add(batch)
+
+    def _started_task_ids(self, batch: int) -> set[str]:
+        for record in self.records:
+            if record.get("type") == "batch_started" and record.get("batch") == batch:
+                return set(record.get("task_ids", []))
+        return set()
 
     def _fsync_parent(self) -> None:
         descriptor = os.open(self.path.parent, os.O_RDONLY)
@@ -317,12 +542,13 @@ class ControlledTaxonomyJournal:
             json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n"
             for record in self.records
         )
-        descriptor, temporary = tempfile.mkstemp(
-            dir=self.path.parent,
-            prefix=f".{self.path.name}.",
-            suffix=".tmp",
-        )
+        temporary: str | None = None
         try:
+            descriptor, temporary = tempfile.mkstemp(
+                dir=self.path.parent,
+                prefix=f".{self.path.name}.",
+                suffix=".tmp",
+            )
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(document)
                 handle.flush()
@@ -330,14 +556,25 @@ class ControlledTaxonomyJournal:
             os.chmod(temporary, 0o600)
             os.replace(temporary, self.path)
             self._fsync_parent()
+        except OSError as exc:
+            raise ControlledTaxonomyRolloutRefused(
+                "taxonomy report could not be written"
+            ) from exc
         finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+            if temporary is not None and os.path.exists(temporary):
+                with suppress(OSError):
+                    os.unlink(temporary)
 
     def append(self, record: Mapping[str, object]) -> None:
         normalized = _jsonable(record)
         if not isinstance(normalized, dict):
             raise ControlledTaxonomyRolloutRefused("invalid taxonomy journal record")
+        self.records.append(normalized)
+        try:
+            self._validate_records()
+        except Exception:
+            self.records.pop()
+            raise
         line = (
             json.dumps(normalized, sort_keys=True, separators=(",", ":")) + "\n"
         ).encode()
@@ -345,20 +582,22 @@ class ControlledTaxonomyJournal:
         try:
             descriptor = os.open(self.path, flags)
         except OSError as exc:
+            self.records.pop()
             if exc.errno == errno.ELOOP or self.path.is_symlink():
                 raise ControlledTaxonomyRolloutRefused(
                     "unsafe taxonomy report path"
                 ) from exc
-            raise
-        opened = os.fstat(descriptor)
-        current = os.stat(self.path, follow_symlinks=False)
-        if not stat.S_ISREG(current.st_mode) or (opened.st_dev, opened.st_ino) != (
-            current.st_dev,
-            current.st_ino,
-        ):
-            os.close(descriptor)
-            raise ControlledTaxonomyRolloutRefused("unsafe taxonomy report path")
+            raise ControlledTaxonomyRolloutRefused(
+                "taxonomy report could not be written"
+            ) from exc
         try:
+            opened = os.fstat(descriptor)
+            current = os.stat(self.path, follow_symlinks=False)
+            if not stat.S_ISREG(current.st_mode) or (opened.st_dev, opened.st_ino) != (
+                current.st_dev,
+                current.st_ino,
+            ):
+                raise ControlledTaxonomyRolloutRefused("unsafe taxonomy report path")
             offset = 0
             while offset < len(line):
                 written = os.write(descriptor, line[offset:])
@@ -372,9 +611,16 @@ class ControlledTaxonomyJournal:
                 current.st_ino,
             ):
                 raise ControlledTaxonomyRolloutRefused("unsafe taxonomy report path")
+        except ControlledTaxonomyRolloutRefused:
+            self.records.pop()
+            raise
+        except OSError as exc:
+            self.records.pop()
+            raise ControlledTaxonomyRolloutRefused(
+                "taxonomy report could not be written"
+            ) from exc
         finally:
             os.close(descriptor)
-        self.records.append(normalized)
 
     @property
     def cumulative_cost_usd(self) -> Decimal:
@@ -383,7 +629,7 @@ class ControlledTaxonomyJournal:
                 Decimal(record["cost_usd"])
                 for record in self.records
                 if record.get("type")
-                in {"batch_completed", "batch_retryable", "batch_reconciled"}
+                in {*_TERMINAL_RECORD_TYPES, "provider_usage_reconciled"}
             ),
             start=Decimal(0),
         )
@@ -405,8 +651,7 @@ class ControlledTaxonomyJournal:
         return sum(
             int(record.get("selected", 0))
             for record in self.records
-            if record.get("type")
-            in {"batch_completed", "batch_retryable", "batch_reconciled"}
+            if record.get("type") in _TERMINAL_RECORD_TYPES
         )
 
     @property
@@ -421,9 +666,7 @@ class ControlledTaxonomyJournal:
         terminal = {
             int(record["batch"])
             for record in self.records
-            if record.get("type")
-            in {"batch_completed", "batch_retryable", "batch_reconciled"}
-            and "batch" in record
+            if record.get("type") in _TERMINAL_RECORD_TYPES and "batch" in record
         }
         for record in reversed(self.records):
             if (
@@ -453,9 +696,24 @@ class ControlledTaxonomyJournal:
         terminal_batches = {
             int(record["batch"])
             for record in self.records
-            if record.get("type") in {"batch_completed", "batch_reconciled"}
+            if record.get("type") in _SUCCESSFUL_TERMINAL_RECORD_TYPES
         }
         for record in self.records:
+            if (
+                record.get("type") == "batch_reconciled"
+                and int(record.get("batch", 0)) in terminal_batches
+            ):
+                raw_task_ids = record.get("accepted_task_ids", [])
+                if not isinstance(raw_task_ids, list):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal reconciled tasks"
+                    )
+                try:
+                    completed.update(UUID(value) for value in raw_task_ids)
+                except (AttributeError, TypeError, ValueError):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal reconciled tasks"
+                    ) from None
             if (
                 record.get("type") != "batch_classified"
                 or int(record.get("batch", 0)) not in terminal_batches
@@ -480,15 +738,80 @@ class ControlledTaxonomyJournal:
         return tuple(sorted(completed, key=str))
 
     @property
+    def attempted_task_ids(self) -> tuple[UUID, ...]:
+        attempted: set[UUID] = set()
+        terminal_batches = {
+            int(record["batch"])
+            for record in self.records
+            if record.get("type") in _SUCCESSFUL_TERMINAL_RECORD_TYPES
+        }
+        for record in self.records:
+            if (
+                record.get("type") != "batch_classified"
+                or int(record.get("batch", 0)) not in terminal_batches
+            ):
+                continue
+            report = record.get("report")
+            tasks = report.get("tasks") if isinstance(report, dict) else None
+            if not isinstance(tasks, list):
+                continue
+            try:
+                attempted.update(UUID(task["task_id"]) for task in tasks)
+            except (KeyError, TypeError, ValueError):
+                raise ControlledTaxonomyRolloutRefused(
+                    "invalid taxonomy journal classified checkpoint"
+                ) from None
+        return tuple(sorted(attempted, key=str))
+
+    @property
+    def accounting_blocked_batch(self) -> int | None:
+        acknowledged = {
+            int(record["batch"])
+            for record in self.records
+            if record.get("type") == "accounting_acknowledged"
+        }
+        for record in reversed(self.records):
+            if (
+                record.get("type") in {"batch_completed", "batch_retryable"}
+                and record.get("cost_complete") is False
+                and int(record["batch"]) not in acknowledged
+            ):
+                return int(record["batch"])
+        return None
+
+    @property
+    def retryable_task_reports(self) -> tuple[ControlledBackfillTaskReport, ...]:
+        consumed = set(self.attempted_task_ids)
+        reports: dict[UUID, ControlledBackfillTaskReport] = {}
+        terminal_unresolved = {
+            "accounting_error",
+            "evidence_unavailable",
+            "provider_rejected",
+        }
+        for record in self.records:
+            if record.get("type") != "batch_retryable":
+                continue
+            tasks = record.get("tasks", [])
+            if not isinstance(tasks, list):
+                continue
+            for value in tasks:
+                report = self._task_report(value)
+                task_id = UUID(report.task_id)
+                if task_id in consumed:
+                    reports.pop(task_id, None)
+                    continue
+                if report.cost_complete and (
+                    report.assignments or report.fallback_reason in terminal_unresolved
+                ):
+                    reports[task_id] = report
+        return tuple(reports[task_id] for task_id in sorted(reports, key=str))
+
+    @property
     def last_provider_usage(self) -> Decimal:
         for record in reversed(self.records):
             if (
                 record.get("type")
-                in {
-                    "batch_completed",
-                    "batch_reconciled",
-                    "batch_retryable",
-                }
+                in {*_TERMINAL_RECORD_TYPES, "provider_usage_reconciled"}
                 and "provider_usage" in record
             ):
                 return Decimal(str(record["provider_usage"]))

@@ -19,6 +19,8 @@ sources:
   - "packages/ge-core/src/ge_core/taxonomy_report.py"
   - "services/orchestrator/src/ge_orchestrator/taxonomy_classification.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "docs/runbooks/controlled-taxonomy-rollout.md"
   - ".notes/planning/117-beast-native-publish-spec.md"
@@ -27,8 +29,8 @@ sources:
 verified:
   by: "taxonomy-live-rollout codex"
   at: "2026-09-23T20:35:54Z"
-  details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, and benchmark filters while adding provider cost retention, deterministic dry-run sampling, bounded committed rollout batches, crash-safe cost journals, explicit correction, strict status, and the operator runbook."
-  method: "Focused adapter, API service, CLI, constraint, dataset-read, and complete web suites pass in the isolated worktree. The merged deployment, live model-backed data operation, strict completion snapshot, and live browser acceptance remain separate post-merge evidence gates."
+  details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, and benchmark filters. Added provider cost retention, deterministic dry-run sampling, bounded committed rollout batches, crash-safe cost journals, explicit correction, strict status, and the operator runbook."
+  method: "Focused adapter, API service, CLI, constraint, dataset-read, and complete web suites pass in the isolated worktree. Deployment, the live model-backed backfill, strict completion status, and browser acceptance have not run; passing any one of those checks does not establish the others."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -43,6 +45,8 @@ covers:
   - "services/api/src/ge_api/services/controlled_taxonomy.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
   - "services/api/migrations/versions/20260922_456_controlled_task_taxonomy.py"
   - "services/api/src/ge_api/routers/datasets.py"
   - "services/api/src/ge_api/schemas.py"
@@ -142,7 +146,7 @@ paths remain usable without weakening append-only behavior for live tasks.
 The finite existing-corpus rollout is an explicit operator workflow. OpenRouter
 responses retain exact decimal cost, token counts, resolved model, and request
 identity at the adapter boundary. The rollout CLI requires a dedicated key with
-a provider-side hard cap plus a positive application budget. Dry runs select a
+a provider-side hard cap plus a positive application budget. Dry runs select
 deterministic, bounded pages across current benchmarks and leave runs,
 assignments, and compatibility projections unchanged. Apply opens and commits
 one bounded batch per session, persists accepted decisions in one database

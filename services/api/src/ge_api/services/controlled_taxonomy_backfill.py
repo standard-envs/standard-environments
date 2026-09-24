@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -29,6 +30,7 @@ from ge_api.services.controlled_taxonomy_reports import (
     ControlledBackfillReport,
     ControlledBackfillTaskReport,
     ControlledTaxonomyStatus,
+    replay_decision_from_report,
 )
 from ge_api.services.controlled_taxonomy_status import (
     controlled_taxonomy_status,
@@ -293,6 +295,7 @@ async def backfill_controlled_taxonomy(
     max_cost_usd: Decimal | None = None,
     include_remaining: bool = True,
     before_model_calls: Callable[[tuple[str, ...]], Awaitable[None]] | None = None,
+    resume_tasks: tuple[ControlledBackfillTaskReport, ...] = (),
 ) -> ControlledBackfillReport:
     if limit < 1 or concurrency < 1:
         raise ValueError("limit and concurrency must be positive")
@@ -302,6 +305,11 @@ async def backfill_controlled_taxonomy(
         raise ValueError("correction task IDs must be unique and fit within the limit")
     if task_ids is not None and exclude_task_ids:
         raise ValueError("correction task IDs cannot be combined with exclusions")
+    resume_by_id = {UUID(report.task_id): report for report in resume_tasks}
+    if len(resume_by_id) != len(resume_tasks) or len(resume_tasks) > limit:
+        raise ValueError("resumed task reports must be unique and fit within the limit")
+    if task_ids is not None and resume_by_id and set(task_ids) != set(resume_by_id):
+        raise ValueError("correction and resumed task IDs must match")
     if scope not in {"all", "current", "historical"}:
         raise ValueError("scope must be all, current, or historical")
     if task_ids is not None and scope != "all":
@@ -326,15 +334,29 @@ async def backfill_controlled_taxonomy(
     )
     reachable = _reachable_task()
     current = _current_task()
+    excluded_task = (
+        Task.task_id
+        != sa.all_(
+            sa.bindparam(
+                "controlled_taxonomy_excluded_task_ids",
+                value=list(exclude_task_ids),
+                type_=postgresql.ARRAY(sa.Uuid()),
+            )
+        )
+        if exclude_task_ids
+        else sa.true()
+    )
     candidate_filter = (
-        Task.task_id.in_(task_ids)
+        Task.task_id.in_(tuple(resume_by_id))
+        if resume_by_id
+        else Task.task_id.in_(task_ids)
         if task_ids is not None
         else sa.and_(
             ~sa.exists().where(
                 TaskTaxonomyAssignment.task_id == Task.task_id,
                 TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
             ),
-            Task.task_id.not_in(exclude_task_ids) if exclude_task_ids else sa.true(),
+            excluded_task,
         )
     )
     sample_priority = None
@@ -485,6 +507,8 @@ async def backfill_controlled_taxonomy(
     ).all()
     if task_ids is not None and {task.task_id for task, _, _ in rows} != set(task_ids):
         raise ValueError("correction tasks must be reachable benchmark references")
+    if resume_by_id and {task.task_id for task, _, _ in rows} != set(resume_by_id):
+        raise ValueError("resumed tasks must remain reachable benchmark references")
     evidence_semaphore = asyncio.Semaphore(concurrency)
 
     async def build_candidate(task, membership, dataset_name: str) -> _Candidate:
@@ -535,6 +559,25 @@ async def backfill_controlled_taxonomy(
     ] = {}
     resolved: dict[str, _ResolvedDecision] = {}
     reused_digests: set[str] = set()
+    replayed_task_ids: set[UUID] = set()
+
+    for candidate in candidates:
+        replay = resume_by_id.get(candidate.task.task_id)
+        if replay is None:
+            continue
+        if replay.evidence_digest != candidate.evidence_digest:
+            raise ValueError("replayed taxonomy evidence digest changed")
+        replayed = replay_decision_from_report(replay)
+        resolved[candidate.evidence_digest] = _ResolvedDecision(
+            resolution=replayed.resolution,
+            fallback_reason=replayed.fallback_reason,
+            resolved_model=replayed.resolved_model,
+            usages=replayed.usages,
+            model_calls=replayed.model_calls,
+            cost_complete=replayed.cost_complete,
+        )
+        reused_digests.add(candidate.evidence_digest)
+        replayed_task_ids.add(candidate.task.task_id)
 
     async def classify_one(
         candidate: _Candidate,
@@ -834,6 +877,11 @@ async def backfill_controlled_taxonomy(
         fallback_reason = decision.fallback_reason
         resolved_model = decision.resolved_model
         task_cost = task_report.cost_usd
+        persistence_cost = (
+            decision.cost_usd
+            if candidate.task.task_id in replayed_task_ids
+            else task_cost
+        )
         cost_complete = task_report.cost_complete
         if resolution.requires_fallback:
             unresolved += 1
@@ -864,7 +912,7 @@ async def backfill_controlled_taxonomy(
                         decision=json.dumps(
                             unresolved_document, separators=(",", ":"), sort_keys=True
                         ),
-                        cost_usd=(task_cost if cost_complete else None),
+                        cost_usd=(persistence_cost if cost_complete else None),
                         report_digest=_digest(unresolved_document),
                         created_at=sa.func.clock_timestamp(),
                     )
@@ -896,7 +944,7 @@ async def backfill_controlled_taxonomy(
         if apply:
             accepted_tasks.append((candidate.membership.harbor_name, candidate.task))
             accepted_documents.append(task_document)
-            accepted_costs[candidate.task.task_id] = task_cost
+            accepted_costs[candidate.task.task_id] = persistence_cost
     if apply:
         if accepted_tasks:
             report = {

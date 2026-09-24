@@ -90,6 +90,9 @@ async def controlled_taxonomy_status(
                 sa.func.count().filter(
                     TaskTaxonomyClassificationRun.fallback_reason.is_not(None)
                 ),
+                sa.func.count().filter(
+                    TaskTaxonomyClassificationRun.cost_usd.is_(None)
+                ),
                 sa.func.coalesce(
                     sa.func.sum(TaskTaxonomyClassificationRun.cost_usd), 0
                 ),
@@ -146,7 +149,8 @@ async def controlled_taxonomy_status(
         latest_unresolved=int(latest_unresolved or 0),
         reused_runs=int(run_counts[2] or 0),
         fallback_runs=int(run_counts[3] or 0),
-        recorded_cost_usd=Decimal(run_counts[4] or 0),
+        recorded_cost_usd=Decimal(run_counts[5] or 0),
+        unknown_cost_runs=int(run_counts[4] or 0),
     )
 
 
