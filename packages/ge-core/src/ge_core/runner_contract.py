@@ -76,7 +76,7 @@ def requirements_ingredient() -> str | None:
 
 
 def contract_digest(*, harbor_commit: str, requirements: str, bootstrap: str) -> str:
-    """The one derivation both sides use."""
+    """The one derivation the worker and an image's labels both go through."""
     hasher = hashlib.sha256()
     hasher.update(f"harbor_commit={harbor_commit}\n".encode())
     hasher.update(f"requirements={requirements}\n".encode())

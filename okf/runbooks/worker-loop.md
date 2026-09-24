@@ -445,13 +445,13 @@ and execs the phase module. A worker that cannot build its wheels (not running
 from a checkout) fails the phase `runner_code_unavailable`, non-retryable, before
 any Batch job exists.
 
-So the worker and VM always agree on the manifest, and the image contract
-(`ge_core.runner_contract`) is the toolchain only: Harbor commit, the digest of
+The worker and VM therefore always agree on the manifest. The image contract
+(`ge_core.runner_contract`) covers the toolchain only: Harbor commit, the digest of
 ge-core's exported requirements, and the bootstrap's digest, baked as the
-`ge.harbor.commit`, `ge.requirements` and `ge.bootstrap` labels. A code change no
-longer moves it; a Harbor, dependency or bootstrap change does, and then readiness
-reports `runner_image_behind_contract` and every phase launch refuses it
-(`runner_image_stale`) until `make build-batch-runner` pushes a new image from
+`ge.harbor.commit`, `ge.requirements` and `ge.bootstrap` labels. A code change does
+not move it; a Harbor, dependency or bootstrap change does. Readiness then reports
+`runner_image_behind_contract`, and every phase launch refuses the image
+(`runner_image_stale`) until `make build-batch-runner` pushes a new one from
 beast. An image without those labels still bakes code and is refused the same way
 ("predates per-job runner code"). An unreadable registry fails open, as before.
 
