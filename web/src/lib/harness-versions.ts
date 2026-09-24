@@ -15,12 +15,23 @@ export function siblingRunGroups(
   return groups;
 }
 
+/** A card's pick while the roster still lists it; a vanished pick means newest. */
+function livePick(
+  roster: readonly AgentRosterEntry[],
+  target: RunTargetSelection,
+): string | undefined {
+  const entry = roster.find((candidate) => candidate.name === target.harness);
+  const pick = target.harnessVersion;
+  return pick && entry?.harnessVersions?.versions.includes(pick) ? pick : undefined;
+}
+
 /** The release a card runs: its pick, else the newest the launch freezes. */
 export function resolvedHarnessVersion(
   roster: readonly AgentRosterEntry[],
   target: RunTargetSelection,
 ): string | undefined {
-  if (target.harnessVersion) return target.harnessVersion;
+  const pick = livePick(roster, target);
+  if (pick) return pick;
   const entry = roster.find((candidate) => candidate.name === target.harness);
   return entry?.harnessVersions?.newestVersion ?? undefined;
 }
@@ -53,14 +64,16 @@ export function siblingDuplicateRefusal(
   return null;
 }
 
-/** A group's explicit picks; a card left on "newest" is frozen by the server. */
+/** A group's explicit live picks; a card left on "newest" is frozen by the server. */
 export function harnessVersionsFor(
+  roster: readonly AgentRosterEntry[],
   targets: readonly RunTargetSelection[],
 ): Record<string, string> {
   return Object.fromEntries(
-    targets.flatMap((target) =>
-      target.harnessVersion ? [[target.harness, target.harnessVersion]] : [],
-    ),
+    targets.flatMap((target) => {
+      const pick = livePick(roster, target);
+      return pick ? [[target.harness, pick]] : [];
+    }),
   );
 }
 

@@ -381,8 +381,8 @@ function BenchmarkRunLauncherIntent({
       ...(hasSubscriptionTarget && maxConcurrency
         ? { maxConcurrency: Number(maxConcurrency) }
         : {}),
-      ...(Object.keys(harnessVersionsFor(group)).length > 0
-        ? { harnessVersions: harnessVersionsFor(group) }
+      ...(Object.keys(harnessVersionsFor(roster, group)).length > 0
+        ? { harnessVersions: harnessVersionsFor(roster, group) }
         : {}),
       automaticRetryMaxRetries: automaticRetries,
       sandbox: runLane,
@@ -391,7 +391,8 @@ function BenchmarkRunLauncherIntent({
       taskSelection ??
       (selectionMode === "all"
         ? ({ mode: "all" } as const)
-        : { mode: "subset" as const, taskIds: [...selectedIds] });
+        : // Sorted like the server's canonical intent, so a re-ticked subset matches.
+          { mode: "subset" as const, taskIds: [...selectedIds].sort() });
     const requests = configuredGroups.map((configured, index) =>
       runFor(configured!, groups[index] ?? []),
     );

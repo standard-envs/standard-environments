@@ -87,12 +87,19 @@ describe("siblingDuplicateRefusal", () => {
 describe("harnessVersionsFor", () => {
   it("maps only the group's explicit picks", () => {
     expect(
-      harnessVersionsFor([
+      harnessVersionsFor(roster, [
         target("codex", { harnessVersion: "0.155.0" }),
         target("claude-code"),
       ]),
     ).toEqual({ codex: "0.155.0" });
-    expect(harnessVersionsFor([target("codex")])).toEqual({});
+    expect(harnessVersionsFor(roster, [target("codex")])).toEqual({});
+  });
+
+  it("drops a pick the roster no longer lists (Codex, PR 491 r4)", () => {
+    const stale = target("codex", { harnessVersion: "0.140.0" });
+    expect(harnessVersionsFor(roster, [stale])).toEqual({});
+    expect(harnessVersionsFor([claude], [target("codex", { harnessVersion: "0.155.0" })])).toEqual({});
+    expect(resolvedHarnessVersion(roster, stale)).toBe("0.156.1");
   });
 });
 
