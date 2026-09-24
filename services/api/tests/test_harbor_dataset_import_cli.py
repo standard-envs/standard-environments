@@ -435,6 +435,7 @@ def test_taxonomy_commit_sha_must_be_reachable_from_origin_main(
                 (),
                 {"returncode": 0, "stdout": "a" * 40 + "\n", "stderr": ""},
             )(),
+            type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})(),
             type("Completed", (), {"returncode": 1, "stdout": "", "stderr": ""})(),
         )
     )
@@ -443,6 +444,57 @@ def test_taxonomy_commit_sha_must_be_reachable_from_origin_main(
     with pytest.raises(
         ControlledTaxonomyRolloutRefused,
         match="not reachable from origin/main",
+    ):
+        cli._taxonomy_commit_sha("a" * 40)
+
+
+def test_taxonomy_commit_sha_uses_clean_source_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[list[str], Path]] = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs["cwd"]))
+        stdout = "a" * 40 + "\n" if command[1:3] == ["rev-parse", "HEAD"] else ""
+        return type(
+            "Completed",
+            (),
+            {"returncode": 0, "stdout": stdout, "stderr": ""},
+        )()
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+
+    assert cli._taxonomy_commit_sha("a" * 40) == "a" * 40
+    repository = Path(cli.__file__).resolve().parents[4]
+    assert [cwd for _, cwd in calls] == [repository, repository, repository]
+
+
+def test_taxonomy_commit_sha_refuses_dirty_source_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    responses = iter(
+        (
+            type(
+                "Completed",
+                (),
+                {"returncode": 0, "stdout": "a" * 40 + "\n", "stderr": ""},
+            )(),
+            type(
+                "Completed",
+                (),
+                {
+                    "returncode": 0,
+                    "stdout": " M services/api/src/ge_api/cli.py\n",
+                    "stderr": "",
+                },
+            )(),
+        )
+    )
+    monkeypatch.setattr(cli.subprocess, "run", lambda *args, **kwargs: next(responses))
+
+    with pytest.raises(
+        ControlledTaxonomyRolloutRefused,
+        match="requires a clean source checkout",
     ):
         cli._taxonomy_commit_sha("a" * 40)
 
@@ -1494,6 +1546,9 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    planned_task_ids = tuple(uuid4() for _ in range(75))
+    assignment_checks = 0
+
     class Secret:
         def get_secret_value(self) -> str:
             return "test-key"
@@ -1515,7 +1570,11 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
             return _EmptyRows()
 
         async def scalars(self, statement):
+            nonlocal assignment_checks
             del statement
+            assignment_checks += 1
+            if assignment_checks == 1:
+                return [planned_task_ids[0]]
             return []
 
         async def rollback(self):
@@ -1556,8 +1615,8 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
         )
 
     batches = 0
-    planned_task_ids = tuple(uuid4() for _ in range(75))
     candidate_limits: list[int | None] = []
+    batch_sizes: list[int] = []
 
     async def candidates(session, **kwargs):
         del session
@@ -1569,6 +1628,7 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
         del session
         batches += 1
         task_ids = kwargs["candidate_task_ids"]
+        batch_sizes.append(len(task_ids))
         await kwargs["before_model_calls"](tuple(str(value) for value in task_ids))
         return ControlledBackfillReport(
             apply=True,
@@ -1636,8 +1696,22 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
         record["batch"] for record in records if record["type"] == "batch_completed"
     ] == [1, 2, 3]
     assert batches == 3
+    assert batch_sizes == [24, 25, 25]
     assert scopes == 10
     assert candidate_limits == [None]
+    assert (
+        sum(
+            record.get("committed", 0)
+            for record in records
+            if record["type"] == "batch_completed"
+        )
+        + sum(
+            len(record["task_ids"])
+            for record in records
+            if record["type"] == "worklist_skipped"
+        )
+        == 75
+    )
 
 
 async def test_controlled_taxonomy_lock_uses_pinned_connection_without_open_transaction(

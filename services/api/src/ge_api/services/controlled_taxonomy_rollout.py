@@ -862,6 +862,9 @@ class ControlledTaxonomyJournal:
             return int(record.get("committed", 0))
         if record.get("type") == "batch_reconciled":
             return int(record.get("committed", record.get("assigned", 0)))
+        if record.get("type") == "worklist_skipped":
+            task_ids = record.get("task_ids", [])
+            return len(task_ids) if isinstance(task_ids, list) else 0
         return 0
 
     @property

@@ -1965,11 +1965,13 @@ async def _taxonomy_rollout_lock(
 
 
 def _taxonomy_commit_sha(explicit: str | None) -> str:
+    repository = Path(__file__).resolve().parents[4]
     completed = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         check=True,
         capture_output=True,
         text=True,
+        cwd=repository,
     )
     head = completed.stdout.strip()
     value = explicit or os.environ.get("GE_COMMIT_SHA") or head
@@ -1979,11 +1981,23 @@ def _taxonomy_commit_sha(explicit: str | None) -> str:
         raise ControlledTaxonomyRolloutRefused(
             "taxonomy commit SHA does not match the running HEAD"
         )
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain=v1", "--untracked-files=normal"],
+        check=True,
+        capture_output=True,
+        text=True,
+        cwd=repository,
+    )
+    if dirty.stdout:
+        raise ControlledTaxonomyRolloutRefused(
+            "controlled taxonomy rollout requires a clean source checkout"
+        )
     merged = subprocess.run(
         ["git", "merge-base", "--is-ancestor", value, "origin/main"],
         check=False,
         capture_output=True,
         text=True,
+        cwd=repository,
     )
     if merged.returncode != 0:
         raise ControlledTaxonomyRolloutRefused(
@@ -2779,6 +2793,10 @@ async def _run_controlled_taxonomy_backfill_operation(
                         )
                         if not selected_task_ids:
                             continue
+                        remaining_task_budget = args.max_tasks - journal.processed_tasks
+                        if remaining_task_budget <= 0:
+                            break
+                        selected_task_ids = selected_task_ids[:remaining_task_budget]
                 batch_limit = len(selected_task_ids)
                 try:
                     report, exit_status, latest = await _under_taxonomy_lock(

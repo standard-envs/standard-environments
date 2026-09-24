@@ -603,6 +603,7 @@ def test_journal_worklist_tracks_tasks_assigned_by_another_writer(
 
     assert journal.planned_task_ids == task_ids
     assert journal.completed_task_ids == (task_ids[0],)
+    assert journal.processed_tasks == 1
 
 
 async def test_open_batch_reconciliation_records_provider_delta(
