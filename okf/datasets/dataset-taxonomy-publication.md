@@ -23,9 +23,7 @@ sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "docs/runbooks/controlled-taxonomy-rollout.md"
-  - ".notes/planning/117-beast-native-publish-spec.md"
-  - ".notes/planning/117-dataset-import-admin-ui-design.md"
-  - ".notes/planning/117-dataset-import-admin-ui-plan.md"
+  - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
   by: "taxonomy-live-rollout codex"
   at: "2026-09-23T20:35:54Z"
@@ -65,8 +63,6 @@ covers:
   - "docs/runbooks/controlled-taxonomy-rollout.md"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
-supersedes:
-  - ".notes/planning/117-beast-native-publish-spec.md"
 ---
 
 # Dataset Taxonomy and Publication Pipeline
@@ -159,7 +155,9 @@ A restart restores cumulative spend and reconciles an open batch against the
 checkpoint or immutable database state and dedicated-key usage; unknown spend
 or backwards usage blocks new scheduling. One taxonomy-version session advisory
 lock on a pinned connection prevents concurrent model-backed operations without
-holding a database transaction open. Explicit correction always
+holding a database transaction open, and a heartbeat cancels the batch if that
+connection is lost. Reported and provider-observed costs remain separate until
+the journal takes their conservative maximum. Explicit correction always
 appends a new run and repoints assignments only after acceptance. Strict status
 requires zero reachable pending tasks and zero unresolved latest attempts, so a
 failed correction remains visible even while its prior accepted assignment is

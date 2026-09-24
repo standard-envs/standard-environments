@@ -12,6 +12,7 @@ import pytest
 import ge_api.services.controlled_taxonomy_rollout as rollout_module
 from ge_api import cli
 from ge_api.services.controlled_taxonomy_rollout import (
+    ControlledTaxonomyAccountingBlocked,
     ControlledTaxonomyJournal,
     ControlledTaxonomyRolloutRefused,
     OpenRouterKeyMetadata,
@@ -220,6 +221,97 @@ def test_provider_usage_may_advance_between_closed_batches(tmp_path: Path) -> No
     assert journal.last_provider_usage == Decimal("1.01")
 
 
+def test_late_provider_usage_replaces_reported_cost_floor(tmp_path: Path) -> None:
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "taxonomy.jsonl",
+        {"mode": "apply", "starting_usage": Decimal("1.00")},
+    )
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(uuid4())],
+            "provider_usage": Decimal("1.00"),
+            "provider_limit_reset": None,
+        }
+    )
+    journal.append(
+        {
+            "type": "batch_completed",
+            "batch": 1,
+            "selected": 1,
+            "committed": 1,
+            "cost_usd": Decimal("0.10"),
+            "reported_cost_usd": Decimal("0.10"),
+            "provider_cost_usd": Decimal(0),
+            "provider_usage": Decimal("1.00"),
+            "cost_complete": True,
+        }
+    )
+
+    cli._reconcile_taxonomy_spend(
+        journal,
+        OpenRouterKeyMetadata(
+            label="taxonomy-live",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("3.90"),
+            usage=Decimal("1.10"),
+            limit_reset=None,
+        ),
+    )
+
+    assert journal.cumulative_cost_usd == Decimal("0.10")
+
+
+def test_journal_records_changed_limits_and_requires_reset_acknowledgement(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "taxonomy.jsonl"
+    identity = {
+        "mode": "apply",
+        "max_cost_usd": Decimal("1"),
+        "provider_limit": Decimal("5"),
+        "provider_limit_reset": None,
+        "starting_usage": Decimal("1"),
+    }
+    ControlledTaxonomyJournal(path, identity)
+
+    raised = ControlledTaxonomyJournal(
+        path,
+        {
+            **identity,
+            "max_cost_usd": Decimal("2"),
+            "provider_limit": Decimal("6"),
+            "starting_usage": Decimal("1.1"),
+        },
+    )
+    assert raised.identity["max_cost_usd"] == "2"
+    assert raised.identity["provider_limit"] == "6"
+    assert raised.records[-1]["type"] == "identity_changed"
+    assert raised.last_provider_usage == Decimal("1")
+
+    reset_identity = {
+        **identity,
+        "max_cost_usd": Decimal("2"),
+        "provider_limit": Decimal("6"),
+        "provider_limit_reset": "monthly",
+        "starting_usage": Decimal("0.1"),
+    }
+    with pytest.raises(
+        ControlledTaxonomyAccountingBlocked,
+        match="reset changed",
+    ):
+        ControlledTaxonomyJournal(path, reset_identity)
+
+    acknowledged = ControlledTaxonomyJournal(
+        path,
+        reset_identity,
+        acknowledge_accounting_change=True,
+    )
+    assert acknowledged.identity["provider_limit_reset"] == "monthly"
+    assert acknowledged.last_provider_usage == Decimal("0.1")
+
+
 def test_provider_usage_cannot_move_backwards_from_last_checkpoint(
     tmp_path: Path,
 ) -> None:
@@ -340,6 +432,7 @@ def test_journal_append_validates_terminal_before_writing(tmp_path: Path) -> Non
                 "committed": 2,
                 "cost_usd": Decimal("0.01"),
                 "provider_usage": Decimal("1.01"),
+                "cost_complete": True,
             }
         )
 
@@ -607,7 +700,9 @@ async def test_reconciliation_detects_committed_unresolved_run(
             del statement
             self.calls += 1
             values = (
-                [] if self.calls == 1 else [(task_id, classification_id, "unresolved")]
+                []
+                if self.calls == 1
+                else [(task_id, classification_id, "unresolved", None)]
             )
             return type("Rows", (), {"all": lambda _: values})()
 
@@ -627,3 +722,102 @@ async def test_reconciliation_detects_committed_unresolved_run(
     assert journal.open_batch is None
     assert journal.processed_tasks == 0
     assert journal.records[-1]["unresolved_task_ids"] == [str(task_id)]
+
+
+async def test_reconciliation_preserves_incomplete_accounting_block(
+    tmp_path: Path,
+) -> None:
+    task_id = uuid4()
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "taxonomy.jsonl",
+        {"mode": "apply", "starting_usage": Decimal("1.00")},
+    )
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(task_id)],
+            "baseline_assignments": {},
+            "baseline_classifications": {},
+            "provider_usage": Decimal("1.00"),
+            "provider_limit_reset": None,
+        }
+    )
+    journal.append(
+        {
+            "type": "batch_classified",
+            "batch": 1,
+            "selected": 1,
+            "committed": 0,
+            "cost_usd": Decimal("0.01"),
+            "report": {
+                "cost_complete": False,
+                "tasks": [{"task_id": str(task_id), "status": "unresolved"}],
+            },
+        }
+    )
+
+    class Session:
+        calls = 0
+
+        async def execute(self, statement):
+            del statement
+            self.calls += 1
+            values = [] if self.calls == 1 else [(task_id, uuid4(), "unresolved", None)]
+            return type("Rows", (), {"all": lambda _: values})()
+
+    await cli._reconcile_taxonomy_batch(
+        Session(),
+        journal,
+        OpenRouterKeyMetadata(
+            label="taxonomy-live",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("3.99"),
+            usage=Decimal("1.01"),
+            limit_reset=None,
+        ),
+    )
+
+    assert journal.records[-1]["type"] == "batch_reconciled"
+    assert journal.records[-1]["cost_complete"] is False
+    assert journal.accounting_blocked_batch == 1
+
+
+async def test_reconciliation_allows_acknowledged_reset_change(tmp_path: Path) -> None:
+    task_id = uuid4()
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "taxonomy.jsonl",
+        {"mode": "apply", "starting_usage": Decimal("1.00")},
+    )
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(task_id)],
+            "baseline_assignments": {},
+            "baseline_classifications": {},
+            "provider_usage": Decimal("1.00"),
+            "provider_limit_reset": None,
+        }
+    )
+
+    class Session:
+        async def execute(self, statement):
+            del statement
+            return type("Rows", (), {"all": lambda _: []})()
+
+    await cli._reconcile_taxonomy_batch(
+        Session(),
+        journal,
+        OpenRouterKeyMetadata(
+            label="taxonomy-live",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("4.9"),
+            usage=Decimal("0.1"),
+            limit_reset="monthly",
+        ),
+        acknowledge_accounting_change=True,
+    )
+
+    assert journal.records[-1]["type"] == "batch_reconciled"
+    assert journal.records[-1]["provider_cost_usd"] == "0"

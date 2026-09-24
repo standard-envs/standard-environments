@@ -606,6 +606,53 @@ async def test_retryable_completed_decision_replays_without_another_model_call(
     assert run.cost_usd == Decimal("0.02")
 
 
+async def test_partial_correction_replay_classifies_remaining_task(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    first = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/replay-first-{uuid4().hex}",
+    )
+    second = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/replay-second-{uuid4().hex}",
+    )
+    original = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "first-cache",
+        primary=_Classifier(_controlled_response(cost_usd="0.02")),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=1,
+        task_ids=(first.task_id,),
+    )
+    replay = replace(original.tasks[0], status="rolled_back")
+    primary = _Classifier(_controlled_response(cost_usd="0.03"))
+
+    resumed = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "resume-cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=2,
+        task_ids=(first.task_id, second.task_id),
+        resume_tasks=(replay,),
+    )
+
+    assert resumed.classified == 2
+    assert resumed.reused == 1
+    assert primary.calls == 1
+
+
 async def test_reconciliation_reads_assignments_after_backfill_commit(
     session, users, bundle_storage, tmp_path
 ) -> None:
@@ -710,6 +757,11 @@ async def test_controlled_backfill_prioritizes_current_publications(
     )
     historical_task_ids = all_task_ids - {current_task_id}
     assert len(historical_task_ids) == 1
+    before = await controlled_taxonomy_status(session)
+    assert before.current_total == 1
+    assert before.current_pending == 1
+    assert before.reachable_total == 2
+    assert before.reachable_pending == 2
     current_only = await backfill_controlled_taxonomy(
         session,
         storage=bundle_storage,
@@ -735,6 +787,36 @@ async def test_controlled_backfill_prioritizes_current_publications(
     assert {task.task_id for task in historical_only.tasks} == {
         str(next(iter(historical_task_ids)))
     }
+
+    await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=10,
+        scope="current",
+    )
+    current_complete = await controlled_taxonomy_status(session)
+    assert current_complete.current_pending == 0
+    assert current_complete.reachable_pending == 1
+    assert current_complete.complete is False
+
+    await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=10,
+        scope="historical",
+    )
+    all_complete = await controlled_taxonomy_status(session)
+    assert all_complete.current_pending == 0
+    assert all_complete.reachable_pending == 0
+    assert all_complete.complete is True
 
 
 async def test_controlled_backfill_seeded_sample_is_stable_across_current_benchmarks(
@@ -1412,7 +1494,10 @@ async def test_controlled_backfill_propagates_transient_storage_failures(
             del digest, target
             raise TimeoutError("object store timeout")
 
-    with pytest.raises(TimeoutError, match="object store timeout"):
+    with pytest.raises(
+        ControlledBackfillRetryableError,
+        match="evidence storage is unavailable",
+    ):
         await backfill_controlled_taxonomy(
             session,
             storage=TransientStorage(),

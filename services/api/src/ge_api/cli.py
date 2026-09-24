@@ -43,12 +43,12 @@ import secrets
 import subprocess
 import sys
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import TypedDict, cast
 from uuid import UUID
 
 import httpx
@@ -1840,10 +1840,70 @@ _TAXONOMY_UNRESOLVED = 4
 _TAXONOMY_BUDGET_EXHAUSTED = 5
 _TAXONOMY_LOCKED = 6
 _TAXONOMY_ACCOUNTING_BLOCKED = 7
+_TAXONOMY_LOCK_HEARTBEAT_SECONDS = 30.0
+
+
+class _TaxonomyRolloutLease:
+    def __init__(self, connection) -> None:
+        self.connection = connection
+        self.failure: asyncio.Future[BaseException] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self.heartbeat = asyncio.create_task(self._heartbeat())
+
+    def __bool__(self) -> bool:
+        return True
+
+    async def _heartbeat(self) -> None:
+        while True:
+            await asyncio.sleep(_TAXONOMY_LOCK_HEARTBEAT_SECONDS)
+            try:
+                await self.connection.scalar(sa.text("SELECT 1"))
+                await self.connection.commit()
+            except BaseException as exc:
+                if not self.failure.done():
+                    self.failure.set_result(exc)
+                return
+
+    async def run[TaxonomyResult](
+        self, operation: Awaitable[TaxonomyResult]
+    ) -> TaxonomyResult:
+        task: asyncio.Future[TaxonomyResult] = asyncio.ensure_future(operation)
+        done, _ = await asyncio.wait(
+            cast(set[asyncio.Future[object]], {task, self.failure}),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if self.failure in done:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise ControlledTaxonomyAccountingBlocked(
+                "taxonomy advisory lock connection was lost"
+            ) from self.failure.result()
+        return await task
+
+    async def close(self) -> bool:
+        self.heartbeat.cancel()
+        await asyncio.gather(self.heartbeat, return_exceptions=True)
+        if not self.failure.done():
+            self.failure.cancel()
+            return True
+        self.failure.result()
+        return False
+
+
+async def _under_taxonomy_lock[TaxonomyResult](
+    lock: bool | _TaxonomyRolloutLease,
+    operation: Awaitable[TaxonomyResult],
+) -> TaxonomyResult:
+    if isinstance(lock, _TaxonomyRolloutLease):
+        return await lock.run(operation)
+    return await operation
 
 
 @asynccontextmanager
-async def _taxonomy_rollout_lock(settings: ApiSettings) -> AsyncIterator[bool]:
+async def _taxonomy_rollout_lock(
+    settings: ApiSettings,
+) -> AsyncIterator[bool | _TaxonomyRolloutLease]:
     async with get_engine(settings).connect() as connection:
         locked = bool(
             await connection.scalar(
@@ -1854,18 +1914,24 @@ async def _taxonomy_rollout_lock(settings: ApiSettings) -> AsyncIterator[bool]:
             )
         )
         await connection.commit()
+        lease = _TaxonomyRolloutLease(connection) if locked else None
         try:
-            yield locked
+            yield lease or False
         finally:
+            healthy = True if lease is None else await lease.close()
             await connection.rollback()
             if locked:
-                await connection.scalar(
-                    sa.text(
-                        "SELECT pg_advisory_unlock("
-                        "hashtextextended('ge:controlled-taxonomy:v1', 0))"
+                try:
+                    await connection.scalar(
+                        sa.text(
+                            "SELECT pg_advisory_unlock("
+                            "hashtextextended('ge:controlled-taxonomy:v1', 0))"
+                        )
                     )
-                )
-                await connection.commit()
+                    await connection.commit()
+                except Exception:
+                    if healthy:
+                        raise
 
 
 def _taxonomy_commit_sha(explicit: str | None) -> str:
@@ -1928,16 +1994,19 @@ async def _reconcile_taxonomy_batch(
     session: AsyncSession,
     journal: ControlledTaxonomyJournal,
     metadata: OpenRouterKeyMetadata,
+    *,
+    acknowledge_accounting_change: bool = False,
 ) -> bool:
     opened = journal.open_batch
     if opened is None:
         return False
-    if opened.get("provider_limit_reset") != metadata.limit_reset:
+    reset_changed = opened.get("provider_limit_reset") != metadata.limit_reset
+    if reset_changed and not acknowledge_accounting_change:
         raise ControlledTaxonomyRolloutRefused(
             "the OpenRouter key reset changed during an open taxonomy batch"
         )
     checkpoint = Decimal(str(opened["provider_usage"]))
-    provider_cost = metadata.usage - checkpoint
+    provider_cost = Decimal(0) if reset_changed else metadata.usage - checkpoint
     if provider_cost < 0:
         raise ControlledTaxonomyRolloutRefused(
             "OpenRouter usage moved backwards during an open taxonomy batch"
@@ -1954,6 +2023,7 @@ async def _reconcile_taxonomy_batch(
     changed_assignment_task_ids: set[str] = set()
     accepted_task_ids: set[str] = set()
     unresolved_task_ids: set[str] = set()
+    database_cost_complete = True
     if task_ids:
         rows = (
             await session.execute(
@@ -1997,6 +2067,7 @@ async def _reconcile_taxonomy_batch(
                     TaskTaxonomyClassificationRun.task_id,
                     TaskTaxonomyClassificationRun.classification_id,
                     TaskTaxonomyClassificationRun.status,
+                    TaskTaxonomyClassificationRun.cost_usd,
                 ).where(
                     TaskTaxonomyClassificationRun.task_id.in_(task_ids),
                     TaskTaxonomyClassificationRun.taxonomy_version
@@ -2020,10 +2091,11 @@ async def _reconcile_taxonomy_batch(
             task_id: set(classification_ids)
             for task_id, classification_ids in raw_run_baseline.items()
         }
-        for task_id, classification_id, status in run_rows:
+        for task_id, classification_id, status, cost_usd in run_rows:
             identity = str(task_id)
             if str(classification_id) in run_baseline.get(identity, set()):
                 continue
+            database_cost_complete = database_cost_complete and cost_usd is not None
             if status == "accepted":
                 accepted_task_ids.add(identity)
             elif status == "unresolved":
@@ -2055,6 +2127,14 @@ async def _reconcile_taxonomy_batch(
         if classified is None
         else Decimal(str(classified.get("cost_usd", 0)))
     )
+    report = None if classified is None else classified.get("report")
+    cost_complete = (
+        database_cost_complete
+        if classified is None
+        else bool(report.get("cost_complete"))
+        if isinstance(report, dict)
+        else False
+    )
     record: dict[str, object] = {
         "type": "batch_reconciled",
         "batch": opened["batch"],
@@ -2064,7 +2144,10 @@ async def _reconcile_taxonomy_batch(
         "accepted_task_ids": sorted(accepted_task_ids),
         "unresolved_task_ids": sorted(unresolved_task_ids),
         "cost_usd": max(provider_cost, reported_cost),
+        "reported_cost_usd": reported_cost,
+        "provider_cost_usd": provider_cost,
         "provider_usage": metadata.usage,
+        "cost_complete": cost_complete,
     }
     journal.append(record)
     return bool(unresolved_task_ids)
@@ -2091,6 +2174,7 @@ def _reconcile_taxonomy_spend(
             {
                 "type": "provider_usage_reconciled",
                 "cost_usd": delta,
+                "provider_cost_usd": delta,
                 "provider_usage": metadata.usage,
             }
         )
@@ -2142,7 +2226,12 @@ async def _taxonomy_batch(
     correction_task_ids = tuple(
         task_id for task_id in args.task_id if task_id not in completed_task_ids
     )
-    resume_tasks = journal.retryable_task_reports
+    pending_correction_ids = set(correction_task_ids)
+    resume_tasks = tuple(
+        report
+        for report in journal.retryable_task_reports
+        if not pending_correction_ids or UUID(report.task_id) in pending_correction_ids
+    )[:limit]
 
     async def record_start(task_ids: tuple[str, ...]) -> None:
         nonlocal started
@@ -2237,10 +2326,8 @@ async def _taxonomy_batch(
         if started:
             try:
                 current = await fetch_openrouter_key_metadata(client, api_key=secret)
-                cost = max(
-                    exc.cost_usd,
-                    _taxonomy_provider_cost(metadata, current),
-                )
+                provider_cost = _taxonomy_provider_cost(metadata, current)
+                cost = max(exc.cost_usd, provider_cost)
                 opened = journal.open_batch
                 assert opened is not None
                 journal.append(
@@ -2249,6 +2336,8 @@ async def _taxonomy_batch(
                         "batch": batch,
                         "selected": len(opened["task_ids"]),
                         "cost_usd": cost,
+                        "reported_cost_usd": exc.cost_usd,
+                        "provider_cost_usd": provider_cost,
                         "provider_usage": current.usage,
                         "tasks": exc.tasks,
                         "retry_after_seconds": exc.retry_after_seconds,
@@ -2298,6 +2387,7 @@ async def _taxonomy_batch(
                 "committed": committed,
                 "cost_usd": max(report.cost_usd, provider_cost),
                 "reported_cost_usd": report.cost_usd,
+                "provider_cost_usd": provider_cost,
                 "provider_usage": current.usage,
                 "cost_complete": report.cost_complete,
             }
@@ -2358,6 +2448,10 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
         async with httpx.AsyncClient() as client:
             try:
                 metadata = await fetch_openrouter_key_metadata(client, api_key=secret)
+            except httpx.HTTPError as exc:
+                print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
+                return _TAXONOMY_ACCOUNTING_BLOCKED
+            try:
                 if metadata.limit <= 0:
                     raise ControlledTaxonomyRolloutRefused(
                         "OpenRouter taxonomy key has no positive hard limit"
@@ -2369,11 +2463,12 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                 journal = ControlledTaxonomyJournal(
                     args.report_json,
                     _taxonomy_identity(args, metadata=metadata, commit_sha=commit_sha),
+                    acknowledge_accounting_change=(args.acknowledge_accounting_block),
                 )
             except ControlledTaxonomyAccountingBlocked as exc:
                 print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
                 return _TAXONOMY_ACCOUNTING_BLOCKED
-            except (httpx.HTTPError, ControlledTaxonomyRolloutRefused) as exc:
+            except ControlledTaxonomyRolloutRefused as exc:
                 print(
                     f"controlled taxonomy operation refused: {exc}",
                     file=sys.stderr,
@@ -2385,6 +2480,9 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                         reconciliation_session,
                         journal,
                         metadata,
+                        acknowledge_accounting_change=(
+                            args.acknowledge_accounting_block
+                        ),
                     )
                 _reconcile_taxonomy_spend(journal, metadata)
             except ControlledTaxonomyRolloutRefused as exc:
@@ -2434,18 +2532,27 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                     if args.task_id
                     else min(args.batch_size, remaining)
                 )
-                report, exit_status, latest = await _taxonomy_batch(
-                    args,
-                    settings=settings,
-                    core=core,
-                    client=client,
-                    secret=secret,
-                    metadata=latest,
-                    journal=journal,
-                    storage=storage,
-                    limit=batch_limit,
-                    max_cost_usd=(args.max_cost_usd - journal.cumulative_cost_usd),
-                )
+                try:
+                    report, exit_status, latest = await _under_taxonomy_lock(
+                        locked,
+                        _taxonomy_batch(
+                            args,
+                            settings=settings,
+                            core=core,
+                            client=client,
+                            secret=secret,
+                            metadata=latest,
+                            journal=journal,
+                            storage=storage,
+                            limit=batch_limit,
+                            max_cost_usd=(
+                                args.max_cost_usd - journal.cumulative_cost_usd
+                            ),
+                        ),
+                    )
+                except ControlledTaxonomyAccountingBlocked as exc:
+                    print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
+                    return _TAXONOMY_ACCOUNTING_BLOCKED
                 if exit_status is not None:
                     return exit_status
                 assert report is not None
@@ -2459,8 +2566,15 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                     or committed == 0
                 ):
                     break
-        async with session_scope(settings) as session:
-            status = await controlled_taxonomy_status(session)
+        try:
+            async with session_scope(settings) as session:
+                status = await _under_taxonomy_lock(
+                    locked,
+                    controlled_taxonomy_status(session),
+                )
+        except ControlledTaxonomyAccountingBlocked as exc:
+            print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
+            return _TAXONOMY_ACCOUNTING_BLOCKED
         journal.append(
             {
                 "type": "summary",

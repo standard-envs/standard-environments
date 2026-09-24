@@ -45,8 +45,10 @@ batch's provider delta. Usage may advance between terminal batches or stages;
 the next batch starts from the current provider checkpoint.
 
 The report path is part of the operation. Keep using the same path to resume a
-stage. Do not copy a report between modes, commits, scopes, limits, keys, or
-budgets.
+stage. Do not copy a report between modes, commits, scopes, task limits, keys,
+or concurrency settings. A changed application budget or provider cap is
+recorded in the journal. A changed provider reset policy also requires
+`--acknowledge-accounting-block`.
 
 ## Baseline
 
@@ -215,7 +217,9 @@ value, then fix shared evidence, storage, accounting, or classifier failures
 before retrying unresolved work. Decisions that completed before a retryable
 batch failed are replayed from the journal and persisted without another model
 call. Provider usage that settles after the failure is added to the journal on
-the next invocation.
+the next invocation. The cumulative charge is the greater of total
+provider-observed usage and total per-response cost, so late provider settlement
+does not charge the same work twice.
 
 An apply invocation stops after any unresolved batch so it cannot immediately
 pay for the same failed tasks again. Accepted and concurrently assigned tasks
@@ -229,7 +233,8 @@ otherwise reconciles current assignments relative to the assignment IDs
 captured before model calls, plus the dedicated key's usage delta. Accepted
 assignments are never published when either route's cost is unknown. The
 session advisory lock uses a pinned connection without holding a database
-transaction open, and releases after rollback on every exit. The command exits
+transaction open. A heartbeat cancels in-flight batch work if that connection
+is lost, and the lock releases after rollback on every exit. The command exits
 `7` when provider metadata is
 unavailable, usage moved backwards, the reset policy changed, or cost cannot be
 proved. That block is durable. Reconcile the dedicated key's provider usage and

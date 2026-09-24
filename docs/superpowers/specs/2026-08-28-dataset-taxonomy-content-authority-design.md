@@ -108,11 +108,14 @@ older `dataset-taxonomy-backfill` remains available only for the legacy free-for
 the transition.
 
 Each model-backed invocation holds a taxonomy-version session advisory lock on a pinned connection
-without keeping a transaction open. Before calls, an atomic JSONL journal records the selected task
+without keeping a transaction open. A heartbeat cancels batch work if the lock connection is lost.
+Before calls, an atomic JSONL journal records the selected task
 ids and dedicated-key usage checkpoint. After commit it records the task-level classified result
 before provider postflight. Every batch uses a fresh transaction; a restart resumes from that result
 or from database assignments and reconciles any open journal batch with immutable runs and provider
-usage. Unknown cost, unavailable provider metadata, or backwards key usage blocks further scheduling.
+usage. The journal charges the greater of cumulative response cost and provider-observed usage
+without charging late provider settlement twice. Unknown cost, unavailable provider metadata, or
+backwards key usage blocks further scheduling.
 `controlled-taxonomy-status --require-complete` succeeds only
 when every reachable benchmark task has v1 assignments and each task's latest attempt is accepted.
 Migration success does not prove the code is deployed. Deployment does not prove the existing

@@ -308,8 +308,8 @@ async def backfill_controlled_taxonomy(
     resume_by_id = {UUID(report.task_id): report for report in resume_tasks}
     if len(resume_by_id) != len(resume_tasks) or len(resume_tasks) > limit:
         raise ValueError("resumed task reports must be unique and fit within the limit")
-    if task_ids is not None and resume_by_id and set(task_ids) != set(resume_by_id):
-        raise ValueError("correction and resumed task IDs must match")
+    if task_ids is not None and not set(resume_by_id).issubset(task_ids):
+        raise ValueError("resumed task IDs must belong to the correction")
     if scope not in {"all", "current", "historical"}:
         raise ValueError("scope must be all, current, or historical")
     if task_ids is not None and scope != "all":
@@ -346,18 +346,23 @@ async def backfill_controlled_taxonomy(
         if exclude_task_ids
         else sa.true()
     )
+    unassigned_filter = sa.and_(
+        ~sa.exists().where(
+            TaskTaxonomyAssignment.task_id == Task.task_id,
+            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+        ),
+        excluded_task,
+    )
     candidate_filter = (
-        Task.task_id.in_(tuple(resume_by_id))
-        if resume_by_id
-        else Task.task_id.in_(task_ids)
+        Task.task_id.in_(task_ids)
         if task_ids is not None
-        else sa.and_(
-            ~sa.exists().where(
-                TaskTaxonomyAssignment.task_id == Task.task_id,
-                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-            ),
-            excluded_task,
-        )
+        else sa.or_(Task.task_id.in_(tuple(resume_by_id)), unassigned_filter)
+        if resume_by_id
+        else unassigned_filter
+    )
+    resume_priority = sa.case(
+        (Task.task_id.in_(tuple(resume_by_id)), 0),
+        else_=1,
     )
     sample_priority = None
     seeded_order = sa.func.md5(
@@ -431,12 +436,13 @@ async def backfill_controlled_taxonomy(
             sample_priority.c.task_id == Task.task_id,
         )
     candidate_order = [
+        resume_priority,
         sa.desc("is_current"),
         last_unresolved.c.attempted_at.asc().nulls_first(),
         Task.task_id,
     ]
     if sample_priority is not None:
-        candidate_order[0:0] = [
+        candidate_order[1:1] = [
             sample_position.asc().nulls_last(),
             sample_order,
         ]
@@ -507,8 +513,6 @@ async def backfill_controlled_taxonomy(
     ).all()
     if task_ids is not None and {task.task_id for task, _, _ in rows} != set(task_ids):
         raise ValueError("correction tasks must be reachable benchmark references")
-    if resume_by_id and {task.task_id for task, _, _ in rows} != set(resume_by_id):
-        raise ValueError("resumed tasks must remain reachable benchmark references")
     evidence_semaphore = asyncio.Semaphore(concurrency)
 
     async def build_candidate(task, membership, dataset_name: str) -> _Candidate:
@@ -541,14 +545,24 @@ async def backfill_controlled_taxonomy(
                 evidence_digest,
             )
 
-    candidates = list(
-        await asyncio.gather(
-            *(
-                build_candidate(task, membership, dataset_name)
-                for task, membership, dataset_name in rows
-            )
-        )
-    )
+    evidence_tasks = [
+        asyncio.create_task(build_candidate(task, membership, dataset_name))
+        for task, membership, dataset_name in rows
+    ]
+    try:
+        candidates = list(await asyncio.gather(*evidence_tasks))
+    except (OSError, TimeoutError) as exc:
+        for evidence_task in evidence_tasks:
+            evidence_task.cancel()
+        await asyncio.gather(*evidence_tasks, return_exceptions=True)
+        raise ControlledBackfillRetryableError(
+            "taxonomy evidence storage is unavailable"
+        ) from exc
+    except BaseException:
+        for evidence_task in evidence_tasks:
+            evidence_task.cancel()
+        await asyncio.gather(*evidence_tasks, return_exceptions=True)
+        raise
     classifier_concurrency = (
         min(concurrency, 2) if max_cost_usd is not None else concurrency
     )
@@ -566,7 +580,7 @@ async def backfill_controlled_taxonomy(
         if replay is None:
             continue
         if replay.evidence_digest != candidate.evidence_digest:
-            raise ValueError("replayed taxonomy evidence digest changed")
+            continue
         replayed = replay_decision_from_report(replay)
         resolved[candidate.evidence_digest] = _ResolvedDecision(
             resolution=replayed.resolution,

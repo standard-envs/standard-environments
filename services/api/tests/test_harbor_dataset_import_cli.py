@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
@@ -547,6 +548,73 @@ async def test_controlled_taxonomy_backfill_requires_key_before_opening_dependen
     assert await cli._run_controlled_taxonomy_backfill(args) == 2
 
 
+async def test_controlled_taxonomy_metadata_outage_is_accounting_block(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    class Secret:
+        def get_secret_value(self) -> str:
+            return "test-key"
+
+    class Client:
+        async def __aenter__(self) -> object:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            del args
+
+    class Session:
+        pass
+
+    @asynccontextmanager
+    async def scope(settings):
+        del settings
+        yield Session()
+
+    async def ensure_user(session, user_id):
+        del session, user_id
+        return type("User", (), {"is_admin": True})()
+
+    async def metadata(client, *, api_key):
+        del client, api_key
+        raise cli.httpx.ConnectError("OpenRouter unavailable")
+
+    @asynccontextmanager
+    async def rollout_lock(settings):
+        del settings
+        yield True
+
+    monkeypatch.setattr(
+        cli,
+        "get_api_settings",
+        lambda: type("Settings", (), {"taxonomy_openrouter_api_key": Secret()})(),
+    )
+    monkeypatch.setattr(
+        cli,
+        "get_settings",
+        lambda: type("Core", (), {"bundle_root": tmp_path / "bundles"})(),
+    )
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(cli, "_taxonomy_rollout_lock", rollout_lock)
+    monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "f" * 40)
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "controlled.jsonl"),
+            "--limit",
+            "1",
+            "--max-cost-usd",
+            "1",
+        ]
+    )
+
+    assert await cli._run_controlled_taxonomy_backfill(args) == 7
+
+
 async def test_controlled_taxonomy_backfill_reports_unresolved_exit(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -908,7 +976,10 @@ async def test_controlled_taxonomy_resume_uses_durable_checkpoint_with_exhausted
             "selected": 1,
             "committed": 1,
             "cost_usd": Decimal("0.1"),
-            "report": {"tasks": [{"task_id": str(task_id), "status": "accepted"}]},
+            "report": {
+                "cost_complete": True,
+                "tasks": [{"task_id": str(task_id), "status": "accepted"}],
+            },
         }
     )
 
@@ -1291,7 +1362,7 @@ async def test_controlled_taxonomy_lock_uses_pinned_connection_without_open_tran
     monkeypatch.setattr(cli, "get_engine", lambda settings: Engine())
 
     async with REAL_TAXONOMY_ROLLOUT_LOCK(object()) as locked:
-        assert locked is True
+        assert bool(locked) is True
         events.append("work")
 
     assert events == [
@@ -1304,6 +1375,35 @@ async def test_controlled_taxonomy_lock_uses_pinned_connection_without_open_tran
         "commit",
         "close",
     ]
+
+
+async def test_controlled_taxonomy_lock_loss_cancels_inflight_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Connection:
+        async def scalar(self, statement):
+            del statement
+            raise TimeoutError("database connection lost")
+
+    monkeypatch.setattr(cli, "_TAXONOMY_LOCK_HEARTBEAT_SECONDS", 0)
+    lease = cli._TaxonomyRolloutLease(Connection())
+    cancelled = False
+
+    async def work() -> None:
+        nonlocal cancelled
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled = True
+
+    with pytest.raises(
+        cli.ControlledTaxonomyAccountingBlocked,
+        match="advisory lock connection was lost",
+    ):
+        await lease.run(work())
+
+    assert cancelled is True
+    assert await lease.close() is False
 
 
 @pytest.mark.parametrize("apply", [False, True])

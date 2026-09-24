@@ -27,6 +27,9 @@ _TERMINAL_RECORD_TYPES = frozenset(
     {"batch_completed", "batch_reconciled", "batch_retryable"}
 )
 _SUCCESSFUL_TERMINAL_RECORD_TYPES = frozenset({"batch_completed", "batch_reconciled"})
+_MUTABLE_IDENTITY_FIELDS = frozenset(
+    {"max_cost_usd", "provider_limit", "provider_limit_reset"}
+)
 
 
 class ControlledTaxonomyRolloutRefused(ValueError):
@@ -111,7 +114,13 @@ def _jsonable(value: object) -> object:
 
 
 class ControlledTaxonomyJournal:
-    def __init__(self, path: Path, identity: Mapping[str, object]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        identity: Mapping[str, object],
+        *,
+        acknowledge_accounting_change: bool = False,
+    ) -> None:
         if path.is_symlink() or path.parent.is_symlink() or not path.parent.is_dir():
             raise ControlledTaxonomyRolloutRefused("unsafe taxonomy report path")
         self.path = path
@@ -123,11 +132,12 @@ class ControlledTaxonomyJournal:
         if self.records:
             self._validate_records()
             header = self.records[0]
-            existing = header.get("identity")
-            if not isinstance(existing, dict):
+            header_identity = header.get("identity")
+            if not isinstance(header_identity, dict):
                 raise ControlledTaxonomyRolloutRefused(
                     "taxonomy report identity does not match this operation"
                 )
+            existing = self._effective_identity(header_identity)
             expected = dict(self.identity)
             expected["starting_usage"] = existing.get("starting_usage")
             if header.get("type") != "header":
@@ -139,20 +149,44 @@ class ControlledTaxonomyJournal:
                 for key in existing.keys() | expected.keys()
                 if existing.get(key) != expected.get(key)
             }
-            if differences == {"provider_limit_reset"}:
-                raise ControlledTaxonomyAccountingBlocked(
-                    "OpenRouter key reset changed for the taxonomy report"
-                )
-            if differences:
+            immutable_differences = differences - _MUTABLE_IDENTITY_FIELDS
+            if immutable_differences:
                 raise ControlledTaxonomyRolloutRefused(
                     "taxonomy report identity does not match this operation"
+                )
+            if (
+                "provider_limit_reset" in differences
+                and not acknowledge_accounting_change
+            ):
+                raise ControlledTaxonomyAccountingBlocked(
+                    "OpenRouter key reset changed for the taxonomy report"
                 )
             self.identity = existing
             if repair_needed:
                 self._replace()
+            if differences:
+                changes = {key: expected.get(key) for key in differences}
+                record: dict[str, object] = {
+                    "type": "identity_changed",
+                    "changes": changes,
+                }
+                if "provider_limit_reset" in differences:
+                    record["provider_usage"] = normalized.get("starting_usage")
+                self.append(record)
+                self.identity.update(changes)
         else:
             self.records = [{"type": "header", "identity": self.identity}]
             self._replace()
+
+    def _effective_identity(self, header_identity: Mapping[str, Any]) -> dict[str, Any]:
+        identity = dict(header_identity)
+        for record in self.records:
+            if record.get("type") != "identity_changed":
+                continue
+            changes = record.get("changes")
+            if isinstance(changes, Mapping):
+                identity.update(changes)
+        return identity
 
     def _load(self) -> tuple[list[dict[str, Any]], bool]:
         if not self.path.exists():
@@ -309,6 +343,7 @@ class ControlledTaxonomyJournal:
         last_started = 0
         classified: set[int] = set()
         accounting_blocked: set[int] = set()
+        started_task_ids_by_batch: dict[int, set[str]] = {}
         for index, record in enumerate(self.records):
             kind = record.get("type")
             if index == 0:
@@ -318,7 +353,30 @@ class ControlledTaxonomyJournal:
                 continue
             if kind == "provider_usage_reconciled":
                 self._record_decimal(record, "cost_usd")
+                self._record_decimal(record, "provider_cost_usd")
                 self._record_decimal(record, "provider_usage")
+                continue
+            if kind == "identity_changed":
+                changes = record.get("changes")
+                if (
+                    not isinstance(changes, Mapping)
+                    or not changes
+                    or not set(changes).issubset(_MUTABLE_IDENTITY_FIELDS)
+                ):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal identity change"
+                    )
+                for field in {"max_cost_usd", "provider_limit"} & set(changes):
+                    self._record_decimal(changes, field)
+                reset = changes.get("provider_limit_reset")
+                if "provider_limit_reset" in changes and not (
+                    reset is None or isinstance(reset, str)
+                ):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy journal identity change"
+                    )
+                if "provider_limit_reset" in changes or "provider_usage" in record:
+                    self._record_decimal(record, "provider_usage")
                 continue
             if kind == "accounting_acknowledged":
                 batch = self._record_int(record, "batch")
@@ -403,6 +461,7 @@ class ControlledTaxonomyJournal:
                 self._record_decimal(record, "provider_usage")
                 started.add(batch)
                 selected_by_batch[batch] = len(task_ids)
+                started_task_ids_by_batch[batch] = set(task_ids)
                 last_started = batch
                 continue
             if batch not in started or batch in terminal:
@@ -417,16 +476,17 @@ class ControlledTaxonomyJournal:
             self._record_decimal(record, "cost_usd")
             if kind in _TERMINAL_RECORD_TYPES:
                 self._record_decimal(record, "provider_usage")
-            if kind in {"batch_completed", "batch_retryable"} and not isinstance(
+                if "reported_cost_usd" in record:
+                    self._record_decimal(record, "reported_cost_usd")
+                if "provider_cost_usd" in record:
+                    self._record_decimal(record, "provider_cost_usd")
+            if kind in _TERMINAL_RECORD_TYPES and not isinstance(
                 record.get("cost_complete"), bool
             ):
                 raise ControlledTaxonomyRolloutRefused(
                     "invalid taxonomy journal cost completeness"
                 )
-            if (
-                kind in {"batch_completed", "batch_retryable"}
-                and record.get("cost_complete") is False
-            ):
+            if kind in _TERMINAL_RECORD_TYPES and record.get("cost_complete") is False:
                 accounting_blocked.add(batch)
             if kind == "batch_classified":
                 if batch in classified:
@@ -444,7 +504,7 @@ class ControlledTaxonomyJournal:
                     raise ControlledTaxonomyRolloutRefused(
                         "invalid taxonomy journal classified checkpoint"
                     )
-                started_task_ids = self._started_task_ids(batch)
+                started_task_ids = started_task_ids_by_batch[batch]
                 accepted = 0
                 checkpoint_task_ids: list[UUID] = []
                 for task in tasks:
@@ -508,7 +568,7 @@ class ControlledTaxonomyJournal:
                             "invalid taxonomy journal reconciled tasks"
                         ) from None
                     if len(parsed) != len(set(parsed)) or any(
-                        str(task_id) not in self._started_task_ids(batch)
+                        str(task_id) not in started_task_ids_by_batch[batch]
                         for task_id in parsed
                     ):
                         raise ControlledTaxonomyRolloutRefused(
@@ -523,12 +583,6 @@ class ControlledTaxonomyJournal:
                 for task in tasks:
                     self._task_report(task)
             terminal.add(batch)
-
-    def _started_task_ids(self, batch: int) -> set[str]:
-        for record in self.records:
-            if record.get("type") == "batch_started" and record.get("batch") == batch:
-                return set(record.get("task_ids", []))
-        return set()
 
     def _fsync_parent(self) -> None:
         descriptor = os.open(self.path.parent, os.O_RDONLY)
@@ -624,15 +678,24 @@ class ControlledTaxonomyJournal:
 
     @property
     def cumulative_cost_usd(self) -> Decimal:
-        return sum(
+        reported = sum(
             (
-                Decimal(record["cost_usd"])
+                Decimal(str(record.get("reported_cost_usd", record.get("cost_usd", 0))))
+                for record in self.records
+                if record.get("type") in _TERMINAL_RECORD_TYPES
+            ),
+            start=Decimal(0),
+        )
+        provider = sum(
+            (
+                Decimal(str(record.get("provider_cost_usd", record.get("cost_usd", 0))))
                 for record in self.records
                 if record.get("type")
                 in {*_TERMINAL_RECORD_TYPES, "provider_usage_reconciled"}
             ),
             start=Decimal(0),
         )
+        return max(reported, provider)
 
     @property
     def processed_tasks(self) -> int:
@@ -772,7 +835,7 @@ class ControlledTaxonomyJournal:
         }
         for record in reversed(self.records):
             if (
-                record.get("type") in {"batch_completed", "batch_retryable"}
+                record.get("type") in _TERMINAL_RECORD_TYPES
                 and record.get("cost_complete") is False
                 and int(record["batch"]) not in acknowledged
             ):
@@ -811,7 +874,11 @@ class ControlledTaxonomyJournal:
         for record in reversed(self.records):
             if (
                 record.get("type")
-                in {*_TERMINAL_RECORD_TYPES, "provider_usage_reconciled"}
+                in {
+                    *_TERMINAL_RECORD_TYPES,
+                    "provider_usage_reconciled",
+                    "identity_changed",
+                }
                 and "provider_usage" in record
             ):
                 return Decimal(str(record["provider_usage"]))
