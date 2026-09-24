@@ -906,9 +906,10 @@ async def _hydrate_run_rows(
             evaluation_configuration_unresolved_count=unresolved_configs.get(
                 row.job.job_id, 0
             ),
-            reasoning_efforts=observed_efforts.get(
-                row.job.job_id,
-                tuple(config_reasoning_efforts(row.job.harbor_job_config)),
+            reasoning_efforts=(
+                observed_efforts[row.job.job_id]
+                if row.job.job_id in observed_efforts
+                else tuple(config_reasoning_efforts(row.job.harbor_job_config))
             ),
             replaced_by_job_id=(
                 replacements[row.job.job_id][0]

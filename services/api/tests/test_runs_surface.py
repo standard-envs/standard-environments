@@ -749,7 +749,7 @@ def test_config_reasoning_efforts_exposes_only_registry_values() -> None:
 
 
 async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
-    client, corpus
+    client, corpus, monkeypatch
 ) -> None:
     corpus["private_succeeded"].harbor_job_config = {
         **_config(agents=["codex"], models=["openai/gpt-5.4"]),
@@ -773,7 +773,23 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
         },
     }
 
-    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    original_config_reasoning_efforts = runs_service.config_reasoning_efforts
+
+    def fail_config_fallback(config):
+        if any(agent.get("name") == "codex" for agent in config.get("agents", [])):
+            raise AssertionError("observed reasoning should skip config fallback")
+        return original_config_reasoning_efforts(config)
+
+    monkeypatch.setattr(runs_service, "config_reasoning_efforts", fail_config_fallback)
+
+    row = _row(
+        await _page(
+            client,
+            RUNNER,
+            f"?status=succeeded&task_id={corpus['private_task'].task_id}",
+        ),
+        corpus["private_succeeded"],
+    )
 
     assert row["reasoning_efforts"] == ["xhigh"]
     assert row["evaluation_configurations"] == []
