@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-24T14:01:19.937506+00:00",
+    "extracted_at": "2026-09-24T14:13:06.526620+00:00",
     "root_path": ".",
     "node_count": 385,
     "edge_count": 922,
@@ -673,8 +673,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4289c950791cb5dd84634e08258bcc352f2dc2e5595421cd6ded8eea73b14ee7",
-        "word_count": 602,
+        "sha256": "6f5b8a367ee36f0b4893bfee1cb7b6b5c6c02fa0b0eaab01b117c2d70f2ed67e",
+        "word_count": 637,
         "verified_count": 1
       }
     },
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0b9b0787c644a47edfb7eaa9612a4d05efd56afaed580a5bd91d25265b12bfce",
+        "sha256": "1a528251502aac37a7572b3c4220d7a8ac034e1b5b6e2c12dbc44359f19230ca",
         "word_count": 6983,
         "verified_count": 1
       }
@@ -12831,7 +12831,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 116,
+        "line_number": 120,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -12845,7 +12845,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 122,
+        "line_number": 126,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12859,7 +12859,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 122,
+        "line_number": 126,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12873,7 +12873,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 129,
+        "line_number": 133,
         "raw_target": "gcp-control-plane.md"
       }
     },
