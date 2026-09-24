@@ -185,7 +185,7 @@ function BenchmarkRunLauncherIntent({
   const credentialSnapshot = judge.vaultCredentials;
   const refusal =
     siblingDuplicateRefusal(roster, targets) ??
-    siblingRunGroups(targets)
+    (targets.length === 0 ? [targets] : siblingRunGroups(targets))
       .map((group) =>
         resolveRunTargetRefusal(roster, group, confirmedDelisted, credentialSnapshot),
       )
@@ -387,18 +387,24 @@ function BenchmarkRunLauncherIntent({
       automaticRetryMaxRetries: automaticRetries,
       sandbox: runLane,
     });
-    const selection =
+    const chosen =
       taskSelection ??
       (selectionMode === "all"
         ? ({ mode: "all" } as const)
-        : // Sorted like the server's canonical intent, so a re-ticked subset matches.
-          { mode: "subset" as const, taskIds: [...selectedIds].sort() });
+        : { mode: "subset" as const, taskIds: [...selectedIds] });
+    // Sorted like the server's canonical intent, so a re-ticked subset matches.
+    const selection =
+      chosen.mode === "subset"
+        ? { mode: "subset" as const, taskIds: [...chosen.taskIds].sort() }
+        : chosen;
     const requests = configuredGroups.map((configured, index) =>
       runFor(configured!, groups[index] ?? []),
     );
     const signatures = requests.map((run) => JSON.stringify({ selection, run }));
     const prior = launchedSiblings.current;
-    const resumes = prior !== null && signatures.some((sig) => prior.keys.has(sig));
+    // Resume only while every launched sibling is still on the form, unchanged.
+    const resumes =
+      prior !== null && [...prior.keys.keys()].every((sig) => signatures.includes(sig));
     if (!resumes) launchedSiblings.current = null;
     // Stable across a re-click like the key: it is part of each group's intent.
     const comparisonId = resumes
