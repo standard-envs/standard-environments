@@ -272,7 +272,9 @@ run comparable; malformed kwargs and values outside every reviewed vocabulary em
 nothing rather than publishing unvalidated input. Together with the configured
 model and harness lists, it remains available when the full evaluation identity is
 unresolved for an unrelated judge or credential reason and exposes no arbitrary
-kwargs.
+kwargs. The completed-runs view unions submitted model and harness targets with
+resolved configuration labels, keeping unresolved targets visible without
+repeating targets already represented by resolved configurations.
 
 Run the backfill repeatedly with the printed `--after` cursor until no next page
 is printed, retaining each report. Then verify `malformed = 0` and reconcile the

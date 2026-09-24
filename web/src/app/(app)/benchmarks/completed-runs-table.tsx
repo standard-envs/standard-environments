@@ -3,11 +3,19 @@ import Link from "next/link";
 import type { EvaluationConfiguration, Run } from "@/data/runs-client";
 import { formatDuration } from "@/lib/utils";
 
-function resolvedLabel(
+function targetLabel(
   configurations: readonly EvaluationConfiguration[],
+  key: (configuration: EvaluationConfiguration) => string,
   value: (configuration: EvaluationConfiguration) => string,
+  submitted: string | null,
 ): string | null {
+  const resolvedTargets = new Set(configurations.map(key));
   const labels = [...new Set(configurations.map(value))];
+  for (const target of submitted?.split(" + ") ?? []) {
+    if (target && !resolvedTargets.has(target) && !labels.includes(target)) {
+      labels.push(target);
+    }
+  }
   return labels.length > 0 ? labels.join(" + ") : null;
 }
 
@@ -16,18 +24,22 @@ function effortLabel(value: string): string {
 }
 
 export function runModelLabel(run: Run): string {
-  return resolvedLabel(
+  return targetLabel(
     run.evaluationConfigurations ?? [],
+    (configuration) => `${configuration.modelProvider}/${configuration.modelName}`,
     (configuration) =>
       `${configuration.modelProvider}/${configuration.modelName}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
-  ) ?? run.model ?? "—";
+    run.model,
+  ) ?? "—";
 }
 
 export function runHarnessLabel(run: Run): string {
-  return resolvedLabel(
+  return targetLabel(
     run.evaluationConfigurations ?? [],
+    (configuration) => configuration.harness,
     (configuration) => `${configuration.harness} ${configuration.harnessVersion}`,
-  ) ?? run.agent ?? "—";
+    run.agent,
+  ) ?? "—";
 }
 
 export function runReasoningLabel(run: Run): string {

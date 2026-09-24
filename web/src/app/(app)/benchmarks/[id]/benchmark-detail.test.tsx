@@ -902,6 +902,7 @@ describe("BenchmarkDetail", () => {
             items: [
               run({
                 taskName: "world131-ib-05",
+                model: "openai/gpt-5.5",
                 evaluationConfigurations: [{
                   digest: `sha256:${"a".repeat(64)}`,
                   modelProvider: "openai",
@@ -1136,6 +1137,8 @@ describe("BenchmarkDetail", () => {
         }),
         run({
           jobId: "mixed",
+          agent: "codex + claude-code + agy",
+          model: "openai/gpt-5.5 + anthropic/claude-opus-5 + google/gemini-3",
           evaluationConfigurations: [
             {
               digest: `sha256:${"a".repeat(64)}`,
@@ -1172,8 +1175,8 @@ describe("BenchmarkDetail", () => {
       "aria-label",
       "Evaluation configuration unresolved; not comparable",
     );
-    expect(within(table).getByText("openai/gpt-5.5 + anthropic/claude-opus-5")).toBeInTheDocument();
-    expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0")).toBeInTheDocument();
+    expect(within(table).getByText("openai/gpt-5.5 + anthropic/claude-opus-5 + google/gemini-3")).toBeInTheDocument();
+    expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0 + agy")).toBeInTheDocument();
     expect(within(table).getByText("xhigh + high")).toBeInTheDocument();
   });
 
