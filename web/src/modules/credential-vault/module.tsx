@@ -40,6 +40,7 @@ import {
   MIN_CREDENTIAL_LENGTH,
   type Credential,
   type CredentialKind,
+  type CredentialPatch,
   type CredentialProvider,
 } from "@/contracts";
 import {
@@ -60,7 +61,10 @@ import type { CredentialVaultConfig } from "./manifest";
 type Props = ModuleProps<
   CredentialVaultConfig,
   "credentials" | "credentialOptions",
-  "credentials.add" | "credentials.revoke" | "credentials.setDefault"
+  | "credentials.add"
+  | "credentials.revoke"
+  | "credentials.setDefault"
+  | "credentials.update"
 >;
 
 export default function CredentialVault({
@@ -134,10 +138,12 @@ export default function CredentialVault({
           key={credential.id}
           credential={credential}
           allowRevoke={config.allowRevoke}
+          allowEdit={config.allowEdit}
           onSetDefault={() =>
             void actions["credentials.setDefault"](credential.id)
           }
           onRevoke={() => void actions["credentials.revoke"](credential.id)}
+          onUpdate={(patch) => actions["credentials.update"](credential.id, patch)}
         />
       ))}
 
@@ -158,14 +164,19 @@ export default function CredentialVault({
 function CredentialRow({
   credential,
   allowRevoke,
+  allowEdit,
   onRevoke,
   onSetDefault,
+  onUpdate,
 }: {
   credential: Credential;
   allowRevoke: boolean;
+  allowEdit: boolean;
   onRevoke: () => void;
   onSetDefault: () => void;
+  onUpdate: (patch: CredentialPatch) => Promise<void>;
 }) {
+  const [editing, setEditing] = useState(false);
   const revoked = Boolean(credential.revokedAt);
   /* An OAuth bundle's embedded expiry is the ACCESS token's (about an hour);
      the refresh token renews it, so recording that timestamp as the
@@ -180,59 +191,78 @@ function CredentialRow({
   const expiry = expiryNote(credential.expiresAt);
 
   return (
-    <div
-      className={cn(
-        "flex items-center gap-2.5 border-b border-border-soft px-3 py-2.5",
-        !credential.usable && "opacity-60",
-      )}
-    >
-      <Glyph tone={credential.usable ? "accent" : "faint"} size="lg">
-        {providerGlyph(credential.provider)}
-      </Glyph>
+    <div className="border-b border-border-soft">
+      <div
+        className={cn(
+          "flex items-center gap-2.5 px-3 py-2.5",
+          !credential.usable && "opacity-60",
+        )}
+      >
+        <Glyph tone={credential.usable ? "accent" : "faint"} size="lg">
+          {providerGlyph(credential.provider)}
+        </Glyph>
 
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="truncate text-[12.5px]">{credential.label}</span>
-          {/* The hint is the OpenRouter affordance: recognisable, unusable. */}
-          <span className="shrink-0 font-mono text-[10.5px] text-faint">
-            {credential.hint}
-          </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-[12.5px]">{credential.label}</span>
+            {/* The hint is the OpenRouter affordance: recognisable, unusable. */}
+            <span className="shrink-0 font-mono text-[10.5px] text-faint">
+              {credential.hint}
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <EntityChip kind="provider" value={credential.provider}>
+              {providerLabel(credential.provider)}
+            </EntityChip>
+            <Chip tone={credential.kind === "oauth_subscription" ? "ok" : "neutral"}>
+              {KIND_LABEL[credential.kind]}
+            </Chip>
+            {/* The server's own six-state read. Separate from `usable`, because
+                `expiring soon` is runnable and still worth saying out loud. */}
+            <Chip tone={health.tone}>{health.label}</Chip>
+            {credential.isDefault ? <Chip tone="ok">default</Chip> : null}
+            <span className="font-mono text-[10.5px] text-faint">
+              added {new Date(credential.createdAt).toLocaleDateString()}
+              {credential.lastUsedAt
+                ? ` · used ${new Date(credential.lastUsedAt).toLocaleDateString()}`
+                : " · never used"}
+              {expiry ? ` · ${expiry}` : ""}
+            </span>
+          </div>
+          {credential.unusableReason ? (
+            <p className="mt-1 font-mono text-[10.5px] text-warn">
+              {credential.unusableReason}
+            </p>
+          ) : null}
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <EntityChip kind="provider" value={credential.provider}>
-            {providerLabel(credential.provider)}
-          </EntityChip>
-          <Chip tone={credential.kind === "oauth_subscription" ? "ok" : "neutral"}>
-            {KIND_LABEL[credential.kind]}
-          </Chip>
-          {/* The server's own six-state read. Separate from `usable`, because
-              `expiring soon` is runnable and still worth saying out loud. */}
-          <Chip tone={health.tone}>{health.label}</Chip>
-          {credential.isDefault ? <Chip tone="ok">default</Chip> : null}
-          <span className="font-mono text-[10.5px] text-faint">
-            added {new Date(credential.createdAt).toLocaleDateString()}
-            {credential.lastUsedAt
-              ? ` · used ${new Date(credential.lastUsedAt).toLocaleDateString()}`
-              : " · never used"}
-            {expiry ? ` · ${expiry}` : ""}
-          </span>
-        </div>
-        {credential.unusableReason ? (
-          <p className="mt-1 font-mono text-[10.5px] text-warn">
-            {credential.unusableReason}
-          </p>
+
+        {credential.usable && !credential.isDefault && !revoked ? (
+          <Button variant="ghost" size="sm" onClick={onSetDefault}>
+            Make default
+          </Button>
+        ) : null}
+        {allowEdit && !revoked ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={editing}
+            onClick={() => setEditing((v) => !v)}
+          >
+            {editing ? "Close" : "Edit"}
+          </Button>
+        ) : null}
+        {allowRevoke && !revoked ? (
+          <Button variant="danger" size="sm" onClick={onRevoke}>
+            Revoke
+          </Button>
         ) : null}
       </div>
-
-      {credential.usable && !credential.isDefault && !revoked ? (
-        <Button variant="ghost" size="sm" onClick={onSetDefault}>
-          Make default
-        </Button>
-      ) : null}
-      {allowRevoke && !revoked ? (
-        <Button variant="danger" size="sm" onClick={onRevoke}>
-          Revoke
-        </Button>
+      {editing && !revoked ? (
+        <EditCredentialForm
+          credential={credential}
+          onClose={() => setEditing(false)}
+          onSave={onUpdate}
+        />
       ) : null}
     </div>
   );
@@ -240,6 +270,148 @@ function CredentialRow({
 
 const FIELD =
   "h-7 w-full rounded-[var(--radius)] border border-border bg-elev px-2 text-[12.5px] text-text outline-none focus:border-accent";
+
+const SHORT_SECRET =
+  `A credential shorter than ${MIN_CREDENTIAL_LENGTH} characters is refused: ` +
+  "the artifact scrubber would replace every occurrence of it in trial " +
+  "logs and verifier output, corrupting them.";
+
+function EditCredentialForm({
+  credential,
+  onClose,
+  onSave,
+}: {
+  credential: Credential;
+  onClose: () => void;
+  onSave: (patch: CredentialPatch) => Promise<void>;
+}) {
+  const [label, setLabel] = useState(credential.label);
+  const [secret, setSecret] = useState("");
+  const [sourceFile, setSourceFile] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const descriptor = secretDescriptor(credential.provider, credential.kind);
+
+  async function readFile(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    try {
+      setSecret(await file.text());
+      setSourceFile(file.name);
+    } catch {
+      setError(`Could not read ${file.name}.`);
+    }
+  }
+
+  async function save() {
+    const trimmed = label.trim();
+    if (!trimmed) {
+      setError("The label cannot be empty.");
+      return;
+    }
+    if (secret && secret.length < MIN_CREDENTIAL_LENGTH) {
+      setError(SHORT_SECRET);
+      return;
+    }
+    const patch: CredentialPatch = {
+      ...(trimmed !== credential.label ? { label: trimmed } : {}),
+      ...(secret ? { secret } : {}),
+    };
+    if (Object.keys(patch).length === 0) {
+      onClose();
+      return;
+    }
+    const submittedSecret = secret;
+    // Cleared before the await, as the add form does: the request closure is
+    // the only remaining reference.
+    setSecret("");
+    setSourceFile(null);
+    if (fileInput.current) fileInput.current.value = "";
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(patch);
+      onClose();
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Could not save it.";
+      setError(
+        submittedSecret ? message.split(submittedSecret).join("[redacted]") : message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-2.5 bg-panel px-3 py-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <EntityChip kind="provider" value={credential.provider}>
+          {providerLabel(credential.provider)}
+        </EntityChip>
+        <Chip>{KIND_LABEL[credential.kind]}</Chip>
+      </div>
+
+      <label className="grid gap-1">
+        <span className="font-mono text-[10.5px] text-faint">label</span>
+        <input
+          aria-label="credential label"
+          className={FIELD}
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+      </label>
+
+      <div className="grid gap-1">
+        <span className="font-mono text-[10.5px] text-faint">
+          {descriptor.hint} (leave blank to keep the current one)
+        </span>
+        {descriptor.entry === "file" ? (
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInput}
+              type="file"
+              aria-label="replacement file"
+              accept={descriptor.accept}
+              className="text-[11.5px] text-muted file:mr-2 file:rounded-[var(--radius)] file:border file:border-border file:bg-elev file:px-2 file:py-1 file:text-[11.5px] file:text-text"
+              onChange={(e) => void readFile(e.target.files?.[0])}
+            />
+            {sourceFile ? <Chip tone="ok">{sourceFile} loaded</Chip> : null}
+          </div>
+        ) : null}
+        <textarea
+          aria-label="replacement secret"
+          autoComplete="off"
+          rows={descriptor.entry === "file" ? 4 : 2}
+          className="w-full resize-y rounded-[var(--radius)] border border-border bg-elev px-2 py-1.5 font-mono text-[11.5px] text-text outline-none focus:border-accent"
+          value={secret}
+          onChange={(e) => {
+            setSecret(e.target.value);
+            setSourceFile(null);
+          }}
+        />
+      </div>
+
+      {error ? (
+        <p
+          role="alert"
+          className="whitespace-pre-wrap rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2.5 text-[12.5px] font-medium leading-relaxed text-err"
+        >
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex items-center gap-2">
+        <Button variant="primary" size="sm" onClick={() => void save()} disabled={busy}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function AddCredentialForm({
   instanceId,
@@ -335,11 +507,7 @@ function AddCredentialForm({
 
   async function submit() {
     if (secret.length < MIN_CREDENTIAL_LENGTH) {
-      setError(
-        `A credential shorter than ${MIN_CREDENTIAL_LENGTH} characters is refused: ` +
-          "the artifact scrubber would replace every occurrence of it in trial " +
-          "logs and verifier output, corrupting them.",
-      );
+      setError(SHORT_SECRET);
       return;
     }
     setBusy(true);
