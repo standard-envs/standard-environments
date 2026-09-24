@@ -546,11 +546,12 @@ async def _ingest_pinned(
     reported: str,
     trajectory_agent: str | None = None,
     config_agent: str | None = None,
+    echoed: str | None = None,
 ) -> dict:
     """Harbor echoes a pin as ``agent_info.version`` and keeps it in
     ``config.agent.kwargs``; the trajectory carries the CLI's own report."""
     payload = _trial_payload()
-    payload["agent_info"] = {"name": harness, "version": pinned or reported}
+    payload["agent_info"] = {"name": harness, "version": echoed or pinned or reported}
     kwargs = {"version": pinned} if pinned is not None else {}
     payload["config"] = {"agent": {"name": config_agent or harness, "kwargs": kwargs}}
     _write_terminal_trial(tmp_path, payload, details=_details())
@@ -674,6 +675,24 @@ async def test_a_pin_from_another_clis_config_is_not_checked(
         config_agent="codex",
     )
 
+    assert body["agent_version_check"] is None
+
+
+async def test_a_pin_harbor_did_not_echo_gets_no_verdict(
+    client, session, users, tmp_path
+) -> None:
+    """Codex, PR 492: the stored agent_version must be the pin the verdict used."""
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="claude-code",
+        pinned="2.1.280",
+        reported="2.1.279",
+        echoed="2.1.270",
+    )
+
+    assert body["agent_version"] == "2.1.270"
     assert body["agent_version_check"] is None
 
 
