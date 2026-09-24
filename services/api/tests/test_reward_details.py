@@ -545,13 +545,14 @@ async def _ingest_pinned(
     pinned: str | None,
     reported: str,
     trajectory_agent: str | None = None,
+    config_agent: str | None = None,
 ) -> dict:
     """Harbor echoes a pin as ``agent_info.version`` and keeps it in
     ``config.agent.kwargs``; the trajectory carries the CLI's own report."""
     payload = _trial_payload()
     payload["agent_info"] = {"name": harness, "version": pinned or reported}
     kwargs = {"version": pinned} if pinned is not None else {}
-    payload["config"] = {"agent": {"name": harness, "kwargs": kwargs}}
+    payload["config"] = {"agent": {"name": config_agent or harness, "kwargs": kwargs}}
     _write_terminal_trial(tmp_path, payload, details=_details())
     agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
     agent_dir.mkdir()
@@ -657,6 +658,23 @@ async def test_a_report_from_another_clis_trajectory_is_not_evidence(
 
     assert body["reported_agent_version"] is None
     assert body["agent_version_check"] == "unverified"
+
+
+async def test_a_pin_from_another_clis_config_is_not_checked(
+    client, session, users, tmp_path
+) -> None:
+    """Codex, PR 492: a codex config's version is not a claude-code pin."""
+    body = await _ingest_pinned(
+        client,
+        session,
+        tmp_path,
+        harness="claude-code",
+        pinned="2.1.280",
+        reported="2.1.279",
+        config_agent="codex",
+    )
+
+    assert body["agent_version_check"] is None
 
 
 def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
