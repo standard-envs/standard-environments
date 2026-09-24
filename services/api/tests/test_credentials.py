@@ -5303,6 +5303,15 @@ async def test_patch_refuses_a_body_that_changes_nothing_editable(
     assert refused.status_code == 422, refused.text
 
 
+def test_the_update_contract_publishes_no_null_it_refuses() -> None:
+    from ge_api.schemas import UserCredentialUpdate
+
+    fields = UserCredentialUpdate.model_json_schema()["properties"]
+
+    assert fields["label"]["type"] == "string" and "anyOf" not in fields["label"]
+    assert fields["secret"]["type"] == "string" and "anyOf" not in fields["secret"]
+
+
 async def test_patch_answers_409_when_a_revoke_races_the_edit(
     client: httpx.AsyncClient,
     users: dict[str, str],

@@ -2610,7 +2610,8 @@ class JobService:
                 secrets.append(
                     await self._services.secrets.get(job.gateway_route.secret_ref)
                 )
-        secrets.extend(await self._captured_redaction_materials(session, job))
+        # Ingest falls back to the vault copy when the capture cannot be read.
+        secrets.extend(await self._captured_redaction_materials(session, job) or [])
         return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
     async def _reconcile_model_usage(
@@ -3571,20 +3572,23 @@ class JobService:
                 )
             except SecretNotFound:
                 return None
-        secrets.extend(await self._captured_redaction_materials(session, job))
+        captured = await self._captured_redaction_materials(session, job)
+        if captured is None:
+            return None
+        secrets.extend(captured)
         return Scrubber(secrets)
 
     async def _captured_redaction_materials(
         self, session: AsyncSession, job: JobSubmission
-    ) -> list[str]:
-        """The values injected at launch; an in-place credential edit swaps the
-        vault copy mid-run, so the current blob alone would miss them."""
+    ) -> list[str] | None:
+        """The values injected at launch, or None when a recorded capture cannot be
+        read; an in-place edit swaps the vault copy, so the blob alone misses them."""
         try:
             captured = await load_job_log_redaction_materials(
                 session, self._services.secrets, job.job_id
             )
         except JobLogRedactionUnavailable:
-            return []
+            return None
         return captured or []
 
     def _track_preview_task(self, job_id: UUID, task: asyncio.Task[None]) -> None:

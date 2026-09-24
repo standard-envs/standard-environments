@@ -36,6 +36,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
@@ -2242,8 +2243,11 @@ class UserCredentialUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    label: str | None = Field(default=None, min_length=1, max_length=120)
-    secret: str | None = Field(default=None, min_length=1)
+    # Absent means keep; an explicit null is refused, so the contract omits it.
+    label: (
+        Annotated[str, Field(min_length=1, max_length=120)] | SkipJsonSchema[None]
+    ) = None
+    secret: Annotated[str, Field(min_length=1)] | SkipJsonSchema[None] = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:

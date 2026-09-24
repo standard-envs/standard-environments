@@ -178,6 +178,9 @@ export interface CredentialPatch {
  */
 export const MIN_CREDENTIAL_LENGTH = 8;
 
+/** `UserCredentialCreate`/`UserCredentialUpdate` cap a label at 120 characters. */
+export const MAX_CREDENTIAL_LABEL_LENGTH = 120;
+
 /* ── Self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */
 
 /** How the platform reaches the server: through its own relay (the user runs

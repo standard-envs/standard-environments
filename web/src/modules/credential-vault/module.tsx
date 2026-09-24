@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import {
+  MAX_CREDENTIAL_LABEL_LENGTH,
   MIN_CREDENTIAL_LENGTH,
   type Credential,
   type CredentialKind,
@@ -357,6 +358,7 @@ function EditCredentialForm({
         <input
           aria-label="credential label"
           className={FIELD}
+          maxLength={MAX_CREDENTIAL_LABEL_LENGTH}
           value={label}
           onChange={(e) => setLabel(e.target.value)}
         />
@@ -586,6 +588,7 @@ function AddCredentialForm({
         <input
           id={`${instanceId}-label`}
           className={FIELD}
+          maxLength={MAX_CREDENTIAL_LABEL_LENGTH}
           value={label}
           placeholder="work subscription"
           onChange={(e) => setLabel(e.target.value)}

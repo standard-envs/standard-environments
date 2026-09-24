@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-24T22:59:41.295955+00:00",
+    "extracted_at": "2026-09-24T23:20:04.147001+00:00",
     "root_path": ".",
     "node_count": 389,
     "edge_count": 926,
@@ -668,13 +668,13 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-24T14:05:00Z",
+      "timestamp": "2026-09-24T23:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6f5b8a367ee36f0b4893bfee1cb7b6b5c6c02fa0b0eaab01b117c2d70f2ed67e",
-        "word_count": 637,
+        "sha256": "6bcaab55d1f70d8960f72ac2437aa165dfcd76e5b95ed8c9f4028d12c1eb8e39",
+        "word_count": 691,
         "verified_count": 1
       }
     },
@@ -12907,7 +12907,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 120,
+        "line_number": 124,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -12921,7 +12921,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 126,
+        "line_number": 130,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12935,7 +12935,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 126,
+        "line_number": 130,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12949,7 +12949,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 133,
+        "line_number": 137,
         "raw_target": "gcp-control-plane.md"
       }
     },

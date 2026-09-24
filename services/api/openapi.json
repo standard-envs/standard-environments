@@ -14722,29 +14722,15 @@
         "description": "Rename a stored credential, replace its secret, or both; a field left\nout is kept. Provider and kind are fixed: a different pair is a new credential.",
         "properties": {
           "label": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
           },
           "secret": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Secret"
+            "minLength": 1,
+            "title": "Secret",
+            "type": "string"
           }
         },
         "title": "UserCredentialUpdate",

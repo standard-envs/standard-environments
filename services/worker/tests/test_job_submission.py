@@ -5453,6 +5453,81 @@ async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
         assert replacement not in masked
 
 
+async def test_an_unreadable_capture_after_an_edit_skips_the_live_preview(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """After an in-place edit the capture is the only copy of the launch key; if
+    it cannot be read the preview is skipped, not scrubbed for the new key alone."""
+    from ge_api.db.tables import JobCredential, JobLogRedactionContext
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUnavailable,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "unreadable-capture-data",
+        storage=bundle_storage,
+    )
+    injected = "Unr3adKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="edited with a lost capture",
+        secret=injected,
+        salt="unreadable-capture-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        job.job_id,
+        [injected],
+        credential_ids=(credential.credential_id,),
+    )
+    capture_ref = await session.scalar(
+        sa.select(JobLogRedactionContext.secret_ref).where(
+            JobLogRedactionContext.job_id == job.job_id
+        )
+    )
+    assert capture_ref is not None
+    await service._services.secrets.delete(capture_ref)
+    await replace_credential_secret(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret="R3plac3dKq8Wm2pZx7Vb4Tn8rLp9Hy",
+        salt="unreadable-capture-test",
+    )
+
+    with pytest.raises(JobLogRedactionUnavailable):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        )
+    assert await service._live_preview_scrubber(session, job) is None
+
+
 async def test_an_uncertified_capture_skips_the_live_preview(
     session, users, bundle_storage, tmp_path
 ) -> None:

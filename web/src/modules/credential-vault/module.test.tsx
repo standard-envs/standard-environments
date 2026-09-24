@@ -301,6 +301,19 @@ describe("adding a credential", () => {
     });
   });
 
+  it("caps a new credential's label at the server's 120 characters", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    renderVault([], {}, { "credentials.add": add });
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+    await user.type(screen.getByPlaceholderText("work subscription"), "y".repeat(130));
+    await user.type(screen.getByLabelText("credential secret"), "sk-ant-oat01-abcdefgh");
+    await user.click(screen.getByRole("button", { name: /Store credential/ }));
+
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ label: "y".repeat(120) }));
+  });
+
   it("defaults the kind to OAuth, which is the primary path (R24)", async () => {
     const user = userEvent.setup();
     const { add } = renderVault([]);
@@ -859,6 +872,22 @@ describe("editing a credential", () => {
 
     expect(update).toHaveBeenCalledWith("cred", { label: "work router" });
     expect(screen.queryByLabelText("credential label")).not.toBeInTheDocument();
+  });
+
+  it("caps the label at the server's 120 characters", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault([credential({ label: "a key" })], { allowEdit: true }, {
+      "credentials.update": update,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const label = screen.getByLabelText("credential label");
+    await user.clear(label);
+    await user.type(label, "x".repeat(130));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { label: "x".repeat(120) });
   });
 
   it("sends a pasted replacement and holds it nowhere once sent", async () => {
