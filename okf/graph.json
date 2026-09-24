@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-24T22:37:57.717211+00:00",
+    "extracted_at": "2026-09-24T23:12:11.984737+00:00",
     "root_path": ".",
     "node_count": 389,
     "edge_count": 926,
@@ -729,8 +729,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d0acf2877bed125131dc2578e257ad766390a9056213487d1c9220f8a426d673",
-        "word_count": 6133,
+        "sha256": "dd0beb6cb0368c337f12f69ab91eb5a15b6b9a448ecbc8092f8320d260dbdbd3",
+        "word_count": 6160,
         "verified_count": 1
       }
     },
@@ -983,8 +983,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d76d90a72d09e82f6947ea1161c3817464f6727d7d7b5666ad8450e3167aa9de",
-        "word_count": 2079,
+        "sha256": "cdf16ac3884075d6ce1cebc8bf7b1a5a358d2e067a0ac653fb89f6104030df76",
+        "word_count": 2115,
         "verified_count": 1
       }
     },
@@ -15461,7 +15461,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "controlled-taxonomy-rollout.md",
-        "line_number": 164,
+        "line_number": 165,
         "raw_target": "../../docs/runbooks/controlled-taxonomy-rollout.md"
       }
     },
@@ -15475,7 +15475,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 303,
+        "line_number": 309,
         "raw_target": "../architectures/run-submission.md#runner-image-readiness-2026-09-23",
         "anchor": "runner-image-readiness-2026-09-23"
       }

@@ -30,7 +30,7 @@ verified:
   by: "controller"
   at: "2026-09-24T15:00:00Z"
   details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, migration, and benchmark filters. The rollout freezes the full apply scope, retries unresolved canary tasks before fresh ones, keeps frozen task IDs eligible across publication changes, partitions duplicate Harbor names for persistence, accounts for delayed provider usage, records source provenance, and owns reconciled classifications through a durable operation ID."
-  method: "Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: Focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed in the isolated worktree before PR feedback. Feedback regressions and static checks pass locally; deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance have not run."
+  method: "Runner code per job (2026-09-23): the shared readiness paragraph now records that rebuild_required existed from 2026-09-10 to 2026-09-23 and was removed; link retargeted; checked against schemas.py and the regenerated openapi.json. ge-core runner, contract, code, registry, AWS lifecycle/provenance and build-script suites green; worker suite 837 passed; API suite 3737 passed; no live Batch run claimed. Earlier: At the pre-merge verification snapshot, focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed. Deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance had not run at that time."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -64,6 +64,7 @@ covers:
   - "web/src/data/hooks.ts"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
+  - "web/src/app/(app)/benchmarks/[id]/benchmark-detail.tsx"
   - "docs/runbooks/controlled-taxonomy-rollout.md"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
@@ -199,6 +200,11 @@ platform ceiling before reusing a cached report or calling either model route.
 The Benchmarks screen filters current publications (one newest publication per
 name) with searchable multi-select Domain and Capability selectors populated from
 the controlled registry. URLs store stable keys, and the controls display labels.
+
+The benchmark detail task view labels its second facet and table column
+Capability. It still sends `category` to the task-facet and task-list endpoints;
+that compatibility scalar receives the primary controlled capability label when
+classification is applied.
 
 `GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
 deprecated `category` alias, and `search_tasks=false`.

@@ -389,6 +389,10 @@ links to each retained trial. It no longer mixes recent activity into results
 or combines jobs into a model/harness leaderboard. A real graded zero remains
 visible; a no-answer zero does not establish a completed grade.
 
+The benchmark detail page labels its second task-taxonomy axis Capability in
+the facet group and task table. This display change leaves completed-grade
+selection and run projections unchanged.
+
 The benchmark-library card's **Show leaderboard** disclosure keeps two read-only
 views separate. The ranked table uses the strict community leaderboard endpoint,
 which admits only complete-publication snapshots with a comparable persisted
