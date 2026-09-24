@@ -791,8 +791,10 @@ async def test_configuration_status_filter_precedes_run_pagination(
         submitted_by=RUNNER,
         rewards={"reward": 0.7},
     )
-    unresolved.evaluation_config = None
-    unresolved.evaluation_config_digest = None
+    unresolved.evaluation_config = {
+        **unresolved.evaluation_config,
+        "unexpected_future_field": "not yet supported",
+    }
     await session.flush()
 
     base_filter = f"status=succeeded&task_id={task.task_id}&sort=reward&limit=1"
