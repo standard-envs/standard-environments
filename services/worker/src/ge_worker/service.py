@@ -82,6 +82,7 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
     load_job_log_redaction_credential_ids,
     load_job_log_redaction_materials,
@@ -2609,6 +2610,7 @@ class JobService:
                 secrets.append(
                     await self._services.secrets.get(job.gateway_route.secret_ref)
                 )
+        secrets.extend(await self._captured_redaction_materials(session, job))
         return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
     async def _reconcile_model_usage(
@@ -3569,7 +3571,21 @@ class JobService:
                 )
             except SecretNotFound:
                 return None
+        secrets.extend(await self._captured_redaction_materials(session, job))
         return Scrubber(secrets)
+
+    async def _captured_redaction_materials(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> list[str]:
+        """The values injected at launch; an in-place credential edit swaps the
+        vault copy mid-run, so the current blob alone would miss them."""
+        try:
+            captured = await load_job_log_redaction_materials(
+                session, self._services.secrets, job.job_id
+            )
+        except JobLogRedactionUnavailable:
+            return []
+        return captured or []
 
     def _track_preview_task(self, job_id: UUID, task: asyncio.Task[None]) -> None:
         self._preview_tasks[job_id] = task

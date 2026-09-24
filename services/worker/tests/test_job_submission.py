@@ -5382,3 +5382,72 @@ async def test_inherited_context_revocation_survives_deleted_source_evidence(
         await load_job_log_redaction_materials(
             session, service._services.secrets, target.job_id
         )
+
+
+async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An in-place credential edit swaps the blob mid-run; the worker must still
+    mask the key the run was launched with, which the job's capture recorded."""
+    from ge_api.db.tables import JobCredential
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "replace-scrub-data",
+        storage=bundle_storage,
+    )
+    # Shapeless on purpose: a vendor-prefixed key is masked by shape anyway.
+    injected = "Inj3ctdKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    replacement = "R3plac3Kq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="rotated mid-run",
+        secret=injected,
+        salt="replace-scrub-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        job.job_id,
+        [injected],
+        credential_ids=(credential.credential_id,),
+    )
+
+    await replace_credential_secret(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret=replacement,
+        salt="replace-scrub-test",
+    )
+    _, terminal_scrub, _ = await service._credential_provenance(session, job)
+    preview_scrub = await service._live_preview_scrubber(session, job)
+
+    assert preview_scrub is not None
+    for scrub in (terminal_scrub, preview_scrub):
+        masked = scrub(f"agent printed {injected} then {replacement}")
+        assert injected not in masked
+        assert replacement not in masked
