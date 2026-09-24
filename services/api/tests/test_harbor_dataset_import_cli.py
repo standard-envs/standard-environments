@@ -389,6 +389,42 @@ async def test_controlled_taxonomy_batch_requires_provider_cap_within_budget(
         )
 
 
+@pytest.mark.parametrize(
+    ("failure", "expected_exit", "expected_message"),
+    [
+        (
+            cli.ControlledTaxonomyAccountingBlocked(
+                "taxonomy advisory lock connection was lost"
+            ),
+            7,
+            "taxonomy accounting blocked",
+        ),
+        (
+            cli.ControlledBackfillInvalidSelection(
+                "correction tasks must be reachable benchmark references"
+            ),
+            2,
+            "controlled taxonomy operation refused",
+        ),
+    ],
+)
+async def test_controlled_taxonomy_command_maps_operator_errors_to_exit_codes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+    expected_exit: int,
+    expected_message: str,
+) -> None:
+    async def fail(args) -> int:
+        del args
+        raise failure
+
+    monkeypatch.setattr(cli, "_run_controlled_taxonomy_backfill_operation", fail)
+
+    assert await cli._run_controlled_taxonomy_backfill(object()) == expected_exit
+    assert expected_message in capsys.readouterr().err
+
+
 def test_taxonomy_commit_sha_must_be_reachable_from_origin_main(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

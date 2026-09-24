@@ -222,6 +222,60 @@ def test_provider_usage_may_advance_between_closed_batches(tmp_path: Path) -> No
     assert journal.last_provider_usage == Decimal("1.01")
 
 
+def test_late_provider_settlement_is_charged_before_acknowledgement(
+    tmp_path: Path,
+) -> None:
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "taxonomy.jsonl",
+        {"mode": "apply", "starting_usage": Decimal("1.00")},
+    )
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(uuid4())],
+            "provider_usage": Decimal("1.00"),
+            "provider_limit_reset": None,
+        }
+    )
+    journal.append(
+        {
+            "type": "batch_completed",
+            "batch": 1,
+            "selected": 1,
+            "committed": 0,
+            "cost_usd": Decimal(0),
+            "provider_usage": Decimal("1.00"),
+            "cost_complete": False,
+        }
+    )
+
+    cli._reconcile_taxonomy_spend(
+        journal,
+        OpenRouterKeyMetadata(
+            label="taxonomy-live",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("3.80"),
+            usage=Decimal("1.20"),
+            limit_reset=None,
+        ),
+    )
+
+    assert journal.records[-1]["type"] == "provider_usage_reconciled"
+    assert journal.records[-1]["batch"] == 1
+    assert journal.cumulative_cost_usd == Decimal("0.20")
+    assert journal.accounting_blocked_batch == 1
+    journal.append(
+        {
+            "type": "accounting_acknowledged",
+            "batch": 1,
+            "provider_usage": Decimal("1.20"),
+        }
+    )
+    assert journal.accounting_blocked_batch is None
+    assert journal.cumulative_cost_usd == Decimal("0.20")
+
+
 def test_late_provider_usage_replaces_reported_cost_floor(tmp_path: Path) -> None:
     journal = ControlledTaxonomyJournal(
         tmp_path / "taxonomy.jsonl",

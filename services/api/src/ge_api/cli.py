@@ -99,6 +99,7 @@ from ge_api.services.content_store_sweep import (
     sweep_content_store,
 )
 from ge_api.services.controlled_taxonomy_backfill import (
+    ControlledBackfillInvalidSelection,
     ControlledBackfillReport,
     ControlledBackfillRetryableError,
     backfill_controlled_taxonomy,
@@ -2210,12 +2211,24 @@ def _reconcile_taxonomy_spend(
     _validate_taxonomy_spend(journal, metadata)
     delta = metadata.usage - journal.last_provider_usage
     if delta > 0:
-        journal.append(
-            {
-                "type": "provider_checkpoint_advanced",
-                "provider_usage": metadata.usage,
-            }
-        )
+        blocked_batch = journal.accounting_blocked_batch
+        if blocked_batch is None:
+            journal.append(
+                {
+                    "type": "provider_checkpoint_advanced",
+                    "provider_usage": metadata.usage,
+                }
+            )
+        else:
+            journal.append(
+                {
+                    "type": "provider_usage_reconciled",
+                    "batch": blocked_batch,
+                    "cost_usd": delta,
+                    "provider_cost_usd": delta,
+                    "provider_usage": metadata.usage,
+                }
+            )
 
 
 def _committed_taxonomy_tasks(report: ControlledBackfillReport) -> int:
@@ -2471,6 +2484,19 @@ async def _taxonomy_batch(
 
 
 async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
+    try:
+        return await _run_controlled_taxonomy_backfill_operation(args)
+    except ControlledTaxonomyRolloutRefused as exc:
+        print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
+        return _TAXONOMY_ACCOUNTING_BLOCKED
+    except ControlledBackfillInvalidSelection as exc:
+        print(f"controlled taxonomy operation refused: {exc}", file=sys.stderr)
+        return 2
+
+
+async def _run_controlled_taxonomy_backfill_operation(
+    args: argparse.Namespace,
+) -> int:
     principal = await _pipeline_operator(args.as_user)
     if principal is None:
         return 2

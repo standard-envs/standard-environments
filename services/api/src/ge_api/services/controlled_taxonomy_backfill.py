@@ -105,6 +105,10 @@ class ControlledBackfillRetryableError(RuntimeError):
         self.cost_complete = all(task.cost_complete for task in tasks)
 
 
+class ControlledBackfillInvalidSelection(ValueError):
+    """Raised for an invalid controlled taxonomy task selection."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Candidate:
     task: Task
@@ -305,9 +309,14 @@ async def controlled_taxonomy_candidate_task_ids(
 ) -> tuple[UUID, ...]:
     """Return the ordered candidate task IDs to freeze in the rollout journal."""
     if limit < 1 or scope not in {"all", "current", "historical"}:
-        raise ValueError("invalid controlled taxonomy candidate selection")
+        raise ControlledBackfillInvalidSelection(
+            "candidate limit must be positive and scope must be all, current, "
+            "or historical"
+        )
     if sample_seed is not None and scope != "current":
-        raise ValueError("seeded sampling is limited to current selections")
+        raise ControlledBackfillInvalidSelection(
+            "seeded sampling is limited to current selections"
+        )
     last_unresolved = (
         sa.select(
             TaskTaxonomyClassificationRun.task_id,
@@ -416,36 +425,56 @@ async def backfill_controlled_taxonomy(
     resume_tasks: tuple[ControlledBackfillTaskReport, ...] = (),
 ) -> ControlledBackfillReport:
     if limit < 1 or concurrency < 1:
-        raise ValueError("limit and concurrency must be positive")
+        raise ControlledBackfillInvalidSelection(
+            "limit and concurrency must be positive"
+        )
     if task_ids is not None and (
         not task_ids or len(set(task_ids)) != len(task_ids) or len(task_ids) > limit
     ):
-        raise ValueError("correction task IDs must be unique and fit within the limit")
+        raise ControlledBackfillInvalidSelection(
+            "correction task IDs must be unique and fit within the limit"
+        )
     if candidate_task_ids is not None and (
         task_ids is not None
         or not candidate_task_ids
         or len(set(candidate_task_ids)) != len(candidate_task_ids)
         or len(candidate_task_ids) > limit
     ):
-        raise ValueError("candidate task IDs must be unique and fit within the limit")
+        raise ControlledBackfillInvalidSelection(
+            "candidate task IDs must be unique and fit within the limit"
+        )
     if (task_ids is not None or candidate_task_ids is not None) and exclude_task_ids:
-        raise ValueError("explicit task IDs cannot be combined with exclusions")
+        raise ControlledBackfillInvalidSelection(
+            "explicit task IDs cannot be combined with exclusions"
+        )
     resume_by_id = {UUID(report.task_id): report for report in resume_tasks}
     if len(resume_by_id) != len(resume_tasks) or len(resume_tasks) > limit:
-        raise ValueError("resumed task reports must be unique and fit within the limit")
+        raise ControlledBackfillInvalidSelection(
+            "resumed task reports must be unique and fit within the limit"
+        )
     explicit_task_ids = task_ids or candidate_task_ids
     if explicit_task_ids is not None and not set(resume_by_id).issubset(
         explicit_task_ids
     ):
-        raise ValueError("resumed task IDs must belong to the selected tasks")
+        raise ControlledBackfillInvalidSelection(
+            "resumed task IDs must belong to the selected tasks"
+        )
     if scope not in {"all", "current", "historical"}:
-        raise ValueError("scope must be all, current, or historical")
+        raise ControlledBackfillInvalidSelection(
+            "scope must be all, current, or historical"
+        )
     if task_ids is not None and scope != "all":
-        raise ValueError("correction task IDs cannot be combined with a scope")
+        raise ControlledBackfillInvalidSelection(
+            "correction task IDs cannot be combined with a scope"
+        )
     if sample_seed is not None and (task_ids is not None or scope != "current"):
-        raise ValueError("seeded sampling is limited to current broad selections")
+        raise ControlledBackfillInvalidSelection(
+            "seeded sampling is limited to current broad selections"
+        )
     if max_cost_usd is not None and (not max_cost_usd.is_finite() or max_cost_usd <= 0):
-        raise ValueError("max_cost_usd must be finite and positive")
+        raise ControlledBackfillInvalidSelection(
+            "max_cost_usd must be finite and positive"
+        )
     last_unresolved = (
         sa.select(
             TaskTaxonomyClassificationRun.task_id,
@@ -642,7 +671,9 @@ async def backfill_controlled_taxonomy(
         )
     ).all()
     if task_ids is not None and {task.task_id for task, _, _ in rows} != set(task_ids):
-        raise ValueError("correction tasks must be reachable benchmark references")
+        raise ControlledBackfillInvalidSelection(
+            "correction tasks must be reachable benchmark references"
+        )
     evidence_semaphore = asyncio.Semaphore(concurrency)
 
     async def build_candidate(task, membership, dataset_name: str) -> _Candidate:

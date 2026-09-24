@@ -44,7 +44,9 @@ Keep the key exclusive to taxonomy work while a journal has an open batch.
 Usage by another process during that interval cannot be separated from the
 batch's provider delta. If provider usage advances while no batch is open, the
 CLI advances the journal checkpoint without charging the increase to that
-journal. The completed response costs already include the settled work.
+journal. The completed response costs already include the settled work. If a
+batch has incomplete accounting, the CLI charges later provider settlement to
+that batch before accepting an accounting acknowledgement.
 
 The report path is part of the operation. Keep using the same path to resume a
 stage. Do not copy a report between modes, commits, scopes, task limits, keys,

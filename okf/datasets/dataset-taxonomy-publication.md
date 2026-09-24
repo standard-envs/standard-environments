@@ -160,7 +160,9 @@ A restart restores cumulative spend and reconciles an open batch against the
 checkpoint or immutable database state and dedicated-key usage; unknown spend
 or backwards usage blocks new scheduling. Provider usage observed while no
 batch is open advances the journal checkpoint without being attributed to that
-journal. One taxonomy-version session advisory
+journal unless a completed batch still has unresolved accounting. The CLI
+charges later provider settlement to that batch before accepting the accounting
+acknowledgement. One taxonomy-version session advisory
 lock on a pinned connection prevents concurrent model-backed operations without
 holding a database transaction open, and a heartbeat cancels the batch if that
 connection is lost. Reported and provider-observed costs remain separate until

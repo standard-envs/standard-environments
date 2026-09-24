@@ -116,7 +116,9 @@ before provider postflight. Every batch uses a fresh transaction; a restart resu
 or from database assignments and reconciles any open journal batch with immutable runs and provider
 usage. The journal charges the greater of cumulative response cost and provider-observed usage
 for each open batch. Usage observed while no batch is open advances the checkpoint without being
-charged to that journal. Unknown cost, unavailable provider metadata, or
+charged to that journal unless a completed batch still has unresolved accounting. The CLI charges
+later provider settlement to that batch before accepting the accounting acknowledgement. Unknown
+cost, unavailable provider metadata, or
 backwards key usage blocks further scheduling.
 `controlled-taxonomy-status --require-complete` succeeds only
 when every reachable benchmark task has v1 assignments and each task's latest attempt is accepted.
