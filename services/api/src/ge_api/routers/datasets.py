@@ -13,9 +13,11 @@ there is no partial write here that a route could usefully expose.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -34,6 +36,7 @@ from ge_api.schemas import (
     DatasetDetail,
     DatasetFacets,
     DatasetFacetValue,
+    DatasetLeaderboardPage,
     DatasetPage,
     DatasetRead,
     DatasetTaskRead,
@@ -45,6 +48,7 @@ from ge_api.services.dataset_filters import (
     matching_members,
     publication_conditions,
 )
+from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.dataset_reads import (
     PublicationRow,
     get_publication,
@@ -56,6 +60,12 @@ from ge_api.services.task_reads import task_reads
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
+
+_LEADERBOARD_PROCESS_SLOTS = asyncio.Semaphore(4)
+_LEADERBOARD_PRINCIPAL_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
+    WeakValueDictionary()
+)
+_LEADERBOARD_DEADLINE_SECONDS = 10.0
 
 
 def _summary(row: PublicationRow) -> DatasetRead:
@@ -339,6 +349,52 @@ async def get_dataset(
             DatasetComponentRead.model_validate(component)
             for component in found.components
         ],
+    )
+
+
+@router.get(
+    "/{dataset_id}/leaderboard",
+    response_model=DatasetLeaderboardPage,
+    summary="Complete community benchmark rounds",
+)
+async def get_dataset_leaderboard(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    dataset_id: UUID,
+    limit: Annotated[int, Query(ge=1)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DatasetLeaderboardPage:
+    """Strictly comparable full-coverage rounds; contributor identity is absent."""
+    principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    try:
+        async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS):
+            # Queue before the first read so waiting requests hold no DB connection.
+            async with principal_slot, _LEADERBOARD_PROCESS_SLOTS:
+                if not await publication_exists(session, dataset_id):
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"no dataset {dataset_id}",
+                    )
+                limit = min(limit, settings.max_page_size)
+                leaderboard = await dataset_leaderboard(
+                    session, dataset_id, limit=limit, offset=offset
+                )
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="leaderboard query exceeded its deadline",
+            headers={"Retry-After": "1"},
+        ) from exc
+    return DatasetLeaderboardPage(
+        items=leaderboard.rows,
+        total=leaderboard.total,
+        limit=limit,
+        offset=offset,
+        dataset_id=dataset_id,
+        task_count=leaderboard.task_count,
     )
 
 

@@ -112,6 +112,20 @@ _CONFIG_METADATA_KEYS = {
 }
 _REDACTED_VALUE = re.compile(r"\[redacted:[a-z0-9-]+\]")
 _MISSING = object()
+_PUBLIC_CONFIGURATION_DIGEST_DOMAIN = b"ge.public-evaluation-configuration.v1\0"
+
+
+def public_evaluation_configuration_digest(document: Mapping[str, object]) -> str:
+    """Domain-separated identity over one response's public configuration fields."""
+    encoded = json.dumps(
+        dict(document),
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    digest = hashlib.sha256(_PUBLIC_CONFIGURATION_DIGEST_DOMAIN + encoded).hexdigest()
+    return f"sha256:{digest}"
 
 
 def _text(value: object) -> str | None:

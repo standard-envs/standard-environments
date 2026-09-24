@@ -1,5 +1,5 @@
 /**
- * The runs seam — `GET /runs` and `GET /runs/active`, and nothing else.
+ * The runs seam — list, active, and bounded per-task batch reads.
  *
  * Same conventions as `client.ts` and `dataset-client.ts`: zod at the wire,
  * snake→camel at the boundary, an `AbortSignal` on every read.
@@ -87,6 +87,23 @@ export const MAX_RUN_PAGE = 200;
 /* Reconciled against the landed RunRead (integration, 2026-08-27): the API
    serves task_org / dataset_id+dataset_name / agents[] / models[] /
    best_reward; this seam folds them onto the page-facing Run shape. */
+export const evaluationConfigurationWireSchema = z.object({
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  model_provider: z.string(),
+  model_name: z.string(),
+  model_quantization: z.string().nullable().default(null),
+  harness: z.string(),
+  harness_version: z.string(),
+  reasoning_effort: z.string(),
+  agent_options: z.record(z.string(), z.unknown()),
+  judge: z.object({
+    backend: z.string(),
+    model: z.string(),
+    effort: z.string(),
+    model_quantization: z.string().nullable().default(null),
+  }),
+});
+
 const runWireSchema = z.object({
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
@@ -137,6 +154,8 @@ const runWireSchema = z.object({
   finished_at: z.string().datetime({ offset: true }).nullable().default(null),
   submitted_by: z.string().nullable().default(null),
   trial_ids: z.array(z.string().uuid()).default([]),
+  evaluation_configurations: z.array(evaluationConfigurationWireSchema).default([]),
+  evaluation_configuration_unresolved_count: z.number().int().nonnegative().default(0),
 });
 
 const runPageWireSchema = z.object({
@@ -144,6 +163,16 @@ const runPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
+});
+
+const taskRunBatchWireSchema = z.object({
+  tasks: z.array(z.object({
+    task_id: z.string().uuid(),
+    items: z.array(runWireSchema),
+    has_more: z.boolean(),
+    limit: z.number().int().positive(),
+    offset: z.number().int().nonnegative(),
+  })),
 });
 
 export interface Run {
@@ -184,11 +213,58 @@ export interface Run {
   /** Who submitted it. Compared against the viewer to decide "own run". */
   readonly submittedBy: string | null;
   readonly trialIds: readonly string[];
+  readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
+  readonly evaluationConfigurationUnresolvedCount?: number;
+}
+
+export interface EvaluationConfiguration {
+  readonly digest: string;
+  readonly modelProvider: string;
+  readonly modelName: string;
+  readonly modelQuantization: string | null;
+  readonly harness: string;
+  readonly harnessVersion: string;
+  readonly reasoningEffort: string;
+  readonly agentOptions: Readonly<Record<string, unknown>>;
+  readonly judge: {
+    readonly backend: string;
+    readonly model: string;
+    readonly effort: string;
+    readonly modelQuantization: string | null;
+  };
+}
+
+export function evaluationConfigurationFromWire(
+  wire: z.infer<typeof evaluationConfigurationWireSchema>,
+): EvaluationConfiguration {
+  return {
+    digest: wire.digest,
+    modelProvider: wire.model_provider,
+    modelName: wire.model_name,
+    modelQuantization: wire.model_quantization,
+    harness: wire.harness,
+    harnessVersion: wire.harness_version,
+    reasoningEffort: wire.reasoning_effort,
+    agentOptions: wire.agent_options,
+    judge: {
+      backend: wire.judge.backend,
+      model: wire.judge.model,
+      effort: wire.judge.effort,
+      modelQuantization: wire.judge.model_quantization,
+    },
+  };
 }
 
 export interface RunPage {
   readonly items: readonly Run[];
   readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}
+
+export interface TaskRunBatchPage {
+  readonly items: readonly Run[];
+  readonly hasMore: boolean;
   readonly limit: number;
   readonly offset: number;
 }
@@ -240,9 +316,11 @@ function errorDetail(payload: unknown, status: number): string {
 async function runsJson(
   path: string,
   signal?: AbortSignal,
+  init: RequestInit = {},
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "GET",
+    ...init,
+    method: init.method ?? "GET",
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -307,6 +385,10 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     finishedAt: wire.finished_at,
     submittedBy: wire.submitted_by,
     trialIds: wire.trial_ids,
+    evaluationConfigurations: wire.evaluation_configurations.map(
+      evaluationConfigurationFromWire,
+    ),
+    evaluationConfigurationUnresolvedCount: wire.evaluation_configuration_unresolved_count,
   };
 }
 
@@ -343,6 +425,36 @@ export function fetchRuns(
   signal?: AbortSignal,
 ): Promise<RunPage | undefined> {
   return runsPage(`/runs?${runQueryString(query)}`, signal);
+}
+
+/** The first graded page for many tasks, served by one database-backed request. */
+export async function fetchTaskRunBatch(
+  taskIds: readonly string[],
+  limit: number,
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, TaskRunBatchPage> | undefined> {
+  let payload: unknown;
+  try {
+    payload = await runsJson("/runs/by-tasks", signal, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ task_ids: taskIds, limit }),
+    });
+  } catch (error) {
+    if (error instanceof RunRequestError && ROUTE_ABSENT.has(error.status)) {
+      return undefined;
+    }
+    throw error;
+  }
+  const wire = taskRunBatchWireSchema.parse(payload);
+  return new Map(
+    wire.tasks.map((page) => [page.task_id, {
+      items: page.items.map(runFromWire),
+      hasMore: page.has_more,
+      limit: page.limit,
+      offset: page.offset,
+    }]),
+  );
 }
 
 /**

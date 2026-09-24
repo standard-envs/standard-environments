@@ -4,6 +4,7 @@ import {
   MAX_RUN_PAGE,
   RunRequestError,
   fetchActiveRuns,
+  fetchTaskRunBatch,
   fetchRuns,
   runQueryString,
 } from "./runs-client";
@@ -147,7 +148,41 @@ describe("fetchRuns", () => {
       finishedAt: "2026-08-27T02:17:41Z",
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
+      evaluationConfigurations: [],
+      evaluationConfigurationUnresolvedCount: 0,
     });
+  });
+
+  it("maps strict evaluation configuration including reasoning effort", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({
+      evaluation_configurations: [{
+        digest: `sha256:${"a".repeat(64)}`,
+        model_provider: "openai",
+        model_name: "gpt-5.5",
+        model_quantization: "fp8",
+        harness: "codex",
+        harness_version: "1.2.3",
+        reasoning_effort: "xhigh",
+        agent_options: { reasoning_effort: "xhigh" },
+        judge: {
+          backend: "codex",
+          model: "gpt-5.2",
+          effort: "high",
+          model_quantization: "int8",
+        },
+      }],
+    })])));
+
+    const result = await fetchRuns();
+
+    expect(result?.items[0]?.evaluationConfigurations).toEqual([
+      expect.objectContaining({
+        harnessVersion: "1.2.3",
+        reasoningEffort: "xhigh",
+        modelQuantization: "fp8",
+        judge: expect.objectContaining({ modelQuantization: "int8" }),
+      }),
+    ]);
   });
 
   it("accepts a job held on its image pre-flight stages (427 Codex)", async () => {
@@ -285,6 +320,38 @@ describe("fetchRuns", () => {
     );
 
     await expect(fetchRuns()).rejects.toThrow();
+  });
+});
+
+describe("fetchTaskRunBatch", () => {
+  it("loads and maps one graded page for every visible task in one request", async () => {
+    const secondTaskId = "238920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const fetchMock = vi.fn().mockResolvedValue(json({
+      tasks: [
+        { task_id: TASK_ID, items: [runWire()], has_more: true, limit: 20, offset: 0 },
+        {
+          task_id: secondTaskId,
+          items: [runWire({ task_id: secondTaskId })],
+          has_more: false,
+          limit: 20,
+          offset: 0,
+        },
+      ],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchTaskRunBatch([TASK_ID, secondTaskId], 20);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toContain("/runs/by-tasks");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ task_ids: [TASK_ID, secondTaskId], limit: 20 }),
+    });
+    expect(result?.get(TASK_ID)?.items[0]?.taskId).toBe(TASK_ID);
+    expect(result?.get(TASK_ID)?.hasMore).toBe(true);
+    expect(result?.get(secondTaskId)?.items[0]?.taskId).toBe(secondTaskId);
+    expect(result?.get(secondTaskId)?.hasMore).toBe(false);
   });
 });
 

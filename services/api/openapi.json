@@ -3323,6 +3323,228 @@
         "title": "DatasetFacets",
         "type": "object"
       },
+      "DatasetLeaderboardConfigurationRead": {
+        "additionalProperties": false,
+        "description": "Public compatibility identity with a digest over only these public fields.",
+        "properties": {
+          "agent_options": {
+            "additionalProperties": true,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "harness_version": {
+            "title": "Harness Version",
+            "type": "string"
+          },
+          "judge": {
+            "$ref": "#/components/schemas/DatasetLeaderboardJudgeConfigurationRead"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_provider": {
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
+          "reasoning_effort": {
+            "title": "Reasoning Effort",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest",
+          "model_provider",
+          "model_name",
+          "harness",
+          "harness_version",
+          "reasoning_effort",
+          "judge"
+        ],
+        "title": "DatasetLeaderboardConfigurationRead",
+        "type": "object"
+      },
+      "DatasetLeaderboardJudgeConfigurationRead": {
+        "additionalProperties": false,
+        "description": "Public judge identity for one comparable leaderboard configuration.",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "effort": {
+            "title": "Effort",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          }
+        },
+        "required": [
+          "backend",
+          "model",
+          "effort"
+        ],
+        "title": "DatasetLeaderboardJudgeConfigurationRead",
+        "type": "object"
+      },
+      "DatasetLeaderboardPage": {
+        "properties": {
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLeaderboardRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "task_count": {
+            "minimum": 0.0,
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "dataset_id",
+          "task_count"
+        ],
+        "title": "DatasetLeaderboardPage",
+        "type": "object"
+      },
+      "DatasetLeaderboardRow": {
+        "description": "One complete community-assembled benchmark round.",
+        "properties": {
+          "attempt_count": {
+            "minimum": 1.0,
+            "title": "Attempt Count",
+            "type": "integer"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/DatasetLeaderboardConfigurationRead"
+          },
+          "cost_covered_tasks": {
+            "minimum": 0.0,
+            "title": "Cost Covered Tasks",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "imported_task_count": {
+            "minimum": 0.0,
+            "title": "Imported Task Count",
+            "type": "integer"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "runtime_covered_tasks": {
+            "minimum": 0.0,
+            "title": "Runtime Covered Tasks",
+            "type": "integer"
+          },
+          "runtime_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Seconds"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "task_count": {
+            "minimum": 1.0,
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configuration",
+          "round_number",
+          "score",
+          "completed_at",
+          "task_count",
+          "cost_covered_tasks",
+          "runtime_covered_tasks",
+          "attempt_count",
+          "imported_task_count"
+        ],
+        "title": "DatasetLeaderboardRow",
+        "type": "object"
+      },
       "DatasetPage": {
         "description": "A page stamped with the benchmark library's current ordering digest.",
         "properties": {
@@ -12488,6 +12710,90 @@
         "title": "TaskRead",
         "type": "object"
       },
+      "TaskRunBatchRead": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskRunPage"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "title": "TaskRunBatchRead",
+        "type": "object"
+      },
+      "TaskRunBatchRequest": {
+        "additionalProperties": false,
+        "description": "A bounded first page for several task result groups.\n\nThe product limit caps hydration independently of either input's own limit.",
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_ids"
+        ],
+        "title": "TaskRunBatchRequest",
+        "type": "object"
+      },
+      "TaskRunPage": {
+        "description": "A bounded look-ahead page, not the exact-count ``Page`` contract.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "items",
+          "has_more",
+          "limit"
+        ],
+        "title": "TaskRunPage",
+        "type": "object"
+      },
       "TaskTaxonomyAssignmentRead": {
         "properties": {
           "confidence": {
@@ -16105,6 +16411,72 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/leaderboard": {
+      "get": {
+        "description": "Strictly comparable full-coverage rounds; contributor identity is absent.",
+        "operationId": "getDatasetLeaderboard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLeaderboardPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete community benchmark rounds",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/datasets/{dataset_id}/tasks": {
       "get": {
         "description": "Membership in `ordinal` order, joined to the task rows.\n\nThe per-membership facts -- `harbor_name`, `bundle_path`, `step_count`,\n`criterion_count`, `dimensions`, `app_identities` -- live only on\n`canonical_dataset_tasks`. They are what the converter observed about this\ntask *as a member of this dataset*, and the task row has no column for any\nof them.\n\nFiltered by `visible_to`, so `total` here and the publication's\n`task_count` may differ. That is the truthful pair: one says what was\npublished, the other says what this caller may see.\n\n404 for an unknown dataset rather than an empty page, so \"no such dataset\"\nstays distinguishable from \"a dataset none of whose tasks you can see\".",
@@ -19528,6 +19900,47 @@
           }
         },
         "summary": "Runs in flight",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/by-tasks": {
+      "post": {
+        "operationId": "listGradedRunsByTasksRoute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRunBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRunBatchRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Batch graded runs by task",
         "tags": [
           "runs"
         ]

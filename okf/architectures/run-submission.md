@@ -175,6 +175,19 @@ only and admits only flat scalar kwargs. Since launch-options layer 3 the web
 sends the effort as `agent_options.reasoning_effort` through the generic
 control described below; `model_effort` remains an API alias for one release.
 
+The submitted effort and other admitted performance-affecting options also feed
+the trial's evaluation-configuration projection after result ingestion. That
+projection records the observed harness version and judge selectors alongside
+the submitted agent settings, so later comparisons do not infer configuration
+from mutable catalog state. The persisted identity includes coarse agent and
+judge credential-source/provider categories, but never credential identifiers,
+account details, routing endpoints, or secrets. The community leaderboard's
+public projection removes those funding-route categories; incomplete retained
+evidence is reported as unresolved rather than guessed. The leaderboard is
+strictly read-only. It neither submits replacement work nor changes retry lineage;
+it groups only completed public trials whose configuration and full
+publication-task coverage can be proven.
+
 ## Launch options (2026-09-14, layer 2)
 
 `agent_options: {kwarg: value}` on `JobSubmitRequest` and
@@ -490,6 +503,17 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
 This page was reconciled against services and their frontend consumers. It does
 not certify a fresh benchmark run or claim completion of canary/quota admission
 work retained in private Ticket 174.
+
+## Read-only bulk task results
+
+`POST /runs/by-tasks` is a bounded result read for the benchmark Tasks view, not
+a submission surface. It accepts unique visible task ids, caps the requested
+task-by-row product, and returns completed graded runs under the existing
+principal visibility rule. Expanding all visible tasks therefore creates no
+jobs, changes no frozen selections, and has no effect on retry or regrade
+lineage. The response includes each run's persisted evaluation configuration so
+reasoning effort and judge identity come from retained evidence rather than a
+new launch default.
 
 
 ## AWS physical execution admission

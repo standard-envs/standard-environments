@@ -2467,6 +2467,7 @@ class EvaluationJudgeConfigurationRead(BaseModel):
     effort: str
     model_quantization: str | None = None
     credential_source: CredentialSource | None = None
+    credential_provider: CredentialProvider | None = Field(default=None, exclude=True)
 
 
 class EvaluationConfigurationRead(BaseModel):
@@ -2483,7 +2484,56 @@ class EvaluationConfigurationRead(BaseModel):
     reasoning_effort: str
     agent_options: dict[str, Any] = Field(default_factory=dict)
     credential_source: CredentialSource
+    environment: dict[str, Any] = Field(default_factory=dict, exclude=True)
     judge: EvaluationJudgeConfigurationRead
+
+
+class DatasetLeaderboardJudgeConfigurationRead(BaseModel):
+    """Public judge identity for one comparable leaderboard configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend: str
+    model: str
+    effort: str
+    model_quantization: str | None = None
+
+
+class DatasetLeaderboardConfigurationRead(BaseModel):
+    """Public compatibility identity with a digest over only these public fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    model_provider: str
+    model_name: str
+    model_quantization: str | None = None
+    harness: str
+    harness_version: str
+    reasoning_effort: str
+    agent_options: dict[str, Any] = Field(default_factory=dict)
+    judge: DatasetLeaderboardJudgeConfigurationRead
+
+
+class DatasetLeaderboardRow(BaseModel):
+    """One complete community-assembled benchmark round."""
+
+    configuration: DatasetLeaderboardConfigurationRead
+    round_number: int = Field(ge=1)
+    score: float
+    completed_at: datetime
+    task_count: int = Field(ge=1)
+    cost_usd: float | None = None
+    cost_covered_tasks: int = Field(ge=0)
+    runtime_seconds: float | None = None
+    runtime_covered_tasks: int = Field(ge=0)
+    attempt_count: int = Field(ge=1)
+    imported_task_count: int = Field(ge=0)
+
+
+class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
+    dataset_id: UUID
+    task_count: int = Field(ge=0)
 
 
 class RunRead(BaseModel):
@@ -2599,6 +2649,45 @@ class RunRead(BaseModel):
     #: True when this is the public view of someone else's run. Defaults to
     #: False so only the redacting projection can claim redaction.
     redacted: bool = False
+
+
+class TaskRunBatchRequest(BaseModel):
+    """A bounded first page for several task result groups.
+
+    The product limit caps hydration independently of either input's own limit.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_ids: list[UUID] = Field(min_length=1, max_length=500)
+    limit: int = Field(default=20, ge=1, le=50)
+
+    @field_validator("task_ids")
+    @classmethod
+    def task_ids_are_unique(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("task_ids must be unique")
+        return value
+
+    @model_validator(mode="after")
+    def requested_rows_are_bounded(self) -> TaskRunBatchRequest:
+        if len(self.task_ids) * self.limit > 2_500:
+            raise ValueError("task_ids multiplied by limit must not exceed 2500")
+        return self
+
+
+class TaskRunPage(BaseModel):
+    """A bounded look-ahead page, not the exact-count ``Page`` contract."""
+
+    task_id: UUID
+    items: list[RunRead]
+    has_more: bool
+    limit: int = Field(ge=1)
+    offset: int = Field(default=0, ge=0)
+
+
+class TaskRunBatchRead(BaseModel):
+    tasks: list[TaskRunPage]
 
 
 # --------------------------------------------------------------------------

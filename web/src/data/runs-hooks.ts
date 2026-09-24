@@ -13,6 +13,7 @@ import { useCallback, useState } from "react";
 import { cancelRun, retryAgentRun } from "./client";
 import {
   fetchActiveRuns,
+  fetchTaskRunBatch,
   fetchRuns,
   isActiveRunStatus,
   type RunPage,
@@ -24,6 +25,8 @@ export const runKeys = {
     ["runs", "list", devUserId, query] as const,
   active: (devUserId: string, query: RunQuery) =>
     ["runs", "active", devUserId, query] as const,
+  taskBatch: (devUserId: string, taskIds: readonly string[], limit: number) =>
+    ["runs", "task-batch", devUserId, taskIds, limit] as const,
 };
 
 /** A run in flight moves; the surface that shows it has to move with it. */
@@ -36,7 +39,7 @@ function hasActiveRow(page: RunPage | null | undefined): boolean {
 export function useRuns(
   devUserId: string,
   query: RunQuery = {},
-  options: { refetchInterval?: number | false } = {},
+  options: { enabled?: boolean; refetchInterval?: number | false } = {},
 ) {
   return useQuery({
     queryKey: runKeys.list(devUserId, query),
@@ -48,8 +51,24 @@ export function useRuns(
     // Keeps `1–50 of 480` steady while the next page loads instead of
     // collapsing the header to a dash on every click.
     placeholderData: (previous) => previous,
+    enabled: options.enabled,
     refetchInterval: options.refetchInterval ?? ((query_) =>
       hasActiveRow(query_.state.data) ? ACTIVE_POLL_INTERVAL_MS : false),
+  });
+}
+
+export function useTaskRunBatch(
+  devUserId: string,
+  taskIds: readonly string[],
+  limit: number,
+  options: { refetchInterval?: number | false } = {},
+) {
+  return useQuery({
+    queryKey: runKeys.taskBatch(devUserId, taskIds, limit),
+    queryFn: async ({ signal }) =>
+      (await fetchTaskRunBatch(taskIds, limit, signal)) ?? null,
+    enabled: taskIds.length > 0,
+    refetchInterval: options.refetchInterval,
   });
 }
 

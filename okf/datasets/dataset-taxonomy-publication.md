@@ -195,6 +195,33 @@ A read-only inspection on 2026-09-08 found 157 current benchmarks, all with
 descriptions, 84,623 task memberships, 230 domains, and 189 categories. These
 are a dated development-database snapshot, not fixed acceptance totals.
 
+Each benchmark card can open a read-only community leaderboard for that exact
+publication. The endpoint keeps the publication's pinned task set and visibility
+rules: only public, complete snapshots spanning every required task are shown,
+and opening the table does not create a run, alter membership, or publish data.
+Rows are separated by the persisted evaluation-configuration identity, including
+reasoning effort and judge selectors, so catalog metadata is not used to guess
+whether two historical evaluations are comparable. Snapshot sequencing is also
+scoped to one submitter, so a contributor's failed trials cannot shift another
+contributor's complete round; unattributed lineages are isolated by root job so
+unrelated nullable submitters cannot assemble a synthetic round. A successful
+agent retry retains its retry chain's root ordering and replaces the failed
+trial before ordinals are assigned, so the retry can still complete that
+snapshot. The public
+response projects only display-safe model, quantization, harness, reasoning,
+option, and judge selectors; it does not expose credential or funding-route
+fields from that persisted identity.
+Attempt totals include both agent-job retries and grader regrades, while imported
+evidence remains classified as imported after a regrade replaces its root trial.
+The inline table pages through the endpoint's complete-round total so rows after
+the first bounded response remain reachable from the benchmark card.
+
+Inside a benchmark, expanding all results sends only the task ids on the current
+visible membership page to the bounded task-run batch read. The response groups
+completed graded runs back under those tasks and exposes whether an individual
+task has another page. It does not widen task visibility, change publication
+membership, or treat the displayed page as the benchmark's full task set.
+
 ## Beast-Native Publication Pipeline
 
 The publication pipeline transforms raw local benchmark directories into published catalog entries on the central platform:

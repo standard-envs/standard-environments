@@ -452,6 +452,25 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
+export function useDatasetLeaderboard(
+  datasetId: string,
+  devUserId: string,
+  enabled = true,
+  query: datasetApi.DatasetLeaderboardQuery = {},
+) {
+  return useQuery({
+    queryKey: [
+      ...queryKeys.dataset(datasetId, devUserId),
+      "leaderboard",
+      query.limit ?? 20,
+      query.offset ?? 0,
+    ],
+    queryFn: async ({ signal }) =>
+      (await datasetApi.fetchDatasetLeaderboard(datasetId, signal, query)) ?? null,
+    enabled,
+  });
+}
+
 export function useCorpusTasks(
   devUserId: string,
   query: datasetApi.CorpusQuery,
