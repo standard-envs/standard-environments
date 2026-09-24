@@ -400,11 +400,10 @@ function BenchmarkRunLauncherIntent({
     const resumes = prior !== null && signatures.some((sig) => prior.keys.has(sig));
     if (!resumes) launchedSiblings.current = null;
     // Stable across a re-click like the key: it is part of each group's intent.
-    const comparisonId =
-      groups.length > 1
-        ? resumes
-          ? prior.comparisonId
-          : (comparisonKey.current ??= crypto.randomUUID())
+    const comparisonId = resumes
+      ? prior.comparisonId
+      : groups.length > 1
+        ? (comparisonKey.current ??= crypto.randomUUID())
         : undefined;
     setIsSubmitting(true);
     setError(null);

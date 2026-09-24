@@ -4079,6 +4079,25 @@ describe("harness versions", () => {
     ).toBeDisabled();
   });
 
+  it("offers another card only while an unused release remains (Codex, PR 491 r3)", () => {
+    const one = { ...pickable, harnessVersions: { ...versions, versions: ["2.1.280"] } };
+    const { unmount } = renderSelector([one], [card]);
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+    unmount();
+
+    const two = { ...pickable, harnessVersions: { ...versions, versions: ["2.1.280", "2.1.279"] } };
+    renderSelector([two], [card, { ...card, harnessVersion: "2.1.279" }]);
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+  });
+
   it("leaves the surviving card on its own release after a removal (Codex, PR 491)", async () => {
     const onTargetsChange = vi.fn();
     renderSelector([pickable], [{ ...card, harnessVersion: "2.1.270" }, card], onTargetsChange);
