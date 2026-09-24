@@ -3,6 +3,7 @@ only filter, dropping alpha, nightly, preview and per-platform builds."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,6 +22,8 @@ __all__ = [
 #: A full packument keeps every version's dist block, so `@openai/codex` alone
 #: is tens of megabytes, far past the 2MB catalog caps elsewhere.
 MAX_PACKUMENT_BYTES = 64 * 1024 * 1024
+#: HTTPX's timeout is per read; this bounds the whole download.
+FETCH_DEADLINE_SECONDS = 120.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,14 +38,17 @@ async def fetch_npm_packument(package: str, *, http: httpx.AsyncClient) -> objec
     """The raw packument JSON for *package* from the public npm registry."""
     body = bytearray()
     try:
-        async with http.stream(
-            "GET", f"https://registry.npmjs.org/{package}"
-        ) as response:
+        async with (
+            asyncio.timeout(FETCH_DEADLINE_SECONDS),
+            http.stream("GET", f"https://registry.npmjs.org/{package}") as response,
+        ):
             response.raise_for_status()
             async for chunk in response.aiter_bytes():
                 if len(body) + len(chunk) > MAX_PACKUMENT_BYTES:
                     raise ValueError(f"{package} packument is too large")
                 body.extend(chunk)
+    except TimeoutError:
+        raise ValueError(f"{package} packument download timed out") from None
     except httpx.HTTPError:
         raise ValueError(f"{package} packument is unavailable") from None
     try:

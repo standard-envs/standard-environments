@@ -224,3 +224,26 @@ def test_an_empty_deprecation_message_is_npms_undeprecate() -> None:
         for r in stable_npm_releases(payload, row=HARNESS_RELEASES["codex"])
     }
     assert releases == {"1.0.0": False, "1.0.1": True}
+
+
+async def test_a_trickled_packument_hits_the_total_deadline(monkeypatch) -> None:
+    """Codex, PR 489: HTTPX's timeout is per read, so a trickle never trips it."""
+    import asyncio
+
+    from ge_core.adapters import npm_releases
+
+    monkeypatch.setattr(npm_releases, "FETCH_DEADLINE_SECONDS", 0.2)
+
+    async def trickle():
+        while True:
+            await asyncio.sleep(0.05)
+            yield b" "
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=trickle())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(ValueError, match="timed out"):
+            await asyncio.wait_for(
+                fetch_npm_packument("@openai/codex", http=http), timeout=5
+            )
