@@ -4627,3 +4627,367 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
         assert rotated.secret_ref != credentials[0].secret_ref
         assert "rotated-1" in await store.get(rotated.secret_ref)
         assert await reader.get(User, "unrelated-refresh-write") is None
+
+
+# ── replace in place (credential Edit) ─────────────────────────────────────
+
+
+FAKE_ANTHROPIC_KEY_2 = "sk-ant-api03-" + "Vb4Tn8r" * 8
+
+
+async def _anthropic_key(session, store, users, *, secret=FAKE_ANTHROPIC_KEY, **kw):
+    return await register_credential(
+        session,
+        store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret=secret,
+        salt=SALT,
+        **kw,
+    )
+
+
+async def test_replacing_a_secret_keeps_the_rows_identity(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """The point of Edit: new material, same credential id, default and history."""
+    from ge_api.services.credentials import (
+        replace_credential_secret,
+        set_default_credential,
+    )
+
+    credential = await _anthropic_key(session, secret_store, users, label="work key")
+    await set_default_credential(
+        session, credential_id=credential.credential_id, user_id=users["contributor"]
+    )
+    before = {
+        column: getattr(credential, column)
+        for column in (
+            "credential_id",
+            "label",
+            "is_default",
+            "created_at",
+            "last_used_at",
+        )
+    }
+    old = (credential.secret_ref, credential.fingerprint, credential.hint)
+
+    replaced = await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        secret=FAKE_ANTHROPIC_KEY_2,
+        salt=SALT,
+    )
+
+    assert replaced is credential
+    assert {column: getattr(replaced, column) for column in before} == before
+    assert replaced.is_default is True
+    assert replaced.secret_ref != old[0]
+    assert replaced.fingerprint != old[1]
+    assert replaced.hint != old[2]
+    assert await secret_store.get(replaced.secret_ref) == FAKE_ANTHROPIC_KEY_2
+
+
+async def test_replacing_a_codex_auth_json_rederives_its_expiry(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A fresh auth.json clears "expiring soon" at once, not on the next sweep."""
+    from ge_api.services.credential_import import jwt_expiry
+    from ge_api.services.credentials import replace_credential_secret
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+    later = now + 10 * 86_400
+
+    await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        secret=_codex_auth_json(exp=later, refresh_token="rt-fresh"),
+        salt="codex-refresh-test",
+    )
+
+    assert credential.expires_at == jwt_expiry(_codex_jwt(later))
+
+
+async def test_replacing_a_non_refreshable_secret_clears_its_expiry(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """An expiry recorded for the old key says nothing about the new one."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    credential = await _anthropic_key(
+        session,
+        secret_store,
+        users,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+
+    await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        secret=FAKE_ANTHROPIC_KEY_2,
+        salt=SALT,
+    )
+
+    assert credential.expires_at is None
+
+
+async def test_a_replaced_secret_stays_readable_until_collection(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A launch that read the old ref before this commits must still find it;
+    the orphan sweep reclaims it once no row names it."""
+    from ge_api.services.credentials import (
+        collect_orphaned_secrets,
+        replace_credential_secret,
+    )
+
+    credential = await _anthropic_key(session, secret_store, users)
+    previous_ref = credential.secret_ref
+
+    await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        secret=FAKE_ANTHROPIC_KEY_2,
+        salt=SALT,
+    )
+
+    assert await secret_store.get(previous_ref) == FAKE_ANTHROPIC_KEY
+    swept = await collect_orphaned_secrets(session, secret_store, secret_store._root)
+    assert swept == [previous_ref]
+    assert await secret_store.get(credential.secret_ref) == FAKE_ANTHROPIC_KEY_2
+
+
+async def test_replacing_with_another_live_credentials_secret_is_a_conflict(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import (
+        CredentialConflict,
+        replace_credential_secret,
+    )
+
+    edited = await _anthropic_key(session, secret_store, users, label="A")
+    await _anthropic_key(
+        session, secret_store, users, secret=FAKE_ANTHROPIC_KEY_2, label="B"
+    )
+    before = edited.secret_ref
+
+    with pytest.raises(CredentialConflict, match="'B'"):
+        await replace_credential_secret(
+            session,
+            secret_store,
+            credential_id=edited.credential_id,
+            user_id=users["contributor"],
+            secret=FAKE_ANTHROPIC_KEY_2,
+            salt=SALT,
+        )
+
+    assert edited.secret_ref == before
+
+
+async def test_resubmitting_the_current_secret_writes_nothing(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Not a duplicate of itself: the same key back is a no-op, not a refusal."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    credential = await _anthropic_key(session, secret_store, users)
+    before = credential.secret_ref
+    files_before = sorted(p.name for p in secret_store._root.iterdir())
+
+    await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        secret=FAKE_ANTHROPIC_KEY,
+        salt=SALT,
+    )
+
+    assert credential.secret_ref == before
+    assert sorted(p.name for p in secret_store._root.iterdir()) == files_before
+
+
+async def test_a_revoked_credential_cannot_be_replaced(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import replace_credential_secret
+
+    credential = await _anthropic_key(session, secret_store, users)
+    await revoke_credential(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+    )
+    files_before = sorted(p.name for p in secret_store._root.iterdir())
+
+    with pytest.raises(CredentialUnusable):
+        await replace_credential_secret(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            secret=FAKE_ANTHROPIC_KEY_2,
+            salt=SALT,
+        )
+
+    assert sorted(p.name for p in secret_store._root.iterdir()) == files_before
+
+
+async def test_a_short_replacement_is_refused_before_storage(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_core.scrubber import CredentialTooShort
+
+    credential = await _anthropic_key(session, secret_store, users)
+    files_before = sorted(p.name for p in secret_store._root.iterdir())
+
+    with pytest.raises(CredentialTooShort):
+        await replace_credential_secret(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            secret="short",
+            salt=SALT,
+        )
+
+    assert sorted(p.name for p in secret_store._root.iterdir()) == files_before
+
+
+async def test_an_antigravity_replacement_passes_the_token_check(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Same refusal as registration: agy fails silently on a wrong token."""
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_core.models.credential import CredentialShapeRejected
+
+    def token(scope: str) -> str:
+        return json.dumps(
+            {
+                "access_token": "placeholder-not-a-real-access-token",
+                "refresh_token": "placeholder-not-a-real-refresh-token",
+                "scope": scope,
+                "token_type": "Bearer",
+            }
+        )
+
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTIGRAVITY,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=token("https://www.googleapis.com/auth/cloud-platform openid"),
+        salt=SALT,
+    )
+
+    with pytest.raises(CredentialShapeRejected):
+        await replace_credential_secret(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            secret=token("openid https://www.googleapis.com/auth/userinfo.email"),
+            salt=SALT,
+        )
+
+
+async def test_another_users_credential_cannot_be_replaced(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import replace_credential_secret
+
+    credential = await _anthropic_key(session, secret_store, users)
+
+    with pytest.raises(CredentialForbidden):
+        await replace_credential_secret(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["admin"],
+            secret=FAKE_ANTHROPIC_KEY_2,
+            salt=SALT,
+        )
+
+
+async def test_a_failed_replace_leaves_no_new_material(
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The new blob must not outlive a write that did not land."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    credential = await _anthropic_key(session, secret_store, users)
+    files_before = sorted(p.name for p in secret_store._root.iterdir())
+
+    async def failing_flush(*args, **kwargs):
+        raise RuntimeError("flush failed")
+
+    monkeypatch.setattr(session, "flush", failing_flush)
+    with pytest.raises(RuntimeError, match="flush failed"):
+        await replace_credential_secret(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            secret=FAKE_ANTHROPIC_KEY_2,
+            salt=SALT,
+        )
+
+    assert sorted(p.name for p in secret_store._root.iterdir()) == files_before
+
+
+async def test_a_refresh_staged_before_a_replace_does_not_overwrite_it(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """The sweep's publish guard already refuses a ref that moved underneath it."""
+    from ge_api.services.credentials import (
+        _publish_credential_refresh,
+        _stage_credential_refresh,
+        replace_credential_secret,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 600
+    )
+    async with _token_endpoint(exp=now + 5 * 86_400) as http:
+        staged = await _stage_credential_refresh(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            http=http,
+            now=None,
+        )
+    assert staged is not None
+    fresh = _codex_auth_json(exp=now + 10 * 86_400, refresh_token="rt-user")
+    await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        secret=fresh,
+        salt="codex-refresh-test",
+    )
+
+    with pytest.raises(CredentialUnusable, match="changed or was revoked"):
+        await _publish_credential_refresh(session, secret_store, staged)
+
+    assert await secret_store.get(credential.secret_ref) == fresh
