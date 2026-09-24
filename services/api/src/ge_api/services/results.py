@@ -1564,9 +1564,13 @@ async def ingest_trial_result(
         reported_agent_version = None
     agent_version_check = check_reported_version(
         harness,
+        # Only this CLI's own config entry can pin it.
         pinned=pinned_version(
             harness,
-            agent_config.get("kwargs") if isinstance(agent_config, Mapping) else None,
+            agent_config.get("kwargs")
+            if isinstance(agent_config, Mapping)
+            and agent_config.get("name") in (None, harness)
+            else None,
         ),
         reported=reported_agent_version,
     )
