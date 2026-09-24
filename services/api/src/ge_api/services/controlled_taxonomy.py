@@ -72,7 +72,8 @@ async def persist_controlled_taxonomy(
     report_digest: str,
     cost_usd_by_task: Mapping[UUID, Decimal | None] | None = None,
     reuse_existing_runs: bool = True,
-) -> None:
+    rollout_operation_id: UUID | None = None,
+) -> dict[UUID, UUID]:
     try:
         validated = taxonomy_report_from_document(report)
     except TaxonomyReportInvalid as exc:
@@ -91,12 +92,18 @@ async def persist_controlled_taxonomy(
                 await session.scalars(
                     sa.select(TaskTaxonomyClassificationRun).where(
                         TaskTaxonomyClassificationRun.task_id.in_(task_ids),
-                        TaskTaxonomyClassificationRun.report_digest == report_digest,
+                        (
+                            TaskTaxonomyClassificationRun.rollout_operation_id
+                            == rollout_operation_id
+                            if rollout_operation_id is not None
+                            else TaskTaxonomyClassificationRun.report_digest
+                            == report_digest
+                        ),
                     )
                 )
             ).all()
         }
-        if reuse_existing_runs
+        if reuse_existing_runs or rollout_operation_id is not None
         else {}
     )
     for harbor_name, task in tasks:
@@ -134,6 +141,7 @@ async def persist_controlled_taxonomy(
                     else cost_usd_by_task.get(task.task_id)
                 ),
                 report_digest=report_digest,
+                rollout_operation_id=rollout_operation_id,
                 created_at=sa.func.clock_timestamp(),
             )
             session.add(classification)
@@ -204,6 +212,10 @@ async def persist_controlled_taxonomy(
         task.domain = primary_labels[TaxonomyAxis.DOMAIN]
         task.category = primary_labels[TaxonomyAxis.CAPABILITY]
     await session.flush()
+    return {
+        task_id: classification.classification_id
+        for task_id, classification in classifications.items()
+    }
 
 
 __all__ = [

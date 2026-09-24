@@ -297,6 +297,7 @@ class ControlledTaxonomyJournal:
             cost_complete = value["cost_complete"]
             request_ids = value["request_ids"]
             raw_assignments = value["assignments"]
+            classification_id = value.get("classification_id")
         except (KeyError, TypeError, ValueError) as exc:
             raise ControlledTaxonomyRolloutRefused(
                 "invalid taxonomy journal task report"
@@ -320,6 +321,7 @@ class ControlledTaxonomyJournal:
             or not isinstance(request_ids, list)
             or not all(isinstance(request_id, str) for request_id in request_ids)
             or not isinstance(raw_assignments, list)
+            or not (classification_id is None or isinstance(classification_id, str))
         ):
             raise ControlledTaxonomyRolloutRefused(
                 "invalid taxonomy journal task report"
@@ -354,6 +356,14 @@ class ControlledTaxonomyJournal:
                     primary=primary,
                 )
             )
+        try:
+            parsed_classification_id = (
+                None if classification_id is None else str(UUID(classification_id))
+            )
+        except ValueError:
+            raise ControlledTaxonomyRolloutRefused(
+                "invalid taxonomy journal task report"
+            ) from None
         return ControlledBackfillTaskReport(
             task_id=task_id,
             evidence_digest=evidence_digest,
@@ -368,6 +378,7 @@ class ControlledTaxonomyJournal:
             cost_complete=cost_complete,
             request_ids=tuple(request_ids),
             assignments=tuple(assignments),
+            classification_id=parsed_classification_id,
         )
 
     def _validate_records(self) -> None:
@@ -425,7 +436,10 @@ class ControlledTaxonomyJournal:
                 state.worklist is not None
                 or state.started
                 or not isinstance(task_ids, list)
-                or len(task_ids) > int(self.identity["max_tasks"])
+                or (
+                    self.identity.get("mode") == "dry_run"
+                    and len(task_ids) > int(self.identity["max_tasks"])
+                )
             ):
                 raise ControlledTaxonomyRolloutRefused(
                     "invalid taxonomy journal worklist"
@@ -500,6 +514,14 @@ class ControlledTaxonomyJournal:
                 raise ControlledTaxonomyRolloutRefused(
                     "invalid taxonomy journal task identities"
                 )
+            rollout_operation_id = record.get("rollout_operation_id")
+            if rollout_operation_id is not None:
+                try:
+                    UUID(rollout_operation_id)
+                except (AttributeError, TypeError, ValueError):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy rollout operation identity"
+                    ) from None
             raw_baseline = record.get("baseline_assignments", {})
             if not isinstance(raw_baseline, dict) or not all(
                 isinstance(task_id, str)
@@ -652,6 +674,7 @@ class ControlledTaxonomyJournal:
                 raise ControlledTaxonomyRolloutRefused(
                     "invalid taxonomy journal committed count"
                 )
+            accepted_reconciled_ids: set[str] = set()
             for field in ("accepted_task_ids", "unresolved_task_ids"):
                 raw_task_ids = record.get(field, [])
                 if not isinstance(raw_task_ids, list):
@@ -675,9 +698,39 @@ class ControlledTaxonomyJournal:
                     str(task_id) for task_id in parsed_reconciled
                 )
                 if field == "accepted_task_ids":
+                    accepted_reconciled_ids.update(
+                        str(task_id) for task_id in parsed_reconciled
+                    )
                     state.completed_task_ids.update(
                         str(task_id) for task_id in parsed_reconciled
                     )
+            accepted_classifications = record.get("accepted_classifications", [])
+            if not isinstance(accepted_classifications, list):
+                raise ControlledTaxonomyRolloutRefused(
+                    "invalid taxonomy reconciled classifications"
+                )
+            seen_classifications: set[tuple[str, str]] = set()
+            for classification in accepted_classifications:
+                if not isinstance(classification, Mapping):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy reconciled classifications"
+                    )
+                try:
+                    classification_task_id = str(UUID(classification["task_id"]))
+                    classification_id = str(UUID(classification["classification_id"]))
+                except (KeyError, TypeError, ValueError):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy reconciled classifications"
+                    ) from None
+                pair = (classification_task_id, classification_id)
+                if (
+                    classification_task_id not in accepted_reconciled_ids
+                    or pair in seen_classifications
+                ):
+                    raise ControlledTaxonomyRolloutRefused(
+                        "invalid taxonomy reconciled classifications"
+                    )
+                seen_classifications.add(pair)
         elif kind == "batch_retryable":
             tasks = record.get("tasks", [])
             if not isinstance(tasks, list):

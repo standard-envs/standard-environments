@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-23T20:35:54Z"
+timestamp: "2026-09-24T01:20:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -22,14 +22,15 @@ sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
   - "services/api/src/ge_api/cli.py"
+  - "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "docs/runbooks/controlled-taxonomy-rollout.md"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
   by: "taxonomy-live-rollout codex"
-  at: "2026-09-23T20:35:54Z"
-  details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, and benchmark filters. Added provider cost retention, deterministic dry-run sampling, bounded committed rollout batches, crash-safe cost journals, explicit correction, strict status, and the operator runbook."
-  method: "Focused adapter, API service, CLI, constraint, dataset-read, and complete web suites pass in the isolated worktree. Deployment, the live model-backed backfill, strict completion status, and browser acceptance have not run; passing any one of those checks does not establish the others."
+  at: "2026-09-24T01:20:00Z"
+  details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, migration, and benchmark filters. The rollout now freezes the full apply scope, preserves per-task replay cost, records exact commit provenance, and owns crash-reconciled classifications through a durable operation ID."
+  method: "Focused adapter, API service, CLI, migration, dataset-read, and complete web suites pass in the isolated worktree. Deployment, migration apply, the live model-backed backfill, strict completion status, and browser acceptance have not run; passing any one of those checks does not establish the others."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -48,6 +49,7 @@ covers:
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
   - "services/api/src/ge_api/cli.py"
   - "services/api/migrations/versions/20260922_456_controlled_task_taxonomy.py"
+  - "services/api/migrations/versions/20260924_0100_taxonomy_rollout_operation.py"
   - "services/api/src/ge_api/routers/datasets.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/openapi.json"
@@ -120,10 +122,11 @@ benchmarks remain discoverable before the controlled backfill reaches them.
 Facet aggregation maps recognized legacy keys and labels onto the controlled
 term and counts each benchmark once, while preserving unmatched legacy strings.
 The backfill records unresolved attempts and orders never-attempted tasks first,
-then the oldest unresolved attempt. Each rollout stage evaluates that ordering
-once and freezes at most `--max-tasks` IDs in its journal. It consumes the frozen
-worklist in bounded pages, so model batches do not repeatedly scan and sort a
-large catalog. A task in several canonical publications uses its newest
+then the oldest unresolved attempt. A dry run freezes at most `--max-tasks` IDs;
+an apply stage freezes its full eligible scope so unresolved tasks cannot
+underfill the successful-task cap. It consumes the frozen worklist in bounded
+pages, so model batches do not repeatedly scan and sort a large catalog. A task
+in several canonical publications uses its newest
 publication, with dataset id as the stable tie-breaker, as the authoritative
 evidence context. Classifier
 evidence is reconstructed from the retained immutable task bundle through the
@@ -142,30 +145,32 @@ Classification runs reject direct updates and deletes. Deleting the owning task
 cascades its assignments and classification history so existing task cleanup
 paths remain usable without weakening append-only behavior for live tasks.
 
-The finite existing-corpus rollout is an explicit operator workflow. OpenRouter
-responses retain exact decimal cost, token counts, resolved model, and request
-identity at the adapter boundary. The rollout CLI requires a dedicated key with
-a provider-side hard cap that does not exceed the remaining application budget,
-which must be positive. Dry runs select
+Operators run the finite existing-corpus rollout explicitly. OpenRouter
+responses retain exact decimal cost, token counts, resolved model,
+and request identity at the adapter boundary. The rollout CLI requires a
+dedicated key with a provider-side hard cap that does not exceed the remaining
+application budget, which must be positive. Dry runs select
 deterministic, bounded pages across current benchmarks and leave runs,
 assignments, and compatibility projections unchanged. Apply opens and commits
-one bounded batch per session, persists accepted decisions in one database
-operation, prioritizes current publications, then historical reachable tasks,
+one bounded batch per session and persists accepted decisions in one database
+operation. It prioritizes current publications, then historical reachable tasks,
 and resumes from missing v1 assignments.
 
 Before calls, an atomic JSONL journal records the frozen worklist, batch intent,
 and provider usage checkpoint. It records classified task results before
 provider postflight.
 A restart restores cumulative spend and reconciles an open batch against the
-checkpoint or immutable database state and dedicated-key usage; unknown spend
-or backwards usage blocks new scheduling. Provider usage observed while no
-batch is open advances the journal checkpoint without being attributed to that
-journal unless a completed batch still has unresolved accounting. The CLI
+checkpoint or immutable database state and dedicated-key usage. Each applied
+batch records a unique operation ID on its classification runs, so recovery and
+rollback cannot claim a concurrent publisher's assignment. Unknown spend or
+backwards usage blocks new scheduling. When no batch is open, observed provider
+usage advances the journal checkpoint. The CLI does not attribute that usage to
+the journal unless a completed batch still has unresolved accounting. The CLI
 charges later provider settlement to that batch before accepting the accounting
-acknowledgement. One taxonomy-version session advisory
-lock on a pinned connection prevents concurrent model-backed operations without
-holding a database transaction open, and a heartbeat cancels the batch if that
-connection is lost. Reported and provider-observed costs remain separate until
+acknowledgement. One taxonomy-version session advisory lock on a pinned
+connection prevents concurrent model-backed operations without holding a
+database transaction open. A heartbeat cancels the batch if that connection is
+lost. Reported and provider-observed costs remain separate until
 the journal takes their conservative maximum. Explicit correction always
 appends a new run and repoints assignments only after acceptance. Strict status
 requires zero reachable pending tasks and zero unresolved latest attempts, so a

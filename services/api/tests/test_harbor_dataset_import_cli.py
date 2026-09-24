@@ -428,17 +428,41 @@ async def test_controlled_taxonomy_command_maps_operator_errors_to_exit_codes(
 def test_taxonomy_commit_sha_must_be_reachable_from_origin_main(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    responses = iter(
+        (
+            type(
+                "Completed",
+                (),
+                {"returncode": 0, "stdout": "a" * 40 + "\n", "stderr": ""},
+            )(),
+            type("Completed", (), {"returncode": 1, "stdout": "", "stderr": ""})(),
+        )
+    )
+    monkeypatch.setattr(cli.subprocess, "run", lambda *args, **kwargs: next(responses))
+
+    with pytest.raises(
+        ControlledTaxonomyRolloutRefused,
+        match="not reachable from origin/main",
+    ):
+        cli._taxonomy_commit_sha("a" * 40)
+
+
+def test_taxonomy_commit_sha_must_match_running_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         cli.subprocess,
         "run",
         lambda *args, **kwargs: type(
-            "Completed", (), {"returncode": 1, "stdout": "", "stderr": ""}
+            "Completed",
+            (),
+            {"returncode": 0, "stdout": "b" * 40 + "\n", "stderr": ""},
         )(),
     )
 
     with pytest.raises(
         ControlledTaxonomyRolloutRefused,
-        match="not reachable from origin/main",
+        match="does not match the running HEAD",
     ):
         cli._taxonomy_commit_sha("a" * 40)
 
@@ -1533,9 +1557,11 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
 
     batches = 0
     planned_task_ids = tuple(uuid4() for _ in range(75))
+    candidate_limits: list[int | None] = []
 
     async def candidates(session, **kwargs):
-        del session, kwargs
+        del session
+        candidate_limits.append(kwargs["limit"])
         return planned_task_ids
 
     async def backfill(session, **kwargs):
@@ -1611,6 +1637,7 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
     ] == [1, 2, 3]
     assert batches == 3
     assert scopes == 10
+    assert candidate_limits == [None]
 
 
 async def test_controlled_taxonomy_lock_uses_pinned_connection_without_open_transaction(

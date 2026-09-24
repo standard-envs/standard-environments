@@ -49,7 +49,7 @@ from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import TypedDict, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import sqlalchemy as sa
@@ -1965,17 +1965,20 @@ async def _taxonomy_rollout_lock(
 
 
 def _taxonomy_commit_sha(explicit: str | None) -> str:
-    value = explicit or os.environ.get("GE_COMMIT_SHA")
-    if value is None:
-        completed = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        value = completed.stdout.strip()
+    completed = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    head = completed.stdout.strip()
+    value = explicit or os.environ.get("GE_COMMIT_SHA") or head
     if re.fullmatch(r"[0-9a-f]{40}", value) is None:
         raise ControlledTaxonomyRolloutRefused("a full merged commit SHA is required")
+    if value != head:
+        raise ControlledTaxonomyRolloutRefused(
+            "taxonomy commit SHA does not match the running HEAD"
+        )
     merged = subprocess.run(
         ["git", "merge-base", "--is-ancestor", value, "origin/main"],
         check=False,
@@ -2059,9 +2062,19 @@ async def _reconcile_taxonomy_batch(
             "open taxonomy batch has invalid task identities"
         )
     task_ids = tuple(UUID(value) for value in raw_task_ids)
+    raw_operation_id = opened.get("rollout_operation_id")
+    try:
+        rollout_operation_id = (
+            None if raw_operation_id is None else UUID(raw_operation_id)
+        )
+    except (AttributeError, TypeError, ValueError):
+        raise ControlledTaxonomyRolloutRefused(
+            "open taxonomy batch has an invalid rollout operation identity"
+        ) from None
     assigned = 0
     changed_assignment_task_ids: set[str] = set()
     accepted_task_ids: set[str] = set()
+    accepted_classifications: set[tuple[str, str]] = set()
     unresolved_task_ids: set[str] = set()
     database_cost_complete = True
     if task_ids:
@@ -2101,22 +2114,23 @@ async def _reconcile_taxonomy_batch(
             and current.get(str(task_id)) != baseline.get(str(task_id), set())
         }
         assigned = len(changed_assignment_task_ids)
-        run_rows = (
-            await session.execute(
-                sa.select(
-                    TaskTaxonomyClassificationRun.task_id,
-                    TaskTaxonomyClassificationRun.classification_id,
-                    TaskTaxonomyClassificationRun.status,
-                    TaskTaxonomyClassificationRun.cost_usd,
-                ).where(
-                    TaskTaxonomyClassificationRun.task_id.in_(task_ids),
-                    TaskTaxonomyClassificationRun.taxonomy_version
-                    == TAXONOMY_REGISTRY.version,
-                    TaskTaxonomyClassificationRun.classifier_version
-                    == TAXONOMY_CLASSIFIER_VERSION,
-                )
+        run_query = sa.select(
+            TaskTaxonomyClassificationRun.task_id,
+            TaskTaxonomyClassificationRun.classification_id,
+            TaskTaxonomyClassificationRun.status,
+            TaskTaxonomyClassificationRun.cost_usd,
+        ).where(
+            TaskTaxonomyClassificationRun.task_id.in_(task_ids),
+            TaskTaxonomyClassificationRun.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyClassificationRun.classifier_version
+            == TAXONOMY_CLASSIFIER_VERSION,
+        )
+        if rollout_operation_id is not None:
+            run_query = run_query.where(
+                TaskTaxonomyClassificationRun.rollout_operation_id
+                == rollout_operation_id
             )
-        ).all()
+        run_rows = (await session.execute(run_query)).all()
         raw_run_baseline = opened.get("baseline_classifications", {})
         if not isinstance(raw_run_baseline, dict) or not all(
             isinstance(task_id, str)
@@ -2138,9 +2152,18 @@ async def _reconcile_taxonomy_batch(
             database_cost_complete = database_cost_complete and cost_usd is not None
             if status == "accepted":
                 accepted_task_ids.add(identity)
+                accepted_classifications.add((identity, str(classification_id)))
             elif status == "unresolved":
                 unresolved_task_ids.add(identity)
     classified = journal.classified_batch
+    if (
+        classified is None
+        and journal.identity.get("mode") in {"apply", "correction"}
+        and rollout_operation_id is None
+    ):
+        raise ControlledTaxonomyRolloutRefused(
+            "open taxonomy batch has no durable rollout operation identity"
+        )
     if classified is not None:
         report = classified.get("report")
         tasks = report.get("tasks") if isinstance(report, dict) else None
@@ -2155,10 +2178,15 @@ async def _reconcile_taxonomy_batch(
                 )
             if task.get("status") in {"accepted", "already_assigned"}:
                 accepted_task_ids.add(task["task_id"])
+                classification_id = task.get("classification_id")
+                if task.get("status") == "accepted" and isinstance(
+                    classification_id, str
+                ):
+                    accepted_classifications.add((task["task_id"], classification_id))
             elif task.get("status") == "unresolved":
                 unresolved_task_ids.add(task["task_id"])
     committed = (
-        len(accepted_task_ids | changed_assignment_task_ids)
+        len(accepted_task_ids)
         if classified is None
         else int(classified.get("committed", 0))
     )
@@ -2183,6 +2211,10 @@ async def _reconcile_taxonomy_batch(
         "assigned": assigned,
         "committed": committed,
         "accepted_task_ids": sorted(accepted_task_ids),
+        "accepted_classifications": [
+            {"task_id": task_id, "classification_id": classification_id}
+            for task_id, classification_id in sorted(accepted_classifications)
+        ],
         "unresolved_task_ids": sorted(unresolved_task_ids),
         "cost_usd": max(provider_cost, reported_cost),
         "reported_cost_usd": reported_cost,
@@ -2301,6 +2333,7 @@ async def _taxonomy_batch(
             "OpenRouter remaining hard cap exceeds the remaining application budget"
         )
     batch = journal.next_batch
+    rollout_operation_id = uuid4()
     started = False
     scope = _taxonomy_scope(args)
     completed_task_ids = set(journal.completed_task_ids)
@@ -2361,6 +2394,7 @@ async def _taxonomy_batch(
                 "task_ids": task_ids,
                 "provider_usage": metadata.usage,
                 "provider_limit_reset": metadata.limit_reset,
+                "rollout_operation_id": str(rollout_operation_id),
                 "baseline_assignments": {
                     task_id: sorted(classification_ids)
                     for task_id, classification_ids in baseline.items()
@@ -2405,6 +2439,7 @@ async def _taxonomy_batch(
                     include_remaining=not args.apply,
                     before_model_calls=record_start,
                     resume_tasks=resume_tasks,
+                    rollout_operation_id=(rollout_operation_id if args.apply else None),
                 )
     except ControlledBackfillRetryableError as exc:
         if started:
@@ -2638,7 +2673,7 @@ async def _run_controlled_taxonomy_backfill_operation(
                         locked,
                         controlled_taxonomy_candidate_task_ids(
                             planning_session,
-                            limit=args.max_tasks,
+                            limit=None if args.apply else args.max_tasks,
                             scope=_taxonomy_scope(args),
                             sample_seed=(
                                 args.seed
@@ -2668,6 +2703,8 @@ async def _run_controlled_taxonomy_backfill_operation(
             fresh_cursor = 0
             retry_cursor = 0
             while True:
+                if journal.processed_tasks >= args.max_tasks:
+                    break
                 if journal.cumulative_cost_usd >= args.max_cost_usd:
                     break
                 if latest.limit_remaining <= 0:
@@ -2691,7 +2728,10 @@ async def _run_controlled_taxonomy_backfill_operation(
                         attempted_task_ids,
                         fresh_cursor=fresh_cursor,
                         retry_cursor=retry_cursor,
-                        batch_size=args.batch_size,
+                        batch_size=min(
+                            args.batch_size,
+                            args.max_tasks - journal.processed_tasks,
+                        ),
                         retry_unresolved=args.retry_unresolved,
                     )
                 if not selected_task_ids:
@@ -2766,8 +2806,9 @@ async def _run_controlled_taxonomy_backfill_operation(
                     return _TAXONOMY_ACCOUNTING_BLOCKED
                 if exit_status is not None:
                     return exit_status
-                assert report is not None
-                assert report.cost_complete
+                if report is None or not report.cost_complete:
+                    print("taxonomy accounting is incomplete", file=sys.stderr)
+                    return _TAXONOMY_ACCOUNTING_BLOCKED
                 completed_task_ids.update(journal.completed_task_ids)
                 attempted_task_ids.update(journal.attempted_task_ids)
                 provider_exhausted = latest.limit_remaining <= 0

@@ -7,7 +7,7 @@ import gzip
 import json
 import tarfile
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -303,12 +303,16 @@ def _cached_resolution(
 async def controlled_taxonomy_candidate_task_ids(
     session: AsyncSession,
     *,
-    limit: int,
+    limit: int | None,
     scope: str,
     sample_seed: int | None = None,
 ) -> tuple[UUID, ...]:
     """Return the ordered candidate task IDs to freeze in the rollout journal."""
-    if limit < 1 or scope not in {"all", "current", "historical"}:
+    if (limit is not None and limit < 1) or scope not in {
+        "all",
+        "current",
+        "historical",
+    }:
         raise ControlledBackfillInvalidSelection(
             "candidate limit must be positive and scope must be all, current, "
             "or historical"
@@ -423,6 +427,7 @@ async def backfill_controlled_taxonomy(
     include_remaining: bool = True,
     before_model_calls: Callable[[tuple[str, ...]], Awaitable[None]] | None = None,
     resume_tasks: tuple[ControlledBackfillTaskReport, ...] = (),
+    rollout_operation_id: UUID | None = None,
 ) -> ControlledBackfillReport:
     if limit < 1 or concurrency < 1:
         raise ControlledBackfillInvalidSelection(
@@ -733,6 +738,7 @@ async def backfill_controlled_taxonomy(
         asyncio.Task[_ResolvedDecision | None],
     ] = {}
     resolved: dict[str, _ResolvedDecision] = {}
+    replayed_decisions: dict[UUID, _ResolvedDecision] = {}
     reused_digests: set[str] = set()
     replayed_task_ids: set[UUID] = set()
 
@@ -743,7 +749,7 @@ async def backfill_controlled_taxonomy(
         if replay.evidence_digest != candidate.evidence_digest:
             continue
         replayed = replay_decision_from_report(replay)
-        resolved[candidate.evidence_digest] = _ResolvedDecision(
+        replayed_decision = _ResolvedDecision(
             resolution=replayed.resolution,
             fallback_reason=replayed.fallback_reason,
             resolved_model=replayed.resolved_model,
@@ -751,6 +757,8 @@ async def backfill_controlled_taxonomy(
             model_calls=replayed.model_calls,
             cost_complete=replayed.cost_complete,
         )
+        replayed_decisions[candidate.task.task_id] = replayed_decision
+        resolved.setdefault(candidate.evidence_digest, replayed_decision)
         reused_digests.add(candidate.evidence_digest)
         replayed_task_ids.add(candidate.task.task_id)
 
@@ -1025,10 +1033,14 @@ async def backfill_controlled_taxonomy(
     accepted_tasks: list[tuple[str, Task]] = []
     accepted_documents: list[dict[str, object]] = []
     accepted_costs: dict[UUID, Decimal] = {}
+    classification_ids: dict[UUID, UUID] = {}
     charged_digests: set[str] = set()
     for candidate in candidates:
         digest = candidate.evidence_digest
-        decision = resolved[digest]
+        decision = replayed_decisions.get(
+            candidate.task.task_id,
+            resolved[digest],
+        )
         reused = digest in reused_digests or digest in charged_digests
         charged_digests.add(digest)
         concurrently_assigned = candidate.task.task_id in assigned_task_ids
@@ -1066,24 +1078,28 @@ async def backfill_controlled_taxonomy(
                     "fallback_reason": unresolved_reason.value,
                     "assignments": [],
                 }
-                session.add(
-                    TaskTaxonomyClassificationRun(
-                        task_id=candidate.task.task_id,
-                        evidence_digest=digest,
-                        taxonomy_version=TAXONOMY_REGISTRY.version,
-                        classifier_version=TAXONOMY_CLASSIFIER_VERSION,
-                        provider=OPENROUTER_TAXONOMY_PROVIDER,
-                        requested_model=OPENROUTER_JEV_MODEL,
-                        resolved_model=resolved_model,
-                        status="unresolved",
-                        fallback_reason=unresolved_reason.value,
-                        decision=json.dumps(
-                            unresolved_document, separators=(",", ":"), sort_keys=True
-                        ),
-                        cost_usd=(persistence_cost if cost_complete else None),
-                        report_digest=_digest(unresolved_document),
-                        created_at=sa.func.clock_timestamp(),
-                    )
+                classification = TaskTaxonomyClassificationRun(
+                    task_id=candidate.task.task_id,
+                    evidence_digest=digest,
+                    taxonomy_version=TAXONOMY_REGISTRY.version,
+                    classifier_version=TAXONOMY_CLASSIFIER_VERSION,
+                    provider=OPENROUTER_TAXONOMY_PROVIDER,
+                    requested_model=OPENROUTER_JEV_MODEL,
+                    resolved_model=resolved_model,
+                    status="unresolved",
+                    fallback_reason=unresolved_reason.value,
+                    decision=json.dumps(
+                        unresolved_document, separators=(",", ":"), sort_keys=True
+                    ),
+                    cost_usd=(persistence_cost if cost_complete else None),
+                    report_digest=_digest(unresolved_document),
+                    rollout_operation_id=rollout_operation_id,
+                    created_at=sa.func.clock_timestamp(),
+                )
+                session.add(classification)
+                await session.flush()
+                classification_ids[candidate.task.task_id] = (
+                    classification.classification_id
                 )
             continue
         classified += 1
@@ -1121,15 +1137,29 @@ async def backfill_controlled_taxonomy(
                 "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
                 "tasks": accepted_documents,
             }
-            await persist_controlled_taxonomy(
-                session,
-                tasks=accepted_tasks,
-                report=report,
-                report_digest=_digest(report),
-                cost_usd_by_task=accepted_costs,
-                reuse_existing_runs=task_ids is None,
+            classification_ids.update(
+                await persist_controlled_taxonomy(
+                    session,
+                    tasks=accepted_tasks,
+                    report=report,
+                    report_digest=_digest(report),
+                    cost_usd_by_task=accepted_costs,
+                    reuse_existing_runs=task_ids is None,
+                    rollout_operation_id=rollout_operation_id,
+                )
             )
         await session.flush()
+        task_reports = [
+            replace(
+                task_report,
+                classification_id=(
+                    str(classification_ids[UUID(task_report.task_id)])
+                    if UUID(task_report.task_id) in classification_ids
+                    else None
+                ),
+            )
+            for task_report in task_reports
+        ]
     remaining = 0
     if include_remaining:
         remaining = int(

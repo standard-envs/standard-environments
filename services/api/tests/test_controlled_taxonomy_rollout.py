@@ -609,6 +609,8 @@ async def test_open_batch_reconciliation_records_provider_delta(
     tmp_path: Path,
 ) -> None:
     task_ids = (uuid4(), uuid4())
+    classification_id = uuid4()
+    rollout_operation_id = uuid4()
     journal = ControlledTaxonomyJournal(
         tmp_path / "taxonomy.jsonl",
         {"mode": "apply", "starting_usage": Decimal("1.00")},
@@ -620,6 +622,7 @@ async def test_open_batch_reconciliation_records_provider_delta(
             "task_ids": [str(task_id) for task_id in task_ids],
             "provider_usage": Decimal("1.00"),
             "provider_limit_reset": "monthly",
+            "rollout_operation_id": str(rollout_operation_id),
         }
     )
 
@@ -629,7 +632,18 @@ async def test_open_batch_reconciliation_records_provider_delta(
         async def execute(self, statement):
             del statement
             self.calls += 1
-            values = [(task_ids[0], uuid4())] if self.calls == 1 else []
+            values = (
+                [(task_ids[0], classification_id)]
+                if self.calls == 1
+                else [
+                    (
+                        task_ids[0],
+                        classification_id,
+                        "accepted",
+                        Decimal("0.25"),
+                    )
+                ]
+            )
             return type(
                 "Rows",
                 (),
@@ -655,6 +669,12 @@ async def test_open_batch_reconciliation_records_provider_delta(
     record = json.loads(journal.path.read_text().splitlines()[-1])
     assert record["type"] == "batch_reconciled"
     assert record["assigned"] == 1
+    assert record["accepted_classifications"] == [
+        {
+            "task_id": str(task_ids[0]),
+            "classification_id": str(classification_id),
+        }
+    ]
 
 
 async def test_classified_checkpoint_reconciles_without_database_assignments(
@@ -716,6 +736,7 @@ async def test_correction_reconciliation_ignores_baseline_assignment(
 ) -> None:
     task_id = uuid4()
     classification_id = uuid4()
+    rollout_operation_id = uuid4()
     journal = ControlledTaxonomyJournal(
         tmp_path / "taxonomy.jsonl",
         {"mode": "correction", "starting_usage": Decimal("1.00")},
@@ -730,6 +751,7 @@ async def test_correction_reconciliation_ignores_baseline_assignment(
             },
             "provider_usage": Decimal("1.00"),
             "provider_limit_reset": None,
+            "rollout_operation_id": str(rollout_operation_id),
         }
     )
 
@@ -768,6 +790,7 @@ async def test_reconciliation_detects_committed_unresolved_run(
 ) -> None:
     task_id = uuid4()
     classification_id = uuid4()
+    rollout_operation_id = uuid4()
     journal = ControlledTaxonomyJournal(
         tmp_path / "taxonomy.jsonl",
         {"mode": "apply", "starting_usage": Decimal("1.00")},
@@ -781,6 +804,7 @@ async def test_reconciliation_detects_committed_unresolved_run(
             "baseline_classifications": {},
             "provider_usage": Decimal("1.00"),
             "provider_limit_reset": None,
+            "rollout_operation_id": str(rollout_operation_id),
         }
     )
 
@@ -876,6 +900,7 @@ async def test_reconciliation_preserves_incomplete_accounting_block(
 
 async def test_reconciliation_allows_acknowledged_reset_change(tmp_path: Path) -> None:
     task_id = uuid4()
+    rollout_operation_id = uuid4()
     journal = ControlledTaxonomyJournal(
         tmp_path / "taxonomy.jsonl",
         {"mode": "apply", "starting_usage": Decimal("1.00")},
@@ -889,6 +914,7 @@ async def test_reconciliation_allows_acknowledged_reset_change(tmp_path: Path) -
             "baseline_classifications": {},
             "provider_usage": Decimal("1.00"),
             "provider_limit_reset": None,
+            "rollout_operation_id": str(rollout_operation_id),
         }
     )
 

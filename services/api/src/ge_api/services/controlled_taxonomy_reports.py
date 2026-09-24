@@ -38,6 +38,7 @@ class ControlledBackfillTaskReport:
     cost_complete: bool
     request_ids: tuple[str, ...]
     assignments: tuple[ControlledBackfillAssignmentReport, ...]
+    classification_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

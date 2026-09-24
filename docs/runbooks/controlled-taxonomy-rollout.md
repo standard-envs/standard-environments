@@ -48,10 +48,10 @@ journal. The completed response costs already include the settled work. If a
 batch has incomplete accounting, the CLI charges later provider settlement to
 that batch before accepting an accounting acknowledgement.
 
-The report path is part of the operation. Keep using the same path to resume a
-stage. Do not copy a report between modes, commits, scopes, task limits, keys,
-or concurrency settings. A changed application budget or provider cap is
-recorded in the journal. A changed provider reset policy also requires
+Use the same report path to resume a stage. Do not copy a report between modes,
+commits, scopes, task limits, keys, or concurrency settings. A changed
+application budget or provider cap is recorded in the journal. A changed
+provider reset policy also requires
 `--acknowledge-provider-reset`.
 
 ## Baseline
@@ -88,11 +88,11 @@ This restore recipe assumes the baseline status reports zero `v1` assignments.
 If it does not, export the assignment rows too and extend the transaction to
 restore them. Do not delete pre-existing assignments.
 
-If the canary must be rolled back, derive only accepted task IDs from the
-journal. Immediately after the canary, export the current assignment IDs for
-those tasks. Load that assignment snapshot and the scalar backup into temporary
-tables in one transaction. Delete an assignment only when its task and
-classification IDs still match the snapshot. This preserves any replacement
+If the canary must be rolled back, derive the exact task and classification IDs
+owned by the rollout from the journal. Each applied batch has a durable
+operation ID on its classification runs, so crash reconciliation cannot claim
+a concurrent publisher's result. Delete an assignment only when its task and
+classification IDs still match the journal. This preserves any replacement
 published later. Restore the saved `domain` and `category` values for those
 tasks. Preserve classification runs as audit history. Re-run status, API, and
 browser checks against staging before using the same procedure for a larger
@@ -103,21 +103,19 @@ explicit correction command. A broad rerun may reuse the retained accepted
 classification run and restore the same decision.
 
 ```bash
-jq -r \
-  'if .type == "batch_classified" then
-     .report.tasks[] | select(.status == "accepted") | [.task_id] | @csv
-   elif .type == "batch_reconciled" then
-     .accepted_task_ids[] | [.] | @csv
-   else empty end' \
+jq -sr \
+  '(["task_id", "classification_id"] | @csv),
+   ([.[] | if .type == "batch_classified" then
+       .report.tasks[] | select(.status == "accepted")
+       | {task_id, classification_id}
+     elif .type == "batch_reconciled" then
+       .accepted_classifications[]
+     else empty end]
+    | unique_by(.task_id, .classification_id)[]
+    | [.task_id, .classification_id]
+    | @csv)' \
   "$TAXONOMY_EVIDENCE_DIR/canary.jsonl" \
-  | sort -u \
-  >"$TAXONOMY_EVIDENCE_DIR/canary-task-ids.csv"
-
-psql "$TAXONOMY_PSQL_SERVICE" --no-psqlrc <<SQL
-CREATE TEMP TABLE taxonomy_canary_ids (task_id uuid PRIMARY KEY);
-\copy taxonomy_canary_ids FROM '$TAXONOMY_EVIDENCE_DIR/canary-task-ids.csv' CSV
-\copy (SELECT DISTINCT assignment.task_id, assignment.classification_id FROM task_taxonomy_assignments AS assignment JOIN taxonomy_canary_ids AS canary USING (task_id) WHERE assignment.taxonomy_version = 'v1' ORDER BY assignment.task_id, assignment.classification_id) TO '$TAXONOMY_EVIDENCE_DIR/canary-assignment-ids.csv' CSV HEADER
-SQL
+  >"$TAXONOMY_EVIDENCE_DIR/canary-assignment-ids.csv"
 ```
 
 ```sql
@@ -264,9 +262,11 @@ late provider settlement twice.
 An apply invocation stops after any unresolved batch so it cannot immediately
 pay for the same failed tasks again. Accepted and concurrently assigned tasks
 consume `--max-tasks`; unresolved attempts do not. A resumed command processes
-fresh worklist tasks before prior unresolved tasks. After correcting the shared
-cause, add `--retry-unresolved` to the same command and report path. The flag
-retries unresolved tasks only after every fresh task in that worklist was
+fresh worklist tasks before prior unresolved tasks. An apply journal freezes the
+full eligible scope while `--max-tasks` caps accepted work, so unresolved tasks
+do not prevent later candidates from filling the cap. After correcting the
+shared cause, add `--retry-unresolved` to the same command and report path. The
+flag retries unresolved tasks only after every fresh task in that worklist was
 attempted.
 
 The journal atomically records `batch_started` before model calls, a classified
@@ -279,11 +279,12 @@ session advisory lock uses a pinned connection without holding a database
 transaction open. A heartbeat cancels in-flight batch work if that connection
 is lost. The CLI rolls back before releasing the lock on every exit. The command
 exits `7` when provider metadata is unavailable, usage moved backwards, the
-reset policy changed, or cost cannot be proved. That block is durable. Reconcile
-the dedicated key's provider usage and the status output's `unknown_cost_runs`,
-then rerun the same command with the blocked batch number shown by the CLI, for
-example `--acknowledge-accounting-block 7`. The acknowledgement applies only to
-that batch. Do not retain it in a generic retry wrapper. Do not delete or
+reset policy changed, or cost cannot be proved. The block persists across
+command invocations. Reconcile the dedicated key's provider usage and the status
+output's `unknown_cost_runs`, then rerun the same command with the blocked batch
+number shown by the CLI, for example `--acknowledge-accounting-block 7`. The
+acknowledgement applies only to that batch. Do not retain it in a generic retry
+wrapper. Do not delete or
 recreate the report to bypass the block.
 
 Each batch materializes evidence in a temporary directory that is removed when

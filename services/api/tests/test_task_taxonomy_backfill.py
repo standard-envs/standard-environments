@@ -524,6 +524,7 @@ async def test_controlled_backfill_persists_accepted_tasks_once_per_batch(
     async def persist(session, *, tasks, report, cost_usd_by_task, **kwargs):
         del session, kwargs
         calls.append((len(tasks), len(report["tasks"]), len(cost_usd_by_task)))
+        return {task.task_id: uuid4() for _, task in tasks}
 
     monkeypatch.setattr(
         controlled_backfill_module,
@@ -593,6 +594,76 @@ async def test_retryable_completed_decision_replays_without_another_model_call(
     assert run.cost_usd == Decimal("0.02")
 
 
+async def test_replayed_shared_evidence_keeps_cost_on_the_charged_task(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    dataset_name = f"example/replay-shared-{uuid4().hex}"
+    first = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    assert first.archive_digest is not None
+    second = await _publish_task(
+        session,
+        users["admin"],
+        dataset_name=dataset_name,
+        archive_digest=first.archive_digest,
+    )
+    original = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "first-cache",
+        primary=_Classifier(_controlled_response(cost_usd="0.02")),
+        fallback=_Classifier(_controlled_response()),
+        apply=False,
+        limit=2,
+        task_ids=(first.task_id, second.task_id),
+    )
+    assert original.tasks[0].evidence_digest == original.tasks[1].evidence_digest
+    assert {task.cost_usd for task in original.tasks} == {
+        Decimal("0"),
+        Decimal("0.02"),
+    }
+    replay = tuple(replace(task, status="rolled_back") for task in original.tasks)
+    forbidden = _Classifier(ClassifierResponse(error=ClassificationError.SCHEMA))
+
+    resumed = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "resume-cache",
+        primary=forbidden,
+        fallback=forbidden,
+        apply=True,
+        limit=2,
+        task_ids=(first.task_id, second.task_id),
+        resume_tasks=replay,
+    )
+    await session.flush()
+
+    assert forbidden.calls == 0
+    assert resumed.cost_usd == 0
+    rows = (
+        await session.execute(
+            sa.select(
+                TaskTaxonomyClassificationRun.task_id,
+                TaskTaxonomyClassificationRun.cost_usd,
+            ).where(
+                TaskTaxonomyClassificationRun.task_id.in_(
+                    (first.task_id, second.task_id)
+                ),
+                TaskTaxonomyClassificationRun.status == "accepted",
+            )
+        )
+    ).all()
+    assert {task_id: cost for task_id, cost in rows} == {
+        UUID(original.tasks[0].task_id): original.tasks[0].cost_usd,
+        UUID(original.tasks[1].task_id): original.tasks[1].cost_usd,
+    }
+
+
 async def test_partial_correction_replay_classifies_remaining_task(
     session, users, bundle_storage, tmp_path
 ) -> None:
@@ -654,6 +725,7 @@ async def test_reconciliation_reads_assignments_after_backfill_commit(
         tmp_path / "reconcile.jsonl",
         {"mode": "apply", "starting_usage": Decimal("1")},
     )
+    rollout_operation_id = uuid4()
     journal.append(
         {
             "type": "batch_started",
@@ -661,6 +733,7 @@ async def test_reconciliation_reads_assignments_after_backfill_commit(
             "task_ids": [str(task.task_id)],
             "provider_usage": Decimal("1"),
             "provider_limit_reset": None,
+            "rollout_operation_id": str(rollout_operation_id),
         }
     )
     report = await backfill_controlled_taxonomy(
@@ -671,6 +744,7 @@ async def test_reconciliation_reads_assignments_after_backfill_commit(
         fallback=_Classifier(_controlled_response()),
         apply=True,
         limit=1,
+        rollout_operation_id=rollout_operation_id,
     )
     assert report.classified == 1
     await session.commit()
@@ -690,6 +764,67 @@ async def test_reconciliation_reads_assignments_after_backfill_commit(
     assert journal.open_batch is None
     assert journal.processed_tasks == 1
     assert journal.records[-1]["assigned"] == 1
+    assert journal.records[-1]["accepted_classifications"] == [
+        {
+            "task_id": str(task.task_id),
+            "classification_id": report.tasks[0].classification_id,
+        }
+    ]
+
+
+async def test_reconciliation_does_not_claim_another_operations_assignment(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/reconcile-concurrent-{uuid4().hex}",
+    )
+    journal_operation_id = uuid4()
+    journal = ControlledTaxonomyJournal(
+        tmp_path / "reconcile-concurrent.jsonl",
+        {"mode": "apply", "starting_usage": Decimal("1")},
+    )
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(task.task_id)],
+            "provider_usage": Decimal("1"),
+            "provider_limit_reset": None,
+            "rollout_operation_id": str(journal_operation_id),
+        }
+    )
+    await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        rollout_operation_id=uuid4(),
+    )
+    await session.commit()
+
+    await cli._reconcile_taxonomy_batch(
+        session,
+        journal,
+        OpenRouterKeyMetadata(
+            label="taxonomy-test",
+            limit=Decimal("5"),
+            limit_remaining=Decimal("3.99"),
+            usage=Decimal("1.01"),
+            limit_reset=None,
+        ),
+    )
+
+    assert journal.processed_tasks == 0
+    assert journal.records[-1]["assigned"] == 1
+    assert journal.records[-1]["accepted_task_ids"] == []
+    assert journal.records[-1]["accepted_classifications"] == []
 
 
 async def test_controlled_backfill_prioritizes_current_publications(
