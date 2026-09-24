@@ -8,10 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { knownLicense, type DatasetSummary } from "@/data/dataset-client";
-import { useDatasetFacets, useDatasetLeaderboard, useDatasets } from "@/data/hooks";
+import { useDatasetFacets, useDatasets } from "@/data/hooks";
+import { useRuns } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
+import { CompletedRunsTable } from "./completed-runs-table";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
@@ -208,76 +210,40 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const [offset, setOffset] = useState(0);
   const pageSize = 20;
-  const leaderboard = useDatasetLeaderboard(
-    datasetId,
-    identity.userId,
-    true,
-    { limit: pageSize, offset },
-  );
-  if (leaderboard.isPending) {
+  const runs = useRuns(identity.userId, {
+    dataset: datasetId,
+    gradedOnly: true,
+    sort: "reward",
+    order: "desc",
+    limit: pageSize,
+    offset,
+  });
+  if (runs.isPending) {
     return <p className="border-t border-border-soft px-6 py-4 font-mono text-[11px] text-faint">loading leaderboard…</p>;
   }
-  if (leaderboard.error) {
-    return <p role="alert" className="border-t border-border-soft px-6 py-4 text-xs text-err">{leaderboard.error.message}</p>;
+  if (runs.error) {
+    return <p role="alert" className="border-t border-border-soft px-6 py-4 text-xs text-err">{runs.error.message}</p>;
   }
-  if (!leaderboard.data) {
+  if (!runs.data) {
     return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">Leaderboard unavailable.</p>;
   }
-  const page = leaderboard.data;
+  const page = runs.data;
   if (page.total === 0) {
-    return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">No complete comparable rounds yet.</p>;
+    return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">No completed graded runs yet.</p>;
   }
   const shown = page.items.length;
   const first = shown === 0 ? 0 : page.offset + 1;
   const last = page.offset + shown;
   const pageSummary = shown === 0
-    ? `0 of ${page.total} complete snapshots`
-    : `${first}–${last} of ${page.total} complete snapshots`;
+    ? `0 of ${page.total} completed graded runs`
+    : `${first}–${last} of ${page.total} completed graded runs`;
   return (
-    <div className="overflow-x-auto border-t border-border-soft px-5 py-4">
-      <table aria-label="Benchmark leaderboard" className="w-full text-left font-mono text-[11px]">
-        <thead className="text-faint">
-          <tr>{["Score", "Model", "Harness", "Reasoning", "Judge", "Options", "Snapshot", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => <th key={heading} className="px-2 py-1 font-normal">{heading}</th>)}</tr>
-        </thead>
-        <tbody>
-          {page.items.map((row, index) => {
-            const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
-            const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
-            const extraAttempts = row.attemptCount - row.taskCount;
-            const options = Object.entries(row.configuration.agentOptions)
-              .sort(([left], [right]) => left.localeCompare(right))
-              .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
-              .join(", ") || "default";
-            return (
-              <tr key={`${row.configuration.digest}-${row.roundNumber}-${page.offset + index}`} className="border-t border-border-soft" title={row.configuration.digest}>
-                <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
-                <td className="px-2 py-2">
-                  {row.configuration.modelProvider}/{row.configuration.modelName}
-                  {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
-                </td>
-                <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
-                <td className="px-2 py-2">{row.configuration.reasoningEffort}</td>
-                <td className="px-2 py-2">
-                  {row.configuration.judge.backend}/{row.configuration.judge.model}
-                  {row.configuration.judge.modelQuantization ? ` · ${row.configuration.judge.modelQuantization}` : ""}
-                  {` · ${row.configuration.judge.effort}`}
-                </td>
-                <td className="px-2 py-2">{options}</td>
-                <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
-                <td className="px-2 py-2">{extraAttempts > 0 ? `${row.attemptCount} (${extraAttempts} extra attempts)` : row.attemptCount}</td>
-                <td className="px-2 py-2">{row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}</td>
-                <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
-                  {row.costUsd === null ? "—" : `$${row.costUsd.toFixed(2)}`} · {costCoverage}
-                </td>
-                <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
-                  {row.runtimeSeconds === null ? "—" : `${Math.round(row.runtimeSeconds)}s`} · {runtimeCoverage}
-                </td>
-                <td className="whitespace-nowrap px-2 py-2">{new Date(row.completedAt).toISOString().slice(0, 10)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
+      <CompletedRunsTable
+        runs={page.items}
+        ariaLabel="Benchmark leaderboard"
+        showTask
+      />
       <nav
         aria-label="Leaderboard pages"
         className="flex items-center justify-end gap-2 px-2 pt-3 font-mono text-[11px] text-faint"

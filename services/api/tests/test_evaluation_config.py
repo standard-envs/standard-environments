@@ -7,6 +7,8 @@ from ge_api.services.evaluation_config import (
     evaluation_config,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
+    public_reasoning_effort,
+    retained_reasoning_effort,
 )
 from ge_core.harbor.provider_support import (
     gateway_channel_for,
@@ -26,6 +28,22 @@ def resolved_config(trial: dict, **kwargs):
 
 def test_unresolved_configuration_uses_database_null() -> None:
     assert Trial.__table__.c.evaluation_config.type.none_as_null is True
+
+
+def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> None:
+    retained = {
+        "agent_info": {"name": "antigravity-cli"},
+        "config": {"agent": {"kwargs": {"reasoning_effort": "xhigh"}}},
+    }
+    arbitrary = {
+        "agent_info": {"name": "antigravity-cli"},
+        "config": {"agent": {"kwargs": {"reasoning_effort": "secret"}}},
+    }
+
+    assert retained_reasoning_effort(retained) == "xhigh"
+    assert retained_reasoning_effort(arbitrary) is None
+    assert public_reasoning_effort(harness="codex", kwargs=None) == "provider_default"
+    assert public_reasoning_effort(harness=None, kwargs={}) is None
 
 
 def payload(*, effort: str | None = "high", version: str | None = "1.2.3") -> dict:

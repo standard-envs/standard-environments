@@ -1,0 +1,136 @@
+import Link from "next/link";
+
+import type { EvaluationConfiguration, Run } from "@/data/runs-client";
+import { formatDuration } from "@/lib/utils";
+
+function resolvedLabel(
+  configurations: readonly EvaluationConfiguration[],
+  value: (configuration: EvaluationConfiguration) => string,
+): string | null {
+  const labels = [...new Set(configurations.map(value))];
+  return labels.length > 0 ? labels.join(" + ") : null;
+}
+
+function effortLabel(value: string): string {
+  return value === "provider_default" ? "provider default" : value;
+}
+
+export function runModelLabel(run: Run): string {
+  return resolvedLabel(
+    run.evaluationConfigurations ?? [],
+    (configuration) =>
+      `${configuration.modelProvider}/${configuration.modelName}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
+  ) ?? run.model ?? "—";
+}
+
+export function runHarnessLabel(run: Run): string {
+  return resolvedLabel(
+    run.evaluationConfigurations ?? [],
+    (configuration) => `${configuration.harness} ${configuration.harnessVersion}`,
+  ) ?? run.agent ?? "—";
+}
+
+export function runReasoningLabel(run: Run): string {
+  const resolved = resolvedLabel(
+    run.evaluationConfigurations ?? [],
+    (configuration) => effortLabel(configuration.reasoningEffort),
+  );
+  const configured = [
+    ...new Set((run.reasoningEfforts ?? []).map(effortLabel)),
+  ].join(" + ");
+  return resolved ?? (configured || "—");
+}
+
+export function CompletedRunsTable({
+  runs,
+  ariaLabel,
+  showTask = false,
+}: {
+  runs: readonly Run[];
+  ariaLabel: string;
+  showTask?: boolean;
+}) {
+  const headings = [
+    "Date ran (UTC)",
+    ...(showTask ? ["Task"] : []),
+    "Runtime",
+    "Model",
+    "Harness",
+    "Reasoning",
+    "Best grade",
+    "Trials",
+    "Cost",
+    "Details",
+  ];
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label={ariaLabel} className="w-full text-left">
+        <thead>
+          <tr className="border-b border-border-soft text-faint">
+            {headings.map((heading) => (
+              <th key={heading} scope="col" className="px-3 py-2 font-normal">
+                {heading}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((run) => {
+            const date = run.startedAt ?? run.submittedAt;
+            const runtime = run.startedAt && run.finishedAt
+              ? formatDuration(
+                  Math.max(
+                    0,
+                    Date.parse(run.finishedAt) - Date.parse(run.startedAt),
+                  ),
+                )
+              : "—";
+            return (
+              <tr key={run.jobId} className="border-b border-border-soft align-top">
+                <td className="whitespace-nowrap px-3 py-2">
+                  <time dateTime={date}>
+                    {new Date(date).toISOString().slice(0, 16).replace("T", " ")}
+                  </time>
+                </td>
+                {showTask ? (
+                  <td className="px-3 py-2">
+                    {run.taskId ? (
+                      <Link
+                        href={`/tasks/${run.taskId}/inspect`}
+                        className="whitespace-nowrap underline"
+                      >
+                        {run.org ? `${run.org}/` : ""}{run.taskName ?? run.taskId}
+                      </Link>
+                    ) : run.taskName ?? "—"}
+                  </td>
+                ) : null}
+                <td className="whitespace-nowrap px-3 py-2">{runtime}</td>
+                <td className="px-3 py-2 text-muted">{runModelLabel(run)}</td>
+                <td className="px-3 py-2 text-muted">{runHarnessLabel(run)}</td>
+                <td className="px-3 py-2 text-muted">{runReasoningLabel(run)}</td>
+                <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
+                <td className="px-3 py-2">{run.trialIds.length}</td>
+                <td className="px-3 py-2">
+                  {run.costUsd === null ? "—" : `$${run.costUsd.toFixed(2)}`}
+                </td>
+                <td className="px-3 py-2">
+                  <div className="flex flex-wrap gap-2">
+                    {run.trialIds.map((trialId, index) => (
+                      <Link
+                        key={trialId}
+                        href={`/trials/${trialId}`}
+                        className="whitespace-nowrap underline"
+                      >
+                        {run.trialIds.length === 1 ? "View run" : `Trial ${index + 1}`}
+                      </Link>
+                    ))}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

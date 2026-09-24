@@ -2592,6 +2592,9 @@ class RunRead(BaseModel):
 
     agents: list[str] = Field(default_factory=list)
     models: list[str] = Field(default_factory=list)
+    #: Public-safe reasoning tiers from retained trials, then submitted config.
+    #: Available even when the full comparable identity is unresolved.
+    reasoning_efforts: list[str] = Field(default_factory=list)
 
     submitted_by: str | None = None
     submitted_at: datetime | None = None

@@ -148,6 +148,7 @@ describe("fetchRuns", () => {
       finishedAt: "2026-08-27T02:17:41Z",
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
+      reasoningEfforts: [],
       evaluationConfigurations: [],
       evaluationConfigurationUnresolvedCount: 0,
     });
@@ -183,6 +184,20 @@ describe("fetchRuns", () => {
         judge: expect.objectContaining({ modelQuantization: "int8" }),
       }),
     ]);
+  });
+
+  it("maps configured reasoning independently of strict comparability", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({
+      reasoning_efforts: ["xhigh"],
+      evaluation_configurations: [],
+      evaluation_configuration_unresolved_count: 1,
+    })])));
+
+    const result = await fetchRuns();
+
+    expect(result?.items[0]?.reasoningEfforts).toEqual(["xhigh"]);
+    expect(result?.items[0]?.evaluationConfigurations).toEqual([]);
+    expect(result?.items[0]?.evaluationConfigurationUnresolvedCount).toBe(1);
   });
 
   it("accepts a job held on its image pre-flight stages (427 Codex)", async () => {

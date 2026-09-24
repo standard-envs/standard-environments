@@ -59,7 +59,12 @@ from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.gate import GATE_KIND
-from ge_api.services.runs import HARBOR_RUN_KIND, config_agents, pick_reward
+from ge_api.services.runs import (
+    HARBOR_RUN_KIND,
+    config_agents,
+    config_reasoning_efforts,
+    pick_reward,
+)
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
@@ -712,6 +717,66 @@ def test_config_agents_survives_every_shape_a_legacy_row_can_hold() -> None:
             ]
         }
     ) == (["codex"], ["a", "b"])
+
+
+def test_config_reasoning_efforts_exposes_only_registry_values() -> None:
+    assert config_reasoning_efforts(None) == []
+    assert config_reasoning_efforts({"agents": "codex"}) == []
+    assert config_reasoning_efforts(
+        {
+            "agents": [
+                {"name": "codex", "kwargs": {"reasoning_effort": "xhigh"}},
+                {"name": "claude-code"},
+                {"name": "codex", "kwargs": {"reasoning_effort": "secret"}},
+                {"name": "unknown", "kwargs": {"reasoning_effort": "high"}},
+            ]
+        }
+    ) == ["xhigh", "provider_default"]
+    assert config_reasoning_efforts({"agents": [{"name": "opencode"}]}) == [
+        "provider_default"
+    ]
+    assert config_reasoning_efforts(
+        {
+            "agents": [
+                {
+                    "name": "antigravity-cli",
+                    "kwargs": {"reasoning_effort": "high"},
+                }
+            ]
+        }
+    ) == ["high"]
+
+
+async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
+    client, corpus
+) -> None:
+    corpus["private_succeeded"].harbor_job_config = {
+        **_config(agents=["codex"], models=["openai/gpt-5.4"]),
+        "agents": [
+            {
+                "name": "codex",
+                "model_name": "openai/gpt-5.4",
+                "kwargs": {"reasoning_effort": "high"},
+            }
+        ],
+    }
+    corpus["succeeded_trial"].evaluation_config = None
+    corpus["succeeded_trial"].evaluation_config_digest = None
+    corpus["succeeded_trial"].harbor_payload = {
+        "agent_info": {"name": "codex"},
+        "config": {
+            "agent": {
+                "name": "codex",
+                "kwargs": {"reasoning_effort": "xhigh"},
+            }
+        },
+    }
+
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+
+    assert row["reasoning_efforts"] == ["xhigh"]
+    assert row["evaluation_configurations"] == []
+    assert row["evaluation_configuration_unresolved_count"] == 1
 
 
 async def test_the_row_names_its_task(client, corpus) -> None:

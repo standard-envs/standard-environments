@@ -113,6 +113,7 @@ const runWireSchema = z.object({
   dataset_name: z.string().nullable().default(null),
   agents: z.array(z.string()).default([]),
   models: z.array(z.string()).default([]),
+  reasoning_efforts: z.array(z.string()).default([]),
   status: runStatusSchema,
   stage: z
     .enum([
@@ -184,6 +185,8 @@ export interface Run {
   readonly dataset: string | null;
   readonly agent: string | null;
   readonly model: string | null;
+  /** Submitted, registry-validated agent effort; independent of comparability. */
+  readonly reasoningEfforts?: readonly string[];
   readonly status: RunStatus;
   /** What a live or pre-flight-held job is doing right now (427, 422). */
   readonly stage?:
@@ -367,6 +370,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     dataset: wire.dataset_name ?? wire.dataset_id,
     agent: wire.agents.join(" + ") || null,
     model: wire.models.join(" + ") || null,
+    reasoningEfforts: wire.reasoning_efforts,
     status: wire.status,
     stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,

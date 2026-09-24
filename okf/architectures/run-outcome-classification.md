@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-23T22:46:58Z"
+timestamp: "2026-09-24T14:15:00Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -263,6 +263,17 @@ exposes a separate judge credential to the agent or when one gateway key exposes
 distinct judge model; a grader-only replacement remains eligible because no agent
 phase receives either capability.
 
+`RunRead.reasoning_efforts` is a narrower display projection. It prefers the
+authoritative trials' retained agent kwargs, then falls back to submitted Harbor
+agent entries. It admits only the union of reviewed provider reasoning vocabularies
+and emits `provider_default` when no tier was supplied. This lets a historical
+explicit tier remain visible after a harness registry changes without making that
+run comparable; malformed kwargs and values outside every reviewed vocabulary emit
+nothing rather than publishing unvalidated input. Together with the configured
+model and harness lists, it remains available when the full evaluation identity is
+unresolved for an unrelated judge or credential reason and exposes no arbitrary
+kwargs.
+
 Run the backfill repeatedly with the printed `--after` cursor until no next page
 is printed, retaining each report. Then verify `malformed = 0` and reconcile the
 projected plus intentionally unresolved totals against the dry run:
@@ -375,6 +386,13 @@ model, harness, best primary grade, retained trial count, recorded cost, and
 links to each retained trial. It no longer mixes recent activity into results
 or combines jobs into a model/harness leaderboard. A real graded zero remains
 visible; a no-answer zero does not establish a completed grade.
+
+The benchmark-library card's **Show leaderboard** disclosure lists all completed
+graded runs for that dataset through the ordinary bounded `GET /runs` projection,
+ordered by best grade. It includes task, model, harness, reasoning, grade, trials,
+cost, runtime, date, and trial links. This is distinct from the strict community
+leaderboard endpoint, whose complete-publication and comparable-identity rules
+remain unchanged.
 
 The Tasks view can expand every task on the visible membership page at once.
 Its first pages come from one bounded `POST /runs/by-tasks` read: the server

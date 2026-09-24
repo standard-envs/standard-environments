@@ -959,7 +959,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("xhigh")).toBeInTheDocument();
     const rows = within(table).getAllByRole("row");
     expect(within(rows[1]).getByText("2m 37s")).toBeInTheDocument();
-    expect(within(rows[2]).getByText("—")).toBeInTheDocument();
+    expect(within(rows[2]).getAllByText("—").length).toBeGreaterThan(0);
     expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next graded runs" })).toBeDisabled();
@@ -1118,7 +1118,7 @@ describe("BenchmarkDetail", () => {
     expect(individual).not.toHaveBeenCalled();
   });
 
-  it("distinguishes unresolved configurations and lists every mixed identity", async () => {
+  it("shows configured metadata when strict comparability is unresolved", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
     vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
@@ -1128,6 +1128,9 @@ describe("BenchmarkDetail", () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
       items: [
         run({
+          agent: "claude-code",
+          model: "anthropic/claude-sonnet-5",
+          reasoningEfforts: ["provider_default"],
           evaluationConfigurations: [],
           evaluationConfigurationUnresolvedCount: 2,
         }),
@@ -1159,7 +1162,10 @@ describe("BenchmarkDetail", () => {
     await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
 
     const table = await screen.findByRole("table", { name: "Completed graded runs" });
-    expect(within(table).getAllByText("2 unresolved")).toHaveLength(3);
+    expect(within(table).queryByText("2 unresolved")).not.toBeInTheDocument();
+    expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
+    expect(within(table).getByText("claude-code")).toBeInTheDocument();
+    expect(within(table).getByText("provider default")).toBeInTheDocument();
     expect(within(table).getByText("openai/gpt-5.5 + anthropic/claude-opus-5")).toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0")).toBeInTheDocument();
     expect(within(table).getByText("xhigh + high")).toBeInTheDocument();
