@@ -192,8 +192,9 @@ the classifier admits one task decision at a time. The exact response cost is
 known only after that decision completes. The dedicated provider key's hard cap
 therefore limits the cost of the single task in flight when the spend stop is
 reached.
-The command refuses a batch when the key's remaining hard cap exceeds the
-remaining `--max-cost-usd` budget.
+The command refuses a batch when the key's remaining hard cap, adjusted for
+response cost not yet reflected in key usage, exceeds the remaining
+`--max-cost-usd` budget.
 
 ## Applied canary
 
@@ -261,13 +262,13 @@ late provider settlement twice.
 
 An apply invocation stops after any unresolved batch so it cannot immediately
 pay for the same failed tasks again. Accepted and concurrently assigned tasks
-consume `--max-tasks`; unresolved attempts do not. A resumed command processes
-fresh worklist tasks before prior unresolved tasks. An apply journal freezes the
-full eligible scope while `--max-tasks` caps accepted work, so unresolved tasks
-do not prevent later candidates from filling the cap. After correcting the
-shared cause, add `--retry-unresolved` to the same command and report path. The
-flag retries unresolved tasks only after every fresh task in that worklist was
-attempted.
+consume `--max-tasks`; unresolved attempts do not. A resumed command retries
+prior unresolved tasks before fresh worklist tasks when `--retry-unresolved` is
+enabled, leaving room within a capped canary to resolve failures. An apply
+journal freezes the full eligible scope while `--max-tasks` caps accepted work.
+After correcting the shared cause, use the same command and report path with
+`--retry-unresolved` enabled. Frozen task IDs remain eligible if their current
+or historical publication status changes before they are processed.
 
 The journal atomically records `batch_started` before model calls, a classified
 checkpoint after the database transaction commits, and a terminal record after

@@ -941,6 +941,117 @@ async def test_controlled_backfill_prioritizes_current_publications(
     assert all_complete.complete is True
 
 
+async def test_frozen_current_worklist_keeps_task_after_publication_moves(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    dataset_name = f"example/frozen-current-{uuid4().hex}"
+    task = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    current_task_id = await session.scalar(
+        sa.select(CanonicalDatasetTask.task_id).where(
+            CanonicalDatasetTask.dataset_id.in_(current_publication_ids()),
+            CanonicalDatasetTask.task_id == task.task_id,
+        )
+    )
+    if current_task_id is not None:
+        task = await session.scalar(
+            sa.select(Task)
+            .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+            .where(
+                CanonicalDatasetTask.dataset_id.not_in(current_publication_ids()),
+                CanonicalDatasetTask.dataset_id.in_(
+                    sa.select(CanonicalDatasetPublication.dataset_id).where(
+                        CanonicalDatasetPublication.name == dataset_name
+                    )
+                ),
+            )
+        )
+        assert task is not None
+
+    primary = _Classifier(_controlled_response())
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=1,
+        candidate_task_ids=(task.task_id,),
+        scope="current",
+    )
+
+    assert report.selected == report.classified == 1
+    assert report.tasks[0].task_id == str(task.task_id)
+    assert primary.calls == 1
+
+
+async def test_backfill_persists_versions_with_the_same_harbor_name(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    dataset_name = f"example/versioned-name-{uuid4().hex}"
+    first = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    second = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=dataset_name,
+    )
+    first_membership = await session.scalar(
+        sa.select(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.task_id == first.task_id
+        )
+    )
+    second_membership = await session.scalar(
+        sa.select(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.task_id == second.task_id
+        )
+    )
+    assert first_membership is not None
+    assert second_membership is not None
+    second_membership.harbor_name = first_membership.harbor_name
+    await session.flush()
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=2,
+        candidate_task_ids=(first.task_id, second.task_id),
+        scope="all",
+    )
+
+    assert report.selected == report.classified == 2
+    assert {task.task_id for task in report.tasks} == {
+        str(first.task_id),
+        str(second.task_id),
+    }
+    assert all(task.classification_id for task in report.tasks)
+    assert len({task.classification_id for task in report.tasks}) == 2
+
+
 async def test_controlled_backfill_seeded_sample_is_stable_across_current_benchmarks(
     session, users, bundle_storage, tmp_path
 ) -> None:

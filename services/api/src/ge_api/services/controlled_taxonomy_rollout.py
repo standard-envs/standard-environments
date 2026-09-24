@@ -833,6 +833,27 @@ class ControlledTaxonomyJournal:
 
     @property
     def cumulative_cost_usd(self) -> Decimal:
+        reported, provider = self._cost_totals()
+        return max(reported, provider)
+
+    @property
+    def unsettled_reported_cost_usd(self) -> Decimal:
+        segment_start = Decimal(str(self.records[0]["identity"]["starting_usage"]))
+        reported = Decimal(0)
+        for record in self.records[1:]:
+            if record.get("type") == "identity_changed" and (
+                "provider_limit_reset" in record.get("changes", {})
+            ):
+                segment_start = Decimal(str(record["provider_usage"]))
+                reported = Decimal(0)
+            elif record.get("type") in _TERMINAL_RECORD_TYPES:
+                reported += Decimal(
+                    str(record.get("reported_cost_usd", record.get("cost_usd", 0)))
+                )
+        observed = max(Decimal(0), self.last_provider_usage - segment_start)
+        return max(Decimal(0), reported - observed)
+
+    def _cost_totals(self) -> tuple[Decimal, Decimal]:
         reported = sum(
             (
                 Decimal(str(record.get("reported_cost_usd", record.get("cost_usd", 0))))
@@ -850,7 +871,7 @@ class ControlledTaxonomyJournal:
             ),
             start=Decimal(0),
         )
-        return max(reported, provider)
+        return reported, provider
 
     @property
     def processed_tasks(self) -> int:

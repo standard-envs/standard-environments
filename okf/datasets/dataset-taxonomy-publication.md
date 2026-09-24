@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-24T01:20:00Z"
+timestamp: "2026-09-24T14:02:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -28,9 +28,9 @@ sources:
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
 verified:
   by: "taxonomy-live-rollout codex"
-  at: "2026-09-24T01:20:00Z"
-  details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, migration, and benchmark filters. The rollout now freezes the full apply scope, preserves per-task replay cost, records exact commit provenance, and owns crash-reconciled classifications through a durable operation ID."
-  method: "Focused adapter, API service, CLI, migration, dataset-read, and complete web suites pass in the isolated worktree. Deployment, migration apply, the live model-backed backfill, strict completion status, and browser acceptance have not run; passing any one of those checks does not establish the others."
+  at: "2026-09-24T14:02:00Z"
+  details: "Re-read the controlled taxonomy adapter, persistence, backfill, dataset read path, CLI, migration, and benchmark filters. The rollout freezes the full apply scope, retries unresolved canary tasks before fresh ones, keeps frozen task IDs eligible across publication changes, partitions duplicate Harbor names for persistence, accounts for delayed provider usage, records source provenance, and owns reconciled classifications through a durable operation ID."
+  method: "Focused adapter, API service, CLI, migration, dataset-read, and complete web suites passed in the isolated worktree before PR feedback. Feedback regressions and static checks pass locally; deployment, migration apply, live model-backed backfill, strict completion status, and browser acceptance have not run."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -124,7 +124,9 @@ term and counts each benchmark once, while preserving unmatched legacy strings.
 The backfill records unresolved attempts and orders never-attempted tasks first,
 then the oldest unresolved attempt. A dry run freezes at most `--max-tasks` IDs;
 an apply stage freezes its full eligible scope so unresolved tasks cannot
-underfill the successful-task cap. It consumes the frozen worklist in bounded
+underfill the successful-task cap. The CLI retries unresolved tasks before
+fresh tasks on resume and honors frozen IDs if publication scope changes.
+It consumes the frozen worklist in bounded
 pages, so model batches do not repeatedly scan and sort a large catalog. A task
 in several canonical publications uses its newest
 publication, with dataset id as the stable tie-breaker, as the authoritative
@@ -141,6 +143,8 @@ Classifier calls run before task-identity locks are taken. Apply then takes the 
 rechecks assignments, and persists only still-unassigned tasks in a short
 database phase. Composite database constraints require every assignment to
 reference a classification run for the same task and taxonomy version.
+Accepted task versions sharing a Harbor name are persisted in separate report
+groups within the batch transaction.
 Classification runs reject direct updates and deletes. Deleting the owning task
 cascades its assignments and classification history so existing task cleanup
 paths remain usable without weakening append-only behavior for live tasks.
@@ -148,12 +152,13 @@ paths remain usable without weakening append-only behavior for live tasks.
 Operators run the finite existing-corpus rollout explicitly. OpenRouter
 responses retain exact decimal cost, token counts, resolved model,
 and request identity at the adapter boundary. The rollout CLI requires a
-dedicated key with a provider-side hard cap that does not exceed the remaining
-application budget, which must be positive. Dry runs select
+dedicated key with a provider-side hard cap. The cap remaining after estimated
+unsettled response cost must not exceed the positive application budget. Dry
+runs select
 deterministic, bounded pages across current benchmarks and leave runs,
 assignments, and compatibility projections unchanged. Apply opens and commits
 one bounded batch per session and persists accepted decisions in one database
-operation. It prioritizes current publications, then historical reachable tasks,
+transaction. It prioritizes current publications, then historical reachable tasks,
 and resumes from missing v1 assignments.
 
 Before calls, an atomic JSONL journal records the frozen worklist, batch intent,

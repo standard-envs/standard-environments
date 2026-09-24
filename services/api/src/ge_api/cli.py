@@ -2294,17 +2294,17 @@ def _next_taxonomy_worklist_batch(
     retry_unresolved: bool,
 ) -> tuple[tuple[UUID, ...], int, int]:
     selected: list[UUID] = []
-    while fresh_cursor < len(planned_task_ids) and len(selected) < batch_size:
-        task_id = planned_task_ids[fresh_cursor]
-        fresh_cursor += 1
-        if task_id not in completed_task_ids and task_id not in attempted_task_ids:
-            selected.append(task_id)
-    if not selected and retry_unresolved:
+    if retry_unresolved:
         while retry_cursor < len(planned_task_ids) and len(selected) < batch_size:
             task_id = planned_task_ids[retry_cursor]
             retry_cursor += 1
             if task_id not in completed_task_ids and task_id in attempted_task_ids:
                 selected.append(task_id)
+    while fresh_cursor < len(planned_task_ids) and len(selected) < batch_size:
+        task_id = planned_task_ids[fresh_cursor]
+        fresh_cursor += 1
+        if task_id not in completed_task_ids and task_id not in attempted_task_ids:
+            selected.append(task_id)
     return tuple(selected), fresh_cursor, retry_cursor
 
 
@@ -2342,7 +2342,7 @@ async def _taxonomy_batch(
     int | None,
     OpenRouterKeyMetadata,
 ]:
-    if metadata.limit_remaining > max_cost_usd:
+    if metadata.limit_remaining - journal.unsettled_reported_cost_usd > max_cost_usd:
         raise ControlledTaxonomyRolloutRefused(
             "OpenRouter remaining hard cap exceeds the remaining application budget"
         )

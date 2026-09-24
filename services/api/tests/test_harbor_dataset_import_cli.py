@@ -294,7 +294,7 @@ def test_controlled_taxonomy_backfill_cli_parses_batch_limits(tmp_path: Path) ->
     assert args.apply is True
 
 
-def test_controlled_taxonomy_worklist_finishes_fresh_tasks_before_retry() -> None:
+def test_controlled_taxonomy_worklist_retries_before_filling_the_canary() -> None:
     unresolved, fresh, completed = uuid4(), uuid4(), uuid4()
     planned = (unresolved, completed, fresh)
 
@@ -308,23 +308,23 @@ def test_controlled_taxonomy_worklist_finishes_fresh_tasks_before_retry() -> Non
         retry_unresolved=True,
     )
 
-    assert selected == (fresh,)
-    assert fresh_cursor == len(planned)
-    assert retry_cursor == 0
+    assert selected == (unresolved,)
+    assert fresh_cursor == 0
+    assert retry_cursor == 1
 
     selected, fresh_cursor, retry_cursor = cli._next_taxonomy_worklist_batch(
         planned,
-        {completed, fresh},
-        {unresolved, completed, fresh},
+        {completed, unresolved},
+        {unresolved, completed},
         fresh_cursor=fresh_cursor,
         retry_cursor=retry_cursor,
         batch_size=1,
         retry_unresolved=True,
     )
 
-    assert selected == (unresolved,)
+    assert selected == (fresh,)
     assert fresh_cursor == len(planned)
-    assert retry_cursor == 1
+    assert retry_cursor == len(planned)
 
 
 def test_controlled_taxonomy_worklist_requires_explicit_unresolved_retry() -> None:
@@ -386,6 +386,77 @@ async def test_controlled_taxonomy_batch_requires_provider_cap_within_budget(
             storage=object(),
             limit=1,
             max_cost_usd=Decimal("1"),
+        )
+
+
+async def test_controlled_taxonomy_batch_allows_unsettled_reported_cost(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "controlled.jsonl"),
+            "--limit",
+            "1",
+            "--max-cost-usd",
+            "1",
+            "--apply",
+        ]
+    )
+    journal = ControlledTaxonomyJournal(
+        args.report_json,
+        {"mode": "apply", "starting_usage": Decimal("0")},
+    )
+    journal.append(
+        {
+            "type": "batch_started",
+            "batch": 1,
+            "task_ids": [str(uuid4())],
+            "provider_usage": Decimal(0),
+            "provider_limit_reset": None,
+        }
+    )
+    journal.append(
+        {
+            "type": "batch_completed",
+            "batch": 1,
+            "selected": 1,
+            "committed": 0,
+            "cost_usd": Decimal("0.10"),
+            "reported_cost_usd": Decimal("0.10"),
+            "provider_cost_usd": Decimal("0.02"),
+            "provider_usage": Decimal("0.02"),
+            "cost_complete": True,
+        }
+    )
+
+    @asynccontextmanager
+    async def entered(settings):
+        del settings
+        raise RuntimeError("cap check passed")
+        yield
+
+    monkeypatch.setattr(cli, "session_scope", entered)
+    with pytest.raises(RuntimeError, match="cap check passed"):
+        await cli._taxonomy_batch(
+            args,
+            settings=object(),
+            core=object(),
+            client=object(),
+            secret="test-key",
+            metadata=OpenRouterKeyMetadata(
+                label="taxonomy-test",
+                limit=Decimal("1"),
+                limit_remaining=Decimal("0.98"),
+                usage=Decimal("0.02"),
+                limit_reset=None,
+            ),
+            journal=journal,
+            storage=object(),
+            limit=1,
+            max_cost_usd=Decimal("0.90"),
         )
 
 

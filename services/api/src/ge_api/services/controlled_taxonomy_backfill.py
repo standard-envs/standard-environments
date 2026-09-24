@@ -586,7 +586,9 @@ async def backfill_controlled_taxonomy(
             reachable,
             candidate_filter,
             (
-                current
+                sa.true()
+                if candidate_task_ids is not None
+                else current
                 if scope == "current"
                 else ~current
                 if scope == "historical"
@@ -1131,23 +1133,37 @@ async def backfill_controlled_taxonomy(
             accepted_costs[candidate.task.task_id] = persistence_cost
     if apply:
         if accepted_tasks:
-            report = {
-                "format_version": TAXONOMY_REPORT_FORMAT,
-                "taxonomy_version": TAXONOMY_REGISTRY.version,
-                "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
-                "tasks": accepted_documents,
-            }
-            classification_ids.update(
-                await persist_controlled_taxonomy(
-                    session,
-                    tasks=accepted_tasks,
-                    report=report,
-                    report_digest=_digest(report),
-                    cost_usd_by_task=accepted_costs,
-                    reuse_existing_runs=task_ids is None,
-                    rollout_operation_id=rollout_operation_id,
+            name_occurrences: dict[str, int] = {}
+            groups: list[tuple[list[tuple[str, Task]], list[dict[str, object]]]] = []
+            for accepted_task, document in zip(
+                accepted_tasks, accepted_documents, strict=True
+            ):
+                name = accepted_task[0]
+                group_index = name_occurrences.get(name, 0)
+                name_occurrences[name] = group_index + 1
+                if group_index == len(groups):
+                    groups.append(([], []))
+                group_tasks, group_documents = groups[group_index]
+                group_tasks.append(accepted_task)
+                group_documents.append(document)
+            for group_tasks, group_documents in groups:
+                report = {
+                    "format_version": TAXONOMY_REPORT_FORMAT,
+                    "taxonomy_version": TAXONOMY_REGISTRY.version,
+                    "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+                    "tasks": group_documents,
+                }
+                classification_ids.update(
+                    await persist_controlled_taxonomy(
+                        session,
+                        tasks=group_tasks,
+                        report=report,
+                        report_digest=_digest(report),
+                        cost_usd_by_task=accepted_costs,
+                        reuse_existing_runs=task_ids is None,
+                        rollout_operation_id=rollout_operation_id,
+                    )
                 )
-            )
         await session.flush()
         task_reports = [
             replace(
