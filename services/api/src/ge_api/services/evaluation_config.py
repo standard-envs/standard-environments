@@ -29,7 +29,7 @@ from ge_core.models.job_env import (
     safe_job_env_selectors,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import JudgeSelector
+from ge_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector
 from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
 from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
@@ -43,6 +43,9 @@ from ge_core.ports.gateway_route import (
 
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
+PUBLIC_REASONING_EFFORTS = frozenset(
+    effort for provider in MODEL_PROVIDERS.values() for effort in provider.effort_values
+)
 JUDGE_ENV_NAMES = JOB_ENV_SELECTOR_NAMES
 _AGENT_CONTROL_DEFAULTS: dict[str, object] = {
     "import_path": None,
@@ -762,3 +765,49 @@ def evaluation_config(
     except (TypeError, ValueError):
         return None
     return document, f"sha256:{hashlib.sha256(encoded).hexdigest()}"
+
+
+def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
+    """Return one public-safe effort without claiming comparable identity."""
+    harness = _text(harness)
+    if harness is None:
+        return None
+    if kwargs is None:
+        return PROVIDER_DEFAULT
+    if not isinstance(kwargs, Mapping):
+        return None
+    provider = provider_row_for_harness(harness)
+    effort_key = (
+        provider.effort_agent_kwarg if provider is not None else None
+    ) or "reasoning_effort"
+    effort = kwargs.get(effort_key)
+    if effort is None:
+        return PROVIDER_DEFAULT
+    accepted_efforts = set(PUBLIC_REASONING_EFFORTS)
+    try:
+        launch_option = next(
+            (
+                option
+                for option in user_facing_launch_options(harness)
+                if option.name == effort_key
+            ),
+            None,
+        )
+    except (ImportError, ValueError):
+        launch_option = None
+    if launch_option is not None:
+        accepted_efforts.update(launch_option.choices)
+    if not isinstance(effort, str) or effort not in accepted_efforts:
+        return None
+    return effort
+
+
+def retained_reasoning_effort(trial_payload: Mapping[str, Any]) -> str | None:
+    """Extract one public-safe effort from a retained Harbor trial payload."""
+    agent_info = trial_payload.get("agent_info")
+    if not isinstance(agent_info, Mapping):
+        return None
+    config = trial_payload.get("config")
+    agent = config.get("agent") if isinstance(config, Mapping) else None
+    kwargs = agent.get("kwargs") if isinstance(agent, Mapping) else None
+    return public_reasoning_effort(harness=agent_info.get("name"), kwargs=kwargs)

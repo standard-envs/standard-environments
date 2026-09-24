@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-23T18:31:07Z"
+timestamp: "2026-09-24T14:15:00Z"
 status: stable
 verified:
   by: "lane-487"
@@ -513,7 +513,9 @@ principal visibility rule. Expanding all visible tasks therefore creates no
 jobs, changes no frozen selections, and has no effect on retry or regrade
 lineage. The response includes each run's persisted evaluation configuration so
 reasoning effort and judge identity come from retained evidence rather than a
-new launch default.
+new launch default. When that strict identity is unresolved, the table still shows
+the configured model, harness, and registry-validated configured reasoning effort;
+it does not relabel those independently known agent fields as unresolved.
 
 
 ## AWS physical execution admission

@@ -22,12 +22,11 @@ import {
   useDataset,
 } from "@/data/hooks";
 import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
-import type {
-  EvaluationConfiguration,
-  TaskRunBatchPage,
-} from "@/data/runs-client";
+import type { TaskRunBatchPage } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
-import { cn, formatDuration } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+
+import { CompletedRunsTable } from "../completed-runs-table";
 
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
 import {
@@ -765,17 +764,6 @@ const GRADED_RUN_PAGE_SIZE = 20;
 const BATCH_GRADED_RUN_PAGE_SIZE = 5;
 const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
 
-function configurationLabel(
-  configurations: readonly EvaluationConfiguration[],
-  unresolvedCount: number,
-  value: (configuration: EvaluationConfiguration) => string,
-): string {
-  const resolved = [...new Set(configurations.map(value))].join(" + ");
-  if (unresolvedCount === 0) return resolved || "unspecified";
-  const unresolved = `${unresolvedCount} unresolved`;
-  return resolved ? `${resolved} + ${unresolved}` : unresolved;
-}
-
 function TaskRunExpansion({
   taskId,
   devUserId,
@@ -827,72 +815,7 @@ function TaskRunExpansion({
       {page.items.length === 0 ? (
         <p className="text-faint">No completed graded runs on this page.</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table aria-label="Completed graded runs" className="w-full text-left">
-            <thead>
-              <tr className="border-b border-border-soft text-faint">
-                {["Date ran (UTC)", "Runtime", "Model", "Harness", "Reasoning", "Best grade", "Trials", "Cost", "Details"].map((heading) => (
-                  <th key={heading} scope="col" className="px-3 py-2 font-normal">{heading}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {page.items.map((run) => {
-                const date = run.startedAt ?? run.submittedAt;
-                const runtime = run.startedAt && run.finishedAt
-                  ? formatDuration(Math.max(0, Date.parse(run.finishedAt) - Date.parse(run.startedAt)))
-                  : "—";
-                const configurations = run.evaluationConfigurations ?? [];
-                const unresolved = run.evaluationConfigurationUnresolvedCount ?? 0;
-                const model = configurationLabel(
-                  configurations,
-                  unresolved,
-                  (configuration) =>
-                    `${configuration.modelProvider}/${configuration.modelName}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
-                );
-                const harness = configurationLabel(
-                  configurations,
-                  unresolved,
-                  (configuration) => `${configuration.harness} ${configuration.harnessVersion}`,
-                );
-                const reasoning = configurationLabel(
-                  configurations,
-                  unresolved,
-                  (configuration) => configuration.reasoningEffort === "provider_default"
-                    ? "provider default"
-                    : configuration.reasoningEffort,
-                );
-                return (
-                  <tr key={run.jobId} className="border-b border-border-soft align-top">
-                    <td className="whitespace-nowrap px-3 py-2">
-                      <time dateTime={date}>{new Date(date).toISOString().slice(0, 16).replace("T", " ")}</time>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2">{runtime}</td>
-                    <td className="px-3 py-2 text-muted">
-                      {model}
-                    </td>
-                    <td className="px-3 py-2 text-muted">
-                      {harness}
-                    </td>
-                    <td className="px-3 py-2 text-muted">{reasoning}</td>
-                    <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
-                    <td className="px-3 py-2">{run.trialIds.length}</td>
-                    <td className="px-3 py-2">{run.costUsd === null ? "—" : `$${run.costUsd.toFixed(2)}`}</td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap gap-2">
-                        {run.trialIds.map((trialId, index) => (
-                          <Link key={trialId} href={`/trials/${trialId}`} className="whitespace-nowrap underline">
-                            {run.trialIds.length === 1 ? "View run" : `Trial ${index + 1}`}
-                          </Link>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <CompletedRunsTable runs={page.items} ariaLabel="Completed graded runs" />
       )}
       <div className="flex items-center gap-3 text-faint">
         <span>{pageSummary}</span>
