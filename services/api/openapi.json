@@ -19621,6 +19621,24 @@
             }
           },
           {
+            "description": "Filter to runs whose authoritative trials all have resolved evaluation configuration, or to runs with any unresolved trial",
+            "in": "query",
+            "name": "evaluation_configuration_resolved",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to runs whose authoritative trials all have resolved evaluation configuration, or to runs with any unresolved trial",
+              "title": "Evaluation Configuration Resolved"
+            }
+          },
+          {
             "description": "Harness name, as the run was configured",
             "in": "query",
             "name": "agent",

@@ -491,6 +491,7 @@ async def list_runs(
     dataset_id: UUID | None = None,
     grouped: bool | None = None,
     graded_only: bool = False,
+    evaluation_configuration_resolved: bool | None = None,
     agent: str | None = None,
     submitted_by: str | None = None,
     q: str | None = None,
@@ -522,6 +523,33 @@ async def list_runs(
     ]
     if graded_only:
         conditions.append(completed_graded_run())
+    if evaluation_configuration_resolved is not None:
+        has_authoritative_trials = (
+            sa.exists()
+            .where(
+                sa.and_(
+                    Trial.job_id == JobSubmission.job_id,
+                    authoritative_trial(Trial),
+                )
+            )
+            .correlate(JobSubmission)
+        )
+        unresolved_configuration = (
+            sa.exists()
+            .where(
+                sa.and_(
+                    Trial.job_id == JobSubmission.job_id,
+                    authoritative_trial(Trial),
+                    Trial.evaluation_config_digest.is_(None),
+                )
+            )
+            .correlate(JobSubmission)
+        )
+        conditions.append(
+            sa.and_(has_authoritative_trials, ~unresolved_configuration)
+            if evaluation_configuration_resolved
+            else unresolved_configuration
+        )
     if not include_purged:
         # 455: a purged run's files are gone; it is listed only when asked for.
         conditions.append(JobSubmission.purged_at.is_(None))

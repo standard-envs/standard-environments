@@ -31,14 +31,13 @@ export function runHarnessLabel(run: Run): string {
 }
 
 export function runReasoningLabel(run: Run): string {
-  const resolved = resolvedLabel(
-    run.evaluationConfigurations ?? [],
-    (configuration) => effortLabel(configuration.reasoningEffort),
-  );
-  const configured = [
-    ...new Set((run.reasoningEfforts ?? []).map(effortLabel)),
-  ].join(" + ");
-  return resolved ?? (configured || "—");
+  const efforts = [
+    ...(run.evaluationConfigurations ?? []).map((configuration) =>
+      effortLabel(configuration.reasoningEffort),
+    ),
+    ...(run.reasoningEfforts ?? []).map(effortLabel),
+  ];
+  return [...new Set(efforts)].join(" + ") || "—";
 }
 
 export function CompletedRunsTable({

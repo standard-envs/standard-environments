@@ -779,6 +779,42 @@ async def test_run_exposes_retained_reasoning_when_evaluation_is_unresolved(
     assert row["evaluation_configuration_unresolved_count"] == 1
 
 
+async def test_configuration_status_filter_precedes_run_pagination(
+    client, session, corpus
+) -> None:
+    job = corpus["private_succeeded"]
+    task = corpus["private_task"]
+    unresolved = await _trial(
+        session,
+        job=job,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.7},
+    )
+    unresolved.evaluation_config = None
+    unresolved.evaluation_config_digest = None
+    await session.flush()
+
+    base_filter = f"status=succeeded&task_id={task.task_id}&sort=reward&limit=1"
+    all_runs = await _page(client, RUNNER, f"?{base_filter}")
+    comparable = await _page(
+        client,
+        RUNNER,
+        f"?{base_filter}&evaluation_configuration_resolved=true",
+    )
+    not_comparable = await _page(
+        client,
+        RUNNER,
+        f"?{base_filter}&evaluation_configuration_resolved=false",
+    )
+
+    assert all_runs["total"] == 1
+    assert comparable["total"] == 0
+    assert not_comparable["total"] == 1
+    assert not_comparable["items"][0]["job_id"] == str(job.job_id)
+    assert not_comparable["items"][0]["evaluation_configuration_unresolved_count"] == 1
+
+
 async def test_the_row_names_its_task(client, corpus) -> None:
     """A runs table with no task column is a list of opaque ids."""
     row = _row(await _page(client, RUNNER), corpus["own_failed"])

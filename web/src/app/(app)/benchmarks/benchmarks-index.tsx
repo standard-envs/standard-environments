@@ -207,70 +207,71 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
 }
 
 function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
+  return (
+    <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
+      <p className="mb-3 text-faint">
+        Runs are ordered by best grade within each configuration status. Runs with unresolved configuration are shown separately and marked “Not comparable”.
+      </p>
+      <LeaderboardSection
+        datasetId={datasetId}
+        configurationResolved={true}
+        title="Comparable completed graded runs"
+      />
+      <LeaderboardSection
+        datasetId={datasetId}
+        configurationResolved={false}
+        title="Runs with unresolved configuration — not comparable"
+      />
+    </div>
+  );
+}
+
+function LeaderboardSection({
+  datasetId,
+  configurationResolved,
+  title,
+}: {
+  datasetId: string;
+  configurationResolved: boolean;
+  title: string;
+}) {
   const { identity } = useIdentity();
   const [offset, setOffset] = useState(0);
   const pageSize = 20;
   const runs = useRuns(identity.userId, {
     dataset: datasetId,
     gradedOnly: true,
+    evaluationConfigurationResolved: configurationResolved,
     sort: "reward",
     order: "desc",
     limit: pageSize,
     offset,
   });
   if (runs.isPending) {
-    return <p className="border-t border-border-soft px-6 py-4 font-mono text-[11px] text-faint">loading leaderboard…</p>;
+    return <p className="mb-4 py-3 text-faint">Loading {title.toLowerCase()}…</p>;
   }
   if (runs.error) {
-    return <p role="alert" className="border-t border-border-soft px-6 py-4 text-xs text-err">{runs.error.message}</p>;
+    return <p role="alert" className="mb-4 py-3 text-err">{runs.error.message}</p>;
   }
   if (!runs.data) {
-    return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">Leaderboard unavailable.</p>;
+    return <p className="mb-4 py-3 text-faint">{title} unavailable.</p>;
   }
   const page = runs.data;
-  if (page.total === 0) {
-    return <p className="border-t border-border-soft px-6 py-4 text-xs text-faint">No completed graded runs yet.</p>;
-  }
   const shown = page.items.length;
   const first = shown === 0 ? 0 : page.offset + 1;
   const last = page.offset + shown;
-  const pageSummary = shown === 0
-    ? `0 of ${page.total} completed graded runs`
-    : `${first}–${last} of ${page.total} completed graded runs`;
-  const unresolvedRuns = page.items.filter(
-    (run) => (run.evaluationConfigurationUnresolvedCount ?? 0) > 0,
-  );
-  const otherRuns = page.items.filter(
-    (run) => (run.evaluationConfigurationUnresolvedCount ?? 0) === 0,
-  );
+  const pageSummary = `${first}–${last} of ${page.total}`;
   return (
-    <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
-      <p className="mb-3 text-faint">
-        Runs are ordered by best grade within each configuration status. Runs with unresolved configuration are shown separately and marked “Not comparable”.
-      </p>
-      {otherRuns.length > 0 ? (
-        <section aria-label="Other completed graded runs" className="mb-4">
-          <h3 className="mb-2 text-faint">Other completed graded runs</h3>
-          <CompletedRunsTable
-            runs={otherRuns}
-            ariaLabel="Other completed graded runs"
-            showTask
-          />
-        </section>
-      ) : null}
-      {unresolvedRuns.length > 0 ? (
-        <section aria-label="Runs with unresolved configuration" className="mb-4">
-          <h3 className="mb-2 text-faint">Runs with unresolved configuration — not comparable</h3>
-          <CompletedRunsTable
-            runs={unresolvedRuns}
-            ariaLabel="Runs with unresolved configuration"
-            showTask
-          />
-        </section>
-      ) : null}
+    <section aria-label={title} className="mb-4">
+      <h3 className="mb-2 text-faint">{title}</h3>
+      {shown > 0 ? (
+        <CompletedRunsTable runs={page.items} ariaLabel={title} showTask />
+      ) : (
+        <p className="py-2 text-faint">No runs in this configuration status.</p>
+      )}
       <nav
-        aria-label="Leaderboard pages"
-        className="flex items-center justify-end gap-2 px-2 pt-3 font-mono text-[11px] text-faint"
+        aria-label={`${configurationResolved ? "Comparable" : "Unresolved"} leaderboard pages`}
+        className="flex items-center justify-end gap-2 px-2 pt-3 text-faint"
       >
         <span>{pageSummary}</span>
         <Button
@@ -278,16 +279,16 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
           disabled={page.offset === 0}
           onClick={() => setOffset(Math.max(0, page.offset - page.limit))}
         >
-          Previous
+          Previous {configurationResolved ? "comparable" : "unresolved"}
         </Button>
         <Button
           size="sm"
           disabled={shown === 0 || last >= page.total}
           onClick={() => setOffset(page.offset + page.limit)}
         >
-          Next
+          Next {configurationResolved ? "comparable" : "unresolved"}
         </Button>
       </nav>
-    </div>
+    </section>
   );
 }
