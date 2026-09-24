@@ -411,6 +411,8 @@ async def test_permanent_provider_rejections_are_not_transport_failures(
         result = await classifier_type(http, api_key=API_KEY).classify(_evidence())
 
     assert result.error is ClassificationError.PERMANENT
+    assert result.usage is not None
+    assert result.usage.cost_usd == Decimal(0)
     assert API_KEY not in repr(result)
 
 
@@ -433,6 +435,8 @@ async def test_route_rejections_allow_structured_fallback(
         result = await classifier_type(http, api_key=API_KEY).classify(_evidence())
 
     assert result.error is ClassificationError.SCHEMA
+    assert result.usage is not None
+    assert result.usage.cost_usd == Decimal(0)
 
 
 @pytest.mark.asyncio

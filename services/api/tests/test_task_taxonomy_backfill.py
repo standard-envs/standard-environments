@@ -97,20 +97,6 @@ class _SuccessThenRateLimitClassifier:
         return ClassifierResponse(error=ClassificationError.RATE_LIMIT)
 
 
-class _ConcurrentCostClassifier:
-    def __init__(self) -> None:
-        self.calls = 0
-        self.two_started = asyncio.Event()
-
-    async def classify(self, request):
-        del request
-        self.calls += 1
-        if self.calls == 2:
-            self.two_started.set()
-        await self.two_started.wait()
-        return _controlled_response(cost_usd="0.01")
-
-
 class _ConcurrentFallbackRateLimitClassifier:
     def __init__(self) -> None:
         self.calls = 0
@@ -1156,7 +1142,7 @@ async def test_controlled_backfill_limits_budgeted_inflight_requests(
         )
         task.title = f"Unique concurrent budget task {index}"
     await session.flush()
-    primary = _ConcurrentCostClassifier()
+    primary = _Classifier(_controlled_response(cost_usd="0.01"))
 
     report = await backfill_controlled_taxonomy(
         session,
@@ -1171,9 +1157,9 @@ async def test_controlled_backfill_limits_budgeted_inflight_requests(
         include_remaining=False,
     )
 
-    assert primary.calls == 2
-    assert report.selected == 2
-    assert report.cost_usd == Decimal("0.02")
+    assert primary.calls == 1
+    assert report.selected == 1
+    assert report.cost_usd == Decimal("0.01")
 
 
 async def test_controlled_backfill_reports_cost_when_assignment_arrives_concurrently(
@@ -1601,6 +1587,51 @@ async def test_controlled_backfill_does_not_fallback_on_permanent_provider_error
 
     assert report.unresolved == 1
     assert fallback.calls == 0
+
+
+async def test_controlled_backfill_uses_fallback_after_zero_cost_route_rejection(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/schema-fallback-{uuid4().hex}",
+    )
+    primary = _Classifier(
+        ClassifierResponse(
+            error=ClassificationError.SCHEMA,
+            usage=ClassifierUsage(cost_usd=Decimal(0), model="typesafe/jev-1.13"),
+        )
+    )
+    fallback_response = _controlled_response(cost_usd="0.01")
+    assert fallback_response.usage is not None
+    fallback = _Classifier(
+        replace(
+            fallback_response,
+            usage=replace(
+                fallback_response.usage,
+                model="openai/gpt-5.4-mini",
+            ),
+        )
+    )
+
+    report = await backfill_controlled_taxonomy(
+        session,
+        storage=bundle_storage,
+        bundle_root=tmp_path / "cache",
+        primary=primary,
+        fallback=fallback,
+        apply=True,
+        limit=1,
+    )
+
+    assert report.classified == 1
+    assert report.fallback == 1
+    assert report.cost_complete is True
+    assert report.cost_usd == Decimal("0.01")
+    assert primary.calls == fallback.calls == 1
 
 
 @pytest.mark.parametrize("limited_route", ["primary", "fallback"])

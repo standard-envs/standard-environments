@@ -34,16 +34,17 @@ append them to `provenance.txt`. They must contain the merged commit before any
 live acceptance result is retained.
 
 Use a dedicated `GE_API_TAXONOMY_OPENROUTER_API_KEY`. Its OpenRouter key must
-have a non-null hard spend limit and enough remaining allowance for the next
-stage. After authorizing the admin and taking the database lock, the CLI calls
+have a non-null hard spend limit no greater than the approved application
+budget. After authorizing the admin and taking the database lock, the CLI calls
 `GET /api/v1/key` before storage or model work. It records the key label, cap,
 remaining allowance, reset policy, and starting usage, and never records the
 secret. Missing, uncapped, or exhausted keys are refused.
 
 Keep the key exclusive to taxonomy work while a journal has an open batch.
 Usage by another process during that interval cannot be separated from the
-batch's provider delta. Usage may advance between terminal batches or stages;
-the next batch starts from the current provider checkpoint.
+batch's provider delta. If provider usage advances while no batch is open, the
+CLI advances the journal checkpoint without charging the increase to that
+journal. The completed response costs already include the settled work.
 
 The report path is part of the operation. Keep using the same path to resume a
 stage. Do not copy a report between modes, commits, scopes, task limits, keys,
@@ -131,17 +132,27 @@ CREATE TEMP TABLE taxonomy_legacy_restore (
 );
 \copy taxonomy_rollback_assignments FROM '<canary-assignment-ids.csv>' CSV HEADER
 \copy taxonomy_legacy_restore FROM '<legacy-scalars.csv>' CSV HEADER
+CREATE TEMP TABLE taxonomy_rollback_tasks AS
+SELECT rollback.task_id
+FROM taxonomy_rollback_assignments AS rollback
+LEFT JOIN task_taxonomy_assignments AS current
+  ON current.task_id = rollback.task_id
+ AND current.taxonomy_version = 'v1'
+GROUP BY rollback.task_id
+HAVING array_agg(DISTINCT rollback.classification_id ORDER BY rollback.classification_id)
+     = array_agg(DISTINCT current.classification_id ORDER BY current.classification_id);
 DELETE FROM task_taxonomy_assignments AS assignment
-USING taxonomy_rollback_assignments AS rollback
+USING taxonomy_rollback_assignments AS rollback,
+      taxonomy_rollback_tasks AS eligible
 WHERE assignment.task_id = rollback.task_id
   AND assignment.classification_id = rollback.classification_id
+  AND assignment.task_id = eligible.task_id
   AND assignment.taxonomy_version = 'v1';
 UPDATE tasks AS task
 SET domain = restore.domain, category = restore.category
-FROM taxonomy_legacy_restore AS restore,
-     (SELECT DISTINCT task_id FROM taxonomy_rollback_assignments) AS rollback
+FROM taxonomy_legacy_restore AS restore, taxonomy_rollback_tasks AS eligible
 WHERE task.task_id = restore.task_id
-  AND task.task_id = rollback.task_id;
+  AND task.task_id = eligible.task_id;
 COMMIT;
 ```
 
@@ -177,9 +188,12 @@ systematic error remains. Use the measured per-task cost to set the canary and
 full-rollout caps.
 
 `--concurrency` bounds evidence materialization. When a spend stop is active,
-the classifier admits at most two simultaneous task decisions. Each decision
-can make a primary and fallback call, so size the key's hard cap for at most
-four calls already in flight when the observed stop is reached.
+the classifier admits one task decision at a time. The exact response cost is
+known only after that decision completes. The dedicated provider key's hard cap
+therefore limits the cost of the single task in flight when the spend stop is
+reached.
+The command refuses a batch when the key's remaining hard cap exceeds the
+remaining `--max-cost-usd` budget.
 
 ## Applied canary
 
@@ -247,8 +261,11 @@ late provider settlement twice.
 
 An apply invocation stops after any unresolved batch so it cannot immediately
 pay for the same failed tasks again. Accepted and concurrently assigned tasks
-consume `--max-tasks`; unresolved attempts do not. After correcting the shared
-cause, rerun the exact command and report path to retry them.
+consume `--max-tasks`; unresolved attempts do not. A resumed command processes
+fresh worklist tasks before prior unresolved tasks. After correcting the shared
+cause, add `--retry-unresolved` to the same command and report path. The flag
+retries unresolved tasks only after every fresh task in that worklist was
+attempted.
 
 The journal atomically records `batch_started` before model calls, a classified
 checkpoint after the database transaction commits, and a terminal record after
@@ -294,6 +311,7 @@ uv run ge-ingest controlled-taxonomy-backfill \
 ## Completion proof
 
 ```bash
+set -o pipefail
 uv run ge-ingest controlled-taxonomy-status \
   --require-complete \
   --as-user dev-admin \

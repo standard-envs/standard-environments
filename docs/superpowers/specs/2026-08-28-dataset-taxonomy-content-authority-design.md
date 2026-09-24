@@ -115,7 +115,8 @@ dedicated-key usage checkpoint. After commit it records the task-level classifie
 before provider postflight. Every batch uses a fresh transaction; a restart resumes from that result
 or from database assignments and reconciles any open journal batch with immutable runs and provider
 usage. The journal charges the greater of cumulative response cost and provider-observed usage
-without charging late provider settlement twice. Unknown cost, unavailable provider metadata, or
+for each open batch. Usage observed while no batch is open advances the checkpoint without being
+charged to that journal. Unknown cost, unavailable provider metadata, or
 backwards key usage blocks further scheduling.
 `controlled-taxonomy-status --require-complete` succeeds only
 when every reachable benchmark task has v1 assignments and each task's latest attempt is accepted.
@@ -126,8 +127,10 @@ The journal records assignment classification IDs before calls, so crash recover
 new committed correction from the assignment that existed before it. Only accepted or concurrently
 assigned tasks consume the resumable task budget; any unresolved batch stops the invocation and is
 eligible on an operator-initiated resume. Evidence materialization uses the requested concurrency,
-while budgeted classifier work admits at most two simultaneous task decisions. Because each decision
-can call both routes, the provider hard cap allows for at most four calls already in flight.
+while budgeted classifier work admits one task decision at a time. The exact
+cost is available only after the decision finishes. The provider hard cap
+therefore limits the cost of that single in-flight task. The CLI refuses a batch
+when the key's remaining hard cap exceeds the remaining application budget.
 
 ## Goals
 

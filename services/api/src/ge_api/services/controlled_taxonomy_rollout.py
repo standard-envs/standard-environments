@@ -394,6 +394,9 @@ class ControlledTaxonomyJournal:
             self._record_decimal(record, "provider_cost_usd")
             self._record_decimal(record, "provider_usage")
             return
+        if kind == "provider_checkpoint_advanced":
+            self._record_decimal(record, "provider_usage")
+            return
         if kind == "identity_changed":
             changes = record.get("changes")
             if (
@@ -932,6 +935,7 @@ class ControlledTaxonomyJournal:
                 in {
                     *_TERMINAL_RECORD_TYPES,
                     "provider_usage_reconciled",
+                    "provider_checkpoint_advanced",
                     "identity_changed",
                 }
                 and "provider_usage" in record

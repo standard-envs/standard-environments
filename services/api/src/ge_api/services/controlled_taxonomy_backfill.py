@@ -693,9 +693,9 @@ async def backfill_controlled_taxonomy(
             evidence_task.cancel()
         await asyncio.gather(*evidence_tasks, return_exceptions=True)
         raise
-    classifier_concurrency = (
-        min(concurrency, 2) if max_cost_usd is not None else concurrency
-    )
+    # Serialize budgeted decisions because exact cost is known only after completion.
+    # The dedicated key's hard limit caps the cost of the one request in flight.
+    classifier_concurrency = 1 if max_cost_usd is not None else concurrency
     semaphore = asyncio.Semaphore(classifier_concurrency)
     pending: dict[
         str,
@@ -803,13 +803,6 @@ async def backfill_controlled_taxonomy(
                     ),
                 ),
                 retry_after_seconds=fallback_response.retry_after_seconds,
-            )
-        if (
-            primary_response.error is ClassificationError.TRANSPORT
-            and fallback_response.error is ClassificationError.TRANSPORT
-        ):
-            raise ControlledBackfillRetryableError(
-                "taxonomy classifier routes are unavailable"
             )
         if fallback_response.error is ClassificationError.PERMANENT:
             return _ResolvedDecision(

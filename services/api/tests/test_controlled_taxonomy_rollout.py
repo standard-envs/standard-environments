@@ -217,7 +217,8 @@ def test_provider_usage_may_advance_between_closed_batches(tmp_path: Path) -> No
         ),
     )
 
-    assert journal.cumulative_cost_usd == Decimal("0.01")
+    assert journal.records[-1]["type"] == "provider_checkpoint_advanced"
+    assert journal.cumulative_cost_usd == Decimal(0)
     assert journal.last_provider_usage == Decimal("1.01")
 
 

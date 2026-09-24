@@ -41,6 +41,10 @@ class _SchemaFailure(Exception):
     pass
 
 
+class _RequestSchemaFailure(_SchemaFailure):
+    pass
+
+
 def _build_state(evidence: TaxonomyEvidence) -> dict[str, object]:
     return {
         "description": "A benchmark task to classify.",
@@ -181,7 +185,7 @@ class _OpenRouterTaxonomyClassifier:
     async def _request(self, body: dict[str, object]) -> Mapping[str, object]:
         encoded = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
         if len(encoded) > _MAX_REQUEST_BODY:
-            raise _SchemaFailure
+            raise _RequestSchemaFailure
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
@@ -208,6 +212,12 @@ class _OpenRouterTaxonomyClassifier:
         usage: ClassifierUsage | None = None
         try:
             body = self._body(request)
+        except _SchemaFailure:
+            return ClassifierResponse(
+                error=ClassificationError.SCHEMA,
+                usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
+            )
+        try:
             payload = await self._request(body)
             usage = _usage_metadata(
                 payload,
@@ -217,6 +227,11 @@ class _OpenRouterTaxonomyClassifier:
             return ClassifierResponse(
                 decisions=self._parse(payload),
                 usage=usage,
+            )
+        except _RequestSchemaFailure:
+            return ClassifierResponse(
+                error=ClassificationError.SCHEMA,
+                usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
             )
         except _SchemaFailure:
             return ClassifierResponse(
@@ -231,9 +246,15 @@ class _OpenRouterTaxonomyClassifier:
                     retry_after_seconds=_retry_after_seconds(exc.response),
                 )
             if status_code in (401, 403):
-                return ClassifierResponse(error=ClassificationError.PERMANENT)
+                return ClassifierResponse(
+                    error=ClassificationError.PERMANENT,
+                    usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
+                )
             if 400 <= status_code < 500 and status_code not in (402, 408):
-                return ClassifierResponse(error=ClassificationError.SCHEMA)
+                return ClassifierResponse(
+                    error=ClassificationError.SCHEMA,
+                    usage=ClassifierUsage(cost_usd=Decimal(0), model=self._model),
+                )
             return ClassifierResponse(error=ClassificationError.TRANSPORT)
         except (TimeoutError, httpx.HTTPError):
             return ClassifierResponse(error=ClassificationError.TRANSPORT)

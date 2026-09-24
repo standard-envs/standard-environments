@@ -21,6 +21,7 @@ sources:
   - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
+  - "services/api/src/ge_api/cli.py"
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "docs/runbooks/controlled-taxonomy-rollout.md"
   - ".notes/plans/2026-09-23-1405-fix-controlled-taxonomy-rollout-plan.md"
@@ -45,6 +46,7 @@ covers:
   - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_reports.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
+  - "services/api/src/ge_api/cli.py"
   - "services/api/migrations/versions/20260922_456_controlled_task_taxonomy.py"
   - "services/api/src/ge_api/routers/datasets.py"
   - "services/api/src/ge_api/schemas.py"
@@ -143,7 +145,8 @@ paths remain usable without weakening append-only behavior for live tasks.
 The finite existing-corpus rollout is an explicit operator workflow. OpenRouter
 responses retain exact decimal cost, token counts, resolved model, and request
 identity at the adapter boundary. The rollout CLI requires a dedicated key with
-a provider-side hard cap plus a positive application budget. Dry runs select
+a provider-side hard cap that does not exceed the remaining application budget,
+which must be positive. Dry runs select
 deterministic, bounded pages across current benchmarks and leave runs,
 assignments, and compatibility projections unchanged. Apply opens and commits
 one bounded batch per session, persists accepted decisions in one database
@@ -155,7 +158,9 @@ and provider usage checkpoint. It records classified task results before
 provider postflight.
 A restart restores cumulative spend and reconciles an open batch against the
 checkpoint or immutable database state and dedicated-key usage; unknown spend
-or backwards usage blocks new scheduling. One taxonomy-version session advisory
+or backwards usage blocks new scheduling. Provider usage observed while no
+batch is open advances the journal checkpoint without being attributed to that
+journal. One taxonomy-version session advisory
 lock on a pinned connection prevents concurrent model-backed operations without
 holding a database transaction open, and a heartbeat cancels the batch if that
 connection is lost. Reported and provider-observed costs remain separate until

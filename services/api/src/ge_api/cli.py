@@ -778,6 +778,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Acknowledge that this report's provider limit-reset policy changed.",
     )
+    controlled_taxonomy.add_argument(
+        "--retry-unresolved",
+        action="store_true",
+        help="Retry unresolved worklist tasks only after attempting every fresh task.",
+    )
     controlled_taxonomy.add_argument("--as-user", default=DEFAULT_OWNER)
 
     controlled_status = sub.add_parser(
@@ -2207,9 +2212,7 @@ def _reconcile_taxonomy_spend(
     if delta > 0:
         journal.append(
             {
-                "type": "provider_usage_reconciled",
-                "cost_usd": delta,
-                "provider_cost_usd": delta,
+                "type": "provider_checkpoint_advanced",
                 "provider_usage": metadata.usage,
             }
         )
@@ -2219,6 +2222,31 @@ def _committed_taxonomy_tasks(report: ControlledBackfillReport) -> int:
     return report.classified + sum(
         task.status == "already_assigned" for task in report.tasks
     )
+
+
+def _next_taxonomy_worklist_batch(
+    planned_task_ids: tuple[UUID, ...],
+    completed_task_ids: set[UUID],
+    attempted_task_ids: set[UUID],
+    *,
+    fresh_cursor: int,
+    retry_cursor: int,
+    batch_size: int,
+    retry_unresolved: bool,
+) -> tuple[tuple[UUID, ...], int, int]:
+    selected: list[UUID] = []
+    while fresh_cursor < len(planned_task_ids) and len(selected) < batch_size:
+        task_id = planned_task_ids[fresh_cursor]
+        fresh_cursor += 1
+        if task_id not in completed_task_ids and task_id not in attempted_task_ids:
+            selected.append(task_id)
+    if not selected and retry_unresolved:
+        while retry_cursor < len(planned_task_ids) and len(selected) < batch_size:
+            task_id = planned_task_ids[retry_cursor]
+            retry_cursor += 1
+            if task_id not in completed_task_ids and task_id in attempted_task_ids:
+                selected.append(task_id)
+    return tuple(selected), fresh_cursor, retry_cursor
 
 
 def _taxonomy_provider_cost(
@@ -2255,6 +2283,10 @@ async def _taxonomy_batch(
     int | None,
     OpenRouterKeyMetadata,
 ]:
+    if metadata.limit_remaining > max_cost_usd:
+        raise ControlledTaxonomyRolloutRefused(
+            "OpenRouter remaining hard cap exceeds the remaining application budget"
+        )
     batch = journal.next_batch
     started = False
     scope = _taxonomy_scope(args)
@@ -2532,12 +2564,6 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
             except ControlledTaxonomyRolloutRefused as exc:
                 print(f"taxonomy accounting blocked: {exc}", file=sys.stderr)
                 return _TAXONOMY_ACCOUNTING_BLOCKED
-            if reconciled_unresolved:
-                print(
-                    "controlled taxonomy reconciliation found unresolved work",
-                    file=sys.stderr,
-                )
-                return _TAXONOMY_UNRESOLVED
             blocked_batch = journal.accounting_blocked_batch
             if blocked_batch is not None:
                 if args.acknowledge_accounting_block != blocked_batch:
@@ -2568,6 +2594,12 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return _TAXONOMY_ACCOUNTING_BLOCKED
+            if reconciled_unresolved:
+                print(
+                    "controlled taxonomy reconciliation found unresolved work",
+                    file=sys.stderr,
+                )
+                return _TAXONOMY_UNRESOLVED
             if (
                 not args.task_id
                 and not journal.has_worklist
@@ -2604,27 +2636,38 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
             storage = build_object_storage(core)
             latest = metadata
             provider_exhausted = latest.limit_remaining <= 0
+            planned_task_ids = journal.planned_task_ids
+            completed_task_ids = set(journal.completed_task_ids)
+            attempted_task_ids = set(journal.attempted_task_ids)
+            fresh_cursor = 0
+            retry_cursor = 0
             while True:
                 if journal.cumulative_cost_usd >= args.max_cost_usd:
                     break
                 if latest.limit_remaining <= 0:
                     provider_exhausted = True
                     break
-                completed_task_ids = set(journal.completed_task_ids)
                 pending_corrections = tuple(
                     task_id
                     for task_id in args.task_id
                     if task_id not in completed_task_ids
                 )
-                pending_worklist = tuple(
-                    task_id
-                    for task_id in journal.planned_task_ids
-                    if task_id not in completed_task_ids
-                )
                 if args.task_id:
                     selected_task_ids = pending_corrections
                 else:
-                    selected_task_ids = pending_worklist[: args.batch_size]
+                    (
+                        selected_task_ids,
+                        fresh_cursor,
+                        retry_cursor,
+                    ) = _next_taxonomy_worklist_batch(
+                        planned_task_ids,
+                        completed_task_ids,
+                        attempted_task_ids,
+                        fresh_cursor=fresh_cursor,
+                        retry_cursor=retry_cursor,
+                        batch_size=args.batch_size,
+                        retry_unresolved=args.retry_unresolved,
+                    )
                 if not selected_task_ids:
                     break
                 if not args.task_id:
@@ -2662,6 +2705,7 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                             )
                             return _TAXONOMY_ACCOUNTING_BLOCKED
                         _ensure_taxonomy_lock(locked)
+                        completed_task_ids.update(already_assigned)
                         selected_task_ids = tuple(
                             task_id
                             for task_id in selected_task_ids
@@ -2698,6 +2742,8 @@ async def _run_controlled_taxonomy_backfill(args: argparse.Namespace) -> int:
                     return exit_status
                 assert report is not None
                 assert report.cost_complete
+                completed_task_ids.update(journal.completed_task_ids)
+                attempted_task_ids.update(journal.attempted_task_ids)
                 provider_exhausted = latest.limit_remaining <= 0
                 committed = _committed_taxonomy_tasks(report)
                 if report.selected == 0 or report.unresolved > 0 or committed == 0:

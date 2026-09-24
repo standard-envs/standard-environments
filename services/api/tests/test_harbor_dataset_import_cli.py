@@ -278,6 +278,7 @@ def test_controlled_taxonomy_backfill_cli_parses_batch_limits(tmp_path: Path) ->
             "--acknowledge-accounting-block",
             "7",
             "--acknowledge-provider-reset",
+            "--retry-unresolved",
             "--apply",
         ]
     )
@@ -289,7 +290,103 @@ def test_controlled_taxonomy_backfill_cli_parses_batch_limits(tmp_path: Path) ->
     assert args.concurrency == 3
     assert args.acknowledge_accounting_block == 7
     assert args.acknowledge_provider_reset is True
+    assert args.retry_unresolved is True
     assert args.apply is True
+
+
+def test_controlled_taxonomy_worklist_finishes_fresh_tasks_before_retry() -> None:
+    unresolved, fresh, completed = uuid4(), uuid4(), uuid4()
+    planned = (unresolved, completed, fresh)
+
+    selected, fresh_cursor, retry_cursor = cli._next_taxonomy_worklist_batch(
+        planned,
+        {completed},
+        {unresolved, completed},
+        fresh_cursor=0,
+        retry_cursor=0,
+        batch_size=1,
+        retry_unresolved=True,
+    )
+
+    assert selected == (fresh,)
+    assert fresh_cursor == len(planned)
+    assert retry_cursor == 0
+
+    selected, fresh_cursor, retry_cursor = cli._next_taxonomy_worklist_batch(
+        planned,
+        {completed, fresh},
+        {unresolved, completed, fresh},
+        fresh_cursor=fresh_cursor,
+        retry_cursor=retry_cursor,
+        batch_size=1,
+        retry_unresolved=True,
+    )
+
+    assert selected == (unresolved,)
+    assert fresh_cursor == len(planned)
+    assert retry_cursor == 1
+
+
+def test_controlled_taxonomy_worklist_requires_explicit_unresolved_retry() -> None:
+    unresolved = uuid4()
+
+    selected, fresh_cursor, retry_cursor = cli._next_taxonomy_worklist_batch(
+        (unresolved,),
+        set(),
+        {unresolved},
+        fresh_cursor=0,
+        retry_cursor=0,
+        batch_size=1,
+        retry_unresolved=False,
+    )
+
+    assert selected == ()
+    assert fresh_cursor == 1
+    assert retry_cursor == 0
+
+
+async def test_controlled_taxonomy_batch_requires_provider_cap_within_budget(
+    tmp_path: Path,
+) -> None:
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "controlled.jsonl"),
+            "--limit",
+            "1",
+            "--max-cost-usd",
+            "1",
+            "--apply",
+        ]
+    )
+    journal = ControlledTaxonomyJournal(
+        args.report_json,
+        {"mode": "apply", "starting_usage": Decimal(0)},
+    )
+
+    with pytest.raises(
+        ControlledTaxonomyRolloutRefused,
+        match="remaining hard cap exceeds the remaining application budget",
+    ):
+        await cli._taxonomy_batch(
+            args,
+            settings=object(),
+            core=object(),
+            client=object(),
+            secret="test-key",
+            metadata=OpenRouterKeyMetadata(
+                label="taxonomy-test",
+                limit=Decimal("2"),
+                limit_remaining=Decimal("2"),
+                usage=Decimal(0),
+                limit_reset=None,
+            ),
+            journal=journal,
+            storage=object(),
+            limit=1,
+            max_cost_usd=Decimal("1"),
+        )
 
 
 def test_taxonomy_commit_sha_must_be_reachable_from_origin_main(
@@ -538,7 +635,7 @@ async def test_controlled_taxonomy_correction_resume_only_retries_pending_task(
         journal=journal,
         storage=object(),
         limit=1,
-        max_cost_usd=Decimal("1"),
+        max_cost_usd=Decimal("5"),
     )
 
     assert report is not None
@@ -944,8 +1041,8 @@ async def test_controlled_taxonomy_backfill_reports_retryable_provider_failure(
         }[metadata_calls]
         return OpenRouterKeyMetadata(
             label="taxonomy-test",
-            limit=Decimal("5"),
-            limit_remaining=Decimal("4"),
+            limit=Decimal("1.5"),
+            limit_remaining=Decimal("0.5"),
             usage=usage,
             limit_reset=None,
         )
@@ -1220,7 +1317,7 @@ async def test_incomplete_batch_accounting_keeps_reconcilable_intent(
         journal=journal,
         storage=object(),
         limit=1,
-        max_cost_usd=Decimal("1"),
+        max_cost_usd=Decimal("5"),
     )
 
     assert report is not None
@@ -1270,6 +1367,10 @@ async def test_incomplete_accounting_blocks_resume_before_model_dependencies(
     async def fetch_metadata(client, *, api_key):
         del client, api_key
         return metadata
+
+    async def unresolved_reconciliation(*args: object, **kwargs: object) -> bool:
+        del args, kwargs
+        return True
 
     def forbidden(*args: object, **kwargs: object) -> object:
         del args, kwargs
@@ -1322,6 +1423,7 @@ async def test_incomplete_accounting_blocks_resume_before_model_dependencies(
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "_ensure_user", ensure_user)
     monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", fetch_metadata)
+    monkeypatch.setattr(cli, "_reconcile_taxonomy_batch", unresolved_reconciliation)
     monkeypatch.setattr(cli, "build_object_storage", forbidden)
     monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: commit_sha)
 
@@ -1387,8 +1489,8 @@ async def test_controlled_taxonomy_apply_commits_three_distinct_batches(
         del client, api_key
         return OpenRouterKeyMetadata(
             label="taxonomy-test",
-            limit=Decimal("5"),
-            limit_remaining=Decimal("4"),
+            limit=Decimal("1.5"),
+            limit_remaining=Decimal("0.5"),
             usage=Decimal("1"),
             limit_reset=None,
         )
