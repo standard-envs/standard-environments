@@ -316,7 +316,9 @@ function EditCredentialForm({
       return;
     }
     const patch: CredentialPatch = {
-      ...(trimmed !== credential.label ? { label: trimmed } : {}),
+      ...(label !== credential.label && trimmed !== credential.label
+        ? { label: trimmed }
+        : {}),
       ...(secret ? { secret } : {}),
     };
     if (Object.keys(patch).length === 0) {

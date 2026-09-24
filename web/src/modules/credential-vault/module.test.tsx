@@ -874,6 +874,21 @@ describe("editing a credential", () => {
     expect(screen.queryByLabelText("credential label")).not.toBeInTheDocument();
   });
 
+  it("leaves an untouched label alone on a secret-only edit", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    const secret = "sk-or-v1-a-replacement-not-a-real-one";
+    renderVault([credential({ label: " padded by the API " })], { allowEdit: true }, {
+      "credentials.update": update,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("replacement secret"), secret);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { secret });
+  });
+
   it("caps the label at the server's 120 characters", async () => {
     const user = userEvent.setup();
     const update = vi.fn(async () => {});
