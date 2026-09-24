@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,7 +70,10 @@ async def persist_controlled_taxonomy(
     tasks: Sequence[tuple[str, Task]],
     report: Mapping[str, object],
     report_digest: str,
-) -> None:
+    cost_usd_by_task: Mapping[UUID, Decimal | None] | None = None,
+    reuse_existing_runs: bool = True,
+    rollout_operation_id: UUID | None = None,
+) -> dict[UUID, UUID]:
     try:
         validated = taxonomy_report_from_document(report)
     except TaxonomyReportInvalid as exc:
@@ -80,17 +85,27 @@ async def persist_controlled_taxonomy(
     if set(documents) != {name for name, _ in tasks}:
         raise ControlledTaxonomyReportInvalid
     task_ids = [task.task_id for _, task in tasks]
-    classifications = {
-        row.task_id: row
-        for row in (
-            await session.scalars(
-                sa.select(TaskTaxonomyClassificationRun).where(
-                    TaskTaxonomyClassificationRun.task_id.in_(task_ids),
-                    TaskTaxonomyClassificationRun.report_digest == report_digest,
+    classifications = (
+        {
+            row.task_id: row
+            for row in (
+                await session.scalars(
+                    sa.select(TaskTaxonomyClassificationRun).where(
+                        TaskTaxonomyClassificationRun.task_id.in_(task_ids),
+                        (
+                            TaskTaxonomyClassificationRun.rollout_operation_id
+                            == rollout_operation_id
+                            if rollout_operation_id is not None
+                            else TaskTaxonomyClassificationRun.report_digest
+                            == report_digest
+                        ),
+                    )
                 )
-            )
-        ).all()
-    }
+            ).all()
+        }
+        if reuse_existing_runs or rollout_operation_id is not None
+        else {}
+    )
     for harbor_name, task in tasks:
         document = documents[harbor_name]
         assignments = document.get("assignments")
@@ -120,8 +135,14 @@ async def persist_controlled_taxonomy(
                 status="accepted",
                 fallback_reason=document.get("fallback_reason"),
                 decision=json.dumps(document, separators=(",", ":"), sort_keys=True),
-                cost_usd=None,
+                cost_usd=(
+                    None
+                    if cost_usd_by_task is None
+                    else cost_usd_by_task.get(task.task_id)
+                ),
                 report_digest=report_digest,
+                rollout_operation_id=rollout_operation_id,
+                created_at=sa.func.clock_timestamp(),
             )
             session.add(classification)
             classifications[task.task_id] = classification
@@ -191,6 +212,10 @@ async def persist_controlled_taxonomy(
         task.domain = primary_labels[TaxonomyAxis.DOMAIN]
         task.category = primary_labels[TaxonomyAxis.CAPABILITY]
     await session.flush()
+    return {
+        task_id: classification.classification_id
+        for task_id, classification in classifications.items()
+    }
 
 
 __all__ = [

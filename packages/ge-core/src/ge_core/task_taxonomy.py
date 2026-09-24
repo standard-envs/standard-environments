@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 
 OPENROUTER_TAXONOMY_PROVIDER = "openrouter"
@@ -345,13 +346,24 @@ class ClassificationError(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class ClassifierUsage:
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cost_usd: Decimal | None = None
+    model: str | None = None
+    request_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ClassifierResponse:
     decisions: tuple[AxisDecision, ...] = ()
     error: ClassificationError | None = None
     retry_after_seconds: float | None = None
+    usage: ClassifierUsage | None = None
 
 
 class FallbackReason(StrEnum):
+    ACCOUNTING_ERROR = "accounting_error"
     EVIDENCE_UNAVAILABLE = "evidence_unavailable"
     PROVIDER_REJECTED = "provider_rejected"
     TRANSPORT_ERROR = "transport_error"
@@ -496,6 +508,7 @@ __all__ = [
     "ClassificationError",
     "ClassificationResolution",
     "ClassifierResponse",
+    "ClassifierUsage",
     "FallbackReason",
     "OPENROUTER_FALLBACK_MODEL",
     "OPENROUTER_JEV_MODEL",
