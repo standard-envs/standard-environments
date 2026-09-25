@@ -51,9 +51,10 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
             raise
         except Exception as exc:
             kind = type(exc).__name__
-            logger.exception("activity %s failed", fn.__name__)
+            message = scrub(f"{kind}: {exc}")
+            logger.warning("activity %s failed: %s", fn.__name__, message)
             raise ApplicationError(
-                scrub(f"{kind}: {exc}"),
+                message,
                 type="stale_run" if isinstance(exc, StaleRun) else kind,
                 non_retryable=isinstance(exc, StaleRun),
             ) from None

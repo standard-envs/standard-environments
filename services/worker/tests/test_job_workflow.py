@@ -1,0 +1,313 @@
+"""`JobWorkflow` and the dispatcher follow the row: step order, fencing, and history."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
+from ge_core.scrubber import scrub
+from ge_worker.activities import boundary
+from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
+from ge_worker.workflows.job_workflow import JobWorkflow
+from ge_worker.workflows.payloads import (
+    DispatcherInput,
+    JobInput,
+    JobState,
+    JobStep,
+    Phase,
+)
+
+CANARY = "sk-ant-api03-" + "Q7" * 24
+
+
+class FakeRow:
+    """One `job_submissions` row, moved the way each real step moves it."""
+
+    def __init__(self, phase: Phase, *, owner: str | None = None) -> None:
+        self.phase = phase
+        self.not_before: datetime | None = None
+        self.owner = owner
+        self.calls: list[str] = []
+        self.launch_error: str | None = None
+        #: Steps that leave the row where it was this many times first.
+        self.stuck: dict[str, int] = {}
+
+    def _record(self, name: str) -> bool:
+        self.calls.append(name)
+        remaining = self.stuck.get(name, 0)
+        if remaining:
+            self.stuck[name] = remaining - 1
+            return False
+        return True
+
+    @activity.defn(name="job_bind")
+    async def bind(self, step: JobStep) -> bool:
+        self.calls.append("bind")
+        self.owner = self.owner or step.run_id
+        return self.owner == step.run_id
+
+    @activity.defn(name="job_state")
+    async def state(self, step: JobStep) -> JobState:
+        return JobState(self.phase, self.not_before)
+
+    @activity.defn(name="job_mark_waiting")
+    async def mark_waiting(self, step: JobStep) -> None:
+        # The dispatcher admits the row while the workflow waits for `wake`.
+        self.calls.append("mark_waiting")
+        self.phase = Phase.LAUNCH
+
+    @activity.defn(name="job_prepare")
+    async def prepare(self, step: JobStep) -> None:
+        self.calls.append("prepare")
+        self.phase = Phase.ADMIT
+
+    @activity.defn(name="job_launch")
+    @boundary
+    async def launch(self, step: JobStep) -> None:
+        self.calls.append("launch")
+        if self.launch_error is not None:
+            raise RuntimeError(self.launch_error)
+        self.phase = Phase.POLL
+
+    @activity.defn(name="job_recover_launch")
+    async def recover_launch(self, step: JobStep) -> None:
+        self.calls.append("recover_launch")
+        # A dead launch returns the row to the queue.
+        self.phase = Phase.ADMIT
+
+    @activity.defn(name="job_poll")
+    async def poll(self, step: JobStep) -> None:
+        self.calls.append("poll")
+        self.phase = Phase.TERMINALIZE
+
+    @activity.defn(name="job_terminalize")
+    async def terminalize(self, step: JobStep) -> None:
+        if self._record("terminalize"):
+            self.phase = Phase.DONE
+
+    @activity.defn(name="job_cancel")
+    async def cancel(self, step: JobStep) -> None:
+        self.calls.append("cancel")
+        self.phase = Phase.DONE
+
+    @activity.defn(name="job_finish")
+    async def finish(self, step: JobStep) -> None:
+        self.calls.append("finish")
+
+    def all(self) -> list[object]:
+        return [
+            self.bind,
+            self.state,
+            self.mark_waiting,
+            self.prepare,
+            self.launch,
+            self.recover_launch,
+            self.poll,
+            self.terminalize,
+            self.cancel,
+            self.finish,
+        ]
+
+
+async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, str]:
+    """The workflow's result and its history as JSON."""
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"jobs-test-{uuid4()}"
+        async with Worker(
+            env.client, task_queue=queue, workflows=[JobWorkflow], activities=row.all()
+        ):
+            handle = await env.client.start_workflow(
+                JobWorkflow.run,
+                request or JobInput(job_id=str(uuid4())),
+                id=f"job-{uuid4()}",
+                task_queue=queue,
+                execution_timeout=timedelta(days=2),
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+            return result, history.to_json()
+
+
+async def test_a_pending_row_is_admitted_launched_polled_and_terminalized() -> None:
+    row = FakeRow(Phase.ADMIT)
+    result, _ = await _run(row)
+    assert result == "done"
+    assert row.calls == [
+        "bind",
+        "mark_waiting",
+        "launch",
+        "poll",
+        "terminalize",
+        "finish",
+    ]
+
+
+async def test_a_reservation_this_run_did_not_admit_is_recovered_not_relaunched() -> (
+    None
+):
+    row = FakeRow(Phase.LAUNCH)
+    await _run(row)
+    assert row.calls[:3] == ["bind", "recover_launch", "mark_waiting"]
+    assert row.calls.count("launch") == 1
+    assert row.calls[3] == "launch"
+
+
+async def test_an_admission_carried_through_continue_as_new_still_launches() -> None:
+    row = FakeRow(Phase.LAUNCH)
+    await _run(row, JobInput(job_id=str(uuid4()), last_phase=Phase.ADMIT))
+    assert row.calls[:2] == ["bind", "launch"]
+    assert "recover_launch" not in row.calls
+
+
+async def test_a_failed_launch_goes_through_recovery_and_is_never_retried_blind() -> (
+    None
+):
+    row = FakeRow(Phase.ADMIT)
+    row.launch_error = "boom"
+    calls_before_second_admit: list[str] = []
+
+    original = row.recover_launch
+
+    @activity.defn(name="job_recover_launch")
+    async def recover_then_succeed(step: JobStep) -> None:
+        calls_before_second_admit.extend(row.calls)
+        row.launch_error = None
+        await original(step)
+
+    row.recover_launch = recover_then_succeed  # type: ignore[method-assign]
+    result, _ = await _run(row)
+    assert result == "done"
+    assert calls_before_second_admit == ["bind", "mark_waiting", "launch"]
+    assert row.calls.count("launch") == 2
+
+
+async def test_a_chain_that_does_not_own_the_row_does_nothing() -> None:
+    row = FakeRow(Phase.ADMIT, owner="another-chain")
+    result, _ = await _run(row)
+    assert result == "stale"
+    assert row.calls == ["bind"]
+
+
+async def test_a_backoff_row_sleeps_until_not_before_then_waits_for_capacity() -> None:
+    row = FakeRow(Phase.WAIT)
+
+    @activity.defn(name="job_state")
+    async def state(step: JobStep) -> JobState:
+        info = activity.info()
+        if row.phase is Phase.WAIT:
+            if row.not_before is None:
+                row.not_before = info.current_attempt_scheduled_time + timedelta(
+                    hours=1
+                )
+            elif info.current_attempt_scheduled_time >= row.not_before:
+                row.phase = Phase.ADMIT
+        return JobState(row.phase, row.not_before)
+
+    row.state = state  # type: ignore[method-assign]
+    result, _ = await _run(row)
+    assert result == "done"
+    assert row.calls[:2] == ["bind", "mark_waiting"]
+
+
+async def test_a_step_that_leaves_the_row_unchanged_is_retried_after_a_pause() -> None:
+    row = FakeRow(Phase.TERMINALIZE)
+    row.stuck["terminalize"] = 2
+    result, _ = await _run(row, JobInput(job_id=str(uuid4()), retry_seconds=5))
+    assert result == "done"
+    assert row.calls == ["bind", "terminalize", "terminalize", "terminalize", "finish"]
+
+
+async def test_cancellation_is_one_step_then_done() -> None:
+    row = FakeRow(Phase.CANCEL)
+    await _run(row)
+    assert row.calls == ["bind", "cancel", "finish"]
+
+
+async def test_an_image_hold_is_prepared_before_the_row_waits_for_capacity() -> None:
+    row = FakeRow(Phase.PREPARE)
+    await _run(row)
+    assert row.calls[:3] == ["bind", "prepare", "mark_waiting"]
+
+
+async def test_a_launch_failure_carrying_a_credential_never_reaches_history() -> None:
+    assert scrub(CANARY) != CANARY
+    row = FakeRow(Phase.ADMIT)
+    row.launch_error = f"provider said: bad key {CANARY}"
+    original = row.recover_launch
+
+    @activity.defn(name="job_recover_launch")
+    async def recover_then_succeed(step: JobStep) -> None:
+        row.launch_error = None
+        await original(step)
+
+    row.recover_launch = recover_then_succeed  # type: ignore[method-assign]
+    _, history = await _run(row)
+    assert "provider said: bad key" in history
+    assert CANARY not in history
+
+
+async def test_the_boundary_scrubs_the_message_and_drops_the_cause() -> None:
+    @boundary
+    async def leaky() -> None:
+        raise ValueError(f"token {CANARY}")
+
+    with pytest.raises(ApplicationError) as caught:
+        await leaky()
+    assert CANARY not in caught.value.message
+    assert caught.value.type == "ValueError"
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+
+
+class FakeDispatch:
+    def __init__(self) -> None:
+        self.passes: list[str] = []
+
+    @activity.defn(name="dispatch_start_workflows")
+    async def start_workflows(self) -> int:
+        self.passes.append("start")
+        return 0
+
+    @activity.defn(name="dispatch_deliver_cancellations")
+    async def deliver_cancellations(self) -> int:
+        self.passes.append("cancel")
+        return 0
+
+    @activity.defn(name="dispatch_admit")
+    async def admit(self) -> int:
+        self.passes.append("admit")
+        return 0
+
+
+async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> None:
+    fake = FakeDispatch()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dispatch-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow],
+            activities=[fake.start_workflows, fake.deliver_cancellations, fake.admit],
+        ):
+            handle = await env.client.start_workflow(
+                JobDispatcherWorkflow.run,
+                DispatcherInput(pass_seconds=30),
+                id=f"job-dispatcher-{uuid4()}",
+                task_queue=queue,
+            )
+            await env.sleep(timedelta(seconds=65))
+            await handle.signal(JobDispatcherWorkflow.wake)
+            await env.sleep(timedelta(seconds=1))
+            await handle.terminate()
+    assert len(fake.passes) >= 9
+    assert fake.passes[:3] == ["start", "cancel", "admit"]
+    assert all(
+        fake.passes[i : i + 3] == ["start", "cancel", "admit"]
+        for i in range(0, len(fake.passes) - 2, 3)
+    )
