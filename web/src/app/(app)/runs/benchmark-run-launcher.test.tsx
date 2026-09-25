@@ -1010,6 +1010,60 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  it("stops launching siblings once the launcher unmounts (Codex, PR 491 r9)", async () => {
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    let resolveFirst!: (group: RunGroup) => void;
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockResolvedValue(runGroup());
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const user = userEvent.setup();
+    const view = render(
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          datasetId={DATASET_ID}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: [task(1).id] }}
+          selectedTaskCount={1}
+          totalTaskCount={2}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(
+      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
+      "0.9.0",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    view.unmount();
+    await act(async () => resolveFirst(runGroup()));
+
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
   it("starts a new comparison when a sibling with a lost response is changed (Codex, PR 491 r8)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
