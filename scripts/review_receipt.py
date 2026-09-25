@@ -10,6 +10,8 @@ from pathlib import Path
 
 REVIEW_MODEL = "claude-opus-5-5"
 # P3 findings are suggestions; anything heavier is fixed and re-reviewed first.
+# Deliberately no waiver: a finding shown invalid gets an explanation comment at
+# the flagged code (CLAUDE.md Git rule 8), so the next review reads it and passes.
 BLOCKING = frozenset({"P0", "P1", "P2"})
 
 
