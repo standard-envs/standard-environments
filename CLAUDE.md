@@ -5,7 +5,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Code
 
 1. Match the surrounding code's naming, idiom and comment density.
-2. No comment or docstring body over 2 lines.
+2. No comment or docstring body over 2 lines, except a note of up to 4 lines where a review finding was shown invalid, saying why the code stands.
 3. State a fact once: add a row to the existing registry instead of another special case.
 4. If the next provider, CLI or grader would need a code edit, derive it from data the system already carries.
 5. Default to the narrowest, backwards-compatible value, and ship new controls hidden.
@@ -56,7 +56,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
    ```
    The report is the `result` field of the last event whose `type` is `result`.
 7. That review is its own `sr` session on Opus, not a delegated agent, so Agents rule 1 does not bind it.
-8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence and resolved, and nothing is parked in an unapplied-findings list.
+8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
 
 ## Agents
 
