@@ -16,6 +16,7 @@ from ge_core.lanes import (
     VM_LANES,
     WORKER_LOCAL_ENVIRONMENTS,
     QueueScope,
+    host_task_queue,
     lane,
     task_queue_for,
 )
@@ -67,9 +68,28 @@ def test_an_unknown_environment_is_refused() -> None:
 
 
 def test_host_lanes_run_on_this_hosts_queue_and_batch_lanes_share_one() -> None:
-    temporal = TemporalSettings(local_task_queue="ge-runs-local-beast")
-    assert task_queue_for("docker", temporal) == "ge-runs-local-beast"
-    assert task_queue_for("gke", temporal) == "ge-runs-local-beast"
-    assert task_queue_for("gcpbatch", temporal) == "ge-runs"
-    assert task_queue_for("awsbatch", temporal) == "ge-runs"
-    assert task_queue_for("docker", TemporalSettings()).startswith("ge-runs-local-")
+    temporal = TemporalSettings()
+    host = "ge-runs-local-beast"
+    assert task_queue_for("docker", temporal, host) == host
+    assert task_queue_for("gke", temporal, host) == host
+    assert task_queue_for("gcpbatch", temporal, host) == "ge-runs"
+    assert task_queue_for("awsbatch", temporal, host) == "ge-runs"
+
+
+def test_the_host_queue_follows_the_work_dir_not_the_hostname(
+    tmp_path, monkeypatch
+) -> None:
+    """A laptop's hostname follows its network; a queue named after it strands
+    every docker job the moment the next start polls a different name."""
+    import socket
+
+    temporal = TemporalSettings()
+    monkeypatch.setattr(socket, "gethostname", lambda: "cafe-wifi")
+    first = host_task_queue(temporal, tmp_path / "work")
+    monkeypatch.setattr(socket, "gethostname", lambda: "home-wifi")
+
+    assert host_task_queue(temporal, tmp_path / "work") == first
+    assert first.startswith("ge-runs-local-")
+    assert host_task_queue(temporal, tmp_path / "other") != first
+    pinned = TemporalSettings(local_task_queue="ge-runs-local-beast")
+    assert host_task_queue(pinned, tmp_path / "work") == "ge-runs-local-beast"

@@ -20,6 +20,9 @@ from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import ensure_schedules, housekeeping
 from ge_worker.settings import WorkerSettings
 
+#: The host queue a test worker resolved at startup.
+HOST_QUEUE = "ge-runs-local-test"
+
 
 @pytest.fixture
 async def temporal() -> AsyncIterator[WorkflowEnvironment]:
@@ -126,7 +129,9 @@ async def test_orphan_reconcile_releases_only_rows_whose_workflow_is_gone(
             id=job_workflow_id(live.job_id),
             task_queue="orphan-test",
         )
-        activities = JobActivities(service, temporal.client, TemporalSettings())
+        activities = JobActivities(
+            service, temporal.client, TemporalSettings(), host_queue=HOST_QUEUE
+        )
 
         released = await activities.reconcile_orphans()
 

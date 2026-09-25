@@ -221,7 +221,7 @@ class TemporalSettings(BaseModel):
     run_task_queue: str = "ge-runs"
     #: Dispatcher and scheduled activities; served by exactly one process.
     control_task_queue: str = "ge-runs-control"
-    #: Host-lane jobs' queue on this host; unset derives `ge-runs-local-<hostname>`.
+    #: Host-lane jobs' queue on this host; unset derives one kept in the work dir.
     local_task_queue: str | None = None
     dataset_task_queue: str = "ge-dataset-publish"
     # Off by default: auto image publish runs a dataset's build.sh on the build

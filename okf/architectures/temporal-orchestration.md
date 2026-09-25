@@ -101,10 +101,13 @@ step moves to another process.
 | Queue | Carries | Served by |
 |---|---|---|
 | `ge-runs` | workflows and activities for `shared` lanes (gcpbatch, awsbatch) | any worker |
-| `ge-runs-local-<host>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
+| `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
 | `ge-runs-control` | dispatcher, housekeeping workflows and their activities | one process (instance lock) |
 
-`ge_core.lanes.task_queue_for` derives the queue from the lane row, and
+`ge_core.lanes.task_queue_for` derives the queue from the lane row. The host
+queue's `<id>` is made once and kept in `<runner_work_dir>/.host-queue-id`, so a
+hostname change never strands a docker job; `GE_TEMPORAL__LOCAL_TASK_QUEUE`
+overrides it.
 `WorkerSettings.serves` picks which queues a process polls.
 
 ## Schedules

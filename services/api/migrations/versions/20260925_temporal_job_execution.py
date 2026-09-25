@@ -93,7 +93,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     for column in _RETIRED:
         op.add_column("job_submissions", column.copy())
-    # The holds come back from the wait reason; ownership is re-taken by leases.
+    # The holds come back from the wait reason and the org they were keyed on.
     op.execute(
         "UPDATE job_submissions SET sandbox_preflight_pending_at = now() "
         "WHERE wait_reason = 'sandbox_preflight'"
@@ -122,6 +122,14 @@ def downgrade() -> None:
         "pending_image_publish_dataset = h.org, "
         "pending_image_publish_deadline_at = j.submitted_at + interval '45 minutes' "
         f"FROM ({held}) AS h WHERE h.job_id = j.job_id"
+    )
+    # An admitted reservation with no handle comes back only through an expired
+    # lease (main's `reclaim_expired`); corpus rows are `external` and stay put.
+    op.execute(
+        "UPDATE job_submissions SET lease_token = gen_random_uuid(), "
+        "lease_expires_at = now() WHERE orchestration = 'temporal' "
+        "AND status = 'running'::run_status AND external_ref IS NULL "
+        "AND terminal_status IS NULL AND cancel_requested_at IS NULL"
     )
     op.drop_index("ix_job_submissions_needs_workflow", table_name="job_submissions")
     op.drop_constraint(

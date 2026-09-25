@@ -207,16 +207,41 @@ async def test_an_empty_kind_list_is_refused_before_any_lock(
     assert not (tmp_path / ".worker-locks").exists()
 
 
-def test_only_the_host_and_control_queues_are_locked() -> None:
+def test_only_the_host_and_control_queues_are_locked(tmp_path: Path) -> None:
     from ge_worker.settings import WorkerSettings
 
     temporal = TemporalSettings(local_task_queue="ge-runs-local-beast")
-    queues = worker_main.served_queues(WorkerSettings(), temporal)
+    queues = worker_main.served_queues(WorkerSettings(), temporal, tmp_path)
     assert queues == {
         "shared": "ge-runs",
         "host": "ge-runs-local-beast",
         "control": "ge-runs-control",
     }
-    assert worker_main.served_queues(WorkerSettings(serves=["shared"]), temporal) == {
-        "shared": "ge-runs"
-    }
+    assert worker_main.served_queues(
+        WorkerSettings(serves=["shared"]), temporal, tmp_path
+    ) == {"shared": "ge-runs"}
+
+
+@pytest.mark.parametrize("scope", ["control", "host"])
+def test_a_stop_lets_in_flight_steps_finish_for_one_heartbeat(
+    monkeypatch, scope: str
+) -> None:
+    """A launch or build cancelled mid-step is recovered with its attempt spent."""
+    from datetime import timedelta
+
+    from ge_core.config import TemporalSettings as Temporal
+    from ge_worker.activities import JobActivities
+    from ge_worker.settings import WorkerSettings
+
+    built: list[dict] = []
+
+    def worker(client, **kwargs):
+        built.append(kwargs)
+
+    monkeypatch.setattr(worker_main, "Worker", worker)
+    settings = WorkerSettings(activity_heartbeat_seconds=45)
+    activities = JobActivities(object(), object(), Temporal(), host_queue="q")  # type: ignore[arg-type]
+
+    worker_main._worker(object(), scope, "q", activities, settings)  # type: ignore[arg-type]
+
+    assert built[0]["graceful_shutdown_timeout"] == timedelta(seconds=45)

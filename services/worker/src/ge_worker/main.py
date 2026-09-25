@@ -14,6 +14,8 @@ import contextlib
 import logging
 import signal
 from collections.abc import Callable, Mapping, Sequence
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from temporalio.client import Client
@@ -66,7 +68,7 @@ async def run() -> None:
     if not settings.kinds:
         raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
     temporal = get_settings().temporal
-    queues = served_queues(settings, temporal)
+    queues = served_queues(settings, temporal, get_settings().runner_work_dir)
     # Before any database work: a second process on one host queue races the
     # first on its output trees, and one on control on Studio loads.
     locks = acquire_instance_locks(
@@ -95,7 +97,12 @@ async def run() -> None:
     set_dispatcher_waker(
         TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher
     )
-    activities = JobActivities(service, client, temporal)
+    activities = JobActivities(
+        service,
+        client,
+        temporal,
+        host_queue=host_task_queue(temporal, get_settings().runner_work_dir),
+    )
     workers = [
         _worker(client, scope, queue, activities, settings)
         for scope, queue in queues.items()
@@ -143,11 +150,11 @@ def database_settings(settings: WorkerSettings, api: ApiSettings) -> ApiSettings
 
 
 def served_queues(
-    settings: WorkerSettings, temporal: TemporalSettings
+    settings: WorkerSettings, temporal: TemporalSettings, work_dir: Path
 ) -> dict[str, str]:
     names = {
         "shared": temporal.run_task_queue,
-        "host": host_task_queue(temporal),
+        "host": host_task_queue(temporal, work_dir),
         "control": temporal.control_task_queue,
     }
     return {scope: names[scope] for scope in settings.serves}
@@ -173,12 +180,15 @@ def _worker(
     settings: WorkerSettings,
 ) -> Worker:
     job, control = split_activities(activities.all())
+    # A stop lets a launch or build in flight finish; a poll loop is cancelled after.
+    grace = timedelta(seconds=settings.activity_heartbeat_seconds)
     if scope == "control":
         return Worker(
             client,
             task_queue=queue,
             workflows=[JobDispatcherWorkflow, HousekeepingWorkflow],
             activities=control,
+            graceful_shutdown_timeout=grace,
         )
     return Worker(
         client,
@@ -186,6 +196,7 @@ def _worker(
         workflows=[JobWorkflow],
         activities=job,
         max_concurrent_activities=settings.max_concurrent_activities,
+        graceful_shutdown_timeout=grace,
     )
 
 

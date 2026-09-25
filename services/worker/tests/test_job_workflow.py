@@ -25,6 +25,9 @@ from ge_worker.workflows.payloads import (
 
 CANARY = "sk-ant-api03-" + "Q7" * 24
 
+#: The host queue a test worker resolved at startup.
+HOST_QUEUE = "ge-runs-local-test"
+
 
 class FakeRow:
     """One `job_submissions` row, moved the way each real step moves it."""
@@ -360,7 +363,9 @@ async def test_a_failed_wake_logs_only_scrubbed_text(caplog) -> None:
         def get_workflow_handle(self, workflow_id: str) -> Handle:
             return Handle()
 
-    activities = JobActivities(object(), Client(), TemporalSettings())  # type: ignore[arg-type]
+    activities = JobActivities(
+        object(), Client(), TemporalSettings(), host_queue=HOST_QUEUE
+    )  # type: ignore[arg-type]
 
     with caplog.at_level("WARNING", logger="ge_worker.activities"):
         assert await activities._wake([uuid4()]) == 0
@@ -417,7 +422,9 @@ async def test_a_pass_signals_rows_in_parallel_up_to_its_bound() -> None:
         def get_workflow_handle(self, workflow_id: str) -> Handle:
             return Handle()
 
-    activities = JobActivities(object(), Client(), TemporalSettings())  # type: ignore[arg-type]
+    activities = JobActivities(
+        object(), Client(), TemporalSettings(), host_queue=HOST_QUEUE
+    )  # type: ignore[arg-type]
 
     assert await activities._wake([uuid4() for _ in range(FAN_OUT * 2)]) == FAN_OUT * 2
     assert peak == FAN_OUT

@@ -76,6 +76,9 @@ from ge_worker.service import JobService, PollOutcome
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import claim, drive, launch_next
 
+#: The host queue a test worker resolved at startup.
+HOST_QUEUE = "ge-runs-local-test"
+
 
 class FakeRunner:
     """A `JobRunner` we can step through deliberately.
@@ -2466,10 +2469,62 @@ async def test_the_start_pass_restarts_a_recovered_result(
         async def start_workflow(self, workflow, request, *, id, **_) -> None:
             started.append(id)
 
-    activities = JobActivities(service, Client(), TemporalSettings())  # type: ignore[arg-type]
+    activities = JobActivities(
+        service, Client(), TemporalSettings(), host_queue=HOST_QUEUE
+    )  # type: ignore[arg-type]
 
     assert await ActivityEnvironment().run(activities.start_workflows) == 1
     assert started == [f"job-{job.job_id}"]
+
+
+async def test_cancellations_are_delivered_only_to_owned_rows_not_yet_cancelling(
+    session, users, runner, worker_settings, caplog
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+    from temporalio.testing import ActivityEnvironment
+
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+    from ge_worker.testing import bind_all
+
+    service = make_service(session, runner, worker_settings)
+    jobs = [
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+        for _ in range(4)
+    ]
+    await bind_all(service)
+    wanted, started, finished, gone = jobs
+    now = datetime.now(UTC)
+    for job in jobs:
+        job.cancel_requested_at = now
+    started.cancellation_started_at = now
+    finished.status = RunStatus.SUCCEEDED
+    await session.commit()
+    signalled: list[str] = []
+
+    class Handle:
+        def __init__(self, workflow_id: str) -> None:
+            self.workflow_id = workflow_id
+
+        async def signal(self, name: str) -> None:
+            if self.workflow_id == f"job-{gone.job_id}":
+                raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
+            signalled.append(self.workflow_id)
+
+    class Client:
+        def get_workflow_handle(self, workflow_id: str) -> Handle:
+            return Handle(workflow_id)
+
+    activities = JobActivities(
+        service, Client(), TemporalSettings(), host_queue=HOST_QUEUE
+    )  # type: ignore[arg-type]
+
+    with caplog.at_level("WARNING", logger="ge_worker.activities"):
+        woken = await ActivityEnvironment().run(activities.deliver_cancellations)
+
+    assert woken == 1
+    assert signalled == [f"job-{wanted.job_id}"]
+    assert "wake job-" not in caplog.text
 
 
 async def test_orphan_reconcile_pages_through_every_owned_row(
@@ -2496,7 +2551,9 @@ async def test_orphan_reconcile_pages_through_every_owned_row(
             return Gone()
 
     monkeypatch.setattr(activities_module, "_PASS_LIMIT", 1)
-    activities = JobActivities(service, Client(), TemporalSettings())  # type: ignore[arg-type]
+    activities = JobActivities(
+        service, Client(), TemporalSettings(), host_queue=HOST_QUEUE
+    )  # type: ignore[arg-type]
 
     assert await activities.reconcile_orphans() == len(owners)
     rows = await session.scalars(

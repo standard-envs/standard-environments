@@ -4374,3 +4374,64 @@ def test_temporal_job_execution_downgrade_refuses_a_hold_it_cannot_rebuild(
                 {"job_id": orphan},
             )
         engine.dispose()
+
+
+def test_temporal_job_execution_downgrade_returns_admitted_reservations_to_leases(
+    migrated_database: str,
+) -> None:
+    """Main's worker reclaims a RUNNING row with no handle only through an expired
+    lease; an `external` corpus row (never launched) must stay untouched."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    admitted, corpus = uuid4(), uuid4()
+    insert = sa.text(
+        "INSERT INTO job_submissions (job_id, kind, status, environment, "
+        "harbor_job_config, attempts, orchestration, workflow_run_id) VALUES "
+        "(:job_id, 'harbor_run', 'running'::run_status, 'gcpbatch', '{}', "
+        ":attempts, :orchestration, :owner)"
+    )
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                insert,
+                {
+                    "job_id": admitted,
+                    "attempts": 1,
+                    "orchestration": "temporal",
+                    "owner": "run-1",
+                },
+            )
+            connection.execute(
+                insert,
+                {
+                    "job_id": corpus,
+                    "attempts": 0,
+                    "orchestration": "external",
+                    "owner": None,
+                },
+            )
+        command.downgrade(config, "63a252230ed3")
+
+        with engine.connect() as connection:
+            leases = {
+                row.job_id: row
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT job_id, lease_token, lease_expires_at "
+                        "FROM job_submissions WHERE job_id IN (:a, :b)"
+                    ),
+                    {"a": admitted, "b": corpus},
+                )
+            }
+        assert leases[admitted].lease_token is not None
+        assert leases[admitted].lease_expires_at is not None
+        assert leases[corpus].lease_token is None
+        assert leases[corpus].lease_expires_at is None
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id IN (:a, :b)"),
+                {"a": admitted, "b": corpus},
+            )
+        engine.dispose()

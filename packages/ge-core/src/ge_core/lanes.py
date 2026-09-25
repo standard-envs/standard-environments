@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-import socket
+import contextlib
+import os
+import uuid
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 from ge_core.config import RunnerEnvironment, TemporalSettings
 
@@ -52,15 +55,30 @@ def lane(environment: str) -> LaneSpec:
         raise KeyError(f"no lane is registered for {environment!r}") from None
 
 
-def task_queue_for(environment: str, temporal: TemporalSettings) -> str:
+def task_queue_for(
+    environment: str, temporal: TemporalSettings, host_queue: str
+) -> str:
     """Where a job's workflow and activities run: its host's queue or the shared one."""
     if lane(environment).queue_scope is QueueScope.SHARED:
         return temporal.run_task_queue
-    return host_task_queue(temporal)
+    return host_queue
 
 
-def host_task_queue(temporal: TemporalSettings) -> str:
-    return temporal.local_task_queue or f"ge-runs-local-{socket.gethostname()}"
+def host_task_queue(temporal: TemporalSettings, work_dir: Path) -> str:
+    """Named for the work dir that holds a host lane's handles and output trees, so a
+    hostname change never moves the queue; the id is made once and kept there."""
+    if temporal.local_task_queue:
+        return temporal.local_task_queue
+    marker = work_dir / ".host-queue-id"
+    if not marker.exists():
+        work_dir.mkdir(parents=True, exist_ok=True)
+        draft = work_dir / f".host-queue-id.{uuid.uuid4().hex}"
+        draft.write_text(uuid.uuid4().hex[:12])
+        # A link never exposes a half-written id, and only the first one lands.
+        with contextlib.suppress(FileExistsError):
+            os.link(draft, marker)
+        draft.unlink()
+    return f"ge-runs-local-{marker.read_text().strip()}"
 
 
 #: Lanes whose Harbor process runs on this worker.

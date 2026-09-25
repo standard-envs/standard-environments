@@ -214,7 +214,7 @@ uv run python -m ge_worker.main
 ```
 
 It serves the task queues in `GE_WORKER_SERVES` (default all three: `ge-runs`,
-`ge-runs-local-<host>`, `ge-runs-control`) on `GE_TEMPORAL__ENDPOINT` and
+`ge-runs-local-<id>` named by `<runner_work_dir>/.host-queue-id`, `ge-runs-control`) on `GE_TEMPORAL__ENDPOINT` and
 namespace, and on the control queue it creates or updates the Schedules and
 starts the dispatcher. Before polling any queue it checks schema currency and
 verifier image parity, and takes an instance lock per exclusive queue.
@@ -286,8 +286,9 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
 ## Recovery and diagnosis
 
 - A dead worker's step moves to another process after its heartbeat timeout
-  (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120). SIGTERM stops polling;
-  Harbor children and Batch VMs keep running, and the next worker's workflow
+  (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120). SIGTERM stops polling
+  and gives a step in flight one heartbeat timeout to finish; Harbor children and
+  Batch VMs keep running, and the next worker's workflow
   adopts them. A launch interrupted before its handle is recorded goes through
   `job_recover_launch`: it adopts a local handle, waits while the runtime may
   be live, fails an exhausted row, or returns the row to the queue.
@@ -341,16 +342,12 @@ Rollback:
 1. Stop the new worker; `alembic downgrade 63a252230ed3`.
 2. `temporal workflow terminate --query "ExecutionStatus='Running'"` and pause
    every Schedule (`temporal schedule toggle --pause`).
-3. Return reservations the new code admitted but never launched to the old
-   reclaim path, then start the old worker:
-   ```sql
-   UPDATE job_submissions SET lease_token = gen_random_uuid(), lease_expires_at = now()
-   WHERE status = 'running' AND external_ref IS NULL AND terminal_status IS NULL;
-   ```
-   The old `resume()` adopts RUNNING rows that have a handle; PENDING rows follow
-   the old lanes. The downgrade rebuilds a waiting job's
-   `pending_image_publish_*` hold from its task's or draft's org, so the old
-   worker keeps gating it, and refuses when a held row has neither.
+3. Start the old worker. The downgrade already returned reservations that were
+   admitted but never launched to the old reclaim path (an expired lease on each
+   `temporal` row RUNNING without a handle), and it rebuilt a waiting job's
+   `pending_image_publish_*` hold from its task's or draft's org, refusing when a
+   held row has neither. The old `resume()` adopts RUNNING rows that have a handle;
+   PENDING rows follow the old lanes.
 
 Both were rehearsed on a disposable copy of `ge-dev-pg` against the hosted
 server on 2026-09-25 (the PR carries the transcript).

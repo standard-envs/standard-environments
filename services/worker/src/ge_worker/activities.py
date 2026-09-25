@@ -109,11 +109,18 @@ async def heartbeating() -> AsyncIterator[None]:
 
 class JobActivities:
     def __init__(
-        self, service: JobService, client: Client, temporal: TemporalSettings
+        self,
+        service: JobService,
+        client: Client,
+        temporal: TemporalSettings,
+        *,
+        host_queue: str,
     ) -> None:
         self._service = service
         self._client = client
         self._temporal = temporal
+        #: This host's `ge_core.lanes.host_task_queue`, resolved once at startup.
+        self._host_queue = host_queue
 
     # -- one job's steps --------------------------------------------------------
 
@@ -201,7 +208,9 @@ class JobActivities:
                         heartbeat_seconds=self._service.heartbeat_seconds,
                     ),
                     id=job_workflow_id(job_id),
-                    task_queue=task_queue_for(environment, self._temporal),
+                    task_queue=task_queue_for(
+                        environment, self._temporal, self._host_queue
+                    ),
                     id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
                 )
             except (RPCError, KeyError) as exc:
