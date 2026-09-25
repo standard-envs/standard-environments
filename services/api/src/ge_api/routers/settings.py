@@ -521,34 +521,36 @@ async def update_user_credential(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=unusable_reason(credential, CredentialHealth.REVOKED),
             )
-        _refuse_disabled_byok(credential.provider, services)
         salt = services.settings.secrets.fingerprint_salt
-        with _material_refusals():
-            require_credential_shape(body.secret)
-            await reject_duplicate_credential(
-                session,
-                user_id=principal.user_id,
-                provider=credential.provider,
-                secret=body.secret,
-                salt=salt,
-                excluding=credential_id,
-            )
-            await _validate_registration_material(
-                user_id=principal.user_id,
-                provider=credential.provider,
-                kind=credential.kind,
-                secret=body.secret,
-                salt=salt,
-                store=services.secrets,
-            )
-            credential, replaced = await replace_credential_secret(
-                session,
-                services.secrets,
-                credential_id=credential_id,
-                user_id=principal.user_id,
-                secret=body.secret,
-                salt=salt,
-            )
+        # The stored secret again changes nothing; skip the replacement-only checks.
+        if fingerprint(body.secret, salt=salt) != credential.fingerprint:
+            _refuse_disabled_byok(credential.provider, services)
+            with _material_refusals():
+                require_credential_shape(body.secret)
+                await reject_duplicate_credential(
+                    session,
+                    user_id=principal.user_id,
+                    provider=credential.provider,
+                    secret=body.secret,
+                    salt=salt,
+                    excluding=credential_id,
+                )
+                await _validate_registration_material(
+                    user_id=principal.user_id,
+                    provider=credential.provider,
+                    kind=credential.kind,
+                    secret=body.secret,
+                    salt=salt,
+                    store=services.secrets,
+                )
+                credential, replaced = await replace_credential_secret(
+                    session,
+                    services.secrets,
+                    credential_id=credential_id,
+                    user_id=principal.user_id,
+                    secret=body.secret,
+                    salt=salt,
+                )
     if body.label is not None:
         credential = await rename_credential(
             session,

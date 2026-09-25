@@ -5436,6 +5436,40 @@ async def test_patch_refuses_a_gateway_secret_while_byok_is_disabled(
     assert renamed.status_code == 200, renamed.text
 
 
+async def test_patch_resubmitting_the_stored_secret_skips_replacement_checks(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same key again changes nothing, so neither the rollout switch nor a
+    provider probe may refuse it, or the rename sent with it (Codex P2)."""
+    headers = as_user(users["contributor"])
+    seen = await _accept_probe(monkeypatch)
+    secret = "ci-key-resubmitted-unchanged-Qz4_Mw7"
+    before = await _cheaperinference(client, headers, secret)
+    enabled = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        enabled,
+        settings=enabled.settings.model_copy(
+            update={"cheaperinference_byok_enabled": False}
+        ),
+    )
+    try:
+        resubmitted = await client.patch(
+            f"/settings/credentials/{before['credential_id']}",
+            json={"secret": secret, "label": "renamed alongside"},
+            headers=headers,
+        )
+    finally:
+        api_app.state.services = enabled
+
+    assert resubmitted.status_code == 200, resubmitted.text
+    assert resubmitted.json()["label"] == "renamed alongside"
+    assert resubmitted.json()["fingerprint"] == before["fingerprint"]
+    assert seen == [secret]
+
+
 async def test_patch_refuses_a_revoked_credential_before_any_provider_call(
     client: httpx.AsyncClient,
     users: dict[str, str],
