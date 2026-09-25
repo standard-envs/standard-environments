@@ -52,7 +52,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
 6. Before a branch's first push, a headless Claude Code session reviews it with `/compound-engineering:ce-code-review` on Opus 5.5, and the branch is fixed and re-reviewed until only suggestions remain; the pre-push hook refuses a first push without that commit's receipt, and a Codex session produces its receipt with the same command:
    ```
-   git diff --quiet HEAD && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --model claude-opus-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
+   test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --model claude-opus-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
    The report is the `result` field of the last event whose `type` is `result`; a dirty tree gets no receipt.
 7. That review is its own headless session, not a delegated agent, so Agents rule 1 does not bind it; after the last pass the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.

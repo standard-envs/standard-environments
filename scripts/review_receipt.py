@@ -1,6 +1,6 @@
 """Whether a ce-code-review receipt clears a branch's first push (CLAUDE.md Git rule 6).
 
-Usage: review_receipt.py <receipt.json> <pushed-sha>; exits 1 with the reason."""
+Usage: review_receipt.py <receipt.json> <pushed-sha> <merge-base>; exits 1 with why."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ import sys
 from pathlib import Path
 
 REVIEW_MODEL = "claude-opus-5-5"
-# P3 findings are suggestions; anything heavier is fixed and re-reviewed first.
-# Deliberately no waiver: a finding shown invalid gets an explanation comment at
-# the flagged code (CLAUDE.md Git rule 8), so the next review reads it and passes.
+# P3 findings are suggestions; no waiver: an invalid finding gets a note at the
+# flagged code instead (CLAUDE.md Git rule 8), so the next review passes it.
 BLOCKING = frozenset({"P0", "P1", "P2"})
+READY = frozenset({"Ready to merge", "Ready with fixes"})
 
 
-def refusal(receipt: Path, sha: str) -> str | None:
+def refusal(receipt: Path, sha: str, base: str) -> str | None:
     try:
         data = json.loads(receipt.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -35,14 +35,20 @@ def refusal(receipt: Path, sha: str) -> str | None:
         return "the review report is not JSON"
     if not isinstance(report, dict) or report.get("status") != "complete":
         return "the review did not complete"
-    head = str((report.get("scope") or {}).get("head_sha") or "")
-    if not head or not sha.startswith(head) and not head.startswith(sha):
+    scope = report.get("scope") or {}
+    head = str(scope.get("head_sha") or "")
+    if head != sha:
         return f"the review covers {head or 'no commit'}, not {sha}"
-    if report.get("verdict") == "Not ready":
-        return "the review verdict is Not ready"
+    if not base or str(scope.get("base") or "") != base:
+        return f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
+    if report.get("verdict") not in READY:
+        return f"the review verdict is {report.get('verdict')!r}"
+    findings = report.get("findings")
+    if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
+        return "the review report has no findings list"
     blocking = [
         f
-        for f in report.get("findings") or []
+        for f in findings
         if f.get("severity") in BLOCKING and not f.get("pre_existing")
     ]
     if blocking:
@@ -51,10 +57,10 @@ def refusal(receipt: Path, sha: str) -> str | None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2
-    reason = refusal(Path(argv[1]), argv[2])
+    reason = refusal(Path(argv[1]), argv[2], argv[3])
     if reason is None:
         return 0
     print(f"pre-push: {reason}", file=sys.stderr)

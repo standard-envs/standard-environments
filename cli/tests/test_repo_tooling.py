@@ -184,6 +184,7 @@ def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite:
 
 def _review_receipt(
     head: str,
+    base: str = "0" * 40,
     *,
     verdict: str = "Ready to merge",
     findings: tuple[dict, ...] = (),
@@ -196,7 +197,7 @@ def _review_receipt(
     report = {
         "status": status,
         "verdict": verdict,
-        "scope": {"base": "0" * 40, "head_sha": head},
+        "scope": {"base": base, "head_sha": head},
         "findings": list(findings),
     }
     return json.dumps(
@@ -242,7 +243,7 @@ def _hook_make_calls_for_change(
     fail_command: str | None = None,
     overlap_during: str | None = None,
     crash_hook: bool = False,
-    review_receipt: Callable[[str], str] | None = _review_receipt,
+    review_receipt: Callable[[str, str], str] | None = _review_receipt,
     remote_ref: str = "refs/heads/topic",
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
@@ -360,7 +361,15 @@ def _hook_make_calls_for_change(
             ["git", "rev-parse", "--short", head], cwd=repo, text=True
         ).strip()
         (repo / ".review").mkdir(exist_ok=True)
-        (repo / ".review" / f"{short}.json").write_text(review_receipt(head))
+        merge_base = subprocess.run(
+            ["git", "merge-base", head, "refs/remotes/origin/main"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        (repo / ".review" / f"{short}.json").write_text(
+            review_receipt(head, merge_base)
+        )
     update = f"refs/heads/topic {head} {remote_ref} {previous}\n"
     if second_head is not None:
         update += f"refs/heads/other {second_head} refs/heads/other {head}\n"
@@ -799,14 +808,15 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     )
 
 
-def test_pre_push_unmapped_path_reports_ci_coverage_without_forcing_full_gate(
+def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
     tmp_path: Path,
 ):
     calls, output = _hook_make_calls_for_change(
         tmp_path, "new-surface/input.data", capture_all=True
     )
     assert calls == ["make <contracts> <lint>"]
-    assert "complete behavioral coverage runs in CI" in output
+    assert "no test surface for ['new-surface/input.data']" in output
+    assert "runs in CI" not in output
 
 
 def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
@@ -1005,8 +1015,8 @@ def test_pre_push_refuses_a_first_push_whose_review_left_a_p1(tmp_path: Path):
         tmp_path,
         "services/api/src/ge_api/main.py",
         new_branch=True,
-        review_receipt=lambda head: _review_receipt(
-            head, verdict="Ready with fixes", findings=({"severity": "P1"},)
+        review_receipt=lambda head, base: _review_receipt(
+            head, base, verdict="Ready with fixes", findings=({"severity": "P1"},)
         ),
         expect_success=False,
     )
@@ -1061,20 +1071,30 @@ def _load_review_receipt():
 
 
 HEAD = "d" * 40
+BASE = "b" * 40
 
 
 @pytest.mark.parametrize(
     ("receipt", "reason"),
     [
         ("[]", "never finished"),
-        (_review_receipt(HEAD, subtype="error_max_turns"), "run failed"),
-        (_review_receipt(HEAD, status="failed"), "did not complete"),
-        (_review_receipt(HEAD, model="claude-sonnet-5"), "did not run on"),
-        (_review_receipt("e" * 40), "covers eeee"),
-        (_review_receipt(HEAD, verdict="Not ready"), "Not ready"),
+        (_review_receipt(HEAD, BASE, subtype="error_max_turns"), "run failed"),
+        (_review_receipt(HEAD, BASE, status="failed"), "did not complete"),
+        (_review_receipt(HEAD, BASE, model="claude-sonnet-5"), "did not run on"),
+        (_review_receipt("e" * 40, BASE), "covers eeee"),
+        (_review_receipt(HEAD[:9], BASE), "covers ddddddddd,"),
+        (_review_receipt(HEAD, "c" * 40), "is not the merge base"),
+        (_review_receipt(HEAD, BASE, verdict="Not ready"), "'Not ready'"),
+        (_review_receipt(HEAD, BASE, verdict="Looks fine"), "'Looks fine'"),
         (
-            _review_receipt(HEAD, findings=({"severity": "P2"},)),
+            _review_receipt(HEAD, BASE, findings=({"severity": "P2"},)),
             "1 P0-P2 finding(s) remain",
+        ),
+        (
+            _review_receipt(HEAD, BASE).replace(
+                '\\"findings\\": []', '\\"findings\\": null'
+            ),
+            "no findings list",
         ),
     ],
     ids=[
@@ -1083,8 +1103,12 @@ HEAD = "d" * 40
         "failed-status",
         "not-opus",
         "other-commit",
+        "abbreviated-head",
+        "other-base",
         "not-ready",
+        "unknown-verdict",
         "p2-left",
+        "no-findings-list",
     ],
 )
 def test_review_receipt_refuses_anything_short_of_a_clean_opus_review(
@@ -1093,7 +1117,7 @@ def test_review_receipt_refuses_anything_short_of_a_clean_opus_review(
     path = tmp_path / "receipt.json"
     path.write_text(receipt)
 
-    refused = _load_review_receipt().refusal(path, HEAD)
+    refused = _load_review_receipt().refusal(path, HEAD, BASE)
 
     assert refused is not None and reason in refused
 
@@ -1107,12 +1131,31 @@ def test_review_receipt_accepts_suggestions_and_failed_tool_calls(
     path.write_text(
         _review_receipt(
             HEAD,
+            BASE,
             verdict="Ready with fixes",
             findings=({"severity": "P3"}, {"severity": "P1", "pre_existing": True}),
         )
     )
 
-    assert _load_review_receipt().refusal(path, HEAD[:9]) is None
+    assert _load_review_receipt().refusal(path, HEAD, BASE) is None
+
+
+def test_review_receipt_refuses_when_the_merge_base_is_unknown(tmp_path: Path) -> None:
+    path = tmp_path / "receipt.json"
+    path.write_text(_review_receipt(HEAD, BASE))
+
+    refused = _load_review_receipt().refusal(path, HEAD, "")
+
+    assert refused is not None and "merge base" in refused
+
+
+def test_pre_push_runs_the_full_gate_for_unmapped_code(tmp_path: Path):
+    """Actions runs no tests, so code outside every surface cannot lean on CI."""
+    calls, output = _hook_make_calls_for_change(tmp_path, "newsvc/src/app.py")
+
+    assert calls == ["contracts check"]
+    assert "unmapped code" in output
+    assert "runs in CI" not in output
 
 
 def test_pre_push_does_not_ask_a_new_tag_for_a_review(tmp_path: Path):

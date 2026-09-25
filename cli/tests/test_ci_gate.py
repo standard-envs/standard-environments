@@ -191,6 +191,22 @@ def test_tests_run_only_on_dispatch_and_main_pushes_mark_the_merge() -> None:
     assert migrate.get("on", migrate.get(True))["workflow_run"]["workflows"] == ["CI"]
 
 
+def test_contracts_run_the_okf_checks_the_paused_lint_job_ran() -> None:
+    """With Actions tests paused, `make contracts` in the pre-push gate is where
+    OKF validation and the impact policy still run."""
+    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
+    recipe = recipe.partition("\n\n")[0]
+
+    assert (
+        "ge-okf validate okf/ --profile ge-graph --strict --external-root .notes"
+        in recipe
+    )
+    assert (
+        "ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main"
+        in recipe
+    )
+
+
 def run_aggregate(**overrides):
     step = workflow()["jobs"]["full-tests"]["steps"][0]
     values = (

@@ -23,6 +23,7 @@ WEB_SOURCE_TEST_SUFFIXES = (
     ".test.tsx",
 )
 ZERO_SHA = "0" * 40
+CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx"})
 
 
 def test_kind(path: str) -> str | None:
@@ -350,6 +351,12 @@ def execute(
 
 
 def execute_gate(paths: list[str], *, full: bool = False) -> None:
+    _, _, unknown = touched_surfaces(paths)
+    unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
+    if unmapped_code and not full:
+        # Actions runs no tests now, so code outside every surface gets the full gate.
+        print(f"pre-push: unmapped code {unmapped_code!r}; running the full gate")
+        full = True
     if full:
         print(
             "pre-push: running the optional full gate (make contracts check)",
@@ -363,11 +370,7 @@ def execute_gate(paths: list[str], *, full: bool = False) -> None:
         run(["make", *targets.split()])
     roots, web, unknown = touched_surfaces(paths)
     if unknown:
-        print(
-            "pre-push: unmapped paths; complete behavioral coverage runs in CI: "
-            + repr(unknown),
-            flush=True,
-        )
+        print(f"pre-push: no test surface for {unknown!r}", flush=True)
     if roots or web:
         surfaces = ", ".join(roots + (["web"] if web else []))
         print(

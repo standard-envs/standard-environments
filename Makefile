@@ -12,6 +12,8 @@ check-full: check
 
 contracts:
 	uv run --no-project --python 3.13 python scripts/check_dependency_policy.py
+	uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
+	uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main
 	uv lock --check
 	uv lock --project infra/litellm --check
 	uv run python services/api/scripts/export_openapi.py --check

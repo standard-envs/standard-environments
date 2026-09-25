@@ -7,7 +7,8 @@ case "${GE_PRE_PUSH_FULL-0}" in
 esac
 
 repo_root=$(git rev-parse --show-toplevel)
-# core.hooksPath shares this hook across worktrees; its checker ships beside it.
+# With an absolute core.hooksPath (as on the principal's clone) every worktree runs
+# this one hook, so its checker is found beside it rather than in the worktree.
 review_checker="$(cd "$(dirname "$0")/.." && pwd)/scripts/review_receipt.py"
 git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
 remote_name=${1:-origin}
@@ -53,7 +54,8 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   case $remote_ref in refs/heads/*) ;; *) continue ;; esac
   [ "$remote_sha" = "$zero_sha" ] && [ "$local_sha" != "$zero_sha" ] || continue
   receipt=".review/$(git rev-parse --short "$local_sha").json"
-  if ! python3 "$review_checker" "$receipt" "$local_sha"; then
+  base=$(git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true)
+  if ! python3 "$review_checker" "$receipt" "$local_sha" "$base"; then
     echo "pre-push: run the ce-code-review command in CLAUDE.md Git rule 6 on this commit" >&2
     exit 1
   fi
