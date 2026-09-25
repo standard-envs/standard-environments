@@ -10,7 +10,7 @@ tags:
   - database
   - migration
   - rollback
-timestamp: "2026-09-20T14:43:16Z"
+timestamp: "2026-09-25T22:00:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/README.md"
@@ -20,9 +20,9 @@ covers:
   - "infra/control-plane/scripts/**"
   - "infra/control-plane/dev/**"
 verified:
-  by: "terraform/1.16.0, PostgreSQL 18 clients, and shell guard tests"
-  at: "2026-09-04T18:20:00Z"
-  method: "2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  by: "controller"
+  at: "2026-09-25T22:00:00Z"
+  method: "Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -287,6 +287,8 @@ Stop if the connected database does not equal `SOURCE_DATABASE` in the record.
 Confirm both restored settings before restarting a source writer.
 
 ## 5. Switch to the runtime identity
+
+The hosted dev VM runs as this runtime account and reaches the database through its own Cloud SQL Auth Proxy socket ([hosted dev VM](hosted-dev-vm.md)).
 
 Stop the migrator proxy. Authenticate as the runtime service account and start
 a new proxy session. Generate only the runtime environment and use its

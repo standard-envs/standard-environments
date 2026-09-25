@@ -1,0 +1,96 @@
+---
+type: adr
+title: "ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM"
+description: "Friends sign in by invitation, the owner grants a dev role that stops short of platform spend, visitors browse benchmarks, and the control plane moves to one e2-medium VM."
+resource: "packages/ge-core/src/ge_core/ports/identity.py"
+tags:
+  - adr
+  - identity
+  - security
+  - hosting
+timestamp: "2026-09-25T22:00:00Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/ports/identity.py"
+  - "services/api/src/ge_api/services/platform_spend.py"
+  - "services/api/src/ge_api/services/user_roles.py"
+  - "services/api/src/ge_api/routers/people.py"
+  - "services/api/src/ge_api/deps.py"
+  - "web/src/lib/auth-config.ts"
+  - "web/src/lib/api-transport.ts"
+  - "infra/control-plane/dev/hosted_vm.tf"
+  - "infra/hosted-vm/compose.yaml"
+verified:
+  by: "controller"
+  at: "2026-09-25T22:00:00Z"
+  details: "Written with the invite-friends branch; each decision below names the code that carries it."
+  method: "Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
+  status: pass
+related:
+  - "okf/runbooks/workos-auth-foundation.md"
+  - "okf/runbooks/hosted-dev-vm.md"
+  - "okf/architectures/gcp-control-plane.md"
+depends_on:
+  - "okf/runbooks/workos-auth-foundation.md"
+---
+
+# ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM
+
+## Status
+
+Accepted.
+
+## Date
+
+2026-09-25
+
+## Context
+
+The owner wants to invite friends to try GE and to let the ones who contribute
+work at the owner's own operator level. Until now every account was either the
+owner (`admin`, the `dev-admin` fixture) or a `contributor`, and the control plane
+ran on the owner's laptop. The owner's model keys fund the platform gateway, so
+an operator-level friend must not be able to spend them.
+
+## Decision
+
+1. **Sign-in is WorkOS AuthKit, invite-only.** Email one-time code, Google and
+   GitHub are enabled on the WorkOS hosted page and sign-up is off, so only an
+   invitation creates an account. GE's `/auth/sign-in` is a plain page that says
+   so and continues to `/auth/start`, the PKCE handoff. GE still owns every role.
+2. **A `dev` role has the owner's admin reach but cannot spend the owner's platform keys.**
+   `Principal.is_admin` is true for `admin` and `dev`; `Principal.is_owner` is
+   true for `admin` only. Outside the laptop stack (`GE_ENVIRONMENT_NAME` other
+   than `local`), launching or retrying a platform-funded run, inviting people and
+   changing roles need `is_owner` (`services/platform_spend.py`, `deps.Owner`).
+   People in Settings moves accounts only between `contributor` and `dev`.
+3. **Visitors browse benchmarks without an account.** A request with no
+   credential resolves to no principal (`deps.OptionalUser`); a bad credential is
+   still 401. Only the dataset list, facets, detail and leaderboard, and runs of
+   completed, graded benchmark tasks answer a visitor. The web bridge forwards a
+   visitor's GET and HEAD with no identity and refuses every other method.
+4. **The control plane runs on one e2-medium Compute Engine VM.** Compose on
+   host networking runs the API, worker, orchestrator, Temporal dev server, the
+   Cloud SQL Auth Proxy and a deletion-sync loop; Caddy from Debian's packages
+   terminates TLS. Both images build on beast from digest-pinned bases mirrored
+   in Artifact Registry. The hosted API launches trials only on `gcpbatch`
+   (`RunnerSettings.allowed_lanes`).
+
+## Alternatives considered
+
+- **Open sign-up.** Rejected: the site is for invited friends.
+- **Cloud Run.** Rejected for cost: the worker and Temporal need always-on instances.
+- **A tunnel to beast.** Rejected so the site does not depend on one box.
+- **Granting `admin` to friends.** Rejected: `admin` would let them spend the
+  owner's platform keys and change roles.
+
+## Consequences
+
+- Friends' provider keys live in the file vault on the VM's data disk, which has
+  a daily snapshot schedule. Moving the vault to Secret Manager is later work.
+- While the VM is up the laptop runs no worker or orchestrator against the shared
+  database; two workers would race for claims.
+- The VM runs as the GE runtime account for the database, CAS and logs; Batch
+  submission keeps using the gcpbatch worker key from the vault.
+- The fingerprint salt stays at its default because the shared database's
+  stored fingerprints were made with it.

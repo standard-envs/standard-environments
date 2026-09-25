@@ -107,6 +107,7 @@ Immutable historical records of key engineering decisions:
 - [ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay](adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md)
 - [ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store](adrs/adr-0007-platform-gateway-on-cloud-run.md)
 - [ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform](adrs/adr-0008-platform-owned-subscription-refresh.md)
+- [ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM](adrs/adr-0010-invite-only-hosted-dev.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:
@@ -120,6 +121,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Isolated Worktree Dev Stack for Real Trials](runbooks/isolated-worktree-dev-stack.md)
 - [Runbook: Platform Gateway on Cloud Run](runbooks/platform-gateway-cloud-run.md)
 - [Runbook: GE Development Database Cloud SQL Cutover](runbooks/cloud-sql-database-cutover.md)
+- [Runbook: Hosted Dev VM for Invited Friends](runbooks/hosted-dev-vm.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:

@@ -11,11 +11,11 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
-timestamp: "2026-09-06T00:02:45.336756Z"
+timestamp: "2026-09-25T22:00:00Z"
 verified:
-  by: "process:source-inspection"
-  at: "2026-09-06T00:02:45.336756Z"
-  method: "Next.js configuration inspection and synthetic built-app auth regressions"
+  by: "controller"
+  at: "2026-09-25T22:00:00Z"
+  method: "Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
   status: pass
 ---
 

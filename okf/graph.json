@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T18:35:02.489349+00:00",
+    "extracted_at": "2026-09-27T19:03:47.175506+00:00",
     "root_path": ".",
-    "node_count": 396,
-    "edge_count": 939,
-    "density": 0.006003,
+    "node_count": 411,
+    "edge_count": 976,
+    "density": 0.005792,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -48,8 +48,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dc099bdfd2b3b390a3b482a0efd0515d83021123f66eb268f0966b2c0d11f565",
-        "word_count": 837,
+        "sha256": "38fb22e1706ec99fac119c00d5bcd3121b464eabfceffbecb3350c7f6f043f51",
+        "word_count": 857,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -244,12 +244,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-23T23:30:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "41cd93fe14d8d7c606d229b44365c57846c9cb8fd15a4d224f0f6e925293af25",
+        "sha256": "2f5aa97cca5844a08caac0843feea216fe8b464a4cf4abe6d3f437549950cc07",
         "word_count": 1285,
         "verified_count": 1
       }
@@ -273,12 +273,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-27T17:12:32Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "907024df4fcd0bf3a6bb09001555e23786d2c0c4eae6d52f1b2664f73c6abf04",
+        "sha256": "b9260f0812d1149f272e6d4a61acad3654e13acdded7d11dd72269262021a9ad",
         "word_count": 884,
         "verified_count": 1
       }
@@ -299,13 +299,39 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-27T17:12:32Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fa46193ca7245d46d6f9d65646bfd548e74e5df3be83a3f1c37a662a5bea0e58",
-        "word_count": 1119,
+        "sha256": "311a86512e7a851f4973b6978827fc9582179459a4c42136e1f6e6f917b28b6b",
+        "word_count": 1162,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "label": "ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM",
+      "concept_type": "adr",
+      "file_type": "okf_concept",
+      "domain": "adrs",
+      "source_file": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "status": "stable",
+      "tags": [
+        "adr",
+        "identity",
+        "security",
+        "hosting"
+      ],
+      "description": "Friends sign in by invitation, the owner grants a dev role that stops short of platform spend, visitors browse benchmarks, and the control plane moves to one e2-medium VM.",
+      "resource": "packages/ge-core/src/ge_core/ports/identity.py",
+      "timestamp": "2026-09-25T22:00:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "621cc91b4cfb2372a369a8f8bfc035cb6233adc8d408c19139daa4da2c869ae2",
+        "word_count": 475,
         "verified_count": 1
       }
     },
@@ -389,13 +415,13 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-24T15:00:00Z",
+      "timestamp": "2026-09-25T22:00:00Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ddd1f9657ab9b7b1a90251e6c053a22a15ab538b8000e0e30cca5202479812d9",
-        "word_count": 4947,
+        "sha256": "e35305690e995a8804c501e82c29f7df098c9c288fa5ba0a5e834caa9780b946",
+        "word_count": 5025,
         "verified_count": 1
       }
     },
@@ -415,13 +441,13 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-24T15:00:00Z",
+      "timestamp": "2026-09-25T22:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "64c11c8bd229894491f3ff648c6c5092f8a047618e481cd7bd23e3862833db54",
-        "word_count": 813,
+        "sha256": "7b7eebf2df55e6cdec101b1feff10bfd99665fcaa87a6c98264be40895ead7e9",
+        "word_count": 839,
         "verified_count": 1
       }
     },
@@ -441,13 +467,13 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-23T23:00:00Z",
+      "timestamp": "2026-09-25T22:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "50ceab78f333f6d763c2ead0a4f58b5459e97b3407b7b398d5497010cf46b581",
-        "word_count": 1888,
+        "sha256": "f1488c9b2ff8809959f4df8f17bb29dcbabf870418b9fbe075dd7632721667e4",
+        "word_count": 1962,
         "verified_count": 1
       }
     },
@@ -468,13 +494,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-23T23:30:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6850c02daa83ffa74684fab1534764907fdfb7b5c389a29937f86b8e725f257a",
-        "word_count": 2935,
+        "sha256": "05128816cf6b304339bd843ba2f5d268da1cf3ea394639d18f75d86d58cf0f20",
+        "word_count": 2997,
         "verified_count": 1
       }
     },
@@ -553,17 +579,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-24T03:00:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a1c93f743ebed2e2b8da30835e435a6f901be09ced85432557000105c66d38c2",
-        "word_count": 8647,
+        "sha256": "649be70fa83d5564b9057c0c8096a6e6bc7bfd6d217037d9c09e05f6ef14c172",
+        "word_count": 8675,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-24T03:00:00Z",
+          "at": "2026-09-27T19:30:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -586,13 +612,13 @@
       ],
       "description": "Host GE state and services on GCP without coupling the application database to LiteLLM or a developer laptop.",
       "resource": "infra/control-plane/README.md",
-      "timestamp": "2026-09-20T14:44:14Z",
+      "timestamp": "2026-09-25T22:00:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f780b8fd22a4dd50096e8e41296f800694081000acf70d3512d800f7ad36c1b1",
-        "word_count": 929,
+        "sha256": "a80d3d530c54aa8d358d418b34318b989f30d6333a813ada217b6cabce550ac5",
+        "word_count": 995,
         "verified_count": 1
       }
     },
@@ -615,12 +641,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-24T14:05:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2cb7950396e275e2afd7603d920d5a09967cec22ca927eff93cdf0b02cbe651c",
+        "sha256": "f97321c02edf8d296c0f16db5723367496f323b4be42b512c06806622446e8dc",
         "word_count": 3089,
         "verified_count": 1
       }
@@ -724,13 +750,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-27T17:43:22Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "776112d5c52111dc26717dc9731a269027b26006d06a30ce7e0214647598de14",
-        "word_count": 3395,
+        "sha256": "146880399a04f120a4c275f879cb6372ef413bfb3055ad521d35113f0c0674a3",
+        "word_count": 3504,
         "verified_count": 1
       }
     },
@@ -751,12 +777,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-24T22:50:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e9db047c775c6df050491dc2dd99eff18be0a696b19f0306483f369df557f0d1",
+        "sha256": "4b02030311f566d08be68a3bde05b7ba8407bcf28c8ff18bbf68e3335b22e666",
         "word_count": 6498,
         "verified_count": 1
       }
@@ -776,13 +802,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-25T13:40:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b67b895a12142cef29d2bee37299cc2a0834e1c50808df0c1f90f3a2bfccb409",
-        "word_count": 8161,
+        "sha256": "c5fe79a427ec2111d32e2a3d69229b864b25150f9354f334b6d75afc11606db0",
+        "word_count": 8296,
         "verified_count": 1
       }
     },
@@ -804,17 +830,17 @@
       ],
       "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
       "resource": null,
-      "timestamp": "2026-09-23T23:30:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2026-12-18T00:00:00-05:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7cc68857cf7363632a5287b9891cdc416a1414ad0f5b04c7ef27c63a7a1c8ecc",
-        "word_count": 7463,
+        "sha256": "996a730534c8081ff21f4cd4a8cfcad3635ce028450c1c33a60ee331ce616be7",
+        "word_count": 7566,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-23T23:30:00Z",
+          "at": "2026-09-27T19:30:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -867,12 +893,12 @@
       ],
       "description": "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue.",
       "resource": "services/orchestrator/src/ge_orchestrator/main.py",
-      "timestamp": "2026-09-10T01:10:00Z",
+      "timestamp": "2026-09-25T22:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d0fae54c46aec7357b2b9d180f24b769549e62c9f5e53bd187f2a90e2903bf89",
+        "sha256": "7bca304eaa99a5ee4c5b0452fdc60cd8040a8be29ca629aa0f0e9c03206a8819",
         "word_count": 305,
         "verified_count": 1
       }
@@ -895,13 +921,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-23T23:30:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "29777285d354e8e05d14e0b30ce177007b173d49d11181929bbc03497e395056",
-        "word_count": 3693,
+        "sha256": "7efc1751f034567ff006f66731a6b6332d662fdf7ee45de7b85b467eb9d7c982",
+        "word_count": 3759,
         "verified_count": 1
       }
     },
@@ -1005,13 +1031,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-24T15:00:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "618865c8e65956d1e729d85df0ac20bc93268ccafb928fa09dfb03c214107dd8",
-        "word_count": 2115,
+        "sha256": "0f857ccfa8486657867e3a386f20844a645da71d85efe03478bad7beb324ccea",
+        "word_count": 2166,
         "verified_count": 1
       }
     },
@@ -1531,13 +1557,13 @@
       ],
       "description": "Provision, rehearse, execute, verify, and roll back the offline transfer from the local GE PostgreSQL database to its dedicated Cloud SQL instance.",
       "resource": "infra/control-plane/scripts/migrate_ge_database.sh",
-      "timestamp": "2026-09-20T14:43:16Z",
+      "timestamp": "2026-09-25T22:00:00Z",
       "stale_after": "2026-10-04T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "58fbb456e7b89b14542888e065a08a3c846ac224f928af6dad26a37676e01164",
-        "word_count": 2158,
+        "sha256": "30b8bbae09f387a1a27c168dad34a6ee622406fda988c0d7fee50fa079432aa4",
+        "word_count": 2182,
         "verified_count": 1
       }
     },
@@ -1587,13 +1613,39 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate handles a run whose images are missing: refused for a non-admin or any other reason, held PENDING on the publish it starts for an admin (422).",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-23T16:16:37Z",
+      "timestamp": "2026-09-25T22:00:00Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3c7ed9db2ffda388262c762ee59a5e257d3324b22c2b546309fdaaa3d95fada7",
+        "sha256": "70220f8a46fb462c893a65f1362793b5c595d76e973db08ea06ba76683201c8f",
         "word_count": 2348,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/runbooks/hosted-dev-vm.md",
+      "label": "Runbook: Hosted Dev VM for Invited Friends",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/hosted-dev-vm.md",
+      "status": "draft",
+      "tags": [
+        "hosting",
+        "workos",
+        "operations",
+        "gcp"
+      ],
+      "description": "Build the two images on beast, apply the VM, bind the owner, and cut the shared control plane over from the laptop.",
+      "resource": "infra/control-plane/dev/hosted_vm.tf",
+      "timestamp": "2026-09-25T22:00:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "467c4588c6767bc339b0b398a151b36693c148b7326b3ba9ad7904057600a979",
+        "word_count": 464,
         "verified_count": 1
       }
     },
@@ -1616,12 +1668,12 @@
       ],
       "description": "Bring up a second API, web, and worker from a git worktree against the shared local database without colliding with the main checkout's stack, and clear the four runtime gaps that make the launcher look broken.",
       "resource": "web/next.config.ts",
-      "timestamp": "2026-09-06T00:02:45.336756Z",
+      "timestamp": "2026-09-25T22:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0485915e4027f007d77d5b20306035cd0ba9ba58df0ad6371ed9fca79535c7ea",
+        "sha256": "9ff4639a7b99e83e9fb935dd9d8e1698d7e15b9b08823bc7d0f8ea8b570fd80b",
         "word_count": 2456,
         "verified_count": 1
       }
@@ -1645,13 +1697,13 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-23T23:30:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c354065ad8c7ab1aa9a4f658a9e46d6a284838cf078156c5e3b465e32b6074e9",
-        "word_count": 2218,
+        "sha256": "33e626db9b99b8526cac9de165cfbb1f39db0c9e87b79ee723d507777c2a773b",
+        "word_count": 2240,
         "verified_count": 1
       }
     },
@@ -1726,13 +1778,13 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-24T03:00:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2e8920269e6ec2664d11cc7b3b08ed66f92156c5d1c8f5de7e1de925fb8e808f",
-        "word_count": 2592,
+        "sha256": "84e6f326834f88cb73eaf26d9b8c9b36aa34447eb19cc624a1fbc5a38d3c8b7c",
+        "word_count": 2665,
         "verified_count": 1
       }
     },
@@ -1752,13 +1804,13 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-25T13:00:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9b294ddeccd73b3dcb0860ca926ce0727be1ed8ee2249d21b3e3d4ec2841629b",
-        "word_count": 965,
+        "sha256": "43072102759f5a4f34ec3b9a5b3a4b7606b0e41bbe3503766ec6f8c2af8a7920",
+        "word_count": 1017,
         "verified_count": 1
       }
     },
@@ -1779,13 +1831,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-24T03:00:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "83a3b6c6b7126a0d2c55e78adc2800f6dca7583a945db8efa26fad56871550ea",
-        "word_count": 2052,
+        "sha256": "f6899b919df7c89f422bd25c75c56ee15f228a8966b2084244254166c001e224",
+        "word_count": 2094,
         "verified_count": 1
       }
     },
@@ -2717,6 +2769,177 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/ports/identity.py",
+      "label": "Identity",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/ports/identity.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/ports/identity.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/platform_spend.py",
+      "label": "Platform Spend",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/platform_spend.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/platform_spend.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/user_roles.py",
+      "label": "User Roles",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/user_roles.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/user_roles.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/routers/people.py",
+      "label": "People",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/routers/people.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/routers/people.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/deps.py",
+      "label": "Deps",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/deps.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/deps.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "web/src/lib/auth-config.ts",
+      "label": "Auth Config",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/src/lib/auth-config.ts",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/src/lib/auth-config.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "web/src/lib/api-transport.ts",
+      "label": "Api Transport",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/src/lib/api-transport.ts",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/src/lib/api-transport.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/dev/hosted_vm.tf",
+      "label": "Hosted Vm",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/hosted_vm.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/hosted_vm.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/hosted-vm/compose.yaml",
+      "label": "Compose",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/hosted-vm/compose.yaml",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/hosted-vm/compose.yaml",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "okf/agents/catalog.json",
       "label": "Catalog",
       "concept_type": "UnresolvedReference",
@@ -2861,25 +3084,6 @@
         "legacy"
       ],
       "description": "Referenced target: docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "packages/ge-core/src/ge_core/ports/identity.py",
-      "label": "Identity",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-core/src/ge_core/ports/identity.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-core/src/ge_core/ports/identity.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7448,6 +7652,139 @@
       "metadata": {}
     },
     {
+      "id": "scripts/build_hosted_image.py",
+      "label": "Build Hosted Image",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/build_hosted_image.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/build_hosted_image.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "images/control-plane/Dockerfile",
+      "label": "Dockerfile",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "images/control-plane/Dockerfile",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: images/control-plane/Dockerfile",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "images/web/Dockerfile",
+      "label": "Dockerfile",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "images/web/Dockerfile",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: images/web/Dockerfile",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/hosted-vm/Caddyfile",
+      "label": "Caddyfile",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/hosted-vm/Caddyfile",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/hosted-vm/Caddyfile",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/hosted-vm/env.example",
+      "label": "Env",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/hosted-vm/env.example",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/hosted-vm/env.example",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/hosted-vm/startup.sh",
+      "label": "Startup",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/hosted-vm/startup.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/hosted-vm/startup.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/dev/tests/hosted_vm.tftest.hcl",
+      "label": "Hosted Vm.Tftest",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/dev/tests/hosted_vm.tftest.hcl",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/dev/tests/hosted_vm.tftest.hcl",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "web/next.config.ts",
       "label": "Next.Config",
       "concept_type": "SourceCode",
@@ -7725,44 +8062,6 @@
         "codebase"
       ],
       "description": "Referenced target: web/src/proxy.ts",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "web/src/lib/auth-config.ts",
-      "label": "Auth Config",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "web/src/lib/auth-config.ts",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: web/src/lib/auth-config.ts",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "web/src/lib/api-transport.ts",
-      "label": "Api Transport",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "web/src/lib/api-transport.ts",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: web/src/lib/api-transport.ts",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9032,6 +9331,20 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM",
+        "line_number": 110,
+        "raw_target": "adrs/adr-0010-invite-only-hosted-dev.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/runbooks",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -9040,7 +9353,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 111,
+        "line_number": 112,
         "raw_target": "runbooks/"
       }
     },
@@ -9054,7 +9367,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 113,
+        "line_number": 114,
         "raw_target": "runbooks/benchmark-onboarding.md"
       }
     },
@@ -9068,7 +9381,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 114,
+        "line_number": 115,
         "raw_target": "runbooks/beast-wheel-validation.md"
       }
     },
@@ -9082,7 +9395,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 115,
+        "line_number": 116,
         "raw_target": "runbooks/worker-loop.md"
       }
     },
@@ -9096,7 +9409,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 116,
+        "line_number": 117,
         "raw_target": "runbooks/agent-and-review.md"
       }
     },
@@ -9110,7 +9423,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 117,
+        "line_number": 118,
         "raw_target": "runbooks/archipelago-checksum-validation.md"
       }
     },
@@ -9124,7 +9437,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Connect a Self-Hosted Model Server",
-        "line_number": 118,
+        "line_number": 119,
         "raw_target": "runbooks/connect-self-hosted-server.md"
       }
     },
@@ -9138,7 +9451,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Relay Operations",
-        "line_number": 119,
+        "line_number": 120,
         "raw_target": "runbooks/relay-operations.md"
       }
     },
@@ -9152,7 +9465,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Isolated Worktree Dev Stack for Real Trials",
-        "line_number": 120,
+        "line_number": 121,
         "raw_target": "runbooks/isolated-worktree-dev-stack.md"
       }
     },
@@ -9166,7 +9479,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Platform Gateway on Cloud Run",
-        "line_number": 121,
+        "line_number": 122,
         "raw_target": "runbooks/platform-gateway-cloud-run.md"
       }
     },
@@ -9180,8 +9493,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: GE Development Database Cloud SQL Cutover",
-        "line_number": 122,
+        "line_number": 123,
         "raw_target": "runbooks/cloud-sql-database-cutover.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/runbooks/hosted-dev-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Runbook: Hosted Dev VM for Invited Friends",
+        "line_number": 124,
+        "raw_target": "runbooks/hosted-dev-vm.md"
       }
     },
     {
@@ -9194,7 +9521,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 124,
+        "line_number": 126,
         "raw_target": "datasets/"
       }
     },
@@ -9208,7 +9535,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 126,
+        "line_number": 128,
         "raw_target": "datasets/harbor-task-shape.md"
       }
     },
@@ -9222,7 +9549,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 127,
+        "line_number": 129,
         "raw_target": "datasets/dataset-taxonomy-publication.md"
       }
     },
@@ -9236,7 +9563,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 128,
+        "line_number": 130,
         "raw_target": "datasets/benchmark-suites.md"
       }
     },
@@ -9250,7 +9577,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 129,
+        "line_number": 131,
         "raw_target": "datasets/apex-adapter.md"
       }
     },
@@ -9264,7 +9591,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 131,
+        "line_number": 133,
         "raw_target": "research/"
       }
     },
@@ -9278,7 +9605,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 133,
+        "line_number": 135,
         "raw_target": "research/sandbox-providers-and-byok.md"
       }
     },
@@ -9292,7 +9619,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 134,
+        "line_number": 136,
         "raw_target": "research/ticket-133-task-artifact-gap-matrix.md"
       }
     },
@@ -9306,7 +9633,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 135,
+        "line_number": 137,
         "raw_target": "research/ticket-143-metadata-capture.md"
       }
     },
@@ -9320,7 +9647,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 136,
+        "line_number": 138,
         "raw_target": "research/ticket-144-local-endpoint-hf-probes.md"
       }
     },
@@ -9334,7 +9661,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 137,
+        "line_number": 139,
         "raw_target": "research/local-model-server-facts.md"
       }
     },
@@ -9348,7 +9675,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 138,
+        "line_number": 140,
         "raw_target": "research/relay-and-tunnel-options.md"
       }
     },
@@ -9362,7 +9689,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 139,
+        "line_number": 141,
         "raw_target": "research/acceptance-trials.md"
       }
     },
@@ -9376,7 +9703,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 140,
+        "line_number": 142,
         "raw_target": "research/milestone-ticket-history.md"
       }
     },
@@ -9390,7 +9717,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 142,
+        "line_number": 144,
         "raw_target": "schemas/"
       }
     },
@@ -9404,7 +9731,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 144,
+        "line_number": 146,
         "raw_target": "schemas/task-toml.md"
       }
     },
@@ -9418,7 +9745,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 145,
+        "line_number": 147,
         "raw_target": "schemas/harbor-dataset-manifest-v1.md"
       }
     },
@@ -9432,7 +9759,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 146,
+        "line_number": 148,
         "raw_target": "schemas/ctrf-test-results.md"
       }
     },
@@ -9446,7 +9773,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 147,
+        "line_number": 149,
         "raw_target": "schemas/agent-roster.md"
       }
     },
@@ -9460,7 +9787,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 149,
+        "line_number": 151,
         "raw_target": "schemas/graphify-knowledge-graph.md"
       }
     },
@@ -10573,6 +10900,174 @@
       }
     },
     {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "okf/runbooks/workos-auth-foundation.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {
+        "raw_target": "okf/runbooks/workos-auth-foundation.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "packages/ge-core/src/ge_core/ports/identity.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/ports/identity.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "services/api/src/ge_api/services/platform_spend.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/platform_spend.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "services/api/src/ge_api/services/user_roles.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/user_roles.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "services/api/src/ge_api/routers/people.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/routers/people.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "services/api/src/ge_api/deps.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/deps.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "web/src/lib/auth-config.ts",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "web/src/lib/auth-config.ts"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "web/src/lib/api-transport.ts",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "web/src/lib/api-transport.ts"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "infra/control-plane/dev/hosted_vm.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/hosted_vm.tf"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "infra/hosted-vm/compose.yaml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/hosted-vm/compose.yaml"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "packages/ge-core/src/ge_core/ports/identity.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/ports/identity.py"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "okf/runbooks/workos-auth-foundation.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/workos-auth-foundation.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "okf/runbooks/hosted-dev-vm.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/hosted-dev-vm.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
       "source": "okf/agents/README.md",
       "target": "okf/agents/catalog.json",
       "relation": "sources_from",
@@ -11355,6 +11850,20 @@
       }
     },
     {
+      "source": "okf/architectures/auth-byok-spec-review.md",
+      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0010",
+        "line_number": 106,
+        "raw_target": "../adrs/adr-0010-invite-only-hosted-dev.md"
+      }
+    },
+    {
       "source": "okf/architectures/auth-byok-user-flows.md",
       "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "sources_from",
@@ -11426,6 +11935,20 @@
         "text": "multi-PR implementation plan",
         "line_number": 32,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
+      }
+    },
+    {
+      "source": "okf/architectures/auth-byok-user-flows.md",
+      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ADR-0010",
+        "line_number": 285,
+        "raw_target": "../adrs/adr-0010-invite-only-hosted-dev.md"
       }
     },
     {
@@ -12649,6 +13172,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/approved-database-migrations.md"
+      }
+    },
+    {
+      "source": "okf/architectures/gcp-control-plane.md",
+      "target": "okf/runbooks/hosted-dev-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "the hosted dev VM runbook",
+        "line_number": 161,
+        "raw_target": "../runbooks/hosted-dev-vm.md"
       }
     },
     {
@@ -18111,6 +18648,20 @@
       }
     },
     {
+      "source": "okf/runbooks/cloud-sql-database-cutover.md",
+      "target": "okf/runbooks/hosted-dev-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "hosted dev VM",
+        "line_number": 291,
+        "raw_target": "hosted-dev-vm.md"
+      }
+    },
+    {
       "source": "okf/runbooks/connect-self-hosted-server.md",
       "target": "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md",
       "relation": "depends_on",
@@ -18403,6 +18954,200 @@
       }
     },
     {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "scripts/build_hosted_image.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/build_hosted_image.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "images/control-plane/Dockerfile",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "images/control-plane/Dockerfile"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "images/web/Dockerfile",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "images/web/Dockerfile"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "infra/hosted-vm/compose.yaml",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/hosted-vm/compose.yaml"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "infra/hosted-vm/Caddyfile",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/hosted-vm/Caddyfile"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "infra/hosted-vm/env.example",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/hosted-vm/env.example"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "infra/hosted-vm/startup.sh",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/hosted-vm/startup.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "infra/control-plane/dev/hosted_vm.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/hosted_vm.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "infra/control-plane/dev/tests/hosted_vm.tftest.hcl",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/tests/hosted_vm.tftest.hcl"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "services/api/src/ge_api/routers/people.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/routers/people.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "infra/control-plane/dev/hosted_vm.tf",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/dev/hosted_vm.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/adrs/adr-0010-invite-only-hosted-dev.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/runbooks/workos-auth-foundation.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/workos-auth-foundation.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/runbooks/workos-identity-lifecycle.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/workos-identity-lifecycle.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/hosted-dev-vm.md",
+      "target": "okf/runbooks/workos-identity-lifecycle.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "identity lifecycle",
+        "line_number": 90,
+        "raw_target": "workos-identity-lifecycle.md"
+      }
+    },
+    {
       "source": "okf/runbooks/isolated-worktree-dev-stack.md",
       "target": "web/next.config.ts",
       "relation": "implements_resource",
@@ -18574,6 +19319,20 @@
     },
     {
       "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "okf/runbooks/hosted-dev-vm.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "hosted dev VM",
+        "line_number": 124,
+        "raw_target": "hosted-dev-vm.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
       "target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -18582,7 +19341,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 256,
+        "line_number": 258,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },
