@@ -916,6 +916,7 @@ def _build_frozen_replacement(
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
     credentials: Sequence[tuple[CredentialRole, UUID]] | None = None,
     max_budget_usd: float | None = None,
+    publish_hold: Mapping[str, Any] | None = None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -981,7 +982,7 @@ def _build_frozen_replacement(
             )
             for row in source.sandbox_images
         ],
-        **pending_publish_hold(source),
+        **(publish_hold or {}),
         **sandbox_preflight_hold(source),
     )
 
@@ -1292,6 +1293,7 @@ async def _create_run_group_attempt_replacement(
             gateway_route_lifecycle,
             credentials,
             max_budget_usd=await user_spend_cap_usd(session, source.submitted_by),
+            publish_hold=await pending_publish_hold(session, source),
         )
     )
     attempt_number = current.attempt_number + 1

@@ -210,12 +210,24 @@ class JobSubmissionRefused(RuntimeError):
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
 
-def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
+async def pending_publish_hold(
+    session: AsyncSession, source: JobSubmission
+) -> dict[str, Any]:
     """A replacement of a source that died held on its image publish is held
     too (422, Codex security PR 425), so the worker remaps before launch."""
     if source.wait_reason != "image_publish":
         return {}
-    return {"wait_reason": "image_publish", "last_error": source.last_error}
+    from ge_api.services.temporal_control import images_workflow_id
+
+    org = await session.scalar(
+        sa.select(Task.org).where(Task.task_id == source.task_id)
+    )
+    return {
+        "wait_reason": "image_publish",
+        "last_error": (
+            f"waiting for image publish {images_workflow_id(org)}" if org else None
+        ),
+    }
 
 
 def sandbox_preflight_hold(source: JobSubmission) -> dict[str, Any]:
@@ -1201,7 +1213,7 @@ async def retry_agent_job(
             )
             for row in source.sandbox_images
         ],
-        **pending_publish_hold(source),
+        **(await pending_publish_hold(session, source)),
         **sandbox_preflight_hold(source),
     )
     session.add(replacement)

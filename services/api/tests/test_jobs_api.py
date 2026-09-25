@@ -1748,7 +1748,7 @@ async def test_cancel_stops_a_running_job(
     job.status = RunStatus.RUNNING
     job.external_ref = "ticket-104-runtime"
     job.output_dir = str(tmp_path / "jobs" / str(job.job_id))
-    job.lease_token = uuid4()
+    job.workflow_run_id = "test-run-fixture"  # owned by its workflow
     await session.flush()
 
     runner = RecordingRunner()
@@ -1802,7 +1802,7 @@ async def test_cancel_intent_is_accepted_when_runner_signal_fails(
     assert job is not None
     job.status = RunStatus.RUNNING
     job.external_ref = "ticket-104-runtime"
-    job.lease_token = uuid4()
+    job.workflow_run_id = "test-run-fixture"  # owned by its workflow
     await session.flush()
     api_app.state.services = replace(api_app.state.services, runner=CrashingRunner())
 
@@ -1846,7 +1846,7 @@ async def test_cancel_intent_is_accepted_when_runtime_probe_fails(
     assert job is not None
     job.status = RunStatus.RUNNING
     job.external_ref = "ticket-104-runtime"
-    job.lease_token = uuid4()
+    job.workflow_run_id = "test-run-fixture"  # owned by its workflow
     await session.flush()
     api_app.state.services = replace(api_app.state.services, runner=UnprovableRunner())
 
@@ -2066,10 +2066,7 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     assert created.status_code == 202, created.text
     source = await session.get(JobSubmission, created.json()["job_id"])
     assert source is not None
-    source.pending_image_publish_workflow_id = "dataset-images/plain/example"
-    source.pending_image_publish_run_id = "run-7"
-    source.pending_image_publish_dataset = "example"
-    source.pending_image_publish_deadline_at = datetime.now(UTC)
+    source.wait_reason = "image_publish"
     source.status = RunStatus.FAILED
     source.failure_stage = "agent"
     source.failure_reason = "runner_transport"
@@ -2085,12 +2082,10 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     assert response.status_code == 202, response.text
     replacement = await session.get(JobSubmission, response.json()["job_id"])
     assert replacement is not None
-    workflow_id = "dataset-images/plain/example"
-    assert replacement.pending_image_publish_workflow_id == workflow_id
-    assert replacement.pending_image_publish_run_id == "run-7"
-    assert replacement.pending_image_publish_dataset == "example"
-    assert replacement.pending_image_publish_deadline_at is not None
-    assert replacement.pending_image_publish_deadline_at > datetime.now(UTC)
+    workflow_id = f"dataset-images/plain/{task.org}"
+    assert replacement.wait_reason == "image_publish"
+    # The wait ceiling runs from the replacement's own submit.
+    assert replacement.submitted_at > source.submitted_at
     assert replacement.last_error == f"waiting for image publish {workflow_id}"
 
 
@@ -6749,14 +6744,10 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
 async def test_submit_task_job_holds_a_pending_image_publish(
     api_app, session, task, tmp_path
 ) -> None:
-    """422: a held submission is queued (not failed), with the workflow id
-    and deadline recorded on the row and echoed in `last_error`."""
-    from datetime import UTC, datetime
-
-    from ge_api.services.jobs import IMAGE_PUBLISH_WAIT_CEILING
+    """422: a held submission is queued (not failed), waiting on its publish,
+    with the workflow id echoed in `last_error`."""
     from ge_core.ports.runner import RunStatus
 
-    before = datetime.now(UTC)
     job = await submit_task_job(
         session,
         task,
@@ -6767,28 +6758,18 @@ async def test_submit_task_job_holds_a_pending_image_publish(
         submitted_by="dev-contributor",
         environment="gcpbatch",
         environment_kwargs={"project_id": "p", "region": "r"},
-        pending_image_publish_workflow_id="dataset-images/plain/example",
-        pending_image_publish_run_id="run-1",
-        pending_image_publish_dataset="example",
+        image_publish_workflow_id="dataset-images/plain/example",
     )
 
     assert job.status is RunStatus.PENDING
     assert job.last_error == "waiting for image publish dataset-images/plain/example"
-    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
-    assert job.pending_image_publish_run_id == "run-1"
-    assert job.pending_image_publish_dataset == "example"
-    assert job.pending_image_publish_deadline_at is not None
-    assert (
-        before + IMAGE_PUBLISH_WAIT_CEILING
-        <= job.pending_image_publish_deadline_at
-        <= datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
-    )
+    assert job.wait_reason == "image_publish"
 
 
-async def test_submit_task_job_without_a_pending_publish_leaves_the_fields_unset(
+async def test_submit_task_job_without_a_pending_publish_is_not_held(
     api_app, session, task, tmp_path
 ) -> None:
-    """An ordinary submission never sets 422's hold columns."""
+    """An ordinary submission is not held."""
     job = await submit_task_job(
         session,
         task,
@@ -6799,10 +6780,7 @@ async def test_submit_task_job_without_a_pending_publish_leaves_the_fields_unset
         submitted_by="dev-contributor",
     )
 
-    assert job.pending_image_publish_workflow_id is None
-    assert job.pending_image_publish_run_id is None
-    assert job.pending_image_publish_dataset is None
-    assert job.pending_image_publish_deadline_at is None
+    assert job.wait_reason is None
     assert job.last_error is None
 
 
@@ -7367,10 +7345,7 @@ async def test_a_job_whose_publish_started_is_held_not_refused(
     assert job.status is RunStatus.PENDING
     assert job.environment == "gcpbatch"
     assert job.environment_kwargs == {"project_id": "p", "region": "r"}
-    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
-    assert job.pending_image_publish_run_id == "run-7"
-    assert job.pending_image_publish_dataset == "example"
-    assert job.pending_image_publish_deadline_at is not None
+    assert job.wait_reason == "image_publish"
     assert job.last_error == "waiting for image publish dataset-images/plain/example"
 
 
