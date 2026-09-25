@@ -1065,6 +1065,34 @@ describe("editing a credential", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
   });
 
+  it("reports an empty selected file instead of closing as if saved", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.upload(
+      screen.getByLabelText("replacement file"),
+      new File([""], "auth.json", { type: "application/json" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(screen.getByText("auth.json is empty.")).toBeInTheDocument();
+    expect(screen.getByLabelText("replacement file")).toBeInTheDocument();
+  });
+
   it("closes without a request when nothing changed", async () => {
     const user = userEvent.setup();
     const update = vi.fn(async () => {});

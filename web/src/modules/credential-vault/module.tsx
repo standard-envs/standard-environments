@@ -331,6 +331,10 @@ function EditCredentialForm({
       setError("The label cannot be empty.");
       return;
     }
+    if (sourceFile && !secret) {
+      setError(`${sourceFile} is empty.`);
+      return;
+    }
     if (secret && secret.length < MIN_CREDENTIAL_LENGTH) {
       setError(SHORT_SECRET);
       return;
