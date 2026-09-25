@@ -13,7 +13,7 @@ status: stable
 verified:
   by: "ci-review-gate"
   at: "2026-09-25T17:30:00Z"
-  details: "Tests paused: ci.yml drops pull_request, gates plan and full-tests on workflow_dispatch, and adds a merged job on push to main so migrate-database.yml's workflow_run still sees CI succeed (its infra trust policy accepts only workflow_dispatch and workflow_run). .githooks/pre-push refuses a first push without a clean .review receipt. Re-read against ci.yml, migrate-database.yml, infra/control-plane/dev/github_migrations.tf and the hook; cli tests 112 passed."
+  details: "Tests paused: ci.yml drops pull_request, gates plan and full-tests on workflow_dispatch, and adds a merged job on push to main so migrate-database.yml's workflow_run still sees CI succeed (its infra trust policy accepts only workflow_dispatch and workflow_run). .githooks/pre-push refuses a branch's first push unless scripts/review_receipt.py accepts its .review receipt (successful final result on claude-opus-5-5, scope.head_sha is the pushed commit, verdict not Not ready, no non-pre-existing P0-P2). Re-read against ci.yml, migrate-database.yml, infra/control-plane/dev/github_migrations.tf and the hook; cli tests 112 passed."
   method: "tests-paused: one paragraph at the top of the CI test audit section. Earlier: PR 484 round 1 (2026-09-23): shard weights now come from pytest collection (parametrized and class tests), partition count corrected to seven, test-suite audit counts corrected; cli ci-gate suite green. Earlier: ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
   status: pass
 ---
@@ -104,8 +104,10 @@ trigger and its test jobs (`plan`, the suites, `lint`, `full-tests`) run only on
 `workflow_dispatch`. A push to `main` runs only `merged`, so CI still concludes
 success for the `workflow_run` that `migrate-database.yml` follows. The local
 pre-push gate is the test record meanwhile. It also refuses a branch's first
-push unless `.review/<short-sha>.json` holds a clean Opus review result for that
-commit (CLAUDE.md Git rule 6). What follows describes CI as it runs on dispatch.
+push unless `.review/<short-sha>.json` passes `scripts/review_receipt.py`: the
+last result event succeeded on Opus 5.5, reviewed that commit, and left no new
+P0-P2 finding (CLAUDE.md Git rule 6). Tags are not checked. What follows
+describes CI as it runs on dispatch.
 
 PR CI runs only touched owner suites using the complete PR diff; shared Python
 config selects all Python suites, while unmapped source paths select everything.

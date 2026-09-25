@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -181,6 +182,46 @@ def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite:
     )
 
 
+def _review_receipt(
+    head: str,
+    *,
+    verdict: str = "Ready to merge",
+    findings: tuple[dict, ...] = (),
+    model: str = "claude-opus-5-5",
+    subtype: str = "success",
+    status: str = "complete",
+) -> str:
+    """The event array `claude -p --output-format json` writes with verbose on,
+    ending in the result event whose `result` is the ce-code-review JSON."""
+    report = {
+        "status": status,
+        "verdict": verdict,
+        "scope": {"base": "0" * 40, "head_sha": head},
+        "findings": list(findings),
+    }
+    return json.dumps(
+        [
+            {"type": "system", "subtype": "init", "model": model},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use"}]}},
+            {
+                "type": "user",
+                "message": {
+                    "content": [
+                        {"type": "tool_result", "is_error": True, "content": "exit 1"}
+                    ]
+                },
+            },
+            {
+                "type": "result",
+                "subtype": subtype,
+                "is_error": subtype != "success",
+                "modelUsage": {model: {"inputTokens": 1}},
+                "result": json.dumps(report),
+            },
+        ]
+    )
+
+
 def _hook_make_calls_for_change(
     tmp_path: Path,
     relative_paths: str | tuple[str, ...],
@@ -201,7 +242,8 @@ def _hook_make_calls_for_change(
     fail_command: str | None = None,
     overlap_during: str | None = None,
     crash_hook: bool = False,
-    review_receipt: str | None = '{"type": "result", "is_error": false}',
+    review_receipt: Callable[[str], str] | None = _review_receipt,
+    remote_ref: str = "refs/heads/topic",
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -216,10 +258,10 @@ def _hook_make_calls_for_change(
     shutil.copy2(Path(__file__).parents[2] / ".githooks" / "pre-push", hook)
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
-    shutil.copy2(
-        Path(__file__).parents[2] / "scripts" / "run_touched_tests.py",
-        scripts_dir / "run_touched_tests.py",
-    )
+    for script in ("run_touched_tests.py", "review_receipt.py"):
+        shutil.copy2(
+            Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
+        )
     paths = (relative_paths,) if isinstance(relative_paths, str) else relative_paths
     changed_files = [repo / relative_path for relative_path in paths]
     for relative_path, changed_file in zip(paths, changed_files, strict=True):
@@ -318,8 +360,8 @@ def _hook_make_calls_for_change(
             ["git", "rev-parse", "--short", head], cwd=repo, text=True
         ).strip()
         (repo / ".review").mkdir(exist_ok=True)
-        (repo / ".review" / f"{short}.json").write_text(review_receipt)
-    update = f"refs/heads/topic {head} refs/heads/topic {previous}\n"
+        (repo / ".review" / f"{short}.json").write_text(review_receipt(head))
+    update = f"refs/heads/topic {head} {remote_ref} {previous}\n"
     if second_head is not None:
         update += f"refs/heads/other {second_head} refs/heads/other {head}\n"
     hook_env = (
@@ -944,24 +986,110 @@ def test_pre_push_scopes_first_push_against_remote_main(tmp_path: Path):
     assert "no application test surface" in output
 
 
-@pytest.mark.parametrize(
-    "receipt",
-    [None, '{"type": "result", "is_error": true}', '{"type": "assistant"}'],
-    ids=["missing", "errored", "unfinished"],
-)
-def test_pre_push_refuses_a_first_push_without_a_clean_review_receipt(
-    tmp_path: Path, receipt: str | None
-):
+def test_pre_push_refuses_a_first_push_without_a_review_receipt(tmp_path: Path):
     calls, output = _hook_make_calls_for_change(
         tmp_path,
         "services/api/src/ge_api/main.py",
         new_branch=True,
-        review_receipt=receipt,
+        review_receipt=None,
         expect_success=False,
     )
 
     assert calls == []
-    assert "needs a clean Opus review receipt" in output
+    assert "no readable review receipt" in output
+    assert "CLAUDE.md Git rule 6" in output
+
+
+def test_pre_push_refuses_a_first_push_whose_review_left_a_p1(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        new_branch=True,
+        review_receipt=lambda head: _review_receipt(
+            head, verdict="Ready with fixes", findings=({"severity": "P1"},)
+        ),
+        expect_success=False,
+    )
+
+    assert calls == []
+    assert "1 P0-P2 finding(s) remain" in output
+
+
+def _load_review_receipt():
+    path = Path(__file__).parents[2] / "scripts" / "review_receipt.py"
+    spec = importlib.util.spec_from_file_location("review_receipt", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+HEAD = "d" * 40
+
+
+@pytest.mark.parametrize(
+    ("receipt", "reason"),
+    [
+        ("[]", "never finished"),
+        (_review_receipt(HEAD, subtype="error_max_turns"), "run failed"),
+        (_review_receipt(HEAD, status="failed"), "did not complete"),
+        (_review_receipt(HEAD, model="claude-sonnet-5"), "did not run on"),
+        (_review_receipt("e" * 40), "covers eeee"),
+        (_review_receipt(HEAD, verdict="Not ready"), "Not ready"),
+        (
+            _review_receipt(HEAD, findings=({"severity": "P2"},)),
+            "1 P0-P2 finding(s) remain",
+        ),
+    ],
+    ids=[
+        "no-result",
+        "max-turns",
+        "failed-status",
+        "not-opus",
+        "other-commit",
+        "not-ready",
+        "p2-left",
+    ],
+)
+def test_review_receipt_refuses_anything_short_of_a_clean_opus_review(
+    tmp_path: Path, receipt: str, reason: str
+) -> None:
+    path = tmp_path / "receipt.json"
+    path.write_text(receipt)
+
+    refused = _load_review_receipt().refusal(path, HEAD)
+
+    assert refused is not None and reason in refused
+
+
+def test_review_receipt_accepts_suggestions_and_failed_tool_calls(
+    tmp_path: Path,
+) -> None:
+    """P3 suggestions and pre-existing findings may remain, and a failed tool
+    call inside the review is not the review failing."""
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(
+            HEAD,
+            verdict="Ready with fixes",
+            findings=({"severity": "P3"}, {"severity": "P1", "pre_existing": True}),
+        )
+    )
+
+    assert _load_review_receipt().refusal(path, HEAD[:9]) is None
+
+
+def test_pre_push_does_not_ask_a_new_tag_for_a_review(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        ".gitignore",
+        new_branch=True,
+        review_receipt=None,
+        remote_ref="refs/tags/pre-squash-164",
+    )
+
+    assert calls == []
+    assert "review receipt" not in output
 
 
 def test_pre_push_follow_up_pushes_need_no_review_receipt(tmp_path: Path):
