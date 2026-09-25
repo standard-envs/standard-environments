@@ -123,9 +123,9 @@ def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(
     assert "1 passed, 1 deselected" in explicit.stdout
 
 
-def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
+def test_tests_workflow_okf_impact_has_history_and_a_base() -> None:
     workflow = (
-        Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
+        Path(__file__).parents[2] / ".github" / "workflows" / "tests.yml"
     ).read_text(encoding="utf-8")
     lint = workflow.split("  lint:\n", maxsplit=1)[1]
 
@@ -757,7 +757,8 @@ def test_pre_push_unmapped_path_reports_ci_coverage_without_forcing_full_gate(
         tmp_path, "new-surface/input.data", capture_all=True
     )
     assert calls == ["make <contracts> <lint>"]
-    assert "complete behavioral coverage runs in CI" in output
+    assert "GE_PRE_PUSH_FULL=1" in output
+    assert "runs in CI" not in output
 
 
 def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):

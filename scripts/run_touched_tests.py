@@ -364,8 +364,8 @@ def execute_gate(paths: list[str], *, full: bool = False) -> None:
     roots, web, unknown = touched_surfaces(paths)
     if unknown:
         print(
-            "pre-push: unmapped paths; complete behavioral coverage runs in CI: "
-            + repr(unknown),
+            "pre-push: unmapped paths get no behavioral tests here; "
+            "GE_PRE_PUSH_FULL=1 runs the full gate: " + repr(unknown),
             flush=True,
         )
     if roots or web:

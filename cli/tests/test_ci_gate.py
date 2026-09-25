@@ -15,8 +15,32 @@ from scripts.ci_test_plan import plan
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def load(name):
+    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+
+
 def workflow():
-    return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    return load("tests.yml")
+
+
+def test_ci_runs_one_step_on_main_pushes_only():
+    ci = load("ci.yml")
+    # PyYAML reads the bare `on:` key as the boolean True.
+    assert ci[True] == {"push": {"branches": ["main"]}}
+    assert list(ci["jobs"]) == ["main"]
+
+
+def test_migration_follows_the_ci_workflow_by_name_and_file():
+    migrate = load("migrate-database.yml")
+    assert migrate[True]["workflow_run"]["workflows"] == [load("ci.yml")["name"]]
+    assert (
+        "actions/workflows/ci.yml/runs"
+        in (ROOT / ".github/workflows/migrate-database.yml").read_text()
+    )
+
+
+def test_the_test_jobs_run_only_on_request():
+    assert workflow()[True] == {"workflow_dispatch": None}
 
 
 def test_python_shards_cover_every_configured_suite_exactly_once():

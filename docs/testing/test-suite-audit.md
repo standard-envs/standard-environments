@@ -56,7 +56,9 @@ worker may lose its captured traceback; a worker crash is never a successful tes
 for fourteen days. A missing XML after forced termination is not treated as success.
 The `full-tests` aggregate requires planning and static checks to succeed. A
 selected test job must succeed; only deliberately unselected jobs may skip.
-Static checks remain a separate `lint` job. Superseded PR runs are cancelled; main pushes are not.
+Static checks remain a separate `lint` job. Since 2026-09-25 these jobs live in the
+`Tests` workflow, which runs only when dispatched; tests and lint run locally through
+the pre-push gate, and `CI` is one step on main pushes for `Migrate database`.
 
 `make check-full` aliases `make check`, including a production Next build after
 the Python/Vitest suites and static checks. `make test-e2e` and Playwright dispatch are

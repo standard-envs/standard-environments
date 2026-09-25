@@ -7,13 +7,14 @@ covers:
   - "packages/ge-okf/src/ge_okf/**/*.py"
   - "okf/coverage-policy.json"
   - ".github/workflows/ci.yml"
+  - ".github/workflows/tests.yml"
 tags: [okf, documentation, integrity]
-timestamp: "2026-09-23T12:46:55Z"
+timestamp: "2026-09-25T17:00:00Z"
 status: stable
 verified:
-  by: "process:okf-integrity-tests"
-  at: "2026-09-23T12:46:55Z"
-  method: "PR 484 round 1 (2026-09-23): shard weights now come from pytest collection (parametrized and class tests), partition count corrected to seven, test-suite audit counts corrected; cli ci-gate suite green. Earlier: ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
+  by: "controller"
+  at: "2026-09-25T17:00:00Z"
+  method: "CI trim (2026-09-25): ci.yml now runs one step on main pushes only (the run Migrate database waits for, by name and file); the test, lint and OKF jobs moved unchanged to tests.yml (workflow_dispatch only); the new section and the audit wording were read against both workflow files and migrate-database.yml; the pre-push hook message for unmapped paths now says they get no behavioral tests and names GE_PRE_PUSH_FULL=1 instead of pointing at CI; cli ci-gate and repo-tooling suites and the migration-workflow test green (113). Earlier: PR 484 round 1 (2026-09-23): shard weights now come from pytest collection (parametrized and class tests), partition count corrected to seven, test-suite audit counts corrected; cli ci-gate suite green. Earlier: ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
   status: pass
 ---
 
@@ -76,12 +77,12 @@ An already-drifted concept's later source edits are still the impact gate's conc
 the freshness comparison is not a second source-change detector.
 
 Strictness applies with or without `--base`: `--strict` (the CLI default) also
-fails on existing drift and impending expiration warnings. CI uses `--no-strict`
+fails on existing drift and impending expiration warnings. The `Tests` workflow uses `--no-strict`
 to retain the warning baseline while rejecting new findings. `--json` includes
 both reports, introduced/resolved findings, and `is_current`. Optional
 `--summary-file` appends a readable CI summary and requires `--base`.
 
-CI publishes the JSON even when the comparison fails. Warnings becoming due solely
+That workflow publishes the JSON even when the comparison fails. Warnings becoming due solely
 through time appear on both sides at the shared clock, so the ratchet is not an
 operational reminder scheduler. Triage and review dates still need attention.
 
@@ -96,11 +97,21 @@ operational reminder scheduler. Triage and review dates still need attention.
 The policy, checker, and CI have source coverage here. This document makes no claim
 that public documentation or a hosted service rollout is complete.
 
+## Tests run locally; CI records main (2026-09-25)
+
+Tests, lint and the OKF checks run locally through the pre-push gate
+(`.githooks/pre-push`), not on GitHub Actions. `.github/workflows/ci.yml` (still
+named `CI`) runs one step on each push to `main` and nothing on pull requests; that
+passing run is what `Migrate database` waits for, by workflow name and file. The
+jobs described below moved unchanged to `.github/workflows/tests.yml` (`Tests`),
+which runs only when dispatched by hand. `cli/tests/test_ci_gate.py` pins both.
+
 ## CI test audit (2026-09-10)
 
-PR CI runs only touched owner suites using the complete PR diff; shared Python
+The `Tests` workflow, when dispatched, runs the owner suites the diff touches using
+the complete diff; shared Python
 config selects all Python suites, while unmapped source paths select everything.
-Main and manual CI retain seven complete, disjoint Python partitions and Vitest.
+A full run keeps seven complete, disjoint Python partitions and Vitest.
 The API suite is three of them (483): each shard job first runs `pytest --collect-only
 -q` under the same marker filter, and `scripts/ci_test_paths.py` weighs each test file
 by the cases pytest collected (parametrized and class tests counted as they run, with
@@ -124,11 +135,11 @@ Playwright and its launch/build tooling are retired. `make check-full` aliases
 validation, merge-base freshness and impact policy remain in the static job.
 See `docs/testing/test-suite-audit.md` for the disposition inventory, measured
 validation and hosted acceptance evidence. Local pre-push checks use the complete
-PR diff and run the union of touched surfaces. Complete main/manual CI owns
+PR diff and run the union of touched surfaces. A full dispatched `Tests` run owns
 downstream compatibility.
 The full local contracts/check gate remains opt-in with `GE_PRE_PUSH_FULL=1`.
 
-The static CI job also pins Terraform 1.16.0 and runs the mocked LiteLLM GCP
+The static `Tests` job also pins Terraform 1.16.0 and runs the mocked LiteLLM GCP
 module tests after a backend-free initialization. Those tests enforce the
 CheaperInference catalog scheduler's OAuth identity, Cloud Run invoker grant,
 runtime service account, exact secret set, and secret-access grant principals;
