@@ -4170,10 +4170,17 @@ def test_harness_version_checks_are_named_and_added_without_a_blocking_scan(
     config.output_buffer = buffer
     command.upgrade(config, "63a252230ed3:465a1b2c3d4e", sql=True)
     sql = buffer.getvalue()
+    lines = sql.splitlines()
     for name in names:
-        added = next(line for line in sql.splitlines() if f"CONSTRAINT {name} " in line)
-        assert "NOT VALID" in added
-        assert f"VALIDATE CONSTRAINT {name}" in sql
+        added = next(i for i, line in enumerate(lines) if f"CONSTRAINT {name} " in line)
+        assert "NOT VALID" in lines[added]
+        validated_at = next(
+            i for i, line in enumerate(lines) if f"VALIDATE CONSTRAINT {name}" in line
+        )
+        # Code review 08ce6138a: the add's exclusive lock must be committed away first.
+        assert any(line.strip() == "COMMIT;" for line in lines[added:validated_at]), (
+            name
+        )
 
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     with engine.connect() as connection:

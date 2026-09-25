@@ -9589,6 +9589,44 @@ async def test_a_refusal_during_a_later_versions_fan_out_rolls_back_the_earlier_
     )
 
 
+async def test_a_comparisons_versions_share_one_aws_slot_ceiling(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review 08ce6138a: two versions of 2 slots each fit a ceiling of 3 alone
+    but not together, so the ceiling binds their sum."""
+    _stub_lane_reasons(monkeypatch, "awsbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
+    )
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    app = client._transport.app  # type: ignore[attr-defined]
+    app.state.services = replace(
+        app.state.services,
+        settings=app.state.services.settings.model_copy(
+            update={"awsbatch": AwsBatchSettings(max_group_slots=3)}
+        ),
+    )
+    aws = {"sandbox": {"provider": "awsbatch"}}
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-aws-slots",
+            {"harness_versions": {"codex": "0.156.1"}} | aws,
+            {"harness_versions": {"codex": "0.154.0"}} | aws,
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "4 physical executions" in refused.json()["detail"]
+    assert "max_group_slots" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+
+
 async def test_a_comparison_resolves_its_sandbox_under_any_versions_gateway(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:

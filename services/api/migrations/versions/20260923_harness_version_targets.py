@@ -18,7 +18,6 @@ def upgrade() -> None:
     op.add_column(
         "run_group_targets", sa.Column("harness_version", sa.Text(), nullable=True)
     )
-    # NOT VALID then VALIDATE: the add is metadata-only, the scan takes no write lock.
     name = op.f("ck_run_group_targets_harness_version_bounded")
     op.create_check_constraint(
         name,
@@ -26,9 +25,11 @@ def upgrade() -> None:
         "harness_version IS NULL OR length(harness_version) BETWEEN 1 AND 64",
         postgresql_not_valid=True,
     )
-    op.execute(f"ALTER TABLE run_group_targets VALIDATE CONSTRAINT {name}")
     op.add_column("run_groups", sa.Column("comparison_id", sa.Uuid(), nullable=True))
     op.create_index("ix_run_groups_comparison_id", "run_groups", ["comparison_id"])
+    # The NOT VALID add's exclusive lock ends at this commit; the scan then blocks no writes.
+    with op.get_context().autocommit_block():
+        op.execute(f"ALTER TABLE run_group_targets VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:

@@ -31,12 +31,14 @@ _CHECKS = (
 def upgrade() -> None:
     op.add_column("trials", sa.Column("reported_agent_version", sa.Text()))
     op.add_column("trials", sa.Column("agent_version_check", sa.Text()))
-    # NOT VALID then VALIDATE: `trials` is never held under a lock for a full scan.
     for name, condition in _CHECKS:
         op.create_check_constraint(
             op.f(name), "trials", condition, postgresql_not_valid=True
         )
-        op.execute(f"ALTER TABLE trials VALIDATE CONSTRAINT {name}")
+    # The NOT VALID adds' exclusive lock ends at this commit; the scans then block no writes.
+    with op.get_context().autocommit_block():
+        for name, _condition in _CHECKS:
+            op.execute(f"ALTER TABLE trials VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:
