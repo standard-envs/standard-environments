@@ -9403,6 +9403,7 @@ async def test_a_comparison_resolves_sandboxes_once_and_never_before_a_refusal(
         headers=as_user(USER),
     )
     assert refused.status_code == 404, refused.text
+    assert refused.json()["detail"].startswith("compared version 2: no credential")
     assert resolutions == []
 
     created = await client.post(

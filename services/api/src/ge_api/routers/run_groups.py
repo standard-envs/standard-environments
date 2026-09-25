@@ -8,7 +8,7 @@ import json
 import logging
 import struct
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -170,17 +170,18 @@ async def read_run_group_lane_readiness(
 
 
 @contextmanager
-def _http_refusals() -> Iterator[None]:
-    """Map a launch refusal to the status the single-group route has always sent."""
+def _http_refusals(prefix: str = "") -> Iterator[None]:
+    """Map a launch refusal to the status the single-group route has always sent;
+    `prefix` names the compared version a comparison refusal came from."""
     try:
         yield
     except RunGroupNotFound as exc:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"{prefix}{exc}"
         ) from exc
     except SpendRefused as exc:
         raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
+            status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=f"{prefix}{exc}"
         ) from exc
     except (
         RunGroupRefused,
@@ -189,16 +190,16 @@ def _http_refusals() -> Iterator[None]:
         CredentialUnusable,
     ) as exc:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            status_code=status.HTTP_409_CONFLICT, detail=f"{prefix}{exc}"
         ) from exc
     except CredentialForbidden as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="a credential belongs to the user who registered it",
+            detail=f"{prefix}a credential belongs to the user who registered it",
         ) from exc
     except CredentialNotFound as exc:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"no credential {exc}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"{prefix}no credential {exc}"
         ) from exc
 
 
@@ -536,10 +537,6 @@ def _comparison_siblings(
     return siblings
 
 
-def _compared(index: int) -> Callable[[object], RunGroupRefused]:
-    return lambda exc: RunGroupRefused(f"compared version {index}: {exc}")
-
-
 @router.post(
     "/comparisons",
     response_model=RunGroupComparisonRead,
@@ -608,14 +605,16 @@ async def create_run_group_comparison(
             requested = {
                 harness: newest[harness] for harness in harnesses if harness in newest
             } | dict(sibling.run.harness_versions)
-            versions = await freeze_launch_versions(
-                session,
-                targets=harnesses,
-                agents=[],
-                requested=requested if enabled else sibling.run.harness_versions,
-                enabled=enabled,
-                refusal=_compared(index),
-            )
+            with _http_refusals(f"compared version {index}: "):
+                versions = await freeze_launch_versions(
+                    session,
+                    targets=harnesses,
+                    agents=[],
+                    requested=requested if enabled else sibling.run.harness_versions,
+                    enabled=enabled,
+                    refusal=RunGroupRefused,
+                )
+                await _check_launch(session, principal, services, sibling.run)
             identity = json.dumps(
                 [
                     sibling.run.model_dump(mode="json", exclude={"harness_versions"}),
@@ -629,10 +628,6 @@ async def create_run_group_comparison(
                 )
             identities.add(identity)
             frozen.append(versions)
-            try:
-                await _check_launch(session, principal, services, sibling.run)
-            except JobSubmissionRefused as exc:
-                raise _compared(index)(exc) from exc
         await _preflight_lane(session, services, siblings[0].run)
         # One preflight for the request: a credential shared by versions is probed once.
         credential_preflight = CredentialPreflight(
@@ -666,7 +661,7 @@ async def create_run_group_comparison(
         for index, (sibling, entry, versions) in enumerate(
             zip(siblings, prepared, frozen, strict=True), start=1
         ):
-            try:
+            with _http_refusals(f"compared version {index}: "):
                 group, children = await _fan_out_group(
                     session=session,
                     principal=principal,
@@ -681,8 +676,6 @@ async def create_run_group_comparison(
                     resolved_sandboxes=resolved,
                     credential_preflight=credential_preflight,
                 )
-            except (RunGroupRefused, JobSubmissionRefused) as exc:
-                raise _compared(index)(exc) from exc
             created.append(group)
             jobs.extend(children)
         await enforce_ceiling(
