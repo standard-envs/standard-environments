@@ -44,7 +44,11 @@ import {
 } from "@/data/client";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { HarnessVersionPicker } from "@/components/harness-version-picker";
-import { carryHarnessVersions, withHarnessVersion } from "@/lib/harness-versions";
+import {
+  carryHarnessVersions,
+  MAX_COMPARED_VERSIONS,
+  withHarnessVersion,
+} from "@/lib/harness-versions";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
@@ -184,7 +188,8 @@ function harnessReason(
   const cards = targets.filter((target) => target.harness === agent.name).length;
   if (cards > 0) {
     // Another card of a pickable harness is a version A/B while a release is unused.
-    return pickHarnessVersions && cards < (agent.harnessVersions?.versions.length ?? 0)
+    return pickHarnessVersions &&
+      cards < Math.min(agent.harnessVersions?.versions.length ?? 0, MAX_COMPARED_VERSIONS)
       ? undefined
       : "already selected";
   }

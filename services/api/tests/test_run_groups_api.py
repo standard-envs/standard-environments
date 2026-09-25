@@ -9533,6 +9533,100 @@ async def test_a_comparison_resolves_sandboxes_once_and_never_before_a_refusal(
     assert resolutions == [2]
 
 
+async def test_a_refusal_during_a_later_versions_fan_out_rolls_back_the_earlier_one(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review 834a36f00: version 1's rows exist when version 2 refuses."""
+    from ge_api.routers import run_groups as run_groups_router
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    real_submit = run_groups_router.submit_task_job
+    calls = 0
+
+    async def refuse_third(*args, **kwargs):
+        # Two tasks per version: the third submission is version 2's first job.
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise JobSubmissionRefused("the route refused this job")
+        return await real_submit(*args, **kwargs)
+
+    monkeypatch.setattr(run_groups_router, "submit_task_job", refuse_third)
+    jobs_before = await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
+
+    async def rolled_back_on_refusal():
+        # The suite's session never rolls back; this one does, as get_session does.
+        savepoint = await session.begin_nested()
+        try:
+            yield session
+        except Exception:
+            await savepoint.rollback()
+            raise
+
+    app = client._transport.app  # type: ignore[attr-defined]
+    monkeypatch.setitem(app.dependency_overrides, get_session, rolled_back_on_refusal)
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-late-refusal",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "compared version 2: the route refused this job"
+    assert calls == 3
+    assert await _group_count(session) == 0
+    assert (
+        await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
+        == jobs_before
+    )
+
+
+async def test_a_comparison_resolves_its_sandbox_under_any_versions_gateway(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review 834a36f00: resolution alone refuses an unreachable gateway, so it
+    must see the gateway even when only a later version routes through it."""
+    from ge_api.routers import run_groups as run_groups_router
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    services = client._transport.app.state.services  # type: ignore[attr-defined]
+    client._transport.app.state.services = replace(  # type: ignore[attr-defined]
+        services, gateway_route_lifecycle=object()
+    )
+    gateways: list[str | None] = []
+
+    async def stop(_sandbox, **kwargs):
+        gateways.append(kwargs["gateway"])
+        raise RunGroupRefused("gateway address meter is not reachable")
+
+    monkeypatch.setattr(run_groups_router, "resolve_run_group_sandboxes", stop)
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-later-gateway",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}, "gateway": "litellm"},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert gateways == ["litellm"]
+    assert await _group_count(session) == 0
+
+
 async def test_the_single_group_request_no_longer_takes_a_comparison_id(
     client, session, users, fake_catalogs
 ) -> None:

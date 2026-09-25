@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, TypeIs, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -102,6 +102,15 @@ class RunGroupRefused(RuntimeError):
 
 class RunGroupNotFound(RuntimeError):
     """A run group or publication the caller cannot see."""
+
+
+def can_read_run_group(
+    group: RunGroup | None, principal: Principal
+) -> TypeIs[RunGroup]:
+    """A run group exists and its submitter, or an admin, is asking."""
+    return group is not None and (
+        principal.is_admin or group.submitted_by == principal.user_id
+    )
 
 
 class RunGroupCohortIneligible(RuntimeError):
@@ -822,9 +831,7 @@ async def read_run_group_attempt_slots(
     principal: Principal,
 ) -> tuple[AttemptSlotRead, ...]:
     group = await session.get(RunGroup, group_id)
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     slots = tuple(
         await session.scalars(
@@ -872,9 +879,7 @@ async def read_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
     group = await session.get(RunGroup, group_id)
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     return (await _run_group_reads(session, (group,)))[0]
 
@@ -892,9 +897,7 @@ async def read_run_groups(
     groups = []
     for group_id in group_ids:
         group = found.get(group_id)
-        if group is None or not (
-            principal.is_admin or group.submitted_by == principal.user_id
-        ):
+        if not can_read_run_group(group, principal):
             raise RunGroupNotFound(f"no run group {group_id}")
         groups.append(group)
     return await _run_group_reads(session, tuple(groups))
@@ -909,9 +912,7 @@ async def read_run_group_cohort(
     offset: int,
 ) -> RunGroupCohortRead:
     anchor = await session.get(RunGroup, group_id)
-    if anchor is None or not (
-        principal.is_admin or anchor.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(anchor, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     if (
         anchor.comparison_fingerprint_version is None
@@ -1112,9 +1113,7 @@ async def cancel_run_group(
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     current_job_ids = (
         sa.select(RunGroupAttemptCurrentExecution.job_id)

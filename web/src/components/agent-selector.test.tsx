@@ -4079,6 +4079,26 @@ describe("harness versions", () => {
     ).toBeDisabled();
   });
 
+  it("stops offering cards at the four versions a comparison holds (code review 834a36f00)", () => {
+    const many = {
+      ...pickable,
+      harnessVersions: {
+        ...versions,
+        versions: ["2.1.280", "2.1.279", "2.1.278", "2.1.277", "2.1.276"],
+      },
+    };
+    const four = ["2.1.280", "2.1.279", "2.1.278", "2.1.277"].map((harnessVersion) => ({
+      ...card,
+      harnessVersion,
+    }));
+    renderSelector([many], four);
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+  });
+
   it("offers another card only while an unused release remains (Codex, PR 491 r3)", () => {
     const one = { ...pickable, harnessVersions: { ...versions, versions: ["2.1.280"] } };
     const { unmount } = renderSelector([one], [card]);

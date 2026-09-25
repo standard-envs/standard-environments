@@ -1,5 +1,8 @@
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 
+/** Versions one comparison holds; POST /run-groups/comparisons refuses more. */
+export const MAX_COMPARED_VERSIONS = 4;
+
 /** Group i takes each harness's i-th card: one run group never holds two
  *  versions of one harness, so an A/B launches as linked sibling groups. */
 export function siblingRunGroups(
@@ -61,6 +64,26 @@ export function siblingDuplicateRefusal(
       return `Two cards run ${target.harness} ${version ?? "unpinned"} on the same route and model; pick a different version.`;
     }
     seen.add(key);
+  }
+  const groups = siblingRunGroups(targets);
+  if (groups.length > MAX_COMPARED_VERSIONS) {
+    return `Compare at most ${MAX_COMPARED_VERSIONS} versions at once.`;
+  }
+  // The server refuses a version whose frozen releases repeat an earlier one's.
+  const releases = groups.map((group) =>
+    group
+      .flatMap((card) => {
+        const version = resolvedHarnessVersion(roster, card);
+        return version ? [`${card.harness} ${version}`] : [];
+      })
+      .sort()
+      .join(", "),
+  );
+  for (let later = 1; later < releases.length; later += 1) {
+    const earlier = releases.indexOf(releases[later]!);
+    if (earlier < later) {
+      return `Compared versions ${earlier + 1} and ${later + 1} run the same releases (${releases[later] || "unpinned"}); pick a different version.`;
+    }
   }
   return null;
 }

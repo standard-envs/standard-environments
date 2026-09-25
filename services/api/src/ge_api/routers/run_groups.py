@@ -284,9 +284,8 @@ async def _resolve_sandboxes(
         storage=services.storage,
         bundle_root=services.settings.bundle_root,
     )
-    # A task held on 422's publish wait, or 427's deferred liveness probe,
-    # carries no execution plan yet; the uniform-plan check only binds the
-    # tasks that actually resolved.
+    # A task held on 422's publish wait or 427's deferred liveness probe carries
+    # no execution plan yet; the uniform-plan check only binds resolved tasks.
     resolved_plans = [
         r
         for r in resolved_sandboxes
@@ -663,7 +662,14 @@ async def create_run_group_comparison(
             services=services,
             image_publisher=image_publisher,
             image_liveness=image_liveness,
-            run=siblings[0].run,
+            # The gateway only adds reach refusals, so any version's route must count.
+            run=siblings[0].run.model_copy(
+                update={
+                    "gateway": next(
+                        (s.run.gateway for s in siblings if s.run.gateway), None
+                    )
+                }
+            ),
             prepared=prepared[0],
         )
         comparison_id = uuid4()

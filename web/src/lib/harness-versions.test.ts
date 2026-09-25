@@ -73,6 +73,29 @@ describe("siblingDuplicateRefusal", () => {
     ).toMatch(/claude-code/);
   });
 
+  it("refuses versions that run the same releases on different models (code review 834a36f00)", () => {
+    expect(
+      siblingDuplicateRefusal(roster, [
+        target("codex"),
+        target("codex", { providerModelId: "openai/gpt-5.4" }),
+      ]),
+    ).toBe("Compared versions 1 and 2 run the same releases (codex 0.156.1); pick a different version.");
+  });
+
+  it("refuses more versions than one comparison holds (code review 834a36f00)", () => {
+    const five = {
+      ...codex,
+      harnessVersions: { ...codex.harnessVersions!, versions: ["5", "4", "3", "2", "1"] },
+    } as AgentRosterEntry;
+    const cards = ["5", "4", "3", "2", "1"].map((harnessVersion) =>
+      target("codex", { harnessVersion }),
+    );
+    expect(siblingDuplicateRefusal([five], cards)).toBe(
+      "Compare at most 4 versions at once.",
+    );
+    expect(siblingDuplicateRefusal([five], cards.slice(0, 4))).toBeNull();
+  });
+
   it("treats an empty release list as unpickable (Codex, PR 491)", () => {
     const empty = {
       name: "codex",

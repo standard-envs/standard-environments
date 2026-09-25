@@ -53,7 +53,11 @@ type RunLane = string;
 interface PendingLaunch {
   readonly key: string;
   readonly fingerprint: string;
+  readonly savedAt: number;
 }
+
+/** A reload after a lost response picks the launch up; a later launch is a new one. */
+const PENDING_LAUNCH_TTL_MS = 15 * 60 * 1000;
 
 /** FNV-1a over the request fingerprint: a short, stable storage-slot suffix. */
 function fingerprintHash(fingerprint: string): string {
@@ -71,7 +75,9 @@ function readPendingLaunch(slot: string): PendingLaunch | null {
     return stored &&
       typeof stored === "object" &&
       typeof (stored as PendingLaunch).key === "string" &&
-      typeof (stored as PendingLaunch).fingerprint === "string"
+      typeof (stored as PendingLaunch).fingerprint === "string" &&
+      typeof (stored as PendingLaunch).savedAt === "number" &&
+      Date.now() - (stored as PendingLaunch).savedAt < PENDING_LAUNCH_TTL_MS
       ? (stored as PendingLaunch)
       : null;
   } catch {
@@ -447,7 +453,7 @@ function BenchmarkRunLauncherIntent({
           ? pending.key
           : (idempotencyKey.current ??= crypto.randomUUID());
       idempotencyKey.current = decided;
-      writePendingLaunch(pendingSlot, { key: decided, fingerprint });
+      writePendingLaunch(pendingSlot, { key: decided, fingerprint, savedAt: Date.now() });
       return decided;
     };
     setIsSubmitting(true);

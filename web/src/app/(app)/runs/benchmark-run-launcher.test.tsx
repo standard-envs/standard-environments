@@ -887,6 +887,43 @@ describe("BenchmarkRunLauncher", () => {
     }
   });
 
+  it("lets a lost launch's key expire so a later identical launch runs again (code review 834a36f00)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    const first = await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await screen.findByText(/Failed to fetch/);
+    first.unmount();
+
+    const later = Date.now() + 16 * 60 * 1000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    const [lost, relaunched] = submit.mock.calls.map(([input]) => input);
+    expect(relaunched?.idempotencyKey).not.toBe(lost?.idempotencyKey);
+  });
+
   it("keeps a lost launch's key while another launch comes and goes (code review, PR 499)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
