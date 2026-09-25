@@ -23,7 +23,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from driver import drive
 from harbor_fixtures import job_result, rung_trial, trial_result
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -85,6 +84,7 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import drive
 
 OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)

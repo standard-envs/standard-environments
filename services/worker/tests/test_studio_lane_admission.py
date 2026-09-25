@@ -10,8 +10,6 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
-from driver import drive
-
 from ge_api.db.tables import (
     EndpointModel,
     JobGatewayRoute,
@@ -24,6 +22,7 @@ from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKin
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.ports.runner import RunStatus
 from ge_worker.studio_admission import studio_admission_for_tick
+from ge_worker.testing import drive
 
 _GATEWAY_ID = "https://gateway.example"
 

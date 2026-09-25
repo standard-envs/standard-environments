@@ -1,4 +1,4 @@
-"""Drive `JobService` the way the dispatcher and each `JobWorkflow` do, in one pass.
+"""Test support: drive `JobService` as the dispatcher and each `JobWorkflow` do.
 
 Tests assert on rows, so they need the step order, not a Temporal server; the
 workflow wiring itself is covered in `test_job_workflow.py`."""

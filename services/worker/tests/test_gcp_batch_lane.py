@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from driver import claim, drive
-
 from ge_api.db.tables.jobs import JobSubmission
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import apply_provider_metadata
+from ge_worker.testing import claim, drive
 
 
 async def _enqueue(session, environment: str) -> JobSubmission:

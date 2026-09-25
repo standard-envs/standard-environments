@@ -39,7 +39,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from driver import claim, drive, launch_next
 from harbor_fixtures import job_result, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -75,6 +74,7 @@ from ge_worker.ingest import ingest_job_result as real_ingest_job_result
 from ge_worker.schema_gate import WorkerRestartRequired
 from ge_worker.service import JobService, PollOutcome
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import claim, drive, launch_next
 
 
 class FakeRunner:

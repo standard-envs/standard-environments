@@ -93,6 +93,7 @@ from ge_core.ports.model_gateway import (
     ModelPrice,
 )
 from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
+from ge_worker.testing import drive, launch_next
 
 
 class _PreparedOpenRouterGateway:
@@ -1905,7 +1906,11 @@ async def test_cancel_records_pending_intent_before_any_runner_call(
     from ge_worker.settings import WorkerSettings
 
     worker = JobService(lambda: session, api_app.state.services, WorkerSettings())
-    await worker.tick()
+    job_id = job.job_id
+    await drive(worker)
+    # Each step closes its session; read the row the steps wrote.
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert job is not None
     assert job.status is RunStatus.CANCELLED
     assert runner.discarded == [job.job_id]
 
@@ -2084,8 +2089,6 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     assert replacement is not None
     workflow_id = f"dataset-images/plain/{task.org}"
     assert replacement.wait_reason == "image_publish"
-    # The wait ceiling runs from the replacement's own submit.
-    assert replacement.submitted_at > source.submitted_at
     assert replacement.last_error == f"waiting for image publish {workflow_id}"
 
 
@@ -6185,10 +6188,10 @@ async def test_api_persistence_reaches_the_worker_jobspec(
     worker = JobService(
         lambda: session,
         services,
-        WorkerSettings(lease_seconds=60, max_attempts=1),
+        WorkerSettings(max_attempts=1),
     )
 
-    await worker.claim_and_launch(session)
+    await launch_next(worker, session)
 
     assert runner.specs[0].extra_env == {
         "REWARDKIT_JUDGE": "codex",

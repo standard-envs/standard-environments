@@ -64,6 +64,7 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import drive
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 QUALITY_SECRET = "sk-ant-oat01-" + "A9x_Kd3" * 8
@@ -316,7 +317,7 @@ def _service(session, runner, storage) -> JobService:
     return JobService(
         _Sessionmaker(),
         services,
-        WorkerSettings(lease_seconds=60, poll_interval_seconds=0.01),
+        WorkerSettings(poll_interval_seconds=0.01),
     )
 
 
@@ -368,7 +369,7 @@ async def _drive(
     )
     # Bounded: three rungs, never six.
     for _ in range(6):
-        await service.tick()
+        await drive(service)
         if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
             break
     gate = await session.get(ValidityGateResult, task.task_id)
@@ -472,7 +473,7 @@ async def test_explicit_judge_credential_is_the_only_binding_on_nop_and_oracle(
     service = _service(session, _LadderRunner(gated_task.digest), bundle_storage)
     oracle_run = None
     for _ in range(3):
-        await service.tick()
+        await drive(service)
         oracle_run = await session.scalar(
             sa.select(ValidityGateRun).where(
                 ValidityGateRun.task_id == gated_task.task_id,

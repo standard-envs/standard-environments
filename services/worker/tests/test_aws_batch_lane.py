@@ -8,7 +8,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from driver import drive
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 
@@ -16,6 +15,7 @@ from ge_api.db.tables.jobs import JobSubmission
 from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import drive
 
 
 async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine):

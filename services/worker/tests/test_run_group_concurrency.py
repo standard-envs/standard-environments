@@ -8,7 +8,6 @@ from dataclasses import replace
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from driver import drive
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_job_submission import FakeRunner, make_service
 
@@ -32,6 +31,7 @@ from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
 from ge_worker.studio_admission import StudioTickAdmission
+from ge_worker.testing import drive
 
 
 def _digest(seed: str) -> str:

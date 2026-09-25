@@ -12,7 +12,6 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from driver import launch_next
 from harbor_fixtures import job_result, trial_result
 
 from ge_api.services.bundles import ingest_bundle
@@ -28,6 +27,7 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import launch_next
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 FIXTURE = (

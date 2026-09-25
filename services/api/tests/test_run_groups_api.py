@@ -7563,6 +7563,10 @@ async def test_aws_waves_are_explicit_and_capacity_retries_follow_group_budget(
     )
     service = object.__new__(JobService)
     service._settings = WorkerSettings(kinds=["harbor_run"])
+    # Each job's workflow marks it waiting for capacity before admission.
+    from ge_worker.testing import make_admissible
+
+    await make_admissible(session)
     first_wave = await service._aws_claimable_ids(session)
     assert len(first_wave) == 2
     for job in jobs:

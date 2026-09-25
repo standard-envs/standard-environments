@@ -48,7 +48,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from driver import claim, drive, launch_next
 from harbor_fixtures import gate_job_result, job_result, rung_job_result, rung_trial
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -84,6 +83,7 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import claim, drive, launch_next
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
