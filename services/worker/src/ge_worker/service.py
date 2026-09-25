@@ -3577,6 +3577,9 @@ class JobService:
             )
         except JobLogRedactionUncertified:
             return None
+        # No capture row means no credentials: the worker records a capture before
+        # every launch, and both scrubbers return before this read for a job without
+        # credentials, so an empty list here is complete, not a missing capture.
         return captured or []
 
     def _track_preview_task(self, job_id: UUID, task: asyncio.Task[None]) -> None:

@@ -485,6 +485,9 @@ async def get_credential_models(
     )
 
 
+# Operation id follows the handler (was renameUserCredential): nothing generates
+# a client from it (web/src/data/client.ts is hand-written), and the path and body
+# are unchanged.
 @router.patch(
     "/credentials/{credential_id}",
     response_model=UserCredentialRead,
@@ -523,6 +526,8 @@ async def update_user_credential(
             )
         salt = services.settings.secrets.fingerprint_salt
         # The stored secret again changes nothing; skip the replacement-only checks.
+        # Unlocked on purpose: an edit landing after this read is the same outcome as
+        # that edit running second, and a real replacement re-checks under its locks.
         if fingerprint(body.secret, salt=salt) != credential.fingerprint:
             _refuse_disabled_byok(credential.provider, services)
             with _material_refusals():

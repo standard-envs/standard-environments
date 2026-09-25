@@ -1163,6 +1163,8 @@ async def retry_agent_job(
             task_id=source.task_id,
             draft_revision_id=(draft_run.revision_id if draft_run else None),
         )
+        # Only a priced model route holds admission; a native retry resolves its key
+        # at launch by design, like a native submission.
         if route_admission is not None:
             await _hold_route_admission(session, *route_admission)
         if draft_run is not None:
@@ -2772,6 +2774,9 @@ async def submit_task_job(
             await _lock_submission_scope(
                 session, submitted_by=submitted_by, task_id=subject_id
             )
+        # Only priced routes hold admission to enqueue. A native job resolves its key
+        # at launch by design, so an edit while it is queued has the same effect as one
+        # before enqueue; a lock here would only move that moment.
         if route_admission is not None:
             await _hold_route_admission(session, *route_admission)
         if byok_selected and credential_id is not None:

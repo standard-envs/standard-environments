@@ -1338,6 +1338,9 @@ async def replace_credential_secret(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": f"ge:credential-refresh:{credential_id}"},
     )
+    # Registry before row cannot deadlock a launch: the worker commits its
+    # last_used_at row lock after building the spec, before its redaction capture
+    # takes this registry lock, so no launch waits here while holding the row.
     await lock_secret_registry(session)
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
@@ -1355,6 +1358,9 @@ async def replace_credential_secret(
         salt=salt,
         excluding=credential_id,
     )
+    # Still a no-op after a platform refresh moved the blob: the original upload's
+    # refresh token was rotated away (oauth_refresh.py), so writing it back would
+    # swap a live login for a spent one.
     if printed == credential.fingerprint:
         return credential, None
 
