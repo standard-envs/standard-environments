@@ -146,6 +146,8 @@ function BenchmarkRunLauncherIntent({
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
   const comparisonKey = useRef<string | null>(null);
+  // The form a user already confirmed relaunching every sibling for.
+  const confirmedRestart = useRef<string | null>(null);
   // Siblings a partial launch created, by exact request: a corrected retry replays them.
   const launchedSiblings = useRef<{
     comparisonId: string;
@@ -408,6 +410,15 @@ function BenchmarkRunLauncherIntent({
     // Resume only while every launched sibling is still on the form, unchanged.
     const resumes =
       prior !== null && [...prior.keys.keys()].every((sig) => signatures.includes(sig));
+    const restart = JSON.stringify(signatures);
+    if (prior !== null && !resumes && confirmedRestart.current !== restart) {
+      confirmedRestart.current = restart;
+      setError(
+        `A launched card changed, so this starts a new comparison: all ${groups.length} run groups launch again, and the ${prior.keys.size} already launched keep running. Launch again to confirm.`,
+      );
+      return;
+    }
+    confirmedRestart.current = null;
     if (!resumes) {
       // A remembered launch that cannot resume, even after a roster refresh, gets new keys.
       if (prior !== null) {

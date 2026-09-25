@@ -906,6 +906,59 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
+  it("asks before relaunching running siblings when a launched card changes (CodeRabbit, PR 499)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0", "0.8.0", "0.7.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValueOnce(runGroup())
+      .mockResolvedValueOnce(runGroup())
+      .mockRejectedValueOnce(new api.ApiRequestError("'0.7.0' is not a cataloged aider release", 409))
+      .mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    const versions = () => screen.getAllByRole("combobox", { name: "aider version" });
+    await user.selectOptions(versions()[1]!, "0.9.0");
+    await user.selectOptions(versions()[2]!, "0.7.0");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await screen.findByText(/Launched 2 of 3 linked run groups/);
+
+    await user.selectOptions(versions()[1]!, "0.8.0");
+    await user.click(screen.getByRole("button", { name: /launch/i }));
+
+    expect(
+      await screen.findByText(/starts a new comparison: all 3 run groups launch again/),
+    ).toBeVisible();
+    expect(submit).toHaveBeenCalledTimes(3);
+
+    await user.click(screen.getByRole("button", { name: /launch/i }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(6));
+  });
+
   it("starts a new comparison when a launched sibling is changed (Codex, PR 491 r7)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -948,6 +1001,8 @@ describe("BenchmarkRunLauncher", () => {
     await screen.findByText(/Launched 2 of 3 linked run groups/);
 
     await user.selectOptions(versions()[1]!, "0.8.0");
+    await user.click(screen.getByRole("button", { name: /launch/i }));
+    expect(await screen.findByText(/starts a new comparison/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: /launch/i }));
 
     await waitFor(() => expect(submit.mock.calls.length).toBeGreaterThanOrEqual(6));
@@ -1167,6 +1222,8 @@ describe("BenchmarkRunLauncher", () => {
       expect(within(versions()[0]!).queryByRole("option", { name: /0\.9\.0/ })).toBeNull(),
     );
     await user.click(screen.getByRole("button", { name: /launch/i }));
+    expect(await screen.findByText(/starts a new comparison/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /launch/i }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
     const inputs = submit.mock.calls.map(([input]) => input);
@@ -1258,6 +1315,8 @@ describe("BenchmarkRunLauncher", () => {
     await screen.findByText(/Launched 1 of 2 linked run groups/);
 
     await user.selectOptions(versions()[1]!, "0.8.0");
+    await user.click(screen.getByRole("button", { name: /launch/i }));
+    expect(await screen.findByText(/starts a new comparison/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: /launch/i }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));

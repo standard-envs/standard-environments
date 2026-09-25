@@ -142,6 +142,28 @@ describe("header", () => {
     expect(screen.queryByText("version unverified")).not.toBeInTheDocument();
   });
 
+  it("names the version a matching or unpinned trial ran, without a warning (CodeRabbit, PR 499)", () => {
+    const { unmount } = renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        agentVersion: "2.1.280",
+        reportedAgentVersion: "2.1.280",
+        agentVersionCheck: "match",
+      }),
+    );
+    expect(screen.getByText("version 2.1.280")).toBeInTheDocument();
+    unmount();
+
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        agentVersion: "2.1.279",
+        reportedAgentVersion: "2.1.279",
+        agentVersionCheck: null,
+      }),
+    );
+    expect(screen.getByText("version 2.1.279")).toBeInTheDocument();
+    expect(screen.queryByText(/version mismatch|version unverified/)).not.toBeInTheDocument();
+  });
+
   it("shows the launch snapshot's credential tier, unless it was never recorded (430)", () => {
     const { unmount } = renderViewer(
       transcriptWith(fixtures.transcript.steps, { credentialSource: "byo_oauth" }),

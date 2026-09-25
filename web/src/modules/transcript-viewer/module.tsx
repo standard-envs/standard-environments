@@ -291,6 +291,11 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
               version unverified
             </span>
           </>
+        ) : (transcript.reportedAgentVersion ?? transcript.agentVersion) ? (
+          <>
+            <Sep />
+            <span>{`version ${transcript.reportedAgentVersion ?? transcript.agentVersion}`}</span>
+          </>
         ) : null}
         {transcript.modelProvider ? (
           <>

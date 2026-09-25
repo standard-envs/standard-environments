@@ -1133,12 +1133,12 @@ const LIVE_STEP_PREVIEW_BYTES = 16 * 1024;
 const livePreviewEncoder = new TextEncoder();
 
 /** Keep streaming mechanics in the host; modules still receive Transcript. */
-/** A streamed transcript carries no version check; keep the recorded one. */
+/** A streamed transcript carries no version fields; keep the recorded ones. */
 function withRecordedVersion(
   live: Transcript | undefined,
   recorded: Transcript | undefined,
 ): Transcript | undefined {
-  if (!live || !recorded?.agentVersionCheck) return live;
+  if (!live || !recorded) return live;
   return {
     ...live,
     agentVersion: recorded.agentVersion,
