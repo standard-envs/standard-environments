@@ -1559,6 +1559,10 @@ async def resolve_for_run(
         read_ref = credential.secret_ref
         await session.refresh(credential)
         if credential.secret_ref != read_ref:
+            # The replacement passes the gate a launch after the edit would.
+            health = credential_health(credential, now=moment)
+            if health not in RUNNABLE_HEALTH:
+                raise CredentialUnusable(unusable_reason(credential, health))
             with contextlib.suppress(SecretNotFound):
                 secret = await store.get(credential.secret_ref)
     if secret is None:

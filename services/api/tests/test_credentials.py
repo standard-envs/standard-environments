@@ -1621,6 +1621,67 @@ async def test_a_launch_reading_across_an_edit_resolves_the_new_secret(
             await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
+async def test_a_launch_following_an_edit_still_refuses_an_expired_bundle(
+    engine, tmp_path, monkeypatch
+) -> None:
+    """Following the row to a replacement must pass the same health gate a launch
+    starting after the edit would: an already-expired bundle is refused."""
+    import ge_api.services.credentials as credentials_service
+    from ge_api.services.credentials import replace_credential_secret
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"launch-expired-edit-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "launch-expired-edit")
+    now = int(datetime.now(UTC).timestamp())
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            secret=_codex_auth_json(exp=now + 86_400, refresh_token="rt-live"),
+            salt=SALT,
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    read = credentials_service.read_credential
+    edited: list[str] = []
+
+    async def read_then_edit(session, **kwargs):
+        row = await read(session, **kwargs)
+        if edited:
+            return row
+        edited.append("once")
+        async with factory() as editor:
+            _, replaced = await replace_credential_secret(
+                editor,
+                store,
+                credential_id=credential_id,
+                user_id=user_id,
+                secret=_codex_auth_json(exp=now - 3_600, refresh_token="rt-dead"),
+                salt=SALT,
+            )
+            await editor.commit()
+        assert replaced is not None
+        await store.delete(replaced)
+        return row
+
+    monkeypatch.setattr(credentials_service, "read_credential", read_then_edit)
+    try:
+        async with factory() as launcher:
+            with pytest.raises(CredentialUnusable):
+                await resolve_for_run(
+                    launcher, store, credential_id=credential_id, user_id=user_id
+                )
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
 async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
     engine, tmp_path
 ) -> None:
