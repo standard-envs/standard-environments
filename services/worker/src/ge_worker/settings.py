@@ -73,6 +73,9 @@ class WorkerSettings(BaseSettings):
     #: Separate cap for remote lanes (`gcpbatch`): a Batch job holds a slot for
     #: its whole VM lifetime and must not starve local docker launches (121).
     max_running_remote_jobs: int = Field(default=16, gt=0)
+    #: Evaluation VMs running at once across every `uses_vm` lane (`ge_core.lanes`).
+    #: A safety ceiling: quota pacing, group caps and Studio lanes throttle first.
+    max_concurrent_vms: int = Field(default=100, gt=0)
     #: Attempts at the *job* level -- launching Harbor, collecting its output.
     #: Retries of individual trials are Harbor's (`max_retries`), and adding a
     #: second retry policy here would multiply with theirs.

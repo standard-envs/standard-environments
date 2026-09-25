@@ -18,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
 from ge_core.adapters.local_runner import holds_credential_material
 from ge_core.bundle import bundle_path
-from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.batch_evidence import batch_job_dir, manifest_receipt
+from ge_core.lanes import REMOTE_PHASE_LANES, WORKER_LOCAL_ENVIRONMENTS
 from ge_core.layer_manifest import LayerEntry
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import list_live_streams, make_stream_ref
@@ -43,13 +43,6 @@ class LaneOutputUnavailable(RuntimeError):
     (another estate after a migration); never the same as "no such trial"."""
 
 
-#: Lanes whose phases ship their output tree to a bucket (`job_logs.phase_storage`).
-REMOTE_PHASE_LANES = frozenset({"gcpbatch", "awsbatch"})
-#: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
-#: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
-WORKER_LOCAL_ENVIRONMENTS = frozenset(
-    {RunnerEnvironment.DOCKER.value, RunnerEnvironment.GKE.value}
-)
 #: 457: those lanes ship that folder to this deployment's own bucket.
 LOCAL_SHIP_LANES = WORKER_LOCAL_ENVIRONMENTS
 #: `_PHASE_ORDER` reads this phase first, and the local tree is the grader's.

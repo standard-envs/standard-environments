@@ -219,6 +219,8 @@ class TemporalSettings(BaseModel):
     endpoint: str = "localhost:7233"
     namespace: str = "default"
     run_task_queue: str = "ge-runs"
+    #: Dispatcher and scheduled activities; served by exactly one process.
+    control_task_queue: str = "ge-runs-control"
     dataset_task_queue: str = "ge-dataset-publish"
     # Off by default: auto image publish runs a dataset's build.sh on the build
     # host, so an operator opts in only once builds are isolated (ticket 175).
