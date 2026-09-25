@@ -519,6 +519,8 @@ async def update_user_credential(
         ) from exc
     replaced: str | None = None
     if body.secret is not None:
+        # Only a new secret is refused on a revoked row; renaming one stays allowed,
+        # as the rename endpoint this PATCH replaced always allowed it.
         if credential.revoked_at is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
