@@ -164,6 +164,8 @@ function BenchmarkRunLauncherIntent({
     : null;
   const previousControlledSelectionKey = useRef(controlledSelectionKey);
   const currentControlledSelectionKey = useRef(controlledSelectionKey);
+  // The benchmark page unmounts the launcher when its selection empties mid-launch.
+  const mounted = useRef(true);
   const page = tasks.data;
   const rows = page?.items ?? [];
   const totalTasks = controlled
@@ -275,6 +277,13 @@ function BenchmarkRunLauncherIntent({
   useLayoutEffect(() => {
     currentControlledSelectionKey.current = controlledSelectionKey;
   }, [controlledSelectionKey]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (previousControlledSelectionKey.current === controlledSelectionKey) {
@@ -417,7 +426,12 @@ function BenchmarkRunLauncherIntent({
     const created: Awaited<ReturnType<typeof submitRunGroup>>[] = [];
     try {
       for (const [index, run] of requests.entries()) {
-        if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
+        if (
+          !mounted.current ||
+          currentControlledSelectionKey.current !== submissionSelectionKey
+        ) {
+          return;
+        }
         const signature = signatures[index]!;
         const siblingKey =
           launchedSiblings.current?.keys.get(signature) ??
