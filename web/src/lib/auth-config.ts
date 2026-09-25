@@ -36,3 +36,13 @@ export function safeReturnPath(value: string | null): string {
   return parsed.origin === "https://ge.invalid" && !parsed.pathname.startsWith("/auth/")
     ? `${parsed.pathname}${parsed.search}` : "/tasks";
 }
+
+/** The pages a visitor may open; the API decides which reads back them (invite friends). */
+export function isPublicPath(path: string): boolean {
+  const { pathname } = new URL(path, "https://ge.invalid");
+  return pathname === "/benchmarks" || /^\/benchmarks\/[^/]+$/.test(pathname);
+}
+
+export function signInHref(returnTo: string): string {
+  return `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`;
+}

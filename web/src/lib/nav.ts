@@ -11,6 +11,8 @@ import type { Identity } from "@/contracts";
 export interface NavItem {
   href: string;
   label: string;
+  /** A visitor may open it; every other item sends a visitor to sign in. */
+  public?: boolean;
   visible: (identity: Identity, capabilities: ModuleCapabilities) => boolean;
 }
 
@@ -27,6 +29,7 @@ export const NAV: readonly NavItem[] = [
     // would hide the surface without hiding the data.
     href: "/benchmarks",
     label: "Benchmarks",
+    public: true,
     visible: always,
   },
   {

@@ -16,6 +16,7 @@ import type { RunGroupPage } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { Run, RunPage } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
+import { IdentityProvider, VISITOR } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 
 import { BenchmarkDetail } from "./benchmark-detail";
@@ -1957,5 +1958,36 @@ describe("BenchmarkDetail runs tab", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "membership unavailable",
     );
+  });
+});
+
+describe("BenchmarkDetail for a visitor", () => {
+  it("shows the leaderboard and completed runs and makes none of the member reads", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "mercor", "apex-agents"),
+    );
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
+      total: 0, limit: 20, offset: 0, taskCount: 480, items: [],
+    });
+    const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+
+    render(
+      <QueryClientProvider client={client}>
+        <IdentityProvider initialIdentity={VISITOR}>
+          <BenchmarkDetail datasetId={APEX_AGENTS_ID} initialView="tasks" />
+        </IdentityProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("region", { name: "Complete benchmark snapshots" })).toBeInTheDocument();
+    expect(await screen.findByText("No completed graded runs yet.")).toBeInTheDocument();
+    expect(runsApi.fetchRuns).toHaveBeenCalled();
+    expect(corpus).not.toHaveBeenCalled();
+    expect(datasetApi.fetchBenchmarkTaxonomyFacets).not.toHaveBeenCalled();
+    expect(datasetApi.fetchBenchmarkTaskNames).not.toHaveBeenCalled();
+    expect(runsApi.fetchTaskRunBatch).not.toHaveBeenCalled();
+    expect(runsApi.fetchActiveRuns).not.toHaveBeenCalled();
+    expect(runGroupsApi.fetchRunGroups).not.toHaveBeenCalled();
   });
 });
