@@ -99,6 +99,15 @@ def downgrade() -> None:
         "UPDATE job_submissions SET sandbox_preflight_pending_at = now() "
         "WHERE wait_reason = 'sandbox_preflight'"
     )
+    # `submit_task_job` held on `images_workflow_id(task.org)`; NULL run polls latest.
+    op.execute(
+        "UPDATE job_submissions AS j SET "
+        "pending_image_publish_workflow_id = 'dataset-images/plain/' || t.org, "
+        "pending_image_publish_dataset = t.org, "
+        "pending_image_publish_deadline_at = j.submitted_at + interval '45 minutes' "
+        "FROM tasks AS t WHERE t.task_id = j.task_id "
+        "AND j.wait_reason = 'image_publish'"
+    )
     op.drop_index("ix_job_submissions_needs_workflow", table_name="job_submissions")
     op.drop_constraint(
         op.f("ck_job_submissions_wait_reason_known"), "job_submissions", type_="check"

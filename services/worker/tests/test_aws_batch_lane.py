@@ -168,7 +168,7 @@ async def test_aws_running_jobs_are_capped_deployment_wide(isolated_engine):
             FakeRunner(),
             WorkerSettings(
                 max_running_jobs=100,
-                max_running_remote_jobs=100,
+                max_concurrent_vms=100,
                 max_launches_per_tick=100,
                 max_aws_launches_per_tick=500,
                 runtime_index_batch=0,

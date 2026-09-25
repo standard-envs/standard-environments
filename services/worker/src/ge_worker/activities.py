@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import functools
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -31,10 +31,21 @@ logger = logging.getLogger(__name__)
 
 #: Rows started, signalled or checked per dispatcher or reconcile pass.
 _PASS_LIMIT = 500
+#: Temporal RPCs one pass keeps in flight at once.
+FAN_OUT = 20
 _HEARTBEAT_EVERY = 30.0
-#: How often a held image publish is looked at again.
-_PREPARE_EVERY = 10.0
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
+
+async def _fan_out[T](items: Sequence[T], act: Callable[[T], Awaitable[bool]]) -> int:
+    """Run `act` over `items`, at most `FAN_OUT` at once; how many returned True."""
+    gate = asyncio.Semaphore(FAN_OUT)
+
+    async def bounded(item: T) -> bool:
+        async with gate:
+            return await act(item)
+
+    return sum(await asyncio.gather(*(bounded(item) for item in items)))
 
 
 #: Set when an activity hits a fault only a restart clears (stale schema
@@ -124,8 +135,9 @@ class JobActivities:
     @activity.defn(name="job_prepare")
     @boundary
     async def prepare(self, step: JobStep) -> None:
-        while not await self._service.prepare(UUID(step.job_id), step.run_id):
-            await asyncio.sleep(_PREPARE_EVERY)
+        job_id = UUID(step.job_id)
+        while (delay := await self._service.prepare(job_id, step.run_id)) is not None:
+            await asyncio.sleep(delay)
 
     @activity.defn(name="job_launch")
     @boundary
@@ -179,8 +191,9 @@ class JobActivities:
                     .limit(_PASS_LIMIT)
                 )
             ).all()
-        started = 0
-        for job_id, environment in rows:
+
+        async def start(row: sa.Row[tuple[UUID, str]]) -> bool:
+            job_id, environment = row
             try:
                 await self._client.start_workflow(
                     "JobWorkflow",
@@ -192,11 +205,13 @@ class JobActivities:
                     task_queue=task_queue_for(environment, self._temporal),
                     id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
                 )
-                started += 1
             except (RPCError, KeyError) as exc:
                 # The row stays unowned, so the next pass tries again.
                 logger.warning("start job-%s failed: %s", job_id, scrub(str(exc)))
-        return started
+                return False
+            return True
+
+        return await _fan_out(rows, start)
 
     @activity.defn(name="dispatch_deliver_cancellations")
     @boundary
@@ -223,18 +238,19 @@ class JobActivities:
         return await self._wake(await self._service.admit())
 
     async def _wake(self, job_ids: list[UUID]) -> int:
-        woken = 0
-        for job_id in job_ids:
+        async def wake(job_id: UUID) -> bool:
             try:
                 await self._client.get_workflow_handle(job_workflow_id(job_id)).signal(
                     "wake"
                 )
-                woken += 1
             except RPCError as exc:
                 # The 60s fallback in the workflow, or the orphan reconciler, covers it.
                 if exc.status is not RPCStatusCode.NOT_FOUND:
-                    logger.warning("wake job-%s failed: %s", job_id, exc.message)
-        return woken
+                    logger.warning("wake job-%s failed: %s", job_id, scrub(exc.message))
+                return False
+            return True
+
+        return await _fan_out(job_ids, wake)
 
     # -- scheduled housekeeping -------------------------------------------------
 
@@ -252,10 +268,11 @@ class JobActivities:
                     .limit(_PASS_LIMIT)
                 )
             ).all()
-        released = 0
-        for job_id, run_id in owned:
+
+        async def release(row: sa.Row[tuple[UUID, str | None]]) -> bool:
+            job_id, run_id = row
             if await self._workflow_running(job_id):
-                continue
+                return False
             async with self._service.sessionmaker() as session:
                 result = await session.execute(
                     sa.update(JobSubmission)
@@ -266,10 +283,12 @@ class JobActivities:
                     .values(workflow_run_id=None)
                 )
                 await session.commit()
-            if result.rowcount:  # type: ignore[attr-defined]
-                logger.warning("job %s had no running workflow; released", job_id)
-                released += 1
-        return released
+            if not result.rowcount:  # type: ignore[attr-defined]
+                return False
+            logger.warning("job %s had no running workflow; released", job_id)
+            return True
+
+        return await _fan_out(owned, release)
 
     @activity.defn(name="housekeeping")
     @boundary

@@ -61,12 +61,6 @@ def test_batch_lanes_are_shared_and_count_against_the_vm_ceiling() -> None:
     assert VM_LANES == REMOTE_PHASE_LANES == {"gcpbatch", "awsbatch"}
 
 
-def test_only_aws_acquires_capacity_per_run_group() -> None:
-    assert [spec.environment for spec in LANES.values() if spec.group_admission] == [
-        RunnerEnvironment.AWSBATCH
-    ]
-
-
 def test_an_unknown_environment_is_refused() -> None:
     with pytest.raises(KeyError, match="modal"):
         lane("modal")

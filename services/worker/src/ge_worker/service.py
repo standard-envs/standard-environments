@@ -209,7 +209,7 @@ from ge_worker.image_build import (
     recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
-from ge_worker.phases import JobState, phase_of
+from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import PlacementDecisionObserver
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
@@ -229,6 +229,14 @@ from ge_worker.studio_admission import (
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
+
+#: The `JobService` method that takes one look at each PREPARE hold.
+PREPARE_STEPS = {
+    "image_publish": "_check_image_publish",
+    "sandbox_preflight": "_prepare_sandbox_preflight",
+}
+#: How often a publish still running is looked at again.
+IMAGE_PUBLISH_LOOK_SECONDS = 10.0
 
 
 class GatewayUnreachableFromLane(RuntimeError):
@@ -1273,7 +1281,11 @@ class JobService:
         self._last_capacity_exhausted_warning_at = now
 
     async def claim_and_launch(
-        self, session: AsyncSession, *, claimed_job: JobSubmission
+        self,
+        session: AsyncSession,
+        *,
+        claimed_job: JobSubmission,
+        run_id: str | None = None,
     ) -> JobSubmission:
         """Hand one admitted reservation to Harbor.
 
@@ -1400,10 +1412,7 @@ class JobService:
                     before_recovery=commit_analysis_claim,
                 )
             else:
-                if job.environment not in {
-                    RunnerEnvironment.GCPBATCH.value,
-                    RunnerEnvironment.AWSBATCH.value,
-                }:
+                if job.environment not in REMOTE_PHASE_LANES:
                     await prepare_task_job(
                         job,
                         storage=self._services.storage,
@@ -1622,7 +1631,10 @@ class JobService:
             if job.cancel_requested_at is not None:
                 await self._finish_cancellation(session, job)
                 return job
+            await self._require_launch_owner(session, job, run_id, lock=False)
             handle = await self._with_observer(job, runner, runner.submit, spec)
+        except store.StaleRun:
+            raise
         except PlacementDecisionUnresolvable as exc:
             await self._nack(
                 session,
@@ -1686,6 +1698,16 @@ class JobService:
             return job
 
         job.terminalization_attempts = 0
+        try:
+            await self._require_launch_owner(session, job, run_id, lock=True)
+        except store.StaleRun:
+            # The new owner's launch recovery finds this runtime as after a crash.
+            logger.warning(
+                "job %s changed owner during launch; ref=%s left to its recovery",
+                job.job_id,
+                handle.external_ref,
+            )
+            raise
         await store.record_handle(
             session,
             job,
@@ -1798,9 +1820,9 @@ class JobService:
 
     async def _check_image_publish(
         self, session: AsyncSession, job: JobSubmission
-    ) -> bool:
+    ) -> float | None:
         """One look at 422's wait: start or join the dataset's images workflow;
-        True once the job no longer waits (images mapped, or the job failed)."""
+        seconds until the next look, or None once the job no longer waits."""
         dataset = await store.task_org(session, job)
         if dataset is None:
             await store.fail_pending(
@@ -1810,7 +1832,7 @@ class JobService:
                 failure_reason="image_publish_failed",
                 failure_retryable=False,
             )
-            return True
+            return None
         client = self._images_client()
         workflow_id = images_workflow_id(dataset)
         try:
@@ -1827,7 +1849,7 @@ class JobService:
                 f"{type(exc).__name__}: {exc}"
             )
             await session.flush()
-            return False
+            return self._settings.retry_backoff_seconds
         # 472: the ceiling bounds a publish still in flight (or one being restarted),
         # never a completed one; a job queued behind quota past it still launches.
         deadline = job.submitted_at + IMAGE_PUBLISH_WAIT_CEILING
@@ -1846,23 +1868,25 @@ class JobService:
                 failure_reason="image_publish_timeout",
                 failure_retryable=False,
             )
-            return True
+            return None
         if not publish_status.done:
             job.last_error = f"waiting for image publish {workflow_id}"
             await session.flush()
-            return False
+            return IMAGE_PUBLISH_LOOK_SECONDS
         cause = shape_scrub(publish_status.error or "")[:1000]
         if publish_status.failed and publish_status.retryable:
             error = f"image publish {workflow_id} failed ({cause}); "
+            delay = IMAGE_PUBLISH_LOOK_SECONDS
             try:
                 await client.start_images(dataset)
             except Exception as exc:  # noqa: BLE001 -- the next look tries again
                 error += f"restart failed: {type(exc).__name__}: {exc}"
+                delay = self._settings.retry_backoff_seconds
             else:
                 error += "started again"
             job.last_error = error
             await session.flush()
-            return False
+            return delay
         if publish_status.failed:
             # Not retryable as a job: a bare clone would launch unresolved tags.
             await store.fail_pending(
@@ -1872,7 +1896,7 @@ class JobService:
                 failure_reason="image_publish_failed",
                 failure_retryable=False,
             )
-            return True
+            return None
         digest: str | None = None
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
@@ -1905,7 +1929,7 @@ class JobService:
                 failure_reason="image_publish_incomplete",
                 failure_retryable=False,
             )
-            return True
+            return None
         for reference, registry in mapping.items():
             session.add(
                 JobSandboxImage(
@@ -1918,7 +1942,13 @@ class JobService:
         job.last_error = None
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
-        return True
+        return None
+
+    async def _prepare_sandbox_preflight(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> float | None:
+        await self._resolve_sandbox_preflight(session, job)
+        return None
 
     @staticmethod
     async def _owner_suspended(session: AsyncSession, job: JobSubmission) -> bool:
@@ -2144,6 +2174,23 @@ class JobService:
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
         await self._discard_grading_retry_wrapper(job)
+
+    async def _require_launch_owner(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        run_id: str | None,
+        *,
+        lock: bool,
+    ) -> None:
+        """Fence a launch on the chain that was admitted; `lock` holds the row
+        until commit, so it is never taken across `runner.submit`."""
+        if run_id is None:
+            return
+        await session.refresh(
+            job, attribute_names=["workflow_run_id"], with_for_update=lock or None
+        )
+        store.require_run(job, run_id)
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
@@ -3847,22 +3894,23 @@ class JobService:
                 row.wait_reason = "capacity"
             await session.commit()
 
-    async def prepare(self, job_id: UUID, run_id: str) -> bool:
-        """One look at a PENDING row's image hold; True once it waits no longer."""
+    async def prepare(self, job_id: UUID, run_id: str) -> float | None:
+        """One look at a PENDING row's hold: seconds until the next look, or None
+        once it waits no longer."""
         async with self._sessionmaker() as session:
             row = await self._relock_owned(session, job_id, run_id)
-            done = True
+            delay = None
             if (
                 row is not None
                 and row.status is RunStatus.PENDING
                 and row.cancel_requested_at is None
+                and row.wait_reason is not None
+                and row.wait_reason in PREPARE_WAIT_REASONS
             ):
-                if row.wait_reason == "sandbox_preflight":
-                    await self._resolve_sandbox_preflight(session, row)
-                elif row.wait_reason == "image_publish":
-                    done = await self._check_image_publish(session, row)
+                step = getattr(self, PREPARE_STEPS[row.wait_reason])
+                delay = await step(session, row)
             await session.commit()
-            return done
+            return delay
 
     async def launch(self, job_id: UUID, run_id: str) -> None:
         """Submit the reservation this run was just admitted for."""
@@ -3879,7 +3927,7 @@ class JobService:
             if not launchable:
                 return
             assert row is not None
-            await self.claim_and_launch(session, claimed_job=row)
+            await self.claim_and_launch(session, claimed_job=row, run_id=run_id)
             await session.commit()
 
     async def recover_launch(self, job_id: UUID, run_id: str) -> None:

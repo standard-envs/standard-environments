@@ -12,6 +12,7 @@ from temporalio.client import (
     ScheduleActionStartWorkflow,
     ScheduleAlreadyRunningError,
     ScheduleIntervalSpec,
+    ScheduleListActionStartWorkflow,
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
@@ -23,6 +24,8 @@ from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.housekeeping import HousekeepingInput
 
 logger = logging.getLogger(__name__)
+
+_WORKFLOW = "HousekeepingWorkflow"
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,7 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
 def _schedule(sweep: Sweep, task_queue: str, heartbeat_seconds: float) -> Schedule:
     return Schedule(
         action=ScheduleActionStartWorkflow(
-            "HousekeepingWorkflow",
+            _WORKFLOW,
             HousekeepingInput(method=sweep.method, heartbeat_seconds=heartbeat_seconds),
             id=f"housekeeping-{sweep.schedule_id}",
             task_queue=task_queue,
@@ -70,8 +73,20 @@ def _schedule(sweep: Sweep, task_queue: str, heartbeat_seconds: float) -> Schedu
 async def ensure_schedules(
     client: Client, task_queue: str, settings: WorkerSettings
 ) -> None:
-    """Create each row's Schedule, or bring an existing one to the row."""
-    for sweep in housekeeping(settings):
+    """Create each row's Schedule, bring an existing one to the row, and delete
+    a housekeeping Schedule no row names any more."""
+    rows = housekeeping(settings)
+    wanted = {sweep.schedule_id for sweep in rows}
+    async for entry in await client.list_schedules():
+        action = entry.schedule.action if entry.schedule else None
+        if (
+            entry.id not in wanted
+            and isinstance(action, ScheduleListActionStartWorkflow)
+            and action.workflow == _WORKFLOW
+        ):
+            await client.get_schedule_handle(entry.id).delete()
+            logger.info("schedule %s removed", entry.id)
+    for sweep in rows:
         schedule = _schedule(sweep, task_queue, settings.activity_heartbeat_seconds)
         try:
             await client.create_schedule(sweep.schedule_id, schedule)

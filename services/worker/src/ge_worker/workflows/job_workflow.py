@@ -56,8 +56,8 @@ class JobWorkflow:
         )
 
     async def _pause(self, delay: timedelta) -> None:
-        """Sleep until `delay` passes or a `wake` arrives, whichever is first."""
-        self._woken = False
+        """Sleep until `delay` passes or a `wake` arrives, whichever is first; a
+        wake since the last `job_state` read ends it at once."""
         if delay <= timedelta(0):
             return
         with contextlib.suppress(TimeoutError):
@@ -92,6 +92,8 @@ class JobWorkflow:
                         heartbeat_seconds=request.heartbeat_seconds,
                     )
                 )
+            # The read below sees every change a wake before it announced.
+            self._woken = False
             state: JobState = await workflow.execute_activity(
                 "job_state",
                 step,

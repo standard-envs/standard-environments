@@ -2393,6 +2393,121 @@ async def test_a_run_that_lost_the_row_cannot_act_on_it(
     assert job.status is RunStatus.RUNNING
 
 
+async def _admitted_reservation(service: JobService, session) -> tuple[UUID, str]:
+    from ge_worker.testing import bind_all
+
+    owners = await bind_all(service)
+    for job_id, run_id in owners.items():
+        await service.mark_waiting(job_id, run_id)
+    job = await store.claim(
+        session,
+        kinds=service._settings.kinds,
+        environments=service._served_environments(),
+    )
+    assert job is not None
+    await session.commit()
+    return job.job_id, owners[job.job_id]
+
+
+async def _another_chain_takes(session, job_id: UUID) -> None:
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .values(workflow_run_id="a-new-chain")
+    )
+
+
+async def test_a_launch_that_lost_its_row_mid_submit_records_no_handle(
+    session, users, worker_settings
+) -> None:
+    """A chain replaced while `runner.submit` ran leaves the row to the new owner,
+    whose launch recovery finds the runtime as it would after a crash."""
+
+    class RebindingRunner(FakeRunner):
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            await _another_chain_takes(session, spec.job_id)
+            return await super().submit(spec)
+
+    runner = RebindingRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job_id, run_id = await _admitted_reservation(service, session)
+
+    with pytest.raises(store.StaleRun):
+        await service.launch(job_id, run_id)
+
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert job is not None
+    assert len(runner.submissions) == 1
+    assert job.workflow_run_id == "a-new-chain"
+    assert job.external_ref is None
+    assert job.status is RunStatus.RUNNING
+
+
+async def test_a_launch_holds_no_row_lock_across_submit(
+    session, users, worker_settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ownership fence before `runner.submit` reads without `FOR UPDATE`, so an
+    API cancel committed while a large bundle starts is never blocked by it."""
+    statements: list[str] = []
+    connection = await session.connection()
+    sa.event.listen(
+        connection.sync_connection,
+        "before_cursor_execute",
+        lambda _c, _cur, statement, *_: statements.append(statement),
+    )
+    locked_during_submit: list[str] = []
+
+    class Runner(FakeRunner):
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            locked_during_submit.extend(
+                s for s in statements[mark[0] :] if "FOR UPDATE" in s
+            )
+            return await super().submit(spec)
+
+    runner = Runner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job_id, run_id = await _admitted_reservation(service, session)
+    mark = [0]
+    capture = service._capture_log_redaction_context
+
+    async def capture_then_mark(session_, job, spec) -> None:
+        await capture(session_, job, spec)
+        mark[0] = len(statements)
+
+    monkeypatch.setattr(service, "_capture_log_redaction_context", capture_then_mark)
+
+    await service.launch(job_id, run_id)
+
+    assert len(runner.submissions) == 1
+    assert locked_during_submit == []
+
+
+async def test_a_launch_that_lost_its_row_before_submit_starts_nothing(
+    session, users, runner, worker_settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job_id, run_id = await _admitted_reservation(service, session)
+    capture = service._capture_log_redaction_context
+
+    async def capture_then_lose(session_, job, spec) -> None:
+        await capture(session_, job, spec)
+        await _another_chain_takes(session_, job.job_id)
+
+    monkeypatch.setattr(service, "_capture_log_redaction_context", capture_then_lose)
+
+    with pytest.raises(store.StaleRun):
+        await service.launch(job_id, run_id)
+
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert job is not None
+    assert runner.submissions == []
+    assert job.external_ref is None
+    assert job.workflow_run_id == "a-new-chain"
+
+
 async def test_running_poll_refreshes_live_preview_with_job_scrubber(
     session, users, runner, worker_settings
 ) -> None:
@@ -2886,6 +3001,45 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
     # The liveness checker is threaded to the scheduler (PR 230); None here only
     # because GE_API_IMAGE_LIVENESS_CHECK is off in tests.
     assert calls[0][4] is None
+
+
+async def test_finish_evaluates_only_its_own_failed_source(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """`job_finish` is each workflow's last step; the hourly sweep is a backstop."""
+    from ge_worker.testing import bind_all
+
+    scheduled: list[list[UUID] | None] = []
+
+    async def schedule(session_arg, *, source_job_ids=None, **_):
+        scheduled.append(source_job_ids)
+        return SimpleNamespace(evaluated=1, created=1, exhausted=0, refused=0)
+
+    released: list[UUID] = []
+
+    async def release(job) -> None:
+        released.append(job.job_id)
+
+    monkeypatch.setattr(
+        "ge_worker.service.schedule_automatic_run_group_retries", schedule
+    )
+    service = make_service(session, runner, worker_settings)
+    monkeypatch.setattr(service, "_release_gateway_route", release)
+    failed = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    succeeded = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor"
+    )
+    owners = await bind_all(service)
+    failed.status = RunStatus.FAILED
+    succeeded.status = RunStatus.SUCCEEDED
+    await session.commit()
+
+    await service.finish(failed.job_id, owners[failed.job_id])
+    await service.finish(succeeded.job_id, owners[succeeded.job_id])
+    await service.finish(failed.job_id, "a-terminated-chain")
+
+    assert scheduled == [[failed.job_id]]
+    assert released == [failed.job_id, succeeded.job_id]
 
 
 # --------------------------------------------------------------------------

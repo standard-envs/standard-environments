@@ -19,7 +19,7 @@ import re
 import time
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from queue import Queue
 from uuid import uuid4
 
@@ -4246,5 +4246,77 @@ def test_temporal_job_execution_migration_backfills_from_row_shape(
             connection.execute(
                 sa.text("DELETE FROM job_submissions WHERE job_id IN (:a, :b, :c, :d)"),
                 {"a": corpus, "b": reserved, "c": held, "d": preflight},
+            )
+        engine.dispose()
+
+
+
+def test_temporal_job_execution_downgrade_restores_the_image_publish_hold(
+    migrated_database: str,
+) -> None:
+    """The old worker gates a held job only on `pending_image_publish_workflow_id`;
+    `submit_task_job` wrote it as `images_workflow_id(task.org)` with that org."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    task_id, held = uuid4(), uuid4()
+    submitted_at = datetime(2026, 9, 25, 12, 0, tzinfo=UTC)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES "
+                    "('hold-migration', 'admin'::role)"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, state, provenance, "
+                    "contributor_id, title) VALUES "
+                    "(:task_id, 'or-clarify', 'held', 1, :digest, "
+                    "'draft'::review_state, 'benchmark_reference'::task_provenance, "
+                    "'hold-migration', 'Hold migration')"
+                ),
+                {"task_id": task_id, "digest": "sha256:" + "b" * 64},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions (job_id, kind, status, environment, "
+                    "harbor_job_config, task_id, submitted_at, wait_reason) VALUES "
+                    "(:job_id, 'harbor_run', 'pending'::run_status, 'gcpbatch', '{}', "
+                    ":task_id, :submitted_at, 'image_publish')"
+                ),
+                {"job_id": held, "task_id": task_id, "submitted_at": submitted_at},
+            )
+        command.downgrade(config, "63a252230ed3")
+
+        with engine.connect() as connection:
+            row = connection.execute(
+                sa.text(
+                    "SELECT pending_image_publish_workflow_id AS workflow_id, "
+                    "pending_image_publish_run_id AS run_id, "
+                    "pending_image_publish_dataset AS dataset, "
+                    "pending_image_publish_deadline_at AS deadline_at "
+                    "FROM job_submissions WHERE job_id = :job_id"
+                ),
+                {"job_id": held},
+            ).one()
+        assert row.workflow_id == "dataset-images/plain/or-clarify"
+        assert row.run_id is None
+        assert row.dataset == "or-clarify"
+        assert row.deadline_at == submitted_at + timedelta(minutes=45)
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
+                {"job_id": held},
+            )
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task_id"),
+                {"task_id": task_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = 'hold-migration'")
             )
         engine.dispose()

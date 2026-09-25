@@ -27,6 +27,7 @@ from ge_api.db.session import (
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
@@ -72,7 +73,7 @@ async def run() -> None:
         [queue for scope, queue in queues.items() if scope != "shared"],
     )
 
-    sessionmaker = get_sessionmaker()
+    sessionmaker = get_sessionmaker(database_settings(settings, get_api_settings()))
     try:
         await assert_database_schema_current(sessionmaker)
     except BaseException:
@@ -131,6 +132,13 @@ async def run() -> None:
         await dispose_engine()
         locks.release()
         logger.info("worker stopped")
+
+
+def database_settings(settings: WorkerSettings, api: ApiSettings) -> ApiSettings:
+    """Each running VM's poll holds a connection across `runner.status`, so the
+    pool may overflow to one per VM; idle, it shrinks back to its base size."""
+    overflow = max(api.database_max_overflow, settings.max_concurrent_vms)
+    return api.model_copy(update={"database_max_overflow": overflow})
 
 
 def served_queues(

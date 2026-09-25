@@ -26,8 +26,6 @@ class LaneSpec:
     uses_vm: bool
     #: Each phase ships its output tree to the lane's bucket.
     ships_phase_output: bool
-    #: Capacity is acquired for a run group's jobs together before launch.
-    group_admission: bool = False
 
 
 LANES: dict[RunnerEnvironment, LaneSpec] = {
@@ -37,13 +35,7 @@ LANES: dict[RunnerEnvironment, LaneSpec] = {
         # The docker lane serves gke: Harbor runs on this worker either way.
         LaneSpec(RunnerEnvironment.GKE, QueueScope.HOST, False, False),
         LaneSpec(RunnerEnvironment.GCPBATCH, QueueScope.SHARED, True, True),
-        LaneSpec(
-            RunnerEnvironment.AWSBATCH,
-            QueueScope.SHARED,
-            True,
-            True,
-            group_admission=True,
-        ),
+        LaneSpec(RunnerEnvironment.AWSBATCH, QueueScope.SHARED, True, True),
     )
 }
 if _unregistered := set(RunnerEnvironment) - set(LANES):

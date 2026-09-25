@@ -62,6 +62,24 @@ async def test_a_disabled_estate_sweep_is_never_scheduled(temporal) -> None:
     assert "remote-lane-reconcile" not in await _schedule_ids(temporal.client)
 
 
+async def test_a_sweep_the_settings_disable_is_removed(temporal) -> None:
+    """Schedules outlive the process that made them; a row gone from
+    `housekeeping(settings)` must not keep firing on its old cadence."""
+    await ensure_schedules(
+        temporal.client,
+        "ge-runs-control",
+        WorkerSettings(reconcile_interval_seconds=300),
+    )
+    assert "remote-lane-reconcile" in await _schedule_ids(temporal.client)
+
+    disabled = WorkerSettings(reconcile_interval_seconds=0)
+    await ensure_schedules(temporal.client, "ge-runs-control", disabled)
+
+    assert await _schedule_ids(temporal.client) == {
+        row.schedule_id for row in housekeeping(disabled)
+    }
+
+
 @workflow.defn(name="JobWorkflow")
 class _Parked:
     @workflow.run

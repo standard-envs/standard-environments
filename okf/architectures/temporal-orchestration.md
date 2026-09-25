@@ -63,7 +63,10 @@ a terminated workflow is recovered from the row.
 A workflow chain owns its row once `job_bind` writes the chain's
 `first_execution_run_id` into `workflow_run_id` (stable across
 continue-as-new). Every step re-reads the row and does nothing once another chain
-owns it, and `job_state` reports DONE to a chain that lost its row. The dispatcher
+owns it, and `job_state` reports DONE to a chain that lost its row. A launch
+checks again right before `runner.submit`, and under a row lock before it
+records the handle; a chain that lost the row there leaves the runtime to the
+new owner's launch recovery. The dispatcher
 starts workflows only for `orchestration='temporal'` rows with no owner
 (`ix_job_submissions_needs_workflow`), with `USE_EXISTING` so a repeated start is
 a no-op. Rows ingest records as already run (`cli_run_import`, `ingest`) are
@@ -112,7 +115,8 @@ purge, credential refresh and remote-lane reconcile (both every
 index, image-build progress recovery, automatic-retry backstop (hourly; each
 job's `job_finish` evaluates its own retry), live-preview sweep, and orphan
 reconcile, which clears `workflow_run_id` on rows whose workflow is gone so the
-dispatcher restarts them. Overlap policy is skip.
+dispatcher restarts them. Overlap policy is skip. Startup deletes any
+housekeeping Schedule no row names, so a sweep the settings turn off stops.
 
 ## Errors and history
 

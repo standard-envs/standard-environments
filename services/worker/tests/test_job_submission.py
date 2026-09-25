@@ -482,6 +482,48 @@ async def test_claim_defers_a_held_job_when_the_publish_poll_itself_fails(
     assert runner.submissions == []
 
 
+async def test_an_unreachable_publish_is_looked_at_again_after_the_backoff(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """An outage waits `retry_backoff_seconds` between looks, as the launch-time
+    hold's deferral did; a publish still running is looked at on the short cadence."""
+    from ge_api.services.temporal_control import ImagesPublishStatus
+    from ge_worker.testing import bind_all
+
+    data_dir = tmp_path / "data-backoff"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    owner = (await bind_all(service))[job.job_id]
+
+    class Unreachable:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            raise RuntimeError("temporal frontend unreachable")
+
+    service._image_publish_client = Unreachable()
+    outage = await service.prepare(job.job_id, owner)
+
+    class Running:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(done=False, failed=False, error=None)
+
+    service._image_publish_client = Running()
+    running = await service.prepare(job.job_id, owner)
+
+    assert outage == service._settings.retry_backoff_seconds
+    assert running is not None and running < outage
+
+
+def test_every_prepare_wait_reason_has_a_step() -> None:
+    from ge_worker.phases import PREPARE_WAIT_REASONS
+    from ge_worker.service import PREPARE_STEPS
+
+    assert set(PREPARE_STEPS) == PREPARE_WAIT_REASONS
+
+
 async def test_claim_fails_a_job_whose_image_publish_failed(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

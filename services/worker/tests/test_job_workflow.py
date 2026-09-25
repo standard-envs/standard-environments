@@ -341,3 +341,83 @@ async def test_every_step_uses_the_heartbeat_its_input_names() -> None:
         if "activityTaskScheduledEventAttributes" in event
     }
     assert timeouts == {"7s"}
+
+
+async def test_a_failed_wake_logs_only_scrubbed_text(caplog) -> None:
+    """The frontend's error text is untrusted, like all text this file logs."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+
+    class Handle:
+        async def signal(self, name: str) -> None:
+            raise RPCError(
+                f"proxy echoed Bearer {CANARY}", RPCStatusCode.UNAVAILABLE, b""
+            )
+
+    class Client:
+        def get_workflow_handle(self, workflow_id: str) -> Handle:
+            return Handle()
+
+    activities = JobActivities(object(), Client(), TemporalSettings())  # type: ignore[arg-type]
+
+    with caplog.at_level("WARNING", logger="ge_worker.activities"):
+        assert await activities._wake([uuid4()]) == 0
+
+    assert "wake job-" in caplog.text
+    assert CANARY not in caplog.text
+
+
+async def test_a_wake_sent_before_the_pause_still_ends_it() -> None:
+    """The dispatcher admits on `job_mark_waiting`'s commit and signals `wake`
+    before that activity returns; the admitted job must not sit out the fallback."""
+    row = FakeRow(Phase.ADMIT)
+    times: dict[str, datetime] = {}
+    original = row.launch
+
+    @activity.defn(name="job_mark_waiting")
+    async def admit_and_wake(step: JobStep) -> None:
+        info = activity.info()
+        times["admitted"] = info.current_attempt_scheduled_time
+        row.calls.append("mark_waiting")
+        row.phase = Phase.LAUNCH
+        await activity.client().get_workflow_handle(info.workflow_id).signal("wake")
+
+    @activity.defn(name="job_launch")
+    async def timed_launch(step: JobStep) -> None:
+        times["launched"] = activity.info().current_attempt_scheduled_time
+        await original(step)
+
+    row.mark_waiting = admit_and_wake  # type: ignore[method-assign]
+    row.launch = timed_launch  # type: ignore[method-assign]
+    result, _ = await _run(row)
+
+    assert result == "done"
+    assert times["launched"] - times["admitted"] < timedelta(seconds=30)
+
+
+async def test_a_pass_signals_rows_in_parallel_up_to_its_bound() -> None:
+    import asyncio
+
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import FAN_OUT, JobActivities
+
+    in_flight = peak = 0
+
+    class Handle:
+        async def signal(self, name: str) -> None:
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0.01)
+            in_flight -= 1
+
+    class Client:
+        def get_workflow_handle(self, workflow_id: str) -> Handle:
+            return Handle()
+
+    activities = JobActivities(object(), Client(), TemporalSettings())  # type: ignore[arg-type]
+
+    assert await activities._wake([uuid4() for _ in range(FAN_OUT * 2)]) == FAN_OUT * 2
+    assert peak == FAN_OUT

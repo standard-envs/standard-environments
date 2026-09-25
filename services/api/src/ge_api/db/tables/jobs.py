@@ -9,14 +9,11 @@ Those are two different records that share one word, and merging them would put
 mutable operational state into a table whose whole justification is that it
 never changes.
 
-**Why the queue is a table.** `harbor run` is a process; if it dies, the job
-dies. `ge_core`'s `InMemoryQueue` documents itself as process-local and not
-durable, so a lab's 5,000-trial job would not survive a deploy. The lease
-columns here implement the same protocol the `JobQueue` port describes --
-lease rather than remove, explicit ack and nack, an expired lease becoming
-visible again -- against Postgres, where `SELECT ... FOR UPDATE SKIP LOCKED`
-makes it correct across many workers. Moving to Cloud Tasks later replaces the
-claim query, not the record.
+**Why the job state is a table.** `harbor run` is a process; if it dies, the
+job dies. Each row is driven by one Temporal `JobWorkflow`, but the row, not the
+workflow history, is the state machine: `workflow_run_id` names the owning
+chain and fences every write, so a lost server or a terminated workflow is
+recovered by starting a new chain from the row.
 
 **Why the config is jsonb.** `harbor_job_config` is a Harbor `JobConfig` we pass
 through untouched (`JobSpec.harbor_job_config` is typed as a plain dict for the
@@ -398,14 +395,13 @@ class JobSubmission(Base):
     )
     #: Durable user intent, separate from terminal status. A running job stays
     #: RUNNING until the worker proves shutdown and destroys credential files,
-    #: but a lease expiry must never turn this request back into spend.
+    #: but no restart or new workflow may turn this request back into spend.
     cancel_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    #: Marks a lease as cancellation-owned rather than a pre-launch capacity
-    #: reservation. Such leases are safely adoptable on subsequent ticks.
+    #: Cancellation has begun, so the dispatcher stops waking the row to deliver it.
     cancellation_started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Durable proof that Harbor itself is done. The public status remains
     #: RUNNING while result ingestion/bookkeeping is retried, but this marker
-    #: permanently removes the row from every launch/reclaim path.
+    #: permanently removes the row from every launch and launch-recovery path.
     terminal_status: Mapped[RunStatus | None] = mapped_column(
         pg_enum(RunStatus, "run_status")
     )

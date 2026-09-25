@@ -227,8 +227,8 @@ failed publish fails the job with the activity's own cause, unless that cause is
 retryable (`CONNECTIVITY_ERRORS`, ticket 458); then the publish is started again
 and the job keeps waiting, bounded by the 45-minute ceiling from submit
 (`IMAGE_PUBLISH_WAIT_CEILING`). The ceiling only bounds a publish still running
-or being restarted (472), and a Temporal outage leaves the job waiting with the
-error in `last_error`. The cause is scrubbed and cut to 1000 characters. A
+or being restarted (472). A Temporal outage leaves the job waiting with the
+error in `last_error` and looks again after `retry_backoff_seconds`. The cause is scrubbed and cut to 1000 characters. A
 deferred registry probe (`wait_reason='sandbox_preflight'`, 427) resolves in the
 same step.
 `temporal workflow describe -w job-<job_id>` shows the step a job is on.
@@ -348,8 +348,9 @@ Rollback:
    WHERE status = 'running' AND external_ref IS NULL AND terminal_status IS NULL;
    ```
    The old `resume()` adopts RUNNING rows that have a handle; PENDING rows follow
-   the old lanes. A job that was waiting on images falls back to the old
-   launch-time hold.
+   the old lanes. The downgrade rebuilds a waiting job's
+   `pending_image_publish_*` hold from its task's org, so the old worker keeps
+   gating it.
 
 Both were rehearsed on a disposable copy of `ge-dev-pg` against the hosted
 server on 2026-09-25 (the PR carries the transcript).

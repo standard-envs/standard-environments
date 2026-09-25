@@ -327,7 +327,7 @@ async def test_awsbatch_tick_also_respects_the_studio_ceiling(session, users) ->
     settings = WorkerSettings(
         poll_interval_seconds=0.01,
         max_running_jobs=1,
-        max_running_remote_jobs=1,
+        max_concurrent_vms=5,
         max_aws_launches_per_tick=500,
     )
     service = make_service(session, FakeRunner(), settings)

@@ -148,13 +148,50 @@ async def test_a_schema_refusal_releases_the_lock(monkeypatch, tmp_path) -> None
         lambda: SimpleNamespace(runner_work_dir=tmp_path, temporal=TemporalSettings()),
     )
     monkeypatch.setattr(worker_main, "acquire_instance_locks", take_lock)
-    monkeypatch.setattr(worker_main, "get_sessionmaker", lambda: object())
+    monkeypatch.setattr(worker_main, "get_sessionmaker", lambda *_: object())
     monkeypatch.setattr(worker_main, "assert_database_schema_current", refuse_schema)
 
     with pytest.raises(DatabaseSchemaMismatch):
         await worker_main.run()
 
     assert released == ["released"]
+
+
+async def test_the_worker_pool_can_grow_to_one_connection_per_vm(
+    monkeypatch, tmp_path
+) -> None:
+    """Each running VM's poll holds a connection across `runner.status`."""
+    from ge_api.settings import ApiSettings
+    from ge_worker.settings import WorkerSettings
+
+    sized: list[ApiSettings] = []
+
+    class Stop(Exception):
+        pass
+
+    def sessionmaker(settings):
+        sized.append(settings)
+        raise Stop
+
+    monkeypatch.setattr(
+        worker_main,
+        "get_settings",
+        lambda: SimpleNamespace(runner_work_dir=tmp_path, temporal=TemporalSettings()),
+    )
+    monkeypatch.setattr(
+        worker_main,
+        "acquire_instance_locks",
+        lambda *_: SimpleNamespace(release=lambda: None),
+    )
+    monkeypatch.setattr(
+        worker_main, "get_api_settings", lambda: ApiSettings(database_max_overflow=5)
+    )
+    monkeypatch.setattr(worker_main, "get_sessionmaker", sessionmaker)
+
+    with pytest.raises(Stop):
+        await worker_main.run()
+
+    assert sized[0].database_max_overflow == WorkerSettings().max_concurrent_vms
 
 
 async def test_an_empty_kind_list_is_refused_before_any_lock(
