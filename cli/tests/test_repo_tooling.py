@@ -1015,6 +1015,42 @@ def test_pre_push_refuses_a_first_push_whose_review_left_a_p1(tmp_path: Path):
     assert "1 P0-P2 finding(s) remain" in output
 
 
+def test_pre_push_reads_the_receipt_checker_beside_the_hook(tmp_path: Path):
+    """core.hooksPath points every worktree at one hook; a branch cut before the
+    checker existed must still get the checker's verdict, not a missing file."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    (tooling / "scripts").mkdir()
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    shutil.copy2(
+        root / "scripts" / "review_receipt.py",
+        tooling / "scripts" / "review_receipt.py",
+    )
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "README.md").write_text("old branch\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-qm", "b"],
+        cwd=repo,
+        check=True,
+    )
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/old {head.strip()} refs/heads/old {'0' * 40}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ | {"GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 1
+    assert "no readable review receipt" in result.stderr
+
+
 def _load_review_receipt():
     path = Path(__file__).parents[2] / "scripts" / "review_receipt.py"
     spec = importlib.util.spec_from_file_location("review_receipt", path)
