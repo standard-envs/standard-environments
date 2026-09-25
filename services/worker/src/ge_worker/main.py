@@ -99,11 +99,7 @@ async def run() -> None:
         for scope, queue in queues.items()
     ]
     if "control" in queues:
-        await ensure_schedules(
-            client,
-            temporal.control_task_queue,
-            heartbeat_seconds=settings.activity_heartbeat_seconds,
-        )
+        await ensure_schedules(client, temporal.control_task_queue, settings)
         await client.start_workflow(
             JobDispatcherWorkflow.run,
             DispatcherInput(heartbeat_seconds=settings.activity_heartbeat_seconds),

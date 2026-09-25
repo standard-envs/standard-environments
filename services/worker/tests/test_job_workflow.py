@@ -311,3 +311,17 @@ async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> No
         fake.passes[i : i + 3] == ["start", "cancel", "admit"]
         for i in range(0, len(fake.passes) - 2, 3)
     )
+
+
+async def test_a_recorded_history_still_replays() -> None:
+    """Admission, a failed launch recovered, a poll and a retried terminalize,
+    recorded once: a non-deterministic change to `JobWorkflow` fails here first."""
+    from pathlib import Path
+
+    from temporalio.client import WorkflowHistory
+    from temporalio.worker import Replayer
+
+    recorded = Path(__file__).parent / "data" / "job_workflow_history.json"
+    history = WorkflowHistory.from_json("job-recorded", recorded.read_text())
+
+    await Replayer(workflows=[JobWorkflow]).replay_workflow(history)

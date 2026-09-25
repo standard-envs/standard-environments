@@ -19,6 +19,7 @@ from temporalio.client import (
     ScheduleUpdateInput,
 )
 
+from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.housekeeping import HousekeepingInput
 
 logger = logging.getLogger(__name__)
@@ -32,17 +33,24 @@ class Sweep:
     method: str
 
 
-HOUSEKEEPING: tuple[Sweep, ...] = (
-    Sweep("gateway-route-sweep", timedelta(minutes=1), "sweep_gateway_routes"),
-    Sweep("log-context-purge", timedelta(minutes=5), "purge_log_contexts"),
-    Sweep("credential-refresh", timedelta(minutes=5), "refresh_credentials"),
-    Sweep("task-runtime-index", timedelta(minutes=5), "index_task_runtime"),
-    Sweep("image-build-progress", timedelta(minutes=1), "recover_image_build_progress"),
-    Sweep("remote-lane-reconcile", timedelta(minutes=5), "reconcile_remote_lanes"),
-    Sweep("automatic-retry-sweep", timedelta(hours=1), "sweep_automatic_retries"),
-    Sweep("live-preview-sweep", timedelta(seconds=30), "sweep_live_previews"),
-    Sweep("orphan-reconcile", timedelta(minutes=5), "reconcile_orphans"),
-)
+def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
+    """The Schedule rows; the reconcile interval paces credentials and the estate."""
+    reconcile = timedelta(seconds=max(settings.reconcile_interval_seconds, 60))
+    rows = [
+        Sweep("gateway-route-sweep", timedelta(minutes=5), "sweep_gateway_routes"),
+        Sweep("log-context-purge", timedelta(minutes=5), "purge_log_contexts"),
+        Sweep("credential-refresh", reconcile, "refresh_credentials"),
+        Sweep("task-runtime-index", timedelta(minutes=5), "index_task_runtime"),
+        Sweep(
+            "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"
+        ),
+        Sweep("automatic-retry-sweep", timedelta(hours=1), "sweep_automatic_retries"),
+        Sweep("live-preview-sweep", timedelta(seconds=30), "sweep_live_previews"),
+        Sweep("orphan-reconcile", timedelta(minutes=5), "reconcile_orphans"),
+    ]
+    if settings.reconcile_interval_seconds > 0:
+        rows.append(Sweep("remote-lane-reconcile", reconcile, "reconcile_remote_lanes"))
+    return tuple(rows)
 
 
 def _schedule(sweep: Sweep, task_queue: str, heartbeat_seconds: float) -> Schedule:
@@ -60,11 +68,11 @@ def _schedule(sweep: Sweep, task_queue: str, heartbeat_seconds: float) -> Schedu
 
 
 async def ensure_schedules(
-    client: Client, task_queue: str, *, heartbeat_seconds: float = 120.0
+    client: Client, task_queue: str, settings: WorkerSettings
 ) -> None:
     """Create each row's Schedule, or bring an existing one to the row."""
-    for sweep in HOUSEKEEPING:
-        schedule = _schedule(sweep, task_queue, heartbeat_seconds)
+    for sweep in housekeeping(settings):
+        schedule = _schedule(sweep, task_queue, settings.activity_heartbeat_seconds)
         try:
             await client.create_schedule(sweep.schedule_id, schedule)
         except ScheduleAlreadyRunningError:
@@ -78,4 +86,4 @@ async def ensure_schedules(
         logger.info("schedule %s every %s", sweep.schedule_id, sweep.every)
 
 
-__all__ = ["HOUSEKEEPING", "Sweep", "ensure_schedules"]
+__all__ = ["Sweep", "ensure_schedules", "housekeeping"]

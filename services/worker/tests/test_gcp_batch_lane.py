@@ -252,3 +252,34 @@ async def test_an_unclassified_failed_handle_still_reports_missing_results(
     assert job.failure_stage == "agent"
     assert job.failure_reason == "run_result_missing"
     assert job.failure_retryable is False
+
+
+async def test_a_zero_reconcile_interval_never_sweeps_the_estate(
+    session, users
+) -> None:
+    """`reconcile_interval_seconds=0` disables the provider-first sweep (121): a
+    worker on a copied database must never delete jobs it cannot see."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_worker.settings import WorkerSettings
+
+    class SweepingRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.sweeps = 0
+
+        async def reconcile(self, active, known):
+            self.sweeps += 1
+            return None
+
+    remote = SweepingRunner()
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(reconcile_interval_seconds=0)
+    )
+    service._services = replace(service._services, runners={"gcpbatch": remote})
+
+    await service.reconcile_remote_lanes()
+
+    assert remote.sweeps == 0

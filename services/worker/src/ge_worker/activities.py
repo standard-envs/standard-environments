@@ -274,7 +274,7 @@ class JobActivities:
     @activity.defn(name="housekeeping")
     @boundary
     async def housekeeping(self, name: str) -> None:
-        """One named sweep from `schedules.HOUSEKEEPING`, run by its Schedule."""
+        """One named sweep from `schedules.housekeeping`, run by its Schedule."""
         owner = self if name == "reconcile_orphans" else self._service
         await getattr(owner, name)()
 

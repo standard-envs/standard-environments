@@ -909,8 +909,8 @@ class JobService:
         return [name for name in self._services.runners if name != local]
 
     async def _maybe_reconcile_remote_lanes(self, session: AsyncSession) -> None:
-        """Sweep every registered remote lane on its interval (121)."""
-        if not self._services.runners:
+        """Sweep every registered remote lane on its interval (121); `0` disables."""
+        if self._settings.reconcile_interval_seconds <= 0 or not self._services.runners:
             return
         for environment, runner in self._services.runners.items():
             reconcile = getattr(runner, "reconcile", None)
