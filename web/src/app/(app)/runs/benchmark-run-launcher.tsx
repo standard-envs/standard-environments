@@ -190,7 +190,8 @@ function BenchmarkRunLauncherIntent({
   const [error, setError] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
-  const idempotencyKey = useRef<string | null>(null);
+  // The key of the last unsettled launch, reused only for that exact request.
+  const idempotencyKey = useRef<{ key: string; fingerprint: string } | null>(null);
   const laneReadiness = useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
@@ -454,11 +455,13 @@ function BenchmarkRunLauncherIntent({
     // A launch whose response was lost, even across a reload, replays under its key.
     const decideKey = () => {
       const pending = readPendingLaunch(pendingSlot);
+      const inPage =
+        idempotencyKey.current?.fingerprint === fingerprint
+          ? idempotencyKey.current.key
+          : null;
       const decided =
-        pending?.fingerprint === fingerprint
-          ? pending.key
-          : (idempotencyKey.current ??= crypto.randomUUID());
-      idempotencyKey.current = decided;
+        pending?.fingerprint === fingerprint ? pending.key : (inPage ?? crypto.randomUUID());
+      idempotencyKey.current = { key: decided, fingerprint };
       writePendingLaunch(pendingSlot, { key: decided, fingerprint, savedAt: Date.now() });
       return decided;
     };

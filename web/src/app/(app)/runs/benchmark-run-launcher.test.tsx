@@ -924,6 +924,64 @@ describe("BenchmarkRunLauncher", () => {
     expect(relaunched?.idempotencyKey).not.toBe(lost?.idempotencyKey);
   });
 
+  it("never sends a lost launch's key for a request a roster refresh changed (CodeRabbit, PR 499)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    const versioned = {
+      ...rosterEntry(),
+      harnessVersions: {
+        versions: ["0.10.0", "0.9.0"],
+        newestVersion: "0.10.0",
+        syncedAt: "2026-09-23T20:00:00Z",
+      },
+    };
+    const roster = vi
+      .spyOn(api, "fetchAgentRoster")
+      .mockResolvedValueOnce({ items: [versioned], total: 1, limit: 100, offset: 0 })
+      .mockResolvedValue({
+        // The refreshed roster can no longer version aider, so the pick drops out.
+        items: [{ ...versioned, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
+        total: 1,
+        limit: 100,
+        offset: 0,
+      });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(runGroup());
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher datasetId={DATASET_ID} devUserId="dev-contributor" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.selectOptions(screen.getByRole("combobox", { name: "aider version" }), "0.9.0");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await screen.findByText(/Failed to fetch/);
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["agents", "dev-contributor"] });
+    });
+    await waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole("button", { name: "Retry launch" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    const [lost, retried] = submit.mock.calls.map(([input]) => input);
+    expect(lost?.run.harnessVersions).toEqual({ aider: "0.9.0" });
+    expect(retried?.run.harnessVersions).toBeUndefined();
+    expect(retried?.idempotencyKey).not.toBe(lost?.idempotencyKey);
+  });
+
   it("keeps a lost launch's key while another launch comes and goes (code review, PR 499)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
