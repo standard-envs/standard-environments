@@ -292,10 +292,8 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             </span>
           </>
         ) : (transcript.reportedAgentVersion ?? transcript.agentVersion) ? (
-          // Shown on every trial with a version, pinned or not and switch on or off:
-          // the principal asked for this (CodeRabbit, PR 499, "fix all three"), since
-          // an unpinned trial still ran a release worth naming. It is a neutral label,
-          // not a verdict; only mismatch and unverified above are flags.
+          // A neutral label on every trial with a version, pinned or not (the principal's
+          // call); only mismatch and unverified above are verdicts.
           <>
             <Sep />
             <span>{`version ${transcript.reportedAgentVersion ?? transcript.agentVersion}`}</span>

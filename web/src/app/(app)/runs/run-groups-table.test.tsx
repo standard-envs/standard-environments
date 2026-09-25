@@ -201,6 +201,33 @@ it("labels a pinned target harness@version and leaves an unpinned one bare", asy
   expect(screen.getByText("deerflow")).toBeInTheDocument();
 });
 
+it("tags a group launched as part of a version comparison (code review, PR 499)", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          comparison_id: "5b1d3c9e-8f2a-4c7b-9e1d-2a3b4c5d6e7f",
+          targets: [
+            {
+              harness: "codex",
+              model_name: "openai/gpt-5.4-mini",
+              harness_version: "0.156.1",
+            },
+          ],
+        }),
+        1,
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(await screen.findByText("comparison 5b1d3c9e")).toHaveAttribute(
+    "title",
+    "Launched with the other groups tagged comparison 5b1d3c9e to compare harness versions",
+  );
+});
+
 it("presents receipt-eligible cohort counts with the exact visible comparison inputs", async () => {
   const taskSetDigest = `sha256:${"b".repeat(64)}`;
   const fingerprintDigest = `sha256:${"c".repeat(64)}`;

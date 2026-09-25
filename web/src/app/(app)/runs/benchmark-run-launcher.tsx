@@ -203,8 +203,9 @@ function BenchmarkRunLauncherIntent({
       )
     : null;
   const previousControlledSelectionKey = useRef(controlledSelectionKey);
-  // Bumped on every selection change and on unmount (the page unmounts an emptied selection).
-  const launchGeneration = useRef(0);
+  // A response lands only while mounted and on the selection it was launched for.
+  const mounted = useRef(true);
+  const currentSelectionKey = useRef(controlledSelectionKey);
   const page = tasks.data;
   const rows = page?.items ?? [];
   const totalTasks = controlled
@@ -315,12 +316,16 @@ function BenchmarkRunLauncherIntent({
   const previousTaskOffset = page ? Math.max(0, page.offset - page.limit) : 0;
   const nextTaskOffset = page ? page.offset + page.limit : 0;
 
-  useLayoutEffect(
-    () => () => {
-      launchGeneration.current += 1;
-    },
-    [controlledSelectionKey],
-  );
+  useLayoutEffect(() => {
+    currentSelectionKey.current = controlledSelectionKey;
+  }, [controlledSelectionKey]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (previousControlledSelectionKey.current === controlledSelectionKey) {
@@ -389,7 +394,8 @@ function BenchmarkRunLauncherIntent({
     );
     if (configuredGroups.some((configured) => !configured)) return;
     if (selectedCount === 0 || refusal) return;
-    const generation = launchGeneration.current;
+    const launchedFor = controlledSelectionKey;
+    const stale = () => !mounted.current || currentSelectionKey.current !== launchedFor;
     const runFor = (
       configured: NonNullable<(typeof configuredGroups)[number]>,
       group: readonly RunTargetSelection[],
@@ -484,7 +490,7 @@ function BenchmarkRunLauncherIntent({
               }),
             ];
       writePendingLaunch(pendingSlot, null);
-      if (launchGeneration.current !== generation) return;
+      if (stale()) return;
       idempotencyKey.current = null;
       setLaunched(created[0]!.groupId);
       setLaunchNotice(
@@ -497,7 +503,7 @@ function BenchmarkRunLauncherIntent({
       if (cause instanceof ApiRequestError && cause.status < 500) {
         writePendingLaunch(pendingSlot, null);
       }
-      if (launchGeneration.current !== generation) return;
+      if (stale()) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
     } finally {
       if (created.length > 0) {

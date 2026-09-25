@@ -527,6 +527,10 @@ def _read_trial_results(
                     atif_final_metrics=atif_final_metrics,
                     resolved_model_name=resolved_model_name,
                     reported_agent_name=reported_agent[0] if reported_agent else None,
+                    # No digest binding: the trial's own trajectory, which a CLI
+                    # import reaches only past the admin boundary that matched its
+                    # job, trial and task digest; it feeds an informational verdict,
+                    # never grading, spend or access.
                     reported_agent_version=reported_agent[1]
                     if reported_agent
                     else None,

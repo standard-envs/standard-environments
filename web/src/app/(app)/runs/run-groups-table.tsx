@@ -17,14 +17,14 @@ import {
   type RetryRunGroupFailuresInput,
 } from "@/data/run-groups-client";
 
-/** One line of what the launch snapshot resolved for a target (430): effort,
- *  credential tier, and judge -- whatever is known, `undefined` when none is. */
 function targetHarnessLabel(target: RunGroup["targets"][number]): string {
   return target.harnessVersion
     ? `${target.harness}@${target.harnessVersion}`
     : target.harness;
 }
 
+/** One line of what the launch snapshot resolved for a target (430): effort,
+ *  credential tier, and judge -- whatever is known, `undefined` when none is. */
 function targetMetaLine(
   target: RunGroup["targets"][number],
 ): string | undefined {
@@ -742,6 +742,15 @@ function GroupRow({
           <span>—</span>
         ) : (
           <div className="grid gap-1.5">
+            {group.comparisonId ? (
+              // Siblings of one version comparison carry the same short tag.
+              <span
+                className="text-[10.5px] text-faint"
+                title={`Launched with the other groups tagged comparison ${group.comparisonId.slice(0, 8)} to compare harness versions`}
+              >
+                comparison {group.comparisonId.slice(0, 8)}
+              </span>
+            ) : null}
             {group.targets.map((target) => (
               <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>
                 <span>{targetHarnessLabel(target)}</span>

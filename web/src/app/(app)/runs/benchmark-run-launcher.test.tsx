@@ -1724,6 +1724,53 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a launch's result when the selection returns to it mid-flight (code review 193abab50)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    let resolveLaunch!: (group: RunGroup) => void;
+    vi.spyOn(runGroupsApi, "submitRunGroup").mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveLaunch = resolve;
+      }),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    const controlled = (selected: number) => (
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          datasetId={DATASET_ID}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
+          selectedTaskCount={1}
+          totalTaskCount={2}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(controlled(1));
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    view.rerender(controlled(2));
+    view.rerender(controlled(1));
+    await act(async () => resolveLaunch(runGroup({ selectedTaskCount: 1 })));
+
+    expect(await screen.findByRole("link", { name: "Open run group" })).toBeVisible();
+  });
+
   it("keeps judge selection unresolved while its catalog is loading", async () => {
     vi.mocked(api.fetchJudgeCatalog).mockReturnValue(new Promise(() => undefined));
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
