@@ -256,7 +256,23 @@ async def get_current_user(request: Request) -> Principal:
     return principal
 
 
+async def get_optional_user(request: Request) -> Principal | None:
+    """The caller, or None for a visitor with no credential; a bad credential is 401."""
+    services = get_services(request)
+    principal = await services.identity.authenticate(dict(request.headers))
+    presented = ("authorization", services.settings.identity.dev_header.lower())
+    if principal is None and any(name.lower() in presented for name in request.headers):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="no valid identity on request",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return principal
+
+
 CurrentUser = Annotated[Principal, Depends(get_current_user)]
+#: Only the benchmark reads a visitor may make take this; every other route is 401.
+OptionalUser = Annotated[Principal | None, Depends(get_optional_user)]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 Storage = Annotated[ObjectStorage, Depends(get_object_storage)]
 CoreServices = Annotated[Services, Depends(get_services)]

@@ -30,7 +30,7 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
 )
-from ge_api.deps import ApiConfig, CurrentUser, DbSession
+from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     DatasetComponentRead,
     DatasetDetail,
@@ -128,7 +128,7 @@ Filters = Annotated[PublicationFilters, Depends(publication_filters)]
 )
 async def list_datasets(
     filters: Filters,
-    principal: CurrentUser,
+    principal: OptionalUser,
     session: DbSession,
     settings: ApiConfig,
     limit: Annotated[int, Query(ge=1)] = 50,
@@ -153,7 +153,7 @@ async def list_datasets(
 
 @router.get("/facets", response_model=DatasetFacets)
 async def dataset_facets(
-    principal: CurrentUser,
+    principal: OptionalUser,
     session: DbSession,
     filters: Filters,
 ) -> DatasetFacets:
@@ -305,7 +305,7 @@ async def dataset_facets(
     summary="One publication, with its provenance",
 )
 async def get_dataset(
-    principal: CurrentUser,
+    principal: OptionalUser,
     session: DbSession,
     dataset_id: UUID,
 ) -> DatasetDetail:
@@ -358,7 +358,7 @@ async def get_dataset(
     summary="Complete community benchmark rounds",
 )
 async def get_dataset_leaderboard(
-    principal: CurrentUser,
+    principal: OptionalUser,
     session: DbSession,
     settings: ApiConfig,
     dataset_id: UUID,
@@ -366,8 +366,9 @@ async def get_dataset_leaderboard(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DatasetLeaderboardPage:
     """Strictly comparable full-coverage rounds; contributor identity is absent."""
+    # Visitors share one slot: they are one anonymous caller to this limiter.
     principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
+        principal.user_id if principal is not None else "", asyncio.Semaphore(1)
     )
     try:
         async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS):

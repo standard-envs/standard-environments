@@ -138,12 +138,14 @@ class RunRowSeed:
 # --------------------------------------------------------------------------
 
 
-def viewer_owns(job: JobSubmission, principal: Principal) -> bool:
+def viewer_owns(job: JobSubmission, principal: Principal | None) -> bool:
     """Whether *principal* submitted this run (or is an admin).
 
     Admins read unredacted for the same reason they do on a trial: an admin who
     cannot see the external reference of a stuck job cannot go and kill it.
     """
+    if principal is None:
+        return False
     return principal.is_admin or job.submitted_by == principal.user_id
 
 
@@ -305,7 +307,7 @@ def text_search(q: str) -> sa.ColumnElement[bool]:
 # --------------------------------------------------------------------------
 
 
-def run_read(row: RunRow, principal: Principal) -> RunRead:
+def run_read(row: RunRow, principal: Principal | None) -> RunRead:
     """One run row, redacted unless the caller owns it.
 
     **Fully public means fully public.** `last_error`, `estimated_usd`, and
@@ -464,7 +466,7 @@ def _order_by(
 
 async def list_runs(
     session: AsyncSession,
-    principal: Principal,
+    principal: Principal | None,
     *,
     statuses: Sequence[RunStatus] | None = None,
     task_id: UUID | None = None,

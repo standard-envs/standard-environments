@@ -8987,10 +8987,11 @@
         "type": "string"
       },
       "Role": {
-        "description": "The three identities of SPEC 6.2.\n\nrl-studio had 7 role types across 3 scopes plus arbitrary subroles, driving\n9 parallel page trees. Everything finer-grained than these three is a\nCapability instead.",
+        "description": "The SPEC 6.2 identities, plus `dev`: a friend the owner lets operate GE.\n\nrl-studio had 7 role types across 3 scopes plus arbitrary subroles, driving\n9 parallel page trees. Everything finer-grained than these is a Capability\ninstead.",
         "enum": [
           "contributor",
           "lab",
+          "dev",
           "admin"
         ],
         "title": "Role",
