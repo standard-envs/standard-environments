@@ -15,6 +15,10 @@ permissions:
   contents: read
 
 jobs:
+  # Reports success without tests on purpose (principal, 2026-09-25): a merged
+  # migration is tested by the author's local gate (test_migrations), and only the
+  # principal's actor id can start migrate-database.yml. Restore the test jobs to
+  # get a server-side attestation back.
   merged:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
