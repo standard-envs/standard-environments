@@ -68,6 +68,7 @@ class JobWorkflow:
         step = JobStep(
             job_id=request.job_id, run_id=workflow.info().first_execution_run_id
         )
+        self._heartbeat = timedelta(seconds=request.heartbeat_seconds)
         retry_pause = timedelta(seconds=request.retry_seconds)
         last = request.last_phase
         bound: bool = await workflow.execute_activity(

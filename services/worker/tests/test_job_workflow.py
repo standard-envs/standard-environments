@@ -325,3 +325,19 @@ async def test_a_recorded_history_still_replays() -> None:
     history = WorkflowHistory.from_json("job-recorded", recorded.read_text())
 
     await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
+
+
+async def test_every_step_uses_the_heartbeat_its_input_names() -> None:
+    """The live proof's launch waited 2 minutes, not the configured 20 seconds,
+    before a dead worker's step moved: the input's heartbeat was never read."""
+    row = FakeRow(Phase.ADMIT)
+    _, history = await _run(row, JobInput(job_id=str(uuid4()), heartbeat_seconds=7))
+
+    import json
+
+    timeouts = {
+        event["activityTaskScheduledEventAttributes"]["heartbeatTimeout"]
+        for event in json.loads(history)["events"]
+        if "activityTaskScheduledEventAttributes" in event
+    }
+    assert timeouts == {"7s"}
