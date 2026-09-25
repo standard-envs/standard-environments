@@ -799,17 +799,22 @@ def test_judge_credential_exposure_leaves_configuration_unresolved() -> None:
     assert judge_credential_exposed_to_agent(
         "gcpbatch",
         {"agents": [{"name": "codex"}]},
-        has_judge_credential=True,
+        has_distinct_judge_credential=True,
+    )
+    assert not judge_credential_exposed_to_agent(
+        "gcpbatch",
+        {"agents": [{"name": "codex"}]},
+        has_distinct_judge_credential=False,
     )
     assert not judge_credential_exposed_to_agent(
         "gcpbatch",
         {"source_jobs": [{"action": "regrade"}]},
-        has_judge_credential=True,
+        has_distinct_judge_credential=True,
     )
     assert not judge_credential_exposed_to_agent(
         "awsbatch",
         {"agents": [{"name": "codex"}]},
-        has_judge_credential=True,
+        has_distinct_judge_credential=True,
     )
 
 

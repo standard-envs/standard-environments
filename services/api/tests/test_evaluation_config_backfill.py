@@ -31,7 +31,7 @@ async def _bind_judge_credential(
     session,
     job_id: UUID,
     provider: CredentialProvider = CredentialProvider.OPENAI,
-) -> None:
+) -> UUID:
     credential = UserCredential(
         user_id="dev-admin",
         provider=provider,
@@ -51,6 +51,7 @@ async def _bind_judge_credential(
         )
     )
     await session.flush()
+    return credential.credential_id
 
 
 def _trial(
@@ -276,6 +277,44 @@ async def test_backfill_refuses_gcp_agent_phase_with_judge_credential(
     assert report.projected == 0
     assert trial.evaluation_config is None
     assert trial.evaluation_config_digest is None
+
+
+async def test_backfill_accepts_gcp_agent_phase_with_shared_agent_judge_credential(
+    session, users
+) -> None:
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+    )
+    await session.flush()
+    credential_id = await _bind_judge_credential(session, job_id)
+    session.add(
+        JobCredential(
+            job_id=job_id,
+            role=CredentialRole.AGENT,
+            credential_id=credential_id,
+        )
+    )
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert report.projected_trial_ids == [trial.trial_id]
+    await session.refresh(trial)
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config_digest is not None
 
 
 async def test_backfill_pages_past_unresolved_historical_evidence(
