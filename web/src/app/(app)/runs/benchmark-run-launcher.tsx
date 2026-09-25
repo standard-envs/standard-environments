@@ -48,6 +48,12 @@ type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
 type RunLane = string;
 
+function imageNotice(created: readonly { notice?: string | null }[]): string {
+  return created.some((group) => group.notice)
+    ? " Runs queued while the runner image is prepared automatically."
+    : "";
+}
+
 export function BenchmarkRunLauncher({
   datasetId,
   devUserId,
@@ -465,18 +471,11 @@ function BenchmarkRunLauncherIntent({
       setLaunched(group.groupId);
       setLaunchNotice(
         created.length > 1
-          ? `Launched ${created.length} linked run groups to compare harness versions.`
+          ? `Launched ${created.length} linked run groups to compare harness versions.${imageNotice(created)}`
           : group.notice
             ? "Run queued while the runner image is prepared automatically."
             : null,
       );
-      void Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, datasetId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["runs"] }),
-      ])
-        .catch(() => undefined);
     } catch (cause) {
       if (launchGeneration.current !== generation) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
@@ -484,10 +483,20 @@ function BenchmarkRunLauncherIntent({
       if (created[0]) {
         setLaunched(created[0].groupId);
         setLaunchNotice(
-          `Launched ${created.length} of ${groups.length} linked run groups; a retry launches only the rest.`,
+          `Launched ${created.length} of ${groups.length} linked run groups; a retry launches only the rest.${imageNotice(created)}`,
         );
       }
     } finally {
+      // Groups already created appear in the run lists whether or not a later sibling failed.
+      if (created.length > 0) {
+        void Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ["run-groups", devUserId, datasetId],
+          }),
+          queryClient.invalidateQueries({ queryKey: ["runs"] }),
+        ])
+          .catch(() => undefined);
+      }
       if (launchGeneration.current === generation) {
         setIsSubmitting(false);
       }
