@@ -178,6 +178,8 @@ function CredentialRow({
   onUpdate: (patch: CredentialPatch) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
+  // The row's Close would unmount a pending save and hide its refusal.
+  const [saving, setSaving] = useState(false);
   const revoked = Boolean(credential.revokedAt);
   /* An OAuth bundle's embedded expiry is the ACCESS token's (about an hour);
      the refresh token renews it, so recording that timestamp as the
@@ -248,6 +250,7 @@ function CredentialRow({
             size="sm"
             aria-expanded={editing}
             onClick={() => setEditing((v) => !v)}
+            disabled={saving}
           >
             {editing ? "Close" : "Edit"}
           </Button>
@@ -262,7 +265,14 @@ function CredentialRow({
         <EditCredentialForm
           credential={credential}
           onClose={() => setEditing(false)}
-          onSave={onUpdate}
+          onSave={async (patch) => {
+            setSaving(true);
+            try {
+              await onUpdate(patch);
+            } finally {
+              setSaving(false);
+            }
+          }}
         />
       ) : null}
     </div>

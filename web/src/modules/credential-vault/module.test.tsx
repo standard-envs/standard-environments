@@ -1043,6 +1043,28 @@ describe("editing a credential", () => {
     expect(update).toHaveBeenCalledWith("cred", { secret: pasted });
   });
 
+  it("keeps the row's Close disabled until a save settles", async () => {
+    const user = userEvent.setup();
+    let refuse: (error: Error) => void = () => {};
+    const update = vi.fn(
+      () => new Promise<void>((_, fail) => (refuse = fail)),
+    );
+    renderVault([credential({ label: "a key" })], { allowEdit: true }, {
+      "credentials.update": update,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const label = screen.getByLabelText("credential label");
+    await user.clear(label);
+    await user.type(label, "renamed");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+    await act(async () => refuse(new Error("the server refused it")));
+    expect(screen.getByText("the server refused it")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+  });
+
   it("closes without a request when nothing changed", async () => {
     const user = userEvent.setup();
     const update = vi.fn(async () => {});
