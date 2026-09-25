@@ -372,4 +372,17 @@ def require_capability(capability: Capability) -> Callable[[Principal], Principa
 Contributor = Annotated[Principal, Depends(require_roles(Role.CONTRIBUTOR))]
 Lab = Annotated[Principal, Depends(require_roles(Role.LAB))]
 Admin = Annotated[Principal, Depends(require_roles(Role.ADMIN))]
+
+
+def require_owner(principal: CurrentUser) -> Principal:
+    """The owner alone; a dev's admin reach stops here."""
+    if principal.is_owner:
+        return principal
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="only the owner may access this resource",
+    )
+
+
+Owner = Annotated[Principal, Depends(require_owner)]
 Reviewer = Annotated[Principal, Depends(require_capability(Capability.CAN_REVIEW))]

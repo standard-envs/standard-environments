@@ -15,10 +15,16 @@ from ge_core.ports.identity import Role
 
 #: Roles that author tasks, so a promotion gives them contributor standing.
 _AUTHORING_ROLES = frozenset({Role.CONTRIBUTOR, Role.DEV})
+#: The roles People moves accounts between; the owner and lab accounts keep theirs.
+PEOPLE_ROLES = frozenset({Role.CONTRIBUTOR, Role.DEV})
 
 
 class RoleChangeRefused(Exception):
     """The account cannot take a new role; the message says why."""
+
+
+class NoSuchUser(RoleChangeRefused):
+    """No account has that id."""
 
 
 async def provision_contributor(session: AsyncSession, user_id: str) -> None:
@@ -49,7 +55,7 @@ async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     """Give an active, undeleted account `role` and return the role it had."""
     user = await session.get(User, user_id)
     if user is None:
-        raise RoleChangeRefused(f"no user {user_id!r}")
+        raise NoSuchUser(f"no user {user_id!r}")
     if not user.is_active:
         raise RoleChangeRefused(f"user {user_id!r} is inactive")
     # A tombstone leaves `is_active` untouched; the locked read on this same
@@ -63,3 +69,14 @@ async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     if role in _AUTHORING_ROLES:
         await provision_contributor(session, user_id)
     return before
+
+
+async def set_people_role(session: AsyncSession, user_id: str, role: Role) -> Role:
+    """People's role change: only between contributor and dev."""
+    user = await session.get(User, user_id)
+    if user is not None and (user.role not in PEOPLE_ROLES or role not in PEOPLE_ROLES):
+        raise RoleChangeRefused(
+            f"People moves accounts only between contributor and dev; "
+            f"{user_id!r} is {user.role.value}"
+        )
+    return await set_role(session, user_id, role)

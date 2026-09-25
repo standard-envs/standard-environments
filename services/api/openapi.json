@@ -4221,6 +4221,38 @@
         "title": "DecisionCreate",
         "type": "object"
       },
+      "DeletionSyncRead": {
+        "description": "The WorkOS deletion reconcile's last run; stale after three missed intervals.",
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "interval_seconds": {
+            "title": "Interval Seconds",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checked_at",
+          "interval_seconds",
+          "stale"
+        ],
+        "title": "DeletionSyncRead",
+        "type": "object"
+      },
       "DiscriminationEvidenceRead": {
         "properties": {
           "member_id": {
@@ -8589,6 +8621,99 @@
           "offset"
         ],
         "title": "Page[TrialRead]",
+        "type": "object"
+      },
+      "PeopleRead": {
+        "properties": {
+          "deletion_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeletionSyncRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/PersonRead"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people",
+          "deletion_sync"
+        ],
+        "title": "PeopleRead",
+        "type": "object"
+      },
+      "PersonRead": {
+        "description": "One GE account as People lists it.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "email",
+          "role",
+          "is_active",
+          "created_at"
+        ],
+        "title": "PersonRead",
+        "type": "object"
+      },
+      "PersonRoleUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "PersonRoleUpdate",
         "type": "object"
       },
       "Principal": {
@@ -15219,6 +15344,85 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/people": {
+      "get": {
+        "operationId": "readPeople",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read People",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/people/{user_id}/role": {
+      "put": {
+        "operationId": "updatePersonRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonRoleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No account has that id"
+          },
+          "409": {
+            "description": "The account cannot take that role; the detail says why"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Person Role",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/runs/purge": {
       "post": {
         "operationId": "runPurgeRoute",

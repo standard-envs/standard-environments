@@ -2820,3 +2820,36 @@ class RunPurgeRead(ORMModel):
     bucket_objects_deleted: int
     local_bytes_freed: int
     created_at: datetime
+
+
+class PersonRead(BaseModel):
+    """One GE account as People lists it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: str
+    display_name: str | None
+    email: str | None
+    role: Role
+    is_active: bool
+    created_at: datetime
+
+
+class DeletionSyncRead(BaseModel):
+    """The WorkOS deletion reconcile's last run; stale after three missed intervals."""
+
+    checked_at: datetime | None
+    interval_seconds: int
+    stale: bool
+
+
+class PeopleRead(BaseModel):
+    people: list[PersonRead]
+    #: None when no WorkOS application is configured, so there is nothing to sync.
+    deletion_sync: DeletionSyncRead | None
+
+
+class PersonRoleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Role
