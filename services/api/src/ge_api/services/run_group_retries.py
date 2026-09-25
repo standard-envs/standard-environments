@@ -613,8 +613,8 @@ async def recover_run_group_results(
         source.status = RunStatus.RUNNING
         source.finished_at = None
         source.terminalization_attempts = 0
-        source.lease_token = None
-        source.lease_expires_at = None
+        # Its workflow ended with the FAILED row; the dispatcher starts a new one.
+        source.workflow_run_id = None
         source.last_error = None
         # A succeeded proof's only error is the extraction complaint being redone.
         source.terminal_error = None
@@ -1668,8 +1668,10 @@ async def schedule_automatic_run_group_retries(
     limit: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
+    source_job_ids: Sequence[UUID] | None = None,
 ) -> AutomaticRetryBatchResult:
-    """Evaluate a bounded batch of failed source jobs atomically."""
+    """Evaluate a bounded batch of failed source jobs atomically; `source_job_ids`
+    narrows it to those rows (a job's workflow evaluates its own)."""
     if type(limit) is not int or limit < 1 or limit > 100:
         raise ValueError("automatic retry batch limit must be between 1 and 100")
     eligible_current = sa.exists(
@@ -1691,10 +1693,16 @@ async def schedule_automatic_run_group_retries(
             RunGroupAttemptExecution.automatic_retry_decision.is_(None),
         )
     )
+    scope = (
+        [JobSubmission.job_id.in_(list(source_job_ids))]
+        if source_job_ids is not None
+        else []
+    )
     source_job_ids = tuple(
         await session.scalars(
             sa.select(JobSubmission.job_id)
             .where(
+                *scope,
                 JobSubmission.status == RunStatus.FAILED,
                 JobSubmission.cancel_requested_at.is_(None),
                 JobSubmission.failure_retryable.is_(True),

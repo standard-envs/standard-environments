@@ -39,6 +39,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from driver import drive, launch_next
 from harbor_fixtures import job_result, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -536,7 +537,7 @@ async def test_interleaved_terminal_progress_resets_cleanup_bound(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     runner.status_value = RunStatus.SUCCEEDED
 
     observed_attempts: list[int] = []
@@ -633,7 +634,7 @@ async def test_launch_persists_the_handle_immediately(
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
 
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     assert job.status is RunStatus.RUNNING
     assert job.external_ref == "4242"
@@ -673,7 +674,7 @@ async def test_cleanup_blocked_launch_requeues_without_spending_attempt(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
 
-    deferred = await service.claim_and_launch(session)
+    deferred = await launch_next(service, session)
     await session.refresh(job)
 
     assert deferred is job
@@ -690,7 +691,7 @@ async def test_cleanup_blocked_launch_requeues_without_spending_attempt(
     runner.cleanup_blocked = False
     job.available_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
-    launched = await service.claim_and_launch(session)
+    launched = await launch_next(service, session)
 
     assert launched is job
     assert job.status is RunStatus.RUNNING
@@ -725,7 +726,7 @@ async def test_prelaunch_cleanup_progress_requeues_attempt_free_until_launch(
     )
 
     for expected_calls in (1, 2):
-        await service.claim_and_launch(session)
+        await launch_next(service, session)
         await session.refresh(job)
         assert job.status is RunStatus.PENDING
         assert job.attempts == 0
@@ -735,7 +736,7 @@ async def test_prelaunch_cleanup_progress_requeues_attempt_free_until_launch(
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.flush()
 
-    launched = await service.claim_and_launch(session)
+    launched = await launch_next(service, session)
     assert launched is job
     assert job.status is RunStatus.RUNNING
     assert job.attempts == 1
@@ -784,7 +785,7 @@ async def test_persistent_prelaunch_cleanup_is_bounded_without_spend(
             break
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.flush()
-        await service.claim_and_launch(session)
+        await launch_next(service, session)
         await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -852,7 +853,7 @@ async def test_grading_retry_prelaunch_cleanup_exhaustion_stays_grader_failure(
     for _ in range(replacement.max_attempts):
         replacement.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.flush()
-        await service.claim_and_launch(session)
+        await launch_next(service, session)
         await session.refresh(replacement)
 
     assert replacement.status is RunStatus.FAILED
@@ -895,7 +896,7 @@ async def test_interleaved_prelaunch_progress_resets_cleanup_bound(
 
     observed_attempts: list[int] = []
     for _ in sequence:
-        await service.claim_and_launch(session)
+        await launch_next(service, session)
         await session.refresh(job)
         observed_attempts.append(job.terminalization_attempts)
         assert job.status is RunStatus.PENDING
@@ -903,7 +904,7 @@ async def test_interleaved_prelaunch_progress_resets_cleanup_bound(
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.flush()
 
-    launched = await service.claim_and_launch(session)
+    launched = await launch_next(service, session)
     assert observed_attempts == [1, 0, 1, 0, 1, 0]
     assert launched is job
     assert job.status is RunStatus.RUNNING
@@ -926,7 +927,7 @@ async def test_missing_harbor_does_not_claim_and_recovers_after_install(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
 
-    assert await service.claim_and_launch(session) is None
+    assert await launch_next(service, session) is None
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert job.attempts == 0
@@ -935,7 +936,7 @@ async def test_missing_harbor_does_not_claim_and_recovers_after_install(
     harbor.parent.mkdir()
     harbor.write_text('#!/bin/sh\ncat "$3" >/dev/null\n')
     harbor.chmod(0o755)
-    launched = await service.claim_and_launch(session)
+    launched = await launch_next(service, session)
 
     assert launched is job
     assert job.status is RunStatus.RUNNING
@@ -970,9 +971,9 @@ async def test_runner_unavailable_warning_is_rate_limited_without_delaying_recov
         "ge_worker.service.logger.warning",
         lambda message, value: warnings.append((message, value)),
     )
-    assert await service.claim_and_launch(session) is None
-    assert await service.claim_and_launch(session) is None
-    assert await service.claim_and_launch(session) is None
+    assert await launch_next(service, session) is None
+    assert await launch_next(service, session) is None
+    assert await launch_next(service, session) is None
 
     assert unavailable.readiness_checks == 3
     assert len(warnings) == 1
@@ -983,7 +984,7 @@ async def test_runner_unavailable_warning_is_rate_limited_without_delaying_recov
     assert job.attempts == 0
 
     unavailable.ready = True
-    launched = await service.claim_and_launch(session)
+    launched = await launch_next(service, session)
 
     assert launched is job
     assert unavailable.readiness_checks == 4
@@ -1015,7 +1016,7 @@ async def test_defensively_refused_selector_is_failed_without_blocking_queue(
 
     monkeypatch.setattr(store, "refused_job_env_selector_names", refuse_one_mapping)
 
-    launched = await service.claim_and_launch(session)
+    launched = await launch_next(service, session)
 
     assert launched is current
     await session.refresh(legacy)
@@ -1036,7 +1037,7 @@ async def test_group_lane_fail_fast_log_has_group_child_lane_and_scrubbed_reason
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    assert await service.claim_and_launch(session) is job
+    assert await launch_next(service, session) is job
     group_id = uuid4()
     secret = "sk-user-secret"
     observed: list[tuple[UUID, str]] = []
@@ -1085,7 +1086,7 @@ async def test_group_lane_fail_fast_ignores_independent_model_failure(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    assert await service.claim_and_launch(session) is job
+    assert await launch_next(service, session) is job
 
     async def unexpected(*_args, **_kwargs):
         raise AssertionError("independent failure must not cancel group siblings")
@@ -1119,8 +1120,8 @@ async def test_repeated_ticks_never_exceed_global_running_capacity(
     for _ in range(5):
         await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
     assert len(runner.submissions) == 2
     assert (
         await session.scalar(
@@ -1130,9 +1131,9 @@ async def test_repeated_ticks_never_exceed_global_running_capacity(
     )
 
     runner.status_value = RunStatus.SUCCEEDED
-    await service.tick()
+    await drive(service)
     runner.status_value = RunStatus.RUNNING
-    await service.tick()
+    await drive(service)
     assert len(runner.submissions) == 4
 
 
@@ -1159,7 +1160,7 @@ async def test_ambiguous_runtimes_warn_once_when_they_exhaust_capacity(
         lambda message, *values: warnings.append((message, values)),
     )
 
-    await service.tick()
+    await drive(service)
     await session.execute(
         sa.update(JobSubmission)
         .where(JobSubmission.status == RunStatus.RUNNING)
@@ -1167,8 +1168,8 @@ async def test_ambiguous_runtimes_warn_once_when_they_exhaust_capacity(
     )
     await session.flush()
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
 
     assert len(runner.submissions) == 2
     assert await store.pending_count(session) == 1
@@ -1183,13 +1184,13 @@ async def test_ambiguous_runtimes_warn_once_when_they_exhaust_capacity(
     # A real recovery clears the limiter, so a later independent saturation is
     # visible immediately rather than suppressed by the previous incident.
     runner.status_value = RunStatus.SUCCEEDED
-    await service.tick()
+    await drive(service)
     runner.status_value = RunStatus.RUNNING
-    await service.tick()
+    await drive(service)
     for _ in range(2):
         await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
 
     assert len(warnings) == 2
 
@@ -1211,7 +1212,7 @@ async def test_concurrent_workers_serialize_running_capacity(engine, runner) -> 
         await session.commit()
 
     try:
-        await asyncio.gather(*(worker.tick() for worker in workers))
+        await asyncio.gather(*(drive(worker) for worker in workers))
         async with factory() as session:
             running = await session.scalar(
                 sa.select(sa.func.count()).where(
@@ -1260,13 +1261,13 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
         job_ids = [job.job_id for job in jobs]
         await session.commit()
 
-    first_tick = asyncio.create_task(first.tick())
+    first_tick = asyncio.create_task(drive(first))
     try:
         await asyncio.wait_for(runner.started.wait(), timeout=5)
         await asyncio.sleep(1.2)
         # Generous bound: the first tick holds the runner until `release`, so
         # any completion here proves the lock was released (CI flaked at 0.5s).
-        await asyncio.wait_for(second.tick(), timeout=10)
+        await asyncio.wait_for(drive(second), timeout=10)
         assert len(runner.submissions) == 0
     finally:
         runner.release.set()
@@ -1325,7 +1326,7 @@ async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(
         await original_heartbeat(session, job, lease_seconds=lease_seconds)
 
     monkeypatch.setattr(store, "heartbeat", observed_heartbeat)
-    tick = asyncio.create_task(worker.tick())
+    tick = asyncio.create_task(drive(worker))
     try:
         await asyncio.wait_for(runner.first_started.wait(), timeout=5)
         runner.first_release.set()
@@ -1377,7 +1378,7 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
         job_id = job.job_id
         await session.commit()
 
-    tick = asyncio.create_task(worker.tick())
+    tick = asyncio.create_task(drive(worker))
     try:
         await asyncio.wait_for(runner.started.wait(), timeout=5)
         async with factory() as cancel_session:
@@ -1469,17 +1470,17 @@ async def test_cancellation_lane_excludes_concurrent_adoption(
         return await claim_terminalization(session, **kwargs)
 
     monkeypatch.setattr(store, "claim_terminalization", pause_first_terminal_handoff)
-    first_tick = asyncio.create_task(workers[0].tick())
+    first_tick = asyncio.create_task(drive(workers[0]))
     second_tick: asyncio.Task[int] | None = None
     try:
         await asyncio.wait_for(runner.first_entered.wait(), timeout=5)
-        second_tick = asyncio.create_task(workers[1].tick())
+        second_tick = asyncio.create_task(drive(workers[1]))
         await asyncio.wait_for(second_tick, timeout=5)
         assert runner.cancellations == [job_id]
 
         runner.release.set()
         await asyncio.wait_for(terminal_committed.wait(), timeout=5)
-        second_tick = asyncio.create_task(workers[1].tick())
+        second_tick = asyncio.create_task(drive(workers[1]))
         await asyncio.wait_for(second_tick, timeout=5)
         assert runner.cancellations == [job_id]
         async with factory() as check:
@@ -1521,7 +1522,7 @@ async def test_a_running_job_is_adopted_not_relaunched(
     """
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    launched = await service.claim_and_launch(session)
+    launched = await launch_next(service, session)
     assert len(runner.submissions) == 1
 
     # Simulate the process dying: the lease token belonged to a worker that no
@@ -1569,7 +1570,7 @@ async def test_a_checkpointed_capacity_failure_survives_a_restart(
     crashing = _CapacityClassifyingRunner()
     service = make_service(session, crashing, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
 
     # Terminal is observed and checkpointed; the process dies during collect.
@@ -1602,7 +1603,7 @@ async def test_resume_finds_the_handle_in_the_database_not_in_memory(
     """
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
 
     # A brand-new service, as after a deploy. It has never seen this job.
     fresh_runner = FakeRunner()
@@ -1626,7 +1627,7 @@ async def test_an_expired_lease_returns_the_job_to_the_queue(
     """A worker killed mid-job must not take the job with it."""
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
 
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
@@ -1655,7 +1656,7 @@ async def test_cancel_intent_survives_worker_crash_without_duplicate_spend(
     """Lease recovery must finish cancellation, never launch Harbor again."""
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     attempts = job.attempts
 
@@ -1664,7 +1665,7 @@ async def test_cancel_intent_survives_worker_crash_without_duplicate_spend(
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.CANCELLED
@@ -1685,7 +1686,7 @@ async def test_cancel_intent_after_reservation_prevents_first_launch(
     claimed.cancel_requested_at = datetime.now(UTC)
     await session.flush()
 
-    await service.claim_and_launch(session, claimed_job=claimed, check_ready=False)
+    await service.claim_and_launch(session, claimed_job=claimed)
 
     assert claimed.status is RunStatus.CANCELLED
     assert runner.submissions == []
@@ -1704,7 +1705,7 @@ async def test_cancel_intent_recovers_a_crash_before_handle_persistence(
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.CANCELLED
@@ -1737,7 +1738,7 @@ async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
     assert job.lease_expires_at > datetime.now(UTC)
@@ -1747,7 +1748,7 @@ async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
     # no-handle request even while its defensive lease is still live.
     job.available_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     assert job.status is RunStatus.CANCELLED
     assert job.attempts == attempts
@@ -1774,7 +1775,7 @@ async def test_string_runtime_states_preserve_fail_closed_cancellation(
     runner = StringStateRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.cancel_requested_at = datetime.now(UTC)
     await session.flush()
@@ -1816,7 +1817,7 @@ async def test_cancel_after_runtime_completion_preserves_paid_trials(
     runner.status_value = RunStatus.SUCCEEDED
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.cancel_requested_at = datetime.now(UTC)
     await session.flush()
@@ -1860,7 +1861,7 @@ async def test_cancel_rehydrates_terminal_result_without_database_external_ref(
     runner.status_value = RunStatus.SUCCEEDED
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.external_ref = None
     job.cancel_requested_at = datetime.now(UTC)
@@ -1895,7 +1896,7 @@ async def test_cancel_result_that_won_the_signal_race_is_ingested(
     runner = RacingRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.cancel_requested_at = datetime.now(UTC)
     await session.flush()
@@ -1918,7 +1919,7 @@ async def test_cancelled_run_ingests_completed_paid_trials(
     runner = PartiallyCompletedRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.cancel_requested_at = datetime.now(UTC)
     await session.flush()
@@ -1952,7 +1953,7 @@ async def test_cancel_defers_when_persisted_handle_cannot_be_rehydrated(
     runner = CorruptHandleRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.external_ref = None
     job.cancel_requested_at = datetime.now(UTC)
@@ -1991,7 +1992,7 @@ async def test_cancel_rejects_identity_invalid_durable_handle(
     runner = InvalidHandleRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.external_ref = None
     job.output_dir = None
@@ -2038,7 +2039,7 @@ async def test_cancelled_terminal_ingest_failure_is_bounded_and_never_relaunched
     runner.collect_error = RuntimeError("corrupt result")
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.cancel_requested_at = datetime.now(UTC)
     await session.flush()
@@ -2096,7 +2097,7 @@ async def test_terminal_processing_retry_never_relaunches_paid_work(
 
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
 
     first = await service.poll(session, job)
@@ -2114,7 +2115,7 @@ async def test_terminal_processing_retry_never_relaunches_paid_work(
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.commit()
     restarted = make_service(session, runner, worker_settings)
-    await restarted.tick()
+    await drive(restarted)
     await session.refresh(job)
 
     assert job.status is terminal_status
@@ -2162,7 +2163,7 @@ async def test_later_terminal_failure_cannot_rollback_an_earlier_terminal_job(
         job.terminal_status = RunStatus.SUCCEEDED
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await _drain_live_previews(service)
     await session.refresh(first)
     await session.refresh(second)
@@ -2231,7 +2232,7 @@ async def test_running_poll_commits_each_job_before_a_later_database_failure(
     monkeypatch.setattr(store, "heartbeat", fail_second_heartbeat)
     try:
         with pytest.raises(sa.exc.DBAPIError):
-            await worker.tick()
+            await drive(worker)
 
         async with factory() as check:
             persisted = await check.get(JobSubmission, first.job_id)
@@ -2298,8 +2299,8 @@ async def test_live_terminal_retry_lease_preserves_attempt_budget_across_workers
         await setup.commit()
 
     try:
-        await workers[0].tick()
-        await workers[1].tick()
+        await drive(workers[0])
+        await drive(workers[1])
 
         async with factory() as check:
             persisted = await check.get(JobSubmission, job_id)
@@ -2329,7 +2330,7 @@ async def test_schema_ingest_error_parks_completed_job_and_stops_worker(
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     runner.status_value = RunStatus.SUCCEEDED
 
@@ -2349,7 +2350,7 @@ async def test_schema_ingest_error_parks_completed_job_and_stops_worker(
     assert [r for r in caplog.records if r.name == "ge_worker.service"] == []
 
     monkeypatch.setattr("ge_worker.service.ingest_job_result", real_ingest_job_result)
-    assert await service.tick() == 1
+    assert await drive(service) == 1
     await session.refresh(job)
 
     assert job.status is RunStatus.SUCCEEDED
@@ -2389,7 +2390,7 @@ async def test_missing_success_result_is_bounded_without_relaunch(
     runner = FakeRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
 
     output = tmp_path / "output"
@@ -2415,7 +2416,7 @@ async def test_missing_success_result_is_bounded_without_relaunch(
     for _ in range(job.max_attempts + 1):
         job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.commit()
-        await service.tick()
+        await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -2438,13 +2439,13 @@ async def test_tick_attempts_a_deferred_cancellation_only_once(
     runner.collect_error = RuntimeError("corrupt result")
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.cancel_requested_at = datetime.now(UTC)
     job.cancellation_started_at = datetime.now(UTC)
     await session.flush()
 
-    touched = await service.tick()
+    touched = await drive(service)
 
     assert touched == 1
     assert job.status is RunStatus.RUNNING
@@ -2462,14 +2463,14 @@ async def test_tick_bounds_cancellation_work(session, users, worker_settings) ->
     jobs: list[JobSubmission] = []
     for _ in range(5):
         await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-        job = await service.claim_and_launch(session)
+        job = await launch_next(service, session)
         assert job is not None
         job.cancel_requested_at = datetime.now(UTC)
         job.cancellation_started_at = datetime.now(UTC)
         jobs.append(job)
     await session.flush()
 
-    touched = await service.tick()
+    touched = await drive(service)
     await _drain_live_previews(service)
 
     # The idle build poll rolls back and expires this fixture's shared session.
@@ -2506,17 +2507,17 @@ async def test_deferred_cancellations_do_not_starve_later_active_request(
     jobs: list[JobSubmission] = []
     for index in range(3):
         await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-        job = await service.claim_and_launch(session)
+        job = await launch_next(service, session)
         assert job is not None
         job.cancel_requested_at = datetime.now(UTC) + timedelta(microseconds=index)
         jobs.append(job)
     runner.unknown.update(job.job_id for job in jobs[:2])
     await session.flush()
 
-    await service.tick()
+    await drive(service)
     assert runner.cancellations == []
 
-    await service.tick()
+    await drive(service)
 
     assert runner.cancellations == [jobs[2].job_id]
     assert jobs[2].status is RunStatus.CANCELLED
@@ -2533,7 +2534,7 @@ async def test_new_pending_cancellation_bypasses_queue_retry_delay(
     job.cancel_requested_at = datetime.now(UTC)
     await session.flush()
 
-    await service.tick()
+    await drive(service)
 
     assert job.status is RunStatus.CANCELLED
     assert runner.submissions == []
@@ -2552,12 +2553,12 @@ async def test_expired_lease_does_not_relaunch_a_residual_runtime(
     runner = ResidualRuntimeRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     attempts = job.attempts
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
@@ -2599,7 +2600,7 @@ async def test_expired_post_submit_crash_rehydrates_handle_and_ingests_once(
     runner = DurableHandleRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
 
     # Simulate a process crash after LocalHarborRunner wrote handle.json but
@@ -2609,14 +2610,14 @@ async def test_expired_post_submit_crash_rehydrates_handle_and_ingests_once(
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
     assert job.external_ref == "4242"
     assert len(runner.submissions) == 1
 
     runner.runtime = RuntimeState.INACTIVE
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.SUCCEEDED
@@ -2690,7 +2691,7 @@ output.mkdir(parents=True, exist_ok=True)
             raise AssertionError("supervisor did not finish the fast Harbor run")
         await asyncio.sleep(0.01)
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.SUCCEEDED
@@ -2769,14 +2770,14 @@ async def test_invalid_durable_handle_blocks_expired_lease_relaunch(
     runner = InvalidHandleRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.external_ref = None
     job.output_dir = None
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.RUNNING
@@ -2791,7 +2792,7 @@ async def test_an_exhausted_job_fails_instead_of_looping(
     """A job that has burned its attempts is failed, not retried forever."""
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
 
     job.attempts = worker_settings.max_attempts
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
@@ -2842,7 +2843,7 @@ async def test_a_stale_lease_cannot_ack(
     """
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
 
     job.lease_token = None
     await session.flush()
@@ -2857,7 +2858,7 @@ async def test_running_poll_refreshes_live_preview_with_job_scrubber(
     watcher = RecordingTrialWatcher()
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None and job.output_dir is not None
 
     outcome = await service.poll(session, job)
@@ -2900,7 +2901,7 @@ async def test_running_poll_skips_preview_when_bound_secret_is_missing(
         trial_watcher=watcher,
     )
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     await _bind(session, job, credential)
     await revoke_credential(
@@ -2926,7 +2927,7 @@ async def test_worker_sweeps_preview_state_after_another_worker_finishes_job(
     service_a = make_service(session, runner, worker_settings, trial_watcher=watcher_a)
     service_b = make_service(session, runner, worker_settings, trial_watcher=watcher_b)
     await service_a.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service_a.claim_and_launch(session)
+    job = await launch_next(service_a, session)
     assert job is not None and job.output_dir is not None
 
     await service_a.poll(session, job)
@@ -2941,7 +2942,7 @@ async def test_worker_sweeps_preview_state_after_another_worker_finishes_job(
     assert outcome.status is RunStatus.SUCCEEDED
     assert watcher_a.retired == [Path(job.output_dir)]
 
-    await service_b.tick()
+    await drive(service_b)
     await _drain_live_previews(service_b)
 
     # The idle build poll rolls back and expires this fixture's shared session.
@@ -2955,7 +2956,7 @@ async def test_live_preview_failure_never_interrupts_job_heartbeat(
     watcher = RecordingTrialWatcher(fail=True)
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     before = job.lease_expires_at
     job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=1)
@@ -2974,7 +2975,7 @@ async def test_running_poll_without_output_skips_live_preview(
     watcher = RecordingTrialWatcher()
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.output_dir = None
     await session.flush()
@@ -2996,7 +2997,7 @@ async def test_blocking_live_preview_cannot_delay_heartbeat_or_cancellation(
     runner = CancellableRunner()
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=1)
     await session.flush()
@@ -3029,7 +3030,7 @@ async def test_a_finished_job_is_ingested_and_acked(
     runner.result = job_result([trial_result(), trial_result()])
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
 
     runner.status_value = RunStatus.SUCCEEDED
     outcome = await service.poll(session, job)
@@ -3052,7 +3053,7 @@ async def test_terminal_ingest_reconciles_live_preview_with_database_trial_ids(
     watcher = RecordingTrialWatcher()
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None and job.output_dir is not None
     await service.poll(session, job)
     await _drain_live_previews(service)
@@ -3084,7 +3085,7 @@ async def test_terminal_preview_failure_cannot_block_ack_or_secret_cleanup(
     watcher = RecordingTrialWatcher(reconcile_fail=True)
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     runner.status_value = RunStatus.FAILED
 
@@ -3102,7 +3103,7 @@ async def test_ingest_failure_never_publishes_a_terminal_preview(
     watcher = RecordingTrialWatcher()
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     runner.status_value = RunStatus.SUCCEEDED
     runner.collect_error = RuntimeError("transient result failure")
@@ -3145,7 +3146,7 @@ async def test_missing_result_uses_exact_credential_scrubber_for_terminal_previe
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
     await _bind(session, job, credential)
-    claimed = await service.claim_and_launch(session)
+    claimed = await launch_next(service, session)
     assert claimed is not None
 
     output = tmp_path / "output"
@@ -3198,7 +3199,7 @@ async def test_revoked_bound_secret_cannot_leak_into_terminal_preview(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
     await _bind(session, job, credential)
-    assert await service.claim_and_launch(session) is not None
+    assert await launch_next(service, session) is not None
 
     output = tmp_path / "output"
     trial = output / "revoked-trial"
@@ -3238,7 +3239,7 @@ async def test_a_success_with_no_result_file_is_retried(
     """
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
 
     runner.status_value = RunStatus.SUCCEEDED
     runner.collect_error = FileNotFoundError("no result.json")
@@ -3258,7 +3259,7 @@ async def test_exhausted_result_processing_names_its_failure(
     the API read them as "classification pending" for ever (445)."""
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     runner.status_value = RunStatus.SUCCEEDED
     runner.collect_error = FileNotFoundError("no result.json")
 
@@ -3286,7 +3287,7 @@ async def test_a_recovered_run_is_ingested_by_the_terminalization_lane(
     its terminal status kept; the next tick must ingest it without a launch."""
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     runner.status_value = RunStatus.SUCCEEDED
     runner.collect_error = FileNotFoundError("no result.json")
     outcome = await service.poll(session, job)
@@ -3310,7 +3311,7 @@ async def test_a_recovered_run_is_ingested_by_the_terminalization_lane(
     runner.collect_error = None
     runner.result = job_result([trial_result()])
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.SUCCEEDED
@@ -3330,12 +3331,12 @@ async def test_tick_drives_the_whole_loop(
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
 
-    touched = await service.tick()
+    touched = await drive(service)
     assert touched >= 1
     assert len(runner.submissions) == 1
 
     runner.status_value = RunStatus.SUCCEEDED
-    await service.tick()
+    await drive(service)
 
     job = await session.scalar(sa.select(JobSubmission))
     assert job.status is RunStatus.SUCCEEDED
@@ -3361,7 +3362,7 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
     )
     service = make_service(session, runner, settings)
 
-    touched = await service.tick()
+    touched = await drive(service)
 
     assert touched == 2
     assert len(calls) == 1
@@ -3428,7 +3429,7 @@ async def test_agent_env_is_composed_from_the_users_credential(
     # about what the agent channel composes once a job carries one.
     await _bind(session, job, credential)
 
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     assert len(runner.submissions) == 1
     spec = runner.submissions[0]
@@ -3483,7 +3484,7 @@ async def test_an_unusable_credential_nacks_the_job_with_the_reason(
     )
     await _bind(session, job, credential)
 
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     assert runner.submissions == []
     await session.refresh(job)
@@ -3522,7 +3523,7 @@ async def test_a_credential_without_a_submitter_is_refused_not_downgraded(
     job = await service.submit(session, {"jobs": [{"name": "acme/widget"}]})
     await _bind(session, job, credential)
 
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     assert runner.submissions == []
     await session.refresh(job)
@@ -3568,7 +3569,7 @@ async def test_credential_tier_lands_on_the_trial(
     job.litellm_key = "sk-litellm-virtual-key"
     await _bind(session, job, credential)
 
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     assert job.credential_source is CredentialSource.BYO_OAUTH
     # The launch snapshot, not mutable vault metadata, is terminal ingest's
     # authority. Changing the row afterwards must not relabel completed work.
@@ -3628,7 +3629,7 @@ async def test_ingest_scrubs_the_submitters_credential_out_of_the_payload(
     )
     await _bind(session, job, credential)
 
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     finished.status_value = RunStatus.SUCCEEDED
     await service.poll(session, job)
 
@@ -3662,7 +3663,7 @@ async def test_a_finished_job_discards_its_credential_material(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     runner.status_value = terminal
     await service.poll(session, job)
@@ -3683,7 +3684,7 @@ async def test_grading_retry_terminal_removes_only_its_source_wrapper(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     wrapper, retained = await _add_grading_retry_wrapper(
         session, service, job, tmp_path
     )
@@ -3713,7 +3714,7 @@ async def test_grading_retry_terminal_removes_the_tree_rebuilt_from_the_bucket(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     wrapper, _retained = await _add_grading_retry_wrapper(
         session, service, job, tmp_path
     )
@@ -3736,7 +3737,7 @@ async def test_exhausted_terminalization_removes_only_grading_retry_wrapper(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     wrapper, retained = await _add_grading_retry_wrapper(
         session, service, job, tmp_path
     )
@@ -4226,7 +4227,7 @@ async def test_giving_up_on_an_expired_lease_discards_the_material(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     await service.poll(session, job)
     await _drain_live_previews(service)
@@ -4238,7 +4239,7 @@ async def test_giving_up_on_an_expired_lease_discards_the_material(
     # `tick` is the loop's one pass and is what runs the reclaim in production;
     # driving it rather than calling the store directly is the point of this
     # test, since the discard is wired into `tick`, not into `reclaim_expired`.
-    await service.tick()
+    await drive(service)
     await _drain_live_previews(service)
 
     await session.refresh(job)
@@ -4268,7 +4269,7 @@ async def test_a_platform_run_still_gets_the_shape_scrubber(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     runner.status_value = RunStatus.SUCCEEDED
     await service.poll(session, job)
 
@@ -4337,7 +4338,7 @@ async def test_a_json_escaped_composite_secret_is_masked_at_ingest(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
     await _bind(session, job, credential)
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     runner.status_value = RunStatus.SUCCEEDED
     await service.poll(session, job)
 
@@ -4394,7 +4395,7 @@ async def test_revoking_mid_run_does_not_unmask_the_artifacts(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
     await _bind(session, job, credential)
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     await revoke_credential(
         session,
@@ -4469,7 +4470,7 @@ async def test_the_launch_environment_carries_both_roles_and_the_selector(
     await session.flush()
     await session.refresh(job)
 
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     spec = runner.submissions[0]
     local_runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
@@ -4528,7 +4529,7 @@ async def test_a_job_naming_only_a_judge_still_resolves_it(
     )
     await _bind(session, job, judge, CredentialRole.JUDGE)
 
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     spec = runner.submissions[0]
     assert spec.credential is None
@@ -4574,7 +4575,7 @@ async def test_a_judge_only_job_records_byo_and_scrubs(
     )
     await _bind(session, job, judge, CredentialRole.JUDGE)
 
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
     runner.status_value = RunStatus.SUCCEEDED
     await service.poll(session, job)
 
@@ -4632,7 +4633,7 @@ async def test_giving_up_on_a_launch_destroys_the_credential_material(
     for attempt in range(1, worker_settings.max_attempts + 1):
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.flush()
-        await service.claim_and_launch(session)
+        await launch_next(service, session)
         assert job.attempts == attempt
         assert "docker daemon unreachable" in job.last_error
         if attempt < worker_settings.max_attempts:
@@ -4663,7 +4664,7 @@ async def test_cleanup_deferral_preserves_the_original_launch_error(
     for _ in range(job.max_attempts):
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.flush()
-        await service.claim_and_launch(session)
+        await launch_next(service, session)
 
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
@@ -4695,7 +4696,7 @@ async def test_failed_launch_keeps_true_runtime_shutdown_unproven(
     for _ in range(job.max_attempts):
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.flush()
-        await service.claim_and_launch(session)
+        await launch_next(service, session)
 
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
@@ -4742,7 +4743,7 @@ async def _failed_launch_cleanup_case(session, worker_settings, cleanup_results)
     for _ in range(job.max_attempts):
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.flush()
-        await service.claim_and_launch(session)
+        await launch_next(service, session)
         await session.refresh(job)
     return runner, service, job
 
@@ -4750,7 +4751,7 @@ async def _failed_launch_cleanup_case(session, worker_settings, cleanup_results)
 async def _expire_failed_launch_lease(session, service, job) -> None:
     job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
 
@@ -4927,7 +4928,7 @@ async def test_a_recovered_status_poll_clears_its_error_from_the_row(
 
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
 
     runner.status_errors = [RuntimeError("provider unreachable")]
@@ -4949,8 +4950,8 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     runner.status_value = RunStatus.RUNNING
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    first = await service.claim_and_launch(session)
-    second = await service.claim_and_launch(session)
+    first = await launch_next(service, session)
+    second = await launch_next(service, session)
     assert first is not None and second is not None
     first_id, second_id = first.job_id, second.job_id
     await session.flush()
@@ -4971,7 +4972,7 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
 
     monkeypatch.setattr(service, "poll", poll_with_a_rollback)
 
-    await service.tick()
+    await drive(service)
 
     assert polled == [first_id, second_id]
 
@@ -4998,7 +4999,7 @@ async def test_a_finished_batch_job_discards_its_local_trees(
     )
     monkeypatch.setattr(service, "_runner_for", lambda job: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.environment = lane
     await session.flush()
@@ -5025,7 +5026,7 @@ async def test_an_unserved_batch_lane_skips_the_scratch_discard(
         session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
     )
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.environment = "gcpbatch"
 
@@ -5236,7 +5237,7 @@ async def test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succee
     )
     monkeypatch.setattr(service, "_runner_for", lambda job: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.environment = "docker"
     await session.flush()
@@ -5286,7 +5287,7 @@ async def test_a_gcpbatch_job_is_never_uploaded_through_the_docker_ship_path(
     )
     monkeypatch.setattr(service, "_runner_for", lambda job: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None
     job.environment = "gcpbatch"
     await session.flush()
@@ -5313,7 +5314,7 @@ async def test_a_batch_lane_job_gets_no_preview_work_from_the_worker(
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     monkeypatch.setattr(service, "_runner_for", lambda job: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await service.claim_and_launch(session)
+    job = await launch_next(service, session)
     assert job is not None and job.output_dir is not None
     job.environment = "gcpbatch"
     await session.flush()

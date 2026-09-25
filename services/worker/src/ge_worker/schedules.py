@@ -1,0 +1,79 @@
+"""Housekeeping as Temporal Schedules, one row each; startup creates or updates them."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import timedelta
+
+from temporalio.client import (
+    Client,
+    Schedule,
+    ScheduleActionStartWorkflow,
+    ScheduleAlreadyRunningError,
+    ScheduleIntervalSpec,
+    ScheduleOverlapPolicy,
+    SchedulePolicy,
+    ScheduleSpec,
+    ScheduleUpdate,
+    ScheduleUpdateInput,
+)
+
+from ge_worker.workflows.housekeeping import HousekeepingInput
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Sweep:
+    schedule_id: str
+    every: timedelta
+    #: A `JobService` method, or `reconcile_orphans` on the activities.
+    method: str
+
+
+HOUSEKEEPING: tuple[Sweep, ...] = (
+    Sweep("gateway-route-sweep", timedelta(minutes=1), "sweep_gateway_routes"),
+    Sweep("log-context-purge", timedelta(minutes=5), "purge_log_contexts"),
+    Sweep("credential-refresh", timedelta(minutes=5), "refresh_credentials"),
+    Sweep("task-runtime-index", timedelta(minutes=5), "index_task_runtime"),
+    Sweep("image-build-progress", timedelta(minutes=1), "recover_image_build_progress"),
+    Sweep("remote-lane-reconcile", timedelta(minutes=5), "reconcile_remote_lanes"),
+    Sweep("automatic-retry-sweep", timedelta(hours=1), "sweep_automatic_retries"),
+    Sweep("live-preview-sweep", timedelta(seconds=30), "sweep_live_previews"),
+    Sweep("orphan-reconcile", timedelta(minutes=5), "reconcile_orphans"),
+)
+
+
+def _schedule(sweep: Sweep, task_queue: str) -> Schedule:
+    return Schedule(
+        action=ScheduleActionStartWorkflow(
+            "HousekeepingWorkflow",
+            HousekeepingInput(method=sweep.method),
+            id=f"housekeeping-{sweep.schedule_id}",
+            task_queue=task_queue,
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=sweep.every)]),
+        # A slow sweep is skipped, never stacked behind itself.
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+
+
+async def ensure_schedules(client: Client, task_queue: str) -> None:
+    """Create each row's Schedule, or bring an existing one to the row."""
+    for sweep in HOUSEKEEPING:
+        schedule = _schedule(sweep, task_queue)
+        try:
+            await client.create_schedule(sweep.schedule_id, schedule)
+        except ScheduleAlreadyRunningError:
+
+            def _replace(
+                _: ScheduleUpdateInput, schedule: Schedule = schedule
+            ) -> ScheduleUpdate:
+                return ScheduleUpdate(schedule=schedule)
+
+            await client.get_schedule_handle(sweep.schedule_id).update(_replace)
+        logger.info("schedule %s every %s", sweep.schedule_id, sweep.every)
+
+
+__all__ = ["HOUSEKEEPING", "Sweep", "ensure_schedules"]

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import socket
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ge_core.config import RunnerEnvironment
+from ge_core.config import RunnerEnvironment, TemporalSettings
 
 
 class QueueScope(StrEnum):
@@ -57,6 +58,17 @@ def lane(environment: str) -> LaneSpec:
         return LANES[RunnerEnvironment(environment)]
     except ValueError:
         raise KeyError(f"no lane is registered for {environment!r}") from None
+
+
+def task_queue_for(environment: str, temporal: TemporalSettings) -> str:
+    """Where a job's workflow and activities run: its host's queue or the shared one."""
+    if lane(environment).queue_scope is QueueScope.SHARED:
+        return temporal.run_task_queue
+    return host_task_queue(temporal)
+
+
+def host_task_queue(temporal: TemporalSettings) -> str:
+    return temporal.local_task_queue or f"ge-runs-local-{socket.gethostname()}"
 
 
 #: Lanes whose Harbor process runs on this worker.

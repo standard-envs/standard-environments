@@ -10,6 +10,8 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+from driver import drive
+
 from ge_api.db.tables import (
     EndpointModel,
     JobGatewayRoute,
@@ -266,7 +268,7 @@ async def test_a_non_lane_bearing_server_kind_is_never_blocked(session, users) -
 
 async def test_gcpbatch_tick_admits_only_one_lane_worth(session, users) -> None:
     """gcpbatch takes the plain store.claim "remote" path (no ranked CTE):
-    `service.tick()`'s local/remote loop, service.py ~3688-3712."""
+    `drive(service)`'s local/remote loop, service.py ~3688-3712."""
     from test_durability import FakeRunner, make_service
 
     from ge_worker.settings import WorkerSettings
@@ -289,7 +291,7 @@ async def test_gcpbatch_tick_admits_only_one_lane_worth(session, users) -> None:
         gateway_route_lifecycle=_Lifecycle(),
     )
 
-    await service.tick()
+    await drive(service)
 
     assert len(remote_runner.submissions) == 1
     claimed_id = remote_runner.submissions[0].job_id
@@ -338,7 +340,7 @@ async def test_awsbatch_tick_also_respects_the_studio_ceiling(session, users) ->
         gateway_route_lifecycle=_Lifecycle(),
     )
 
-    await service.tick()
+    await drive(service)
 
     assert len(remote.submissions) == 1
 

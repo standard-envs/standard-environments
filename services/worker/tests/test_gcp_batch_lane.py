@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from driver import drive
+
 from ge_api.db.tables.jobs import JobSubmission
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_worker import store
@@ -150,7 +152,7 @@ async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) ->
     batch = await _enqueue(session, "gcpbatch")
     await session.flush()
 
-    await service.tick()
+    await drive(service)
     assert [spec.job_id for spec in remote_runner.submissions] == [batch.job_id]
     assert runner.submissions == []
 

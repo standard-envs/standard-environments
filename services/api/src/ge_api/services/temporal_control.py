@@ -47,6 +47,15 @@ def _classified_cause(exc: BaseException) -> BaseException:
     return last
 
 
+#: The singleton `JobDispatcherWorkflow` in `ge_worker`.
+JOB_DISPATCHER_WORKFLOW_ID = "job-dispatcher"
+
+
+def images_workflow_id(dataset: str, *, force: bool = False) -> str:
+    """Mode is a path segment, so no dataset name can alias the other mode."""
+    return f"dataset-images/{'force' if force else 'plain'}/{dataset}"
+
+
 class TemporalDatasetWorkflowClient:
     def __init__(
         self, settings: TemporalSettings, *, client: Client | None = None
@@ -114,8 +123,7 @@ class TemporalDatasetWorkflowClient:
         return workflow_id
 
     async def start_images(self, dataset: str, *, force: bool = False) -> StartedImages:
-        """Mode is a path segment, so no dataset name can alias the other mode."""
-        workflow_id = f"dataset-images/{'force' if force else 'plain'}/{dataset}"
+        workflow_id = images_workflow_id(dataset, force=force)
         client = await self._client()
         try:
             handle = await client.start_workflow(
@@ -173,5 +181,16 @@ class TemporalDatasetWorkflowClient:
         client = await self._client()
         await client.get_workflow_handle(workflow_id).cancel()
 
+    async def wake_dispatcher(self) -> None:
+        """Ask the job dispatcher for a pass now (a row was added or changed)."""
+        client = await self._client()
+        await client.get_workflow_handle(JOB_DISPATCHER_WORKFLOW_ID).signal("wake")
 
-__all__ = ["ImagesPublishStatus", "StartedImages", "TemporalDatasetWorkflowClient"]
+
+__all__ = [
+    "JOB_DISPATCHER_WORKFLOW_ID",
+    "ImagesPublishStatus",
+    "StartedImages",
+    "TemporalDatasetWorkflowClient",
+    "images_workflow_id",
+]

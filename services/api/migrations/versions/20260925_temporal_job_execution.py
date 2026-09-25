@@ -1,4 +1,4 @@
-"""Job rows carry their Temporal workflow and one wait reason (Temporal job execution).
+"""Job rows carry their Temporal workflow and one wait reason; lease columns go.
 
 Revision ID: 0a0bcd627c72
 Revises: 63a252230ed3
@@ -28,6 +28,17 @@ _NEEDS_WORKFLOW = (
     "orchestration = 'temporal' AND workflow_run_id IS NULL "
     "AND terminal_status IS NULL "
     "AND status IN ('pending'::run_status, 'running'::run_status)"
+)
+
+
+_RETIRED = (
+    sa.Column("lease_token", sa.Uuid()),
+    sa.Column("lease_expires_at", sa.DateTime(timezone=True)),
+    sa.Column("pending_image_publish_workflow_id", sa.Text()),
+    sa.Column("pending_image_publish_run_id", sa.Text()),
+    sa.Column("pending_image_publish_dataset", sa.Text()),
+    sa.Column("pending_image_publish_deadline_at", sa.DateTime(timezone=True)),
+    sa.Column("sandbox_preflight_pending_at", sa.DateTime(timezone=True)),
 )
 
 
@@ -75,9 +86,19 @@ def upgrade() -> None:
         ["submitted_at"],
         postgresql_where=sa.text(_NEEDS_WORKFLOW),
     )
+    # The workflow owns the row now: leases and the image hold's state go.
+    for column in _RETIRED:
+        op.drop_column("job_submissions", column.name)
 
 
 def downgrade() -> None:
+    for column in _RETIRED:
+        op.add_column("job_submissions", column.copy())
+    # The holds come back from the wait reason; ownership is re-taken by leases.
+    op.execute(
+        "UPDATE job_submissions SET sandbox_preflight_pending_at = now() "
+        "WHERE wait_reason = 'sandbox_preflight'"
+    )
     op.drop_index("ix_job_submissions_needs_workflow", table_name="job_submissions")
     op.drop_constraint(
         op.f("ck_job_submissions_wait_reason_known"), "job_submissions", type_="check"

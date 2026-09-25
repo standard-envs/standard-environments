@@ -246,8 +246,7 @@ class JobSubmission(Base):
             "NOT (retry_of_job_id IS NOT NULL AND retry_of_trial_id IS NOT NULL)",
             name="one_retry_source",
         ),
-        # The claim query orders by this; without the index every poll scans
-        # the whole table, and the poll runs every second forever.
+        # The admission query orders by this; without it every pass scans the table.
         sa.Index(
             "ix_job_submissions_claimable",
             "kind",
@@ -347,17 +346,6 @@ class JobSubmission(Base):
     gateway_launch_retries: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=0, server_default="0"
     )
-    #: 422: set only while a `resolve_sandbox` local-only-image refusal is held
-    #: on the publish it started; the worker clears all three once it launches.
-    pending_image_publish_workflow_id: Mapped[str | None] = mapped_column(sa.Text)
-    pending_image_publish_run_id: Mapped[str | None] = mapped_column(sa.Text)
-    pending_image_publish_dataset: Mapped[str | None] = mapped_column(sa.Text)
-    pending_image_publish_deadline_at: Mapped[datetime | None] = mapped_column(
-        Timestamp
-    )
-    #: 427: submit deferred this gcpbatch job's registry liveness probe; the
-    #: worker clears it once the images are verified at claim.
-    sandbox_preflight_pending_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: `external` rows record runs we did not launch; no workflow adopts them.
     orchestration: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default="temporal", server_default="temporal"
@@ -401,17 +389,13 @@ class JobSubmission(Base):
         Timestamp
     )
 
-    # --- lease protocol (mirrors the JobQueue port) -----------------------
+    # --- attempts and cancellation -------------------------------------------
     attempts: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="0"
     )
     max_attempts: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="3"
     )
-    #: Proves the acker is the current lessee. A worker that comes back from a
-    #: long GC pause must not be able to ack work someone else has taken over.
-    lease_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Durable user intent, separate from terminal status. A running job stays
     #: RUNNING until the worker proves shutdown and destroys credential files,
     #: but a lease expiry must never turn this request back into spend.

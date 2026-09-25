@@ -9,7 +9,7 @@ import pytest
 
 import ge_core.config
 import ge_core.lanes
-from ge_core.config import RunnerEnvironment
+from ge_core.config import RunnerEnvironment, TemporalSettings
 from ge_core.lanes import (
     LANES,
     REMOTE_PHASE_LANES,
@@ -17,6 +17,7 @@ from ge_core.lanes import (
     WORKER_LOCAL_ENVIRONMENTS,
     QueueScope,
     lane,
+    task_queue_for,
 )
 
 
@@ -69,3 +70,12 @@ def test_only_aws_acquires_capacity_per_run_group() -> None:
 def test_an_unknown_environment_is_refused() -> None:
     with pytest.raises(KeyError, match="modal"):
         lane("modal")
+
+
+def test_host_lanes_run_on_this_hosts_queue_and_batch_lanes_share_one() -> None:
+    temporal = TemporalSettings(local_task_queue="ge-runs-local-beast")
+    assert task_queue_for("docker", temporal) == "ge-runs-local-beast"
+    assert task_queue_for("gke", temporal) == "ge-runs-local-beast"
+    assert task_queue_for("gcpbatch", temporal) == "ge-runs"
+    assert task_queue_for("awsbatch", temporal) == "ge-runs"
+    assert task_queue_for("docker", TemporalSettings()).startswith("ge-runs-local-")

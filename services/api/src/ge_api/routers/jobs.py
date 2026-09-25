@@ -315,14 +315,8 @@ async def create_job(
             ),
             environment=environment,
             environment_kwargs=environment_kwargs,
-            pending_image_publish_workflow_id=(
+            image_publish_workflow_id=(
                 pending.workflow_id if pending is not None else None
-            ),
-            pending_image_publish_run_id=(
-                pending.run_id if pending is not None else None
-            ),
-            pending_image_publish_dataset=(
-                pending.dataset if pending is not None else None
             ),
         )
     except SpendRefused as exc:

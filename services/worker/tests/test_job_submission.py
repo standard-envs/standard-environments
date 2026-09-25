@@ -38,6 +38,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from driver import drive
 from harbor_fixtures import job_result, rung_trial, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -327,14 +328,14 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
     assert not expected.exists()
     assert runner.submissions == []
 
-    await service.tick()
+    await drive(service)
 
     # The claim materialised it, and the bundle on disk is a real task tree.
     assert (expected / "task.toml").is_file()
     assert len(runner.submissions) == 1
     assert runner.submissions[0].harbor_job_config["agents"] == [{"name": "nop"}]
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.SUCCEEDED
@@ -377,7 +378,7 @@ async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
     )
     expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
 
-    await service.tick()
+    await drive(service)
 
     assert not expected.exists()
     assert local_runner.submissions == []
@@ -437,7 +438,7 @@ async def test_claim_defers_a_job_still_waiting_on_its_image_publish(
     fake = StillRunning()
     service._image_publish_client = fake
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
@@ -470,7 +471,7 @@ async def test_claim_defers_a_held_job_when_the_publish_poll_itself_fails(
 
     service._image_publish_client = Unreachable()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
@@ -504,7 +505,7 @@ async def test_claim_fails_a_job_whose_image_publish_failed(
 
     service._image_publish_client = Failed()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
@@ -549,7 +550,7 @@ async def test_claim_restarts_a_publish_that_failed_for_a_retryable_cause(
     fake = HostDown()
     service._image_publish_client = fake
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
@@ -612,7 +613,7 @@ async def test_a_held_job_uses_a_newer_publish_that_already_succeeded(
     fake = NewerRunSucceeded()
     service._image_publish_client = fake
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert fake.started == []
@@ -647,7 +648,7 @@ async def test_a_failed_publish_error_is_scrubbed_and_bounded_on_the_job(
 
     service._image_publish_client = BuildPrintedAToken()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.failure_reason == "image_publish_failed"
@@ -697,7 +698,7 @@ async def test_a_replacement_that_inherits_a_failed_publish_restarts_it(
 
     fake = FailedThenRestarted()
     service._image_publish_client = fake
-    await service.tick()
+    await drive(service)
 
     await session.refresh(replacement)
     # The inherited run, then the workflow id's latest run (`_newer_publish_succeeded`).
@@ -737,7 +738,7 @@ async def test_the_publish_ceiling_wins_over_a_retryable_failure(
             return StartedImages("dataset-images/plain/example", "run-2")
 
     service._image_publish_client = HostDown()
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     held_until = job.pending_image_publish_deadline_at
     assert job.status is RunStatus.PENDING and HostDown.started == 1
@@ -745,7 +746,7 @@ async def test_the_publish_ceiling_wins_over_a_retryable_failure(
     job.pending_image_publish_deadline_at = datetime.now(UTC) - timedelta(seconds=1)
     job.available_at = datetime.now(UTC)
     await session.flush()
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert held_until is not None
@@ -779,7 +780,7 @@ async def test_a_restart_that_cannot_reach_temporal_defers_the_claim(
             raise RuntimeError("temporal frontend unreachable")
 
     service._image_publish_client = TemporalDown()
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
@@ -813,7 +814,7 @@ async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
 
     service._image_publish_client = StillRunning()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
@@ -862,7 +863,7 @@ async def test_a_job_claimed_after_its_deadline_launches_when_the_publish_comple
 
     service._image_publish_client = Completed()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.SUCCEEDED
@@ -926,7 +927,7 @@ async def test_a_newer_successful_run_still_wins_past_the_deadline(
     fake = NewerRunSucceeded()
     service._image_publish_client = fake
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert fake.started == []
@@ -956,7 +957,7 @@ async def test_a_completed_publish_that_leaves_images_unmapped_fails_without_ret
 
     service._image_publish_client = Completed()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
@@ -1003,7 +1004,7 @@ async def test_claim_submits_a_job_once_its_image_publish_completes_and_remaps(
 
     service._image_publish_client = Completed()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     # The fake runner resolves synchronously, so one tick both launches and
@@ -1084,7 +1085,7 @@ async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
     monkeypatch.setattr(
         "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: live
     )
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert live_calls == [{f"us-east1-docker.pkg.dev/p/ge/python@{digest}"}]
@@ -1137,7 +1138,7 @@ async def test_a_held_job_launches_the_image_frozen_at_submit_not_a_remap(
     monkeypatch.setattr(
         "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: live
     )
-    await service.tick()
+    await drive(service)
 
     frozen_ref = f"us-east1-docker.pkg.dev/p/ge/python@{frozen}"
     assert probed == [{frozen_ref}]
@@ -1186,7 +1187,7 @@ async def test_a_deferred_preflight_claimed_long_after_submit_still_launches(
     monkeypatch.setattr(
         "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: live
     )
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.failure_reason is None
@@ -1228,7 +1229,7 @@ async def test_claim_fails_a_deferred_sandbox_preflight_when_the_image_is_dead(
     monkeypatch.setattr(
         "ge_worker.service.image_liveness_from_settings", lambda *_a, **_k: dead
     )
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
@@ -1300,7 +1301,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert job.gateway_route is not None
     assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
     assert job.gateway_route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
-    await service.tick()
+    await drive(service)
 
     assert len(lifecycle.prepared) == 1
     assert lifecycle.prepared[0].job_id == job.job_id
@@ -1319,7 +1320,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert lifecycle.released == []
 
     runner.status_value = RunStatus.SUCCEEDED
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job.gateway_route)
     assert job.status is RunStatus.SUCCEEDED
@@ -1371,7 +1372,7 @@ async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
         service, "_capture_log_redaction_context", cancel_after_gateway_preparation
     )
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert len(lifecycle.prepared) == 1
@@ -1736,7 +1737,7 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
     )
     runner.status_value = RunStatus.RUNNING
 
-    await service.tick()
+    await drive(service)
 
     assert len(runner.submissions) == 1
     spec = runner.submissions[0]
@@ -1755,7 +1756,7 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
     _, ingest_scrub, _ = await service._credential_provenance(session, active_job)
     assert virtual_key not in ingest_scrub(f"authorization={virtual_key}")
     runner.status_value = RunStatus.SUCCEEDED
-    await service.tick()
+    await drive(service)
 
     stored_trial = await session.scalar(
         sa.select(Trial).where(Trial.job_id == admitted_job_id)
@@ -1870,7 +1871,7 @@ async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
     )
     runner.status_value = RunStatus.RUNNING
 
-    await service.tick()
+    await drive(service)
 
     request = lifecycle.prepared[0]
     assert request.upstream_api_base == "https://api.deepseek.com"
@@ -1885,7 +1886,7 @@ async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
     assert raw_key not in str(spec.harbor_job_config)
 
     runner.status_value = RunStatus.SUCCEEDED
-    await service.tick()
+    await drive(service)
 
     stored_trial = await session.scalar(
         sa.select(Trial).where(Trial.job_id == admitted_job_id)
@@ -2109,7 +2110,7 @@ async def test_gateway_activation_keeps_integrity_error_when_compensation_fails(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -2155,7 +2156,7 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
     job.max_attempts = 1
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.PENDING
@@ -2205,7 +2206,7 @@ async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
     expected_backoffs = [60, 120, 240]
     for expected_backoff in expected_backoffs:
         before = datetime.now(UTC)
-        await service.tick()
+        await drive(service)
         await session.refresh(job)
         assert job.status is RunStatus.PENDING
         elapsed = (job.available_at - before).total_seconds()
@@ -2213,7 +2214,7 @@ async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status in (RunStatus.RUNNING, RunStatus.SUCCEEDED)
@@ -2260,7 +2261,7 @@ async def test_gateway_transport_fails_after_retry_budget_exhausted(
 
     caplog.set_level(logging.WARNING, logger="ge_worker.service")
     for _ in range(service._GATEWAY_LAUNCH_RETRY_LIMIT):
-        await service.tick()
+        await drive(service)
         await session.refresh(job)
         if job.status is RunStatus.PENDING:
             job.available_at = datetime.now(UTC) - timedelta(seconds=1)
@@ -2348,7 +2349,7 @@ async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrappe
     monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)
 
     for _ in range(service._GATEWAY_LAUNCH_RETRY_LIMIT):
-        await service.tick()
+        await drive(service)
         await session.refresh(job)
         if job.status is RunStatus.PENDING:
             job.available_at = datetime.now(UTC) - timedelta(seconds=1)
@@ -2396,7 +2397,7 @@ async def test_a_permanent_gateway_client_error_does_not_enter_the_transport_bud
     await session.commit()
 
     for _ in range(job.max_attempts):
-        await service.tick()
+        await drive(service)
         await session.refresh(job)
         assert job.gateway_launch_retries == 0
         if job.status is RunStatus.PENDING:
@@ -2452,7 +2453,7 @@ async def test_gateway_transport_retry_budget_survives_a_worker_handoff(
     # Every claim after the first comes from a brand-new worker process.
     workers = [first] + [worker(f"worker-{n}") for n in range(1, 5)]
     for n, service in enumerate(workers):
-        await service.tick()
+        await drive(service)
         await session.refresh(job)
         if job.status is RunStatus.PENDING:
             assert job.gateway_launch_retries == n + 1
@@ -2501,7 +2502,7 @@ async def test_a_gateway_redirect_does_not_enter_the_transport_budget(
     await session.commit()
 
     for _ in range(job.max_attempts):
-        await service.tick()
+        await drive(service)
         await session.refresh(job)
         assert job.gateway_launch_retries == 0
         if job.status is RunStatus.PENDING:
@@ -2551,7 +2552,7 @@ async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert runner.submissions == []
@@ -2564,7 +2565,7 @@ async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
     job.available_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     # 418 finding 3: a gateway_transport retry is deferred, not charged, so
@@ -2614,7 +2615,7 @@ async def test_gateway_rate_limit_is_retained_as_a_distinct_retryable_failure(
     job.max_attempts = 1
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -2656,7 +2657,7 @@ async def test_gateway_contract_failure_is_not_retryable(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -2834,7 +2835,7 @@ async def test_gateway_token_is_durable_before_runner_submit(
                 sa.select(JobSubmission).where(JobSubmission.job_id == job_id)
             )
             assert job is not None
-            await service.claim_and_launch(worker, claimed_job=job, check_ready=False)
+            await service.claim_and_launch(worker, claimed_job=job)
             await worker.commit()
 
         assert runner.observed_token_id == "hashed-token-id"
@@ -2882,7 +2883,7 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(job.gateway_route)
@@ -2923,7 +2924,7 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     await session.refresh(job.gateway_route)
 
@@ -2932,7 +2933,7 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     assert job.gateway_route.release_error == "OSError: proxy unavailable"
     assert job.job_id in service._gateway_release_backoff
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     await session.refresh(job.gateway_route)
 
@@ -2941,7 +2942,7 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     assert len(lifecycle.released) == 1
 
     advance(2.0)
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     await session.refresh(job.gateway_route)
 
@@ -2980,8 +2981,8 @@ async def test_unconfigured_worker_does_not_consume_gateway_release_attempts(
     session.add(job)
     await session.commit()
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
     await session.refresh(job)
     await session.refresh(job.gateway_route)
     route = job.gateway_route
@@ -3031,11 +3032,11 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
 
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
-        await service.tick()
+        await drive(service)
         advance(2.0)  # clears the min(2**1, 300)s backoff from attempt 1
-        await service.tick()
+        await drive(service)
         advance(4.0)  # clears the min(2**2, 300)s backoff from attempt 2
-        await service.tick()
+        await drive(service)
 
     await session.refresh(job)
     await session.refresh(job.gateway_route)
@@ -3084,11 +3085,11 @@ async def test_permanently_failed_gateway_release_stays_escalated(
 
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
-        await service.tick()
+        await drive(service)
         advance(2.0)  # clears the min(2**1, 300)s backoff from attempt 1
-        await service.tick()
+        await drive(service)
         advance(4.0)  # clears the min(2**2, 300)s backoff from attempt 2
-        await service.tick()
+        await drive(service)
 
     await session.refresh(job)
     await session.refresh(job.gateway_route)
@@ -3146,11 +3147,11 @@ async def test_gateway_release_escalates_once_across_a_worker_restart(
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
         first = fresh_worker()
-        await first.tick()
+        await drive(first)
         advance(2.0)
-        await first.tick()  # attempt 2 crosses the threshold: the one ERROR
+        await drive(first)  # attempt 2 crosses the threshold: the one ERROR
         restarted = fresh_worker()  # empty in-memory maps, same rows
-        await restarted.tick()  # attempt 3 must stay a WARNING
+        await drive(restarted)  # attempt 3 must stay a WARNING
 
     await session.refresh(job)
     await session.refresh(job.gateway_route)
@@ -3179,10 +3180,10 @@ async def test_backed_off_routes_do_not_hold_a_sweep_slot(
     session.add_all(jobs)
     await session.commit()
 
-    await service.tick()  # two routes attempted, both fail and back off
+    await drive(service)  # two routes attempted, both fail and back off
     attempted_after_first = {route.key_alias for route in lifecycle.released}
     assert len(attempted_after_first) == 2
-    await service.tick()  # no time passes: the backed-off pair leaves the query
+    await drive(service)  # no time passes: the backed-off pair leaves the query
     attempted_after_second = {route.key_alias for route in lifecycle.released}
     assert len(attempted_after_second) == 3
     assert attempted_after_first < attempted_after_second
@@ -3223,7 +3224,7 @@ async def test_gateway_release_sweep_is_bounded_per_tick(
         )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
 
     assert len(lifecycle.released) == 2
 
@@ -3281,7 +3282,7 @@ async def test_gateway_release_sweep_runs_its_bounded_batch_concurrently(
         )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
 
     assert lifecycle.max_active == 2
     assert len(lifecycle.released) == 2
@@ -3325,7 +3326,7 @@ async def test_failed_gateway_releases_do_not_starve_newer_orphans(
     await session.commit()
 
     for _ in range(3):
-        await service.tick()
+        await drive(service)
 
     attempts = list(await session.scalars(sa.select(JobGatewayRoute.release_attempts)))
     assert len(attempts) == 5
@@ -3381,8 +3382,8 @@ async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence
         estimated_usd=0.0,
     )
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
 
     await session.refresh(revision)
     await session.refresh(job)
@@ -3779,7 +3780,7 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
 
     assert gateway.prepare_calls == 1
     assert len(runner.submissions) == 1
@@ -3793,7 +3794,7 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
         {"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}
     ]
 
-    await service.tick()
+    await drive(service)
 
     assert len(gateway.finished) == 1
     assert gateway.finished[0].harbor_reported_cost_usd == Decimal("0.42")
@@ -3949,8 +3950,8 @@ async def test_reconciliation_matches_harbors_unprefixed_model_name(
     )
     await session.commit()
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
 
     await session.refresh(job)
     submission = await session.get(JobSubmission, job.job_id)
@@ -4060,7 +4061,7 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
     # What the API writes when a certified self-hosted judge is selected (144).
     judged.gateway_route.judge_model = "sh-1a2b3c4d-gemma"
     await session.commit()
-    await service.tick()
+    await drive(service)
 
     assert [request.job_id for request in lifecycle.prepared] == [judged.job_id]
     assert lifecycle.prepared[0].model == "openrouter/openai/gpt-4.1"
@@ -4069,7 +4070,7 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
     await session.refresh(ingested_task)
     plain = await submit("dev-reviewer")
     await session.commit()
-    await service.tick()
+    await drive(service)
 
     await session.refresh(judged)
     await session.refresh(plain)
@@ -4117,7 +4118,7 @@ async def test_gateway_activation_asks_the_key_for_a_cheaperinference_judge_too(
     # What the API writes when a CheaperInference judge is selected (425).
     judged.gateway_route.judge_model = "cheaperinference/glm-5.3-flash"
     await session.commit()
-    await service.tick()
+    await drive(service)
 
     assert [request.job_id for request in lifecycle.prepared] == [judged.job_id]
     assert lifecycle.prepared[0].model == "openrouter/openai/gpt-4.1"
@@ -4159,7 +4160,7 @@ async def test_a_judge_only_regrade_route_mints_a_key_for_the_judge_alone(
     regrade.gateway_route.model = "cheaperinference/glm-5.3-flash"
     regrade.gateway_route.judge_model = "cheaperinference/glm-5.3-flash"
     await session.commit()
-    await service.tick()
+    await drive(service)
 
     assert lifecycle.prepared[0].model == "cheaperinference/glm-5.3-flash"
     assert lifecycle.prepared[0].extra_models == ()
@@ -4702,8 +4703,8 @@ async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
         estimated_usd=0.0,
     )
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
 
     await session.refresh(job)
     expected = RunStatus.SUCCEEDED if graded_trial else RunStatus.FAILED
@@ -4781,8 +4782,8 @@ async def test_preagent_build_failure_keeps_classifier_policy_across_trial_order
         estimated_usd=0.0,
     )
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
@@ -4834,8 +4835,8 @@ async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
     )
     assert job.kind == HARBOR_RUN_KIND
 
-    await service.tick()  # claim + materialise + launch
-    await service.tick()  # poll -> terminal -> ingest -> demote -> ack
+    await drive(service)  # claim + materialise + launch
+    await drive(service)  # poll -> terminal -> ingest -> demote -> ack
 
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
@@ -4868,7 +4869,7 @@ async def test_a_suspended_owner_has_queued_jobs_refused_at_claim(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -4910,7 +4911,7 @@ async def test_a_suspension_committed_during_submit_cancels_the_launched_run(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert len(runner.submissions) == 1
@@ -4963,7 +4964,7 @@ async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -5008,7 +5009,7 @@ async def test_a_regrade_whose_image_cannot_be_staged_fails_at_the_grader_stage(
 
     monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -5038,7 +5039,7 @@ async def test_a_suspended_regrade_job_is_failed_at_the_grader_stage(
     )
     await session.commit()
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -5137,7 +5138,7 @@ async def test_log_redaction_context_is_committed_before_runner_submit(
         )
         await session.commit()
 
-        await service.tick()
+        await drive(service)
 
         assert checked == [job.job_id]
         assert len(runner.submissions) == 1

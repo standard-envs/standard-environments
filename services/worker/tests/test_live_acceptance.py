@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from driver import launch_next
 from harbor_fixtures import job_result, trial_result
 
 from ge_api.services.bundles import ingest_bundle
@@ -201,7 +202,7 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         )
         assert submitted.status_code == 202, submitted.text
         job_id = UUID(submitted.json()["job_id"])
-        job = await worker.claim_and_launch(session)
+        job = await launch_next(worker, session)
         assert job is not None and job.job_id == job_id
         assert staged == [
             {"python:3.12-slim": f"{CENTRAL_REPOSITORY}/python@sha256:{'5' * 64}"}

@@ -2,31 +2,49 @@
 
     uv run python -m ge_worker.main
 
-Runs until SIGINT or SIGTERM. The shutdown path matters more than it looks:
-Harbor's child processes were started in their own session and keep running, so
-a clean stop means letting the loop finish its tick and exit, *not* killing
-in-flight work. Whatever was running is picked up again by `resume()` on the
-next start.
+Serves the Temporal task queues in `WorkerSettings.serves` until SIGINT or
+SIGTERM. Harbor children run in their own session and outlive a stop; each job's
+workflow picks its runtime up again on the next start.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import signal
 from collections.abc import Mapping
 
-from ge_api.db.session import dispose_engine, get_sessionmaker
+from temporalio.client import Client
+from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.worker import Worker
+
+from ge_api.db.session import (
+    dispose_engine,
+    get_sessionmaker,
+    set_dispatcher_waker,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.adapters.factory import build_services
-from ge_core.config import get_settings
+from ge_core.config import TemporalSettings, get_settings
+from ge_core.lanes import host_task_queue
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
+from ge_worker.activities import JOB_ACTIVITY_NAMES, JobActivities
 from ge_worker.instance_lock import acquire_instance_locks
+from ge_worker.schedules import ensure_schedules
 from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
 from ge_worker.service import JobService
-from ge_worker.settings import get_worker_settings
+from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.verifier_parity import assert_verifier_parity
+from ge_worker.workflows.dispatcher import (
+    DISPATCHER_WORKFLOW_ID,
+    JobDispatcherWorkflow,
+)
+from ge_worker.workflows.housekeeping import HousekeepingWorkflow
+from ge_worker.workflows.job_workflow import JobWorkflow
+from ge_worker.workflows.payloads import DispatcherInput
 
 logger = logging.getLogger("ge_worker")
 
@@ -38,9 +56,16 @@ async def run() -> None:
         format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
     )
 
-    # Before any database work: a second worker on the same kinds and work dir
-    # races the first on every job's output tree (instance_lock module doc).
-    locks = acquire_instance_locks(get_settings().runner_work_dir, settings.kinds)
+    if not settings.kinds:
+        raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
+    temporal = get_settings().temporal
+    queues = served_queues(settings, temporal)
+    # Before any database work: a second process on one host queue races the
+    # first on its output trees, and one on control on Studio loads.
+    locks = acquire_instance_locks(
+        get_settings().runner_work_dir,
+        [queue for scope, queue in queues.items() if scope != "shared"],
+    )
 
     sessionmaker = get_sessionmaker()
     try:
@@ -49,9 +74,8 @@ async def run() -> None:
         locks.release()
         raise
 
-    # Before the loop, not inside it: a judge the platform accepts and the
-    # verifier cannot run costs a whole trajectory before anything notices
-    # (job 3990fc52). Raising here means the worker never claims that job.
+    # Before any queue is polled: a judge the platform accepts and the verifier
+    # cannot run costs a whole trajectory before anything notices (job 3990fc52).
     await assert_verifier_parity(settings.verifier_image)
 
     services = build_services(
@@ -59,20 +83,84 @@ async def run() -> None:
     )
     await warm_runner_code(services.runners)
     service = JobService(sessionmaker, services, settings)
+    client = await Client.connect(temporal.endpoint, namespace=temporal.namespace)
+    # Rows this process adds or changes (retries, releases) wake the dispatcher.
+    set_dispatcher_waker(
+        TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher
+    )
+    activities = JobActivities(service, client, temporal)
+    workers = [
+        _worker(client, scope, queue, activities, settings)
+        for scope, queue in queues.items()
+    ]
+    if "control" in queues:
+        await ensure_schedules(client, temporal.control_task_queue)
+        await client.start_workflow(
+            JobDispatcherWorkflow.run,
+            DispatcherInput(),
+            id=DISPATCHER_WORKFLOW_ID,
+            task_queue=temporal.control_task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
 
-    logger.info("worker starting kinds=%s env=%s", settings.kinds, settings.environment)
+    logger.info("worker starting queues=%s kinds=%s", queues, settings.kinds)
     try:
-        await service.run_forever(stop)
+        async with contextlib.AsyncExitStack() as stack:
+            for worker in workers:
+                await stack.enter_async_context(worker)
+            await stop.wait()
     finally:
         await service.close()
         await dispose_engine()
         locks.release()
         logger.info("worker stopped")
+
+
+def served_queues(
+    settings: WorkerSettings, temporal: TemporalSettings
+) -> dict[str, str]:
+    names = {
+        "shared": temporal.run_task_queue,
+        "host": host_task_queue(temporal),
+        "control": temporal.control_task_queue,
+    }
+    return {scope: names[scope] for scope in settings.serves}
+
+
+def _worker(
+    client: Client,
+    scope: str,
+    queue: str,
+    activities: JobActivities,
+    settings: WorkerSettings,
+) -> Worker:
+    handlers = activities.all()
+    if scope == "control":
+        return Worker(
+            client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow, HousekeepingWorkflow],
+            activities=[
+                fn for fn in handlers if activity_name(fn) not in JOB_ACTIVITY_NAMES
+            ],
+        )
+    return Worker(
+        client,
+        task_queue=queue,
+        workflows=[JobWorkflow],
+        activities=[fn for fn in handlers if activity_name(fn) in JOB_ACTIVITY_NAMES],
+        max_concurrent_activities=settings.max_concurrent_activities,
+    )
+
+
+def activity_name(fn: object) -> str | None:
+    definition = getattr(fn, "__temporal_activity_definition", None)
+    return getattr(definition, "name", None)
 
 
 async def warm_runner_code(runners: Mapping[str, object]) -> None:

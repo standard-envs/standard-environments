@@ -1,5 +1,5 @@
-"""One worker per kind per work dir, held by an exclusive flock from startup.
-Two workers on one kind both adopt every RUNNING row and race on its output tree."""
+"""One process per exclusive task queue per work dir, held by a flock from startup.
+Two processes on one host queue race on its output trees; two on control, on Studio."""
 
 from __future__ import annotations
 
@@ -16,15 +16,15 @@ LOCK_DIR_NAME = ".worker-locks"
 
 
 class WorkerAlreadyRunning(WorkerFailFast):
-    """Another worker process already serves this kind from this work dir."""
+    """Another worker process already serves this queue from this work dir."""
 
-    def __init__(self, kind: str, path: Path, holder_pid: int | None) -> None:
-        self.kind = kind
+    def __init__(self, queue: str, path: Path, holder_pid: int | None) -> None:
+        self.queue = queue
         self.path = path
         self.holder_pid = holder_pid
         holder = f"pid {holder_pid}" if holder_pid is not None else "another process"
         super().__init__(
-            f"another worker ({holder}) already runs kind {kind!r} against {path}"
+            f"another worker ({holder}) already serves {queue!r} against {path}"
         )
 
 
@@ -44,8 +44,8 @@ class InstanceLocks:
         self._fds.clear()
 
 
-def lock_path(work_dir: Path, kind: str) -> Path:
-    return Path(work_dir) / LOCK_DIR_NAME / f"{kind}.lock"
+def lock_path(work_dir: Path, queue: str) -> Path:
+    return Path(work_dir) / LOCK_DIR_NAME / f"{queue}.lock"
 
 
 def _holder_pid(fd: int) -> int | None:
@@ -56,32 +56,29 @@ def _holder_pid(fd: int) -> int | None:
         return None
 
 
-def acquire_instance_locks(work_dir: Path, kinds: Iterable[str]) -> InstanceLocks:
-    """Take every kind's lock or none; raise `WorkerAlreadyRunning` on contention."""
-    wanted = sorted(set(kinds))
-    if not wanted:
-        # An empty kind list is "no filter" to the store: it would poll unlocked.
-        raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
+def acquire_instance_locks(work_dir: Path, queues: Iterable[str]) -> InstanceLocks:
+    """Take every queue's lock or none; raise `WorkerAlreadyRunning` on contention."""
+    wanted = sorted(set(queues))
     lock_dir = Path(work_dir) / LOCK_DIR_NAME
     lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     locks = InstanceLocks()
     try:
-        for kind in wanted:
-            path = lock_path(work_dir, kind)
+        for queue in wanted:
+            path = lock_path(work_dir, queue)
             fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 holder = _holder_pid(fd)
                 os.close(fd)
-                raise WorkerAlreadyRunning(kind, path, holder) from None
+                raise WorkerAlreadyRunning(queue, path, holder) from None
             except OSError:
                 os.close(fd)
                 raise
             os.ftruncate(fd, 0)
             os.pwrite(fd, f"{os.getpid()}\n".encode("ascii"), 0)
-            locks._fds[kind] = fd
-            locks.paths[kind] = path
+            locks._fds[queue] = fd
+            locks.paths[queue] = path
     except BaseException:
         locks.release()
         raise

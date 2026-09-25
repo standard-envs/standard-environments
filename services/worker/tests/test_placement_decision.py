@@ -347,7 +347,7 @@ async def _launch(service, session, job: JobSubmission) -> None:
     job.attempts += 1
     job.started_at = now
     await session.commit()
-    await service.claim_and_launch(session, claimed_job=job, check_ready=False)
+    await service.claim_and_launch(session, claimed_job=job)
 
 
 async def test_first_stall_moves_the_decision_and_later_siblings_start_there(

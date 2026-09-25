@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from driver import drive
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 
@@ -78,7 +79,7 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine):
         service._services = replace(
             service._services, runners={"awsbatch": remote}, settings=wide_settings
         )
-    await service.tick()
+    await drive(service)
     assert {spec.job_id for spec in remote.submissions} == set(job_ids)
     assert all(
         spec.environment_kwargs["resources"]["vcpus"] == 4
@@ -178,7 +179,7 @@ async def test_aws_running_jobs_are_capped_deployment_wide(isolated_engine):
             service._services, runners={"awsbatch": remote}, settings=new_settings
         )
         service._sessionmaker = factory
-    await service.tick()
+    await drive(service)
     async with factory() as session:
         running = await session.scalar(
             sa.select(sa.func.count())
@@ -272,8 +273,8 @@ async def test_real_aws_runner_refusal_is_acknowledged_without_a_retry_loop(
         )
         service._sessionmaker = factory
         service._services = replace(service._services, runners={"awsbatch": remote})
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
     async with factory() as session:
         job = await session.get(JobSubmission, job_id)
         assert job.status == RunStatus.FAILED
@@ -446,8 +447,8 @@ async def test_a_denied_fleet_request_fails_the_job_with_the_aws_code(
         )
         service._sessionmaker = factory
         service._services = replace(service._services, runners={"awsbatch": remote})
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
     async with factory() as session:
         job = await session.get(JobSubmission, job_id)
         assert job.status == RunStatus.FAILED
@@ -497,7 +498,7 @@ async def test_unready_aws_profile_leaves_pending_jobs_unclaimed(isolated_engine
         )
         service._sessionmaker = factory
         service._services = replace(service._services, runners={"awsbatch": unready})
-    await service.tick()
+    await drive(service)
     assert unready.readiness_checks == 1
     assert unready.submissions == []
     async with factory() as session:

@@ -8,6 +8,7 @@ from dataclasses import replace
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from driver import drive
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_job_submission import FakeRunner, make_service
 
@@ -549,7 +550,7 @@ async def test_a_cap_of_two_never_lets_a_third_trial_claim(
     before = await pending_count()
     max_admitted_in_one_tick = 0
     for _ in range(len(jobs) + 2):
-        await service.tick()
+        await drive(service)
         after = await pending_count()
         admitted_this_tick = before - after
         max_admitted_in_one_tick = max(max_admitted_in_one_tick, admitted_this_tick)
