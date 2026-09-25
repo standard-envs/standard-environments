@@ -170,7 +170,7 @@ regrades.
 Materialisation of a finished phase into `<job_dir>/<phase>/` runs under a
 per-job `.materialise.lock` (`flock`, acquired in a thread so the poll loop
 keeps running). Two pollers of one job -- a second worker process, or an
-overlapping tick -- would otherwise extract into the same tree at once; the
+overlapping poll step -- would otherwise extract into the same tree at once; the
 loser saw a half-written `agent/` directory without its `jobs/<job>/result.json`
 marker and reported `output not materialised` on a job that had succeeded
 (2026-09-14). Under the lock the second poller waits, finds the marker, and

@@ -670,8 +670,9 @@ async def test_a_replacement_that_inherits_a_failed_publish_restarts_it(
     source, _deadline = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, data_dir
     )
-    inherited = pending_publish_hold(source)
+    inherited = await pending_publish_hold(session, source)
     assert inherited["wait_reason"] == "image_publish"
+    assert inherited["last_error"] == source.last_error
     source.status = RunStatus.FAILED
     replacement, _deadline = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, data_dir

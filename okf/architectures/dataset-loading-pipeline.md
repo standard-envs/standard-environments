@@ -307,8 +307,8 @@ Once published, tasks are runnable through the durable job service in `services/
 submit -> queue -> run via JobRunner -> poll -> ingest -> ack
 ```
 
-- **Startup** (`main.py`): asserts the database schema is current and that the verifier image can run the judge (`assert_verifier_parity`) before claiming anything, then runs `JobService.run_forever`.
-- **Claim and launch**: `store.claim` takes one job matching the worker's `kinds` and served environments under a lease; the runner handle (`external_ref`, `output_dir`) is persisted immediately after launch so a restart resumes polling instead of re-queueing.
+- **Startup** (`main.py`): asserts the database schema is current and that the verifier image can run the judge (`assert_verifier_parity`) before serving any task queue, then runs a Temporal worker whose `JobWorkflow` drives each job row.
+- **Admit and launch**: the dispatcher's admission pass reserves a job matching the worker's `kinds` and served environments, and the job workflow's launch activity starts it; the runner handle (`external_ref`, `output_dir`) is persisted immediately after launch so a restart resumes polling instead of re-queueing.
 - **Runners** (`ge_core.ports.runner.JobRunner`): `LocalHarborRunner` starts `harbor run` in its own session on docker; `GcpBatchRunner` submits to GCP Batch (`GcpBatchSettings`: project, region, staging/output bucket, boot image families baked per dataset). Harbor owns fan-out, concurrency, attempts, and pass@k; the worker owns durability and pre-flight cost metering.
 - **Gateway provenance**: `JobSpec.gateway_credential_source` records whether a
   gateway job is platform- or user-funded without carrying provider secret

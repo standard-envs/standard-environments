@@ -1,0 +1,97 @@
+---
+type: runbook
+title: "Hosted Temporal Server"
+description: "Install, upgrade, reach, and recover the self-hosted Temporal server that runs every job workflow."
+resource: "infra/temporal/provision.sh"
+tags:
+  - runbook
+  - temporal
+  - gcp
+  - cloud-sql
+timestamp: "2026-09-25T20:00:00Z"
+status: stable
+sources:
+  - "infra/temporal/README.md"
+  - resource: "infra/control-plane/modules/temporal-server/main.tf"
+verified:
+  by: "claude/temporal-job-execution"
+  at: "2026-09-25T20:00:00Z"
+  method: "Written from the applied module (18 resources, no change to existing ones) and two provisioning runs on ge-dev-temporal: the first created both schemas and the ge-dev namespace, the second printed no changes; a tampered sha256 stopped the run with exit 3 before install; the IAP tunnel answered cluster health SERVING; ge-dev-temporal has no CONNECT on ge."
+  status: pass
+stale_after: "2027-03-25"
+related:
+  - "okf/architectures/temporal-orchestration.md"
+  - "okf/architectures/gcp-control-plane.md"
+  - "okf/runbooks/worker-loop.md"
+depends_on:
+  - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+covers:
+  - "infra/temporal/**"
+  - "infra/control-plane/modules/temporal-server/**"
+  - "infra/control-plane/dev/temporal.tf"
+---
+
+# Hosted Temporal Server
+
+## What runs where
+
+`ge-dev-temporal` (`e2-small`, `us-east1-b`) runs `temporal-server` with all four
+services in one process, `temporal-ui` on `:8080`, and the Cloud SQL Auth Proxy
+on `127.0.0.1:5432` with `--auto-iam-authn`. History and visibility are the
+`temporal` and `temporal_visibility` databases on `ge-dev-pg`, owned by the
+`ge-dev-temporal@…iam` identity, which cannot connect to `ge`. The VM sits in its
+own VPC whose only ingress rule admits Google's IAP range on 22, 7233 and 8080.
+`numHistoryShards` is 512 and cannot change for the life of the cluster.
+
+## First install
+
+1. `mise run control-plane:tf:plan`, check that the plan adds only
+   `module.temporal_server` resources, then apply with the confirm token.
+2. As the migrator, once per database, run the grants (they also create the
+   `btree_gin` extension, which only `cloudsqlsuperuser` may create):
+   ```bash
+   cloud-sql-proxy --port 55432 --auto-iam-authn \
+     --impersonate-service-account "$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)" \
+     "$(terraform -chdir=infra/control-plane/dev output -raw instance_connection_name)" &
+   for db in temporal temporal_visibility; do
+     psql "host=127.0.0.1 port=55432 user=<migrator_database_user> dbname=$db sslmode=disable" \
+       -v database_name=$db -v temporal_user=<temporal_database_user> \
+       -f infra/temporal/grant_temporal.sql
+   done
+   ```
+3. `mise run temporal:provision`. It verifies every artifact against
+   `release.toml`, installs the units, creates or upgrades both schemas with
+   `temporal-sql-tool`, starts the server and creates namespace `ge-dev` (30-day
+   retention). A second run prints `no changes`.
+
+## Reaching it
+
+Until the tailnet key exists, `mise run temporal:tunnel` puts the frontend on
+`localhost:17233`; set `GE_TEMPORAL__ENDPOINT=localhost:17233` and
+`GE_TEMPORAL__NAMESPACE=ge-dev`. To join the tailnet, add the key as a version of
+`ge-dev-temporal-tailscale-authkey` and re-run `temporal:provision`; the VM then
+answers as `ge-temporal:7233`.
+
+## Upgrade
+
+Pin the new server, CLI or UI in `release.toml` (release at least 14 days old,
+sha256 from its checksums file), then `mise run temporal:provision`: it runs
+`update-schema` for both databases before restarting the server. Workflows
+survive the restart; activities in flight retry after their heartbeat timeout.
+
+## Operating jobs
+
+- `temporal workflow describe -w job-<job_id>` shows a job's pending step.
+- `temporal workflow cancel`, never `terminate`, a stuck job workflow: cancel
+  lets the row's own cancel path run. If a workflow was terminated anyway, the
+  `orphan-reconcile` Schedule clears the row's `workflow_run_id` within five
+  minutes and the dispatcher starts a new one from the row.
+- `temporal schedule list` shows the housekeeping Schedules; pausing one stops
+  that sweep only.
+
+## Loss recovery
+
+If the Temporal databases are lost, re-run provisioning to recreate the schemas
+and namespace, then clear `workflow_run_id` on every non-terminal `temporal` row.
+The dispatcher starts a workflow per row and each enters at the phase its row is
+in, because the row, not history, holds the job's state.

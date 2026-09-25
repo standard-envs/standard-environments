@@ -1,8 +1,8 @@
 ---
 type: architecture
 title: "Temporal and Worker Orchestration"
-description: "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue."
-resource: "services/orchestrator/src/ge_orchestrator/main.py"
+description: "Evaluation jobs, the job dispatcher, housekeeping Schedules and dataset workflows all run on one self-hosted Temporal server."
+resource: "services/worker/src/ge_worker/workflows/job_workflow.py"
 tags:
   - architecture
   - temporal
@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-09-10T01:10:00Z"
+timestamp: "2026-09-25T20:00:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,9 +18,9 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-10T01:40:00Z"
-  method: "PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  by: "claude/temporal-job-execution"
+  at: "2026-09-25T20:00:00Z"
+  method: "Rewritten against the branch code: ge_worker/workflows/{job_workflow,dispatcher,housekeeping,payloads}.py, activities.py, phases.py, schedules.py, main.py, ge_core/lanes.py, ge_api/db/session.py wake hook, and infra/temporal. Worker suite 849 passed on a fresh ge_test_temporal; live proof against the hosted server on a disposable ge-dev-pg copy recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -32,50 +32,113 @@ implements:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
 covers:
   - "services/orchestrator/src/ge_orchestrator/*.py"
+  - "services/worker/src/ge_worker/workflows/*.py"
+  - "services/worker/src/ge_worker/activities.py"
+  - "services/worker/src/ge_worker/phases.py"
+  - "services/worker/src/ge_worker/schedules.py"
+  - "infra/temporal/**"
 ---
 
 # Temporal and Worker Orchestration
 
-## Implemented boundary (source checked 2026-09-05)
+## One server, three kinds of work (source checked 2026-09-25)
 
-The orchestrator entrypoint registers `DatasetPublishWorkflow` and
-`DatasetImagesWorkflow` on the configured dataset task queue. Temporal retains
-workflow history; activities perform external work. Publication runs prepare,
-convert, curate, publish, verify, replay, and cleanup, and refuses incomplete
-curation. Image publication is a separate child workflow, with automatic launch
-explicitly gated by `auto_publish_images` (default false).
+Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`,
+`image_build`) runs as one `JobWorkflow` with id `job-<job_id>`. A singleton
+`JobDispatcherWorkflow` (id `job-dispatcher`) starts those workflows, delivers
+cancellation, and admits capacity. Housekeeping runs as Temporal Schedules. The
+orchestrator still runs `DatasetPublishWorkflow` and `DatasetImagesWorkflow` on
+the dataset task queue, unchanged. The earlier `RunWorkflow` stub is deleted.
 
-Ordinary evaluation submissions use the PostgreSQL queue in
-`services/worker/src/ge_worker/store.py`. Workers claim leases using
-`FOR UPDATE SKIP LOCKED`, persist external runner handles, resume polling after
-restart, and ingest results idempotently. The queue provides at-least-once
-processing; it does not promise exactly-once execution.
+The `job_submissions` row stays the read model and the only state machine:
+`phases.phase_of(row, now)` names the next step (DONE, CANCEL, TERMINALIZE,
+POLL, LAUNCH, WAIT, PREPARE, ADMIT), and `JobWorkflow` loops "read the phase, run
+that step's activity". Steps are `JobService` methods wrapped by
+`activities.JobActivities`; each opens its own session, re-locks its row and
+commits. Nothing about a job lives only in workflow history, so a lost server or
+a terminated workflow is recovered from the row.
 
-`RunWorkflow` exists and has isolated workflow tests, but the shipped orchestrator
-entrypoint does not register it. Its presence does not establish that ordinary
-jobs or multi-task run groups run through Temporal. No `MultiTaskCampaignWorkflow`
-is registered by that entrypoint.
+## Ownership and fencing
+
+A workflow chain owns its row once `job_bind` writes the chain's
+`first_execution_run_id` into `workflow_run_id` (stable across
+continue-as-new). Every step re-reads the row and does nothing once another chain
+owns it, and `job_state` reports DONE to a chain that lost its row. The dispatcher
+starts workflows only for `orchestration='temporal'` rows with no owner
+(`ix_job_submissions_needs_workflow`), with `USE_EXISTING` so a repeated start is
+a no-op. Rows ingest records as already run (`cli_run_import`, `ingest`) are
+`orchestration='external'` and never get a workflow.
+
+## Admission and launch
+
+`admit` is the old tick's count-and-claim under `pg_advisory_xact_lock(0x474521)`:
+local lanes against `max_running_jobs`, and every `uses_vm` lane in
+`ge_core.lanes` against one `max_concurrent_vms` ceiling (default 100) minus
+quota-waiting rows, with Studio lanes and run-group concurrency allocated
+jointly and AWS groups acquiring capacity per group. Only a row whose workflow
+marked it waiting (`wait_reason` capacity) is admissible. The dispatcher then
+signals `wake` to each admitted job. A workflow launches only a reservation it
+just saw admitted; `job_launch` has one attempt, and any other RUNNING row
+without a handle goes through `job_recover_launch`, which adopts a handle, waits
+while the runtime may be live, fails an exhausted row, or requeues it.
+
+## Waking and timers
+
+Rows are the outbox: an `after_commit` listener in `ge_api.db.session` signals
+`wake` to the dispatcher when a job row is added or its status, cancellation,
+owner or `available_at` changes. A lost wake costs one fallback pass (30 s for
+the dispatcher, 60 s for a waiting job). `available_at` backoff is a workflow
+timer; a step that leaves the row unchanged pauses `retry_seconds` before trying
+again. Every activity heartbeats, and its heartbeat timeout
+(`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's
+step moves to another process.
+
+## Task queues
+
+| Queue | Carries | Served by |
+|---|---|---|
+| `ge-runs` | workflows and activities for `shared` lanes (gcpbatch, awsbatch) | any worker |
+| `ge-runs-local-<host>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
+| `ge-runs-control` | dispatcher, housekeeping workflows and their activities | one process (instance lock) |
+
+`ge_core.lanes.task_queue_for` derives the queue from the lane row, and
+`WorkerSettings.serves` picks which queues a process polls.
+
+## Schedules
+
+`schedules.housekeeping(settings)` lists them: gateway-route sweep, log-context
+purge, credential refresh and remote-lane reconcile (both every
+`reconcile_interval_seconds`; reconcile is not scheduled at 0), task-runtime
+index, image-build progress recovery, automatic-retry backstop (hourly; each
+job's `job_finish` evaluates its own retry), live-preview sweep, and orphan
+reconcile, which clears `workflow_run_id` on rows whose workflow is gone so the
+dispatcher restarts them. Overlap policy is skip.
+
+## Errors and history
+
+The activity boundary raises `ApplicationError` with a scrubbed message and the
+exception's type and no cause chain, so provider text with a credential never
+reaches history; a `StaleRun` is non-retryable. A `WorkerFailFast` inside an
+activity stops the worker process so a restart reloads schema state. Payloads
+carry identities and non-secret facts only. A recorded history
+(`tests/data/job_workflow_history.json`) is replayed on every test run.
+
+## Server
+
+Self-hosted open-source Temporal 1.31.2 on the `ge-dev-temporal` VM, with
+history and visibility in `temporal` and `temporal_visibility` on `ge-dev-pg`
+through the Cloud SQL Auth Proxy (IAM login). Namespace `ge-dev`, 30-day
+retention. See [the server runbook](../runbooks/temporal-server.md) and
+[control-plane hosting](gcp-control-plane.md).
 
 ## Run groups and retries
 
 The API persists selected tasks, targets, logical attempt slots, and physical
-execution lineage. The worker coordinates durable execution and bounded retry
-reconciliation; Harbor remains the authority for numeric evaluation metrics.
-Agent and verifier failures have different recovery paths. A valid low score is
-not an infrastructure retry reason.
-Source builder creation and bootstrap failures use `task_image_build_setup_failed`,
-registered as `SANDBOX_STARTUP_LOSS` for both agent and grader stages. The existing
-retry count, spend ceiling, credential identity, and execution lineage bound these
-replacements. Recipe failures remain non-retryable. Ordinary evaluation retries
-continue through the PostgreSQL worker; no Temporal workflow registration changes.
+execution lineage. Harbor remains the authority for numeric evaluation metrics.
+Agent and verifier failures have different recovery paths; a valid low score is
+not an infrastructure retry reason. Source builder failures use
+`task_image_build_setup_failed` (`SANDBOX_STARTUP_LOSS`), bounded by the retry
+count, spend ceiling, credential identity and execution lineage.
 
 See [run submission](run-submission.md), [outcomes](run-outcome-classification.md),
-and the [worker runbook](../runbooks/worker-loop.md) for the active execution path.
-
-## Deployment and proof
-
-This page records source wiring, not a new live Temporal or Batch acceptance.
-[Dataset loading](dataset-loading-pipeline.md) carries the publication seam and
-its dated observations. [Control-plane hosting](gcp-control-plane.md) records
-which hosting slices have deployment evidence. Registering a new workflow,
-changing queue ownership, or changing retry authority requires updating this page.
+and the [worker runbook](../runbooks/worker-loop.md).

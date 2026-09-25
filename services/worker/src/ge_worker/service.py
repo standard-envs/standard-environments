@@ -3082,7 +3082,7 @@ class JobService:
         *,
         cause: BaseException | None = None,
     ) -> PollOutcome:
-        """Rollback partial ingest and relock the row for this run."""
+        """Roll back partial ingest and relock the row for this run."""
         job_id = job.job_id
         run_id = job.workflow_run_id
         await session.rollback()

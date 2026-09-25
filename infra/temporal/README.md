@@ -1,0 +1,35 @@
+# Temporal server (GCP)
+
+The open-source Temporal server that runs every evaluation job's workflow, the
+job dispatcher, the housekeeping Schedules and the dataset workflows. One GCE VM
+(`ge-dev-temporal`, `e2-small`) runs all four server services as one process;
+history and visibility live in the `temporal` and `temporal_visibility`
+databases on `ge-dev-pg`. The design is ADR-0005 and
+`okf/architectures/temporal-orchestration.md`; operations are
+`okf/runbooks/temporal-server.md`.
+
+| File | What it is |
+|---|---|
+| `release.toml` | pinned server, UI, CLI, Cloud SQL proxy and Tailscale artifacts, each with its sha256 |
+| `config.yaml` | server config: 512 history shards (fixed for the cluster's life), the proxy on loopback, frontend on `:7233` |
+| `ui.yaml` | web UI on `:8080`, default namespace `ge-dev` |
+| `*.service` | systemd units: `cloud-sql-proxy`, `temporal-server`, `temporal-ui`, `tailscaled` |
+| `provision.sh` | idempotent install or upgrade on the VM; a checksum mismatch stops it before install |
+| `grant_temporal.sql` | the migrator's grants on the two databases, plus the `btree_gin` extension visibility needs |
+
+The VM, its service account, the IAM database user, both databases, a VPC that
+admits only Google's IAP range, and the Tailscale key's Secret Manager home are
+Terraform: `infra/control-plane/modules/temporal-server`, called from
+`infra/control-plane/dev/temporal.tf`.
+
+```bash
+mise run control-plane:tf:plan            # expect only temporal-server resources
+GE_CONTROL_PLANE_APPLY_CONFIRM=create-ge-dev-pg mise run control-plane:tf:apply
+# grants, once, as the migrator (see okf/runbooks/temporal-server.md)
+mise run temporal:provision               # second run prints "no changes"
+mise run temporal:tunnel                  # frontend on localhost:17233
+```
+
+Access is IAP until the tailnet key exists: add a version to the
+`ge-dev-temporal-tailscale-authkey` secret and re-run `temporal:provision`; the
+VM then joins the tailnet as `ge-temporal`.

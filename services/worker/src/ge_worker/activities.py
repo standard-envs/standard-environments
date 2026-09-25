@@ -75,7 +75,7 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
 
 @contextlib.asynccontextmanager
 async def heartbeating() -> AsyncIterator[None]:
-    """Heartbeat while a step runs, so a dead worker's step is retried promptly."""
+    """Heartbeat while a step runs; a dead worker's step retries on its timeout."""
     if not activity.in_activity():
         yield
         return

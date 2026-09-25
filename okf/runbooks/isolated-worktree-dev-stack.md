@@ -137,8 +137,8 @@ and confirm with:
 pgrep -f 'bin/python3 -m ge_worker.main' | while read p; do lsof -p $p | awk '$4=="cwd"{print $9}'; done
 ```
 
-Jobs record only a lease token, not the claiming worker, so this cannot be
-reconstructed after the fact.
+The job row does not name its worker; the workflow history does:
+`temporal workflow show -w job-<id>` lists the worker identity on each activity.
 
 ## 6. Contract drift shows up as a spinning launcher
 
