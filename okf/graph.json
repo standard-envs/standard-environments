@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-24T23:12:11.984737+00:00",
+    "extracted_at": "2026-09-25T13:29:12.851417+00:00",
     "root_path": ".",
-    "node_count": 389,
-    "edge_count": 926,
-    "density": 0.006135,
+    "node_count": 396,
+    "edge_count": 935,
+    "density": 0.005977,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -615,13 +615,40 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-23T18:31:07Z",
+      "timestamp": "2026-09-23T20:30:00Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0b55fb48378b10854898540422c7bde6fa5835d58aabbcee47c381c085307022",
-        "word_count": 2856,
+        "sha256": "3eb610c68b8bfb1670ebeadca9e27cb5fbab19991fb252f5af51cac037b32a9e",
+        "word_count": 2923,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/architectures/harness-release-catalog.md",
+      "label": "Harness Release Catalog",
+      "concept_type": "architecture",
+      "file_type": "okf_concept",
+      "domain": "architectures",
+      "source_file": "okf/architectures/harness-release-catalog.md",
+      "status": "draft",
+      "tags": [
+        "architecture",
+        "harbor",
+        "agent-harness",
+        "harness-versions",
+        "catalog"
+      ],
+      "description": "Which harness CLIs accept a version pick, the synced table of their stable releases, and the operator command that refreshes it.",
+      "resource": "services/api/src/ge_api/services/harness_releases.py",
+      "timestamp": "2026-09-24T17:00:00Z",
+      "stale_after": "2027-03-23T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "4f5d19cdeaf3350529cb5cb859561d97b8f52ee84c6b308a75077bcd0f7ea682",
+        "word_count": 419,
         "verified_count": 1
       }
     },
@@ -729,8 +756,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dd0beb6cb0368c337f12f69ab91eb5a15b6b9a448ecbc8092f8320d260dbdbd3",
-        "word_count": 6160,
+        "sha256": "2188e7b7783f1cfa2b9c8fb295c724f3aeede13065cd127b8e71c46f506112c1",
+        "word_count": 6176,
         "verified_count": 1
       }
     },
@@ -754,7 +781,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ac40bb8b6273fa4ef1457369935272a5c66450984fb359b2ccd91454f0c66ba9",
+        "sha256": "f6bce0163e0f4c4664737cd811ae20aae8bc817dc9f877c3c83dcd06f51cb5b1",
         "word_count": 6938,
         "verified_count": 1
       }
@@ -1725,12 +1752,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-24T15:00:00Z",
+      "timestamp": "2026-09-25T13:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6e69d26937b3706621e5bf9ae6d218723a3fb8a105953ec91b76044e85c431a1",
+        "sha256": "c1411e5c6055011671d41d330f6150c47935f59124ded95860f78204011dd97c",
         "word_count": 965,
         "verified_count": 1
       }
@@ -4069,6 +4096,120 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/harbor/launch_options.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/harness_releases.py",
+      "label": "Harness Releases",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/harness_releases.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/harness_releases.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/npm_releases.py",
+      "label": "Npm Releases",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/npm_releases.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/npm_releases.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/db/tables/harness_releases.py",
+      "label": "Harness Releases",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/db/tables/harness_releases.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/db/tables/harness_releases.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/migrations/versions/20260923_harness_releases.py",
+      "label": "20260923 Harness Releases",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/migrations/versions/20260923_harness_releases.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/migrations/versions/20260923_harness_releases.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/scripts/sync_harness_releases.py",
+      "label": "Sync Harness Releases",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/scripts/sync_harness_releases.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/scripts/sync_harness_releases.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/harness_releases.py",
+      "label": "Harness Releases",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/harness_releases.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/harness_releases.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -12683,6 +12824,116 @@
         "text": "gateway proof ledger",
         "line_number": 153,
         "raw_target": "../research/gateway-smokes.json"
+      }
+    },
+    {
+      "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "okf/architectures/harness-release-catalog.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Harness release catalog",
+        "line_number": 376,
+        "raw_target": "harness-release-catalog.md"
+      }
+    },
+    {
+      "source": "okf/architectures/harness-release-catalog.md",
+      "target": "packages/ge-core/src/ge_core/harbor/harness_releases.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/harness_releases.py"
+      }
+    },
+    {
+      "source": "okf/architectures/harness-release-catalog.md",
+      "target": "packages/ge-core/src/ge_core/adapters/npm_releases.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/npm_releases.py"
+      }
+    },
+    {
+      "source": "okf/architectures/harness-release-catalog.md",
+      "target": "services/api/src/ge_api/db/tables/harness_releases.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/db/tables/harness_releases.py"
+      }
+    },
+    {
+      "source": "okf/architectures/harness-release-catalog.md",
+      "target": "services/api/migrations/versions/20260923_harness_releases.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/migrations/versions/20260923_harness_releases.py"
+      }
+    },
+    {
+      "source": "okf/architectures/harness-release-catalog.md",
+      "target": "services/api/scripts/sync_harness_releases.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/scripts/sync_harness_releases.py"
+      }
+    },
+    {
+      "source": "okf/architectures/harness-release-catalog.md",
+      "target": "services/api/src/ge_api/services/harness_releases.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/harness_releases.py"
+      }
+    },
+    {
+      "source": "okf/architectures/harness-release-catalog.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
+    },
+    {
+      "source": "okf/architectures/harness-release-catalog.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/run-submission.md"
       }
     },
     {

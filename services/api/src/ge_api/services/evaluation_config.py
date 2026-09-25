@@ -139,10 +139,10 @@ def judge_credential_exposed_to_agent(
     environment: str,
     harbor_job_config: Mapping[str, object],
     *,
-    has_judge_credential: bool,
+    has_distinct_judge_credential: bool,
 ) -> bool:
     """Whether a GCP fresh-run secret exposes the judge role to the agent VM."""
-    if environment != "gcpbatch" or not has_judge_credential:
+    if environment != "gcpbatch" or not has_distinct_judge_credential:
         return False
     source_jobs = harbor_job_config.get("source_jobs")
     grading_only = (

@@ -1,7 +1,7 @@
 """Runner code ships per job, so the on-demand runner-image rebuild queue goes.
 
 Revision ID: 63a252230ed3
-Revises: 457a1b2c3d4e
+Revises: 463a1b2c3d4e
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "63a252230ed3"
-down_revision: str | None = "457a1b2c3d4e"
+down_revision: str | None = "463a1b2c3d4e"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

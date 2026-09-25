@@ -261,7 +261,8 @@ source, resolved model, harness-version, or reasoning-effort change always
 separates results. A fresh run is intentionally unresolved when its GCP secret
 exposes a separate judge credential to the agent or when one gateway key exposes a
 distinct judge model; a grader-only replacement remains eligible because no agent
-phase receives either capability.
+phase receives either capability. A credential bound to both agent and judge roles
+adds no distinct capability and remains comparable.
 
 `RunRead.reasoning_efforts` is a narrower display projection. It prefers the
 authoritative trials' retained agent kwargs, then falls back to submitted Harbor
