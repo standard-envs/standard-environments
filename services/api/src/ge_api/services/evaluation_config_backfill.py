@@ -77,6 +77,8 @@ async def backfill_evaluation_configs(
     source_quantizations_by_job: dict[UUID, str | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
     judge_providers_by_job: dict[UUID, CredentialProvider] = {}
+    agent_credential_ids_by_job: dict[UUID, UUID] = {}
+    judge_credential_ids_by_job: dict[UUID, UUID] = {}
     if job_ids:
         job_query = (
             sa.select(
@@ -160,6 +162,8 @@ async def backfill_evaluation_configs(
         judge_rows = await session.execute(
             sa.select(
                 JobCredential.job_id,
+                JobCredential.role,
+                JobCredential.credential_id,
                 UserCredential.kind,
                 UserCredential.provider,
             )
@@ -169,12 +173,16 @@ async def backfill_evaluation_configs(
             )
             .where(
                 JobCredential.job_id.in_(job_ids),
-                JobCredential.role == CredentialRole.JUDGE,
+                JobCredential.role.in_((CredentialRole.AGENT, CredentialRole.JUDGE)),
             )
         )
-        for source_job_id, kind, provider in judge_rows:
-            judge_sources_by_job[source_job_id] = credential_source_for(kind)
-            judge_providers_by_job[source_job_id] = provider
+        for source_job_id, role, credential_id, kind, provider in judge_rows:
+            if role == CredentialRole.AGENT:
+                agent_credential_ids_by_job[source_job_id] = credential_id
+            else:
+                judge_credential_ids_by_job[source_job_id] = credential_id
+                judge_sources_by_job[source_job_id] = credential_source_for(kind)
+                judge_providers_by_job[source_job_id] = provider
 
     projected: list[UUID] = []
     unresolved: list[UUID] = []
@@ -231,7 +239,11 @@ async def backfill_evaluation_configs(
                     judge_credential_exposed_to_agent(
                         execution[0],
                         execution[1],
-                        has_judge_credential=judge_credential_source is not None,
+                        has_distinct_judge_credential=(
+                            trial.job_id in judge_credential_ids_by_job
+                            and judge_credential_ids_by_job[trial.job_id]
+                            != agent_credential_ids_by_job.get(trial.job_id)
+                        ),
                     )
                     if execution is not None
                     else judge_credential_source is not None

@@ -91,6 +91,7 @@ def _aws_sdk_owner(path: Path) -> bool:
         "uv.lock",
         "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
         "packages/ge-core/src/ge_core/adapters/s3_storage.py",
+        "packages/ge-core/src/ge_core/runner_bootstrap.py",
         "packages/ge-core/tests/test_aws_s3_storage.py",
     } or relative.startswith(
         (

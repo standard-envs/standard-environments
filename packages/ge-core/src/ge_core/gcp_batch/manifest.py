@@ -8,18 +8,15 @@ GCP credential and the worker never sees the VM's filesystem.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ge_core.models.credential import CredentialMaterial
-from ge_core.ports.gateway_route import GatewayChannel, GatewayRuntime
-from ge_core.ports.model_gateway import ModelRoute
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.runner import RunStatus
 
 #: Placeholder scheme for a task bundle path inside a manifest's job config.
@@ -29,11 +26,6 @@ TASK_PATH_SCHEME = "cas:"
 SOURCE_PATH_PLACEHOLDER = "batch:agent"
 #: Env var Batch injects from Secret Manager; carries a `SecretPayload` JSON.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
-#: OCI label baked into the runner image at build (187): `manifest_schema_hash()`
-#: of the `ge_core` it ships.
-MANIFEST_SCHEMA_LABEL = "ge.manifest_schema"
-#: OCI label baked alongside it: the `ge_core` version, informational only.
-CORE_VERSION_LABEL = "ge.ge_core_version"
 #: OCI label baked at build (233a): the built checkout's HEAD. Workers
 #: surface it (and warn on non-ancestry) but never refuse launch over it.
 SOURCE_COMMIT_LABEL = "ge.source_commit"
@@ -144,53 +136,6 @@ class PhaseDone(BaseModel):
     runner_image: str | None = None
     #: `image reference -> sha256 digest` for images the phase pulled/built.
     image_digests: dict[str, str] = Field(default_factory=dict)
-
-
-#: Bump when a boundary validator's semantics change without a field change
-#: (e.g. `images_are_registry_digests`); the JSON schema cannot see those.
-BOUNDARY_CONTRACT_VERSION = 1
-
-
-def manifest_schema_hash() -> str:
-    """187: stable across runs; changes iff a field of any model that crosses
-    the worker/VM boundary (manifest, secret payload, done record) changes."""
-    boundary = (PhaseManifest, SecretPayload, PhaseDone)
-    canonical = json.dumps(
-        {
-            "contract_version": BOUNDARY_CONTRACT_VERSION,
-            **{m.__name__: _order_insensitive(m.model_json_schema()) for m in boundary},
-            # `model_route` and `gateway_channel` travel as plain dicts; the VM
-            # validates each typed.
-            "ModelRoute": _order_insensitive(_model_route_schema()),
-            "GatewayChannel": _order_insensitive(_gateway_channel_schema()),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
-
-
-def _model_route_schema() -> dict[str, Any]:
-    return TypeAdapter(ModelRoute).json_schema()
-
-
-def _gateway_channel_schema() -> dict[str, Any]:
-    return TypeAdapter(GatewayChannel).json_schema()
-
-
-def _order_insensitive(node: Any) -> Any:
-    """Sort the JSON Schema arrays whose order carries no meaning (`required`,
-    `enum`) so a field reorder is not read as schema drift."""
-    if isinstance(node, dict):
-        return {
-            key: sorted(value, key=json.dumps)
-            if key in {"required", "enum"} and isinstance(value, list)
-            else _order_insensitive(value)
-            for key, value in node.items()
-        }
-    if isinstance(node, list):
-        return [_order_insensitive(item) for item in node]
-    return node
 
 
 def manifest_object(job_id: UUID, phase: BatchPhase) -> str:

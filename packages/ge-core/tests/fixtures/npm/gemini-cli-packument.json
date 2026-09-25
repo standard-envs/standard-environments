@@ -1,0 +1,251 @@
+{
+  "name": "@google/gemini-cli",
+  "dist-tags": {
+    "latest": "0.60.0"
+  },
+  "versions": {
+    "0.61.0-nightly.20260915.g9c1b0a610": {
+      "name": "@google/gemini-cli",
+      "version": "0.61.0-nightly.20260915.g9c1b0a610",
+      "license": "Apache-2.0",
+      "_id": "@google/gemini-cli@0.61.0-nightly.20260915.g9c1b0a610",
+      "maintainers": [
+        {
+          "name": "google-wombot",
+          "email": "node-team-npm+wombot@google.com"
+        },
+        {
+          "name": "ofrobots",
+          "email": "ofrobots@google.com"
+        },
+        {
+          "name": "mrdoob",
+          "email": "info@mrdoob.com"
+        }
+      ],
+      "homepage": "https://github.com/google-gemini/gemini-cli#readme",
+      "bugs": {
+        "url": "https://github.com/google-gemini/gemini-cli/issues"
+      },
+      "bin": {
+        "gemini": "bundle/gemini.js"
+      },
+      "dist": {
+        "shasum": "420519e7912a33f18130c6169ad9cd0d244c6d9b",
+        "tarball": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.61.0-nightly.20260915.g9c1b0a610.tgz",
+        "fileCount": 465,
+        "integrity": "sha512-vWJ9Z3WcVrE+j0+1URpV4L64HN1MiFirlKB1Wh7Gd634AXMSJ15srxn7vfYmuVoTZF+hWh9ZGcXe/fHls0/5iw==",
+        "signatures": [
+          {
+            "sig": "MEQCIEqyIRw391VcJWeVp0GMrxds4BKX7FfMShyS1UnPm8/LAiB0zWzuY+DuMAIRPUjl8a9qlAVt7x09KRtdLC44K1QfMw==",
+            "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+          },
+          {
+            "sig": "MEQCIDN7vAdK1pwUVn/y/yXKwzxYo54ExL551qBGRgBToxazAiBvJjy6rbLYzp00tNuiiMwQtD7mYsskuYzeT1yVQV7ioA==",
+            "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+          }
+        ],
+        "unpackedSize": 121439543
+      },
+      "type": "module",
+      "_from": "file:google-gemini-cli-0.61.0-nightly.20260915.g9c1b0a610.tgz",
+      "engines": {
+        "node": ">=20"
+      },
+      "_npmUser": {
+        "name": "google-wombot",
+        "email": "node-team-npm+wombot@google.com"
+      },
+      "_resolved": "/home/runner/work/gemini-cli/gemini-cli/release/google-gemini-cli-0.61.0-nightly.20260915.g9c1b0a610.tgz",
+      "_integrity": "sha512-vWJ9Z3WcVrE+j0+1URpV4L64HN1MiFirlKB1Wh7Gd634AXMSJ15srxn7vfYmuVoTZF+hWh9ZGcXe/fHls0/5iw==",
+      "repository": {
+        "url": "git+https://github.com/google-gemini/gemini-cli.git",
+        "type": "git"
+      },
+      "_npmVersion": "10.8.2",
+      "description": "Gemini CLI",
+      "directories": {},
+      "_nodeVersion": "20.20.2",
+      "_hasShrinkwrap": false,
+      "readmeFilename": "README.md",
+      "optionalDependencies": {
+        "node-pty": "1.0.0",
+        "@github/keytar": "7.10.6",
+        "@lydell/node-pty": "1.1.0",
+        "@lydell/node-pty-linux-x64": "1.1.0",
+        "@lydell/node-pty-win32-x64": "1.1.0",
+        "@lydell/node-pty-darwin-x64": "1.1.0",
+        "@lydell/node-pty-win32-arm64": "1.1.0",
+        "@lydell/node-pty-darwin-arm64": "1.1.0"
+      },
+      "_npmOperationalInternal": {
+        "tmp": "tmp/gemini-cli_0.61.0-nightly.20260915.g9c1b0a610_1789435972230_0.2058341639715453",
+        "host": "s3://npm-registry-packages-npm-production"
+      }
+    },
+    "0.61.0-preview.0": {
+      "name": "@google/gemini-cli",
+      "version": "0.61.0-preview.0",
+      "license": "Apache-2.0",
+      "_id": "@google/gemini-cli@0.61.0-preview.0",
+      "maintainers": [
+        {
+          "name": "google-wombot",
+          "email": "node-team-npm+wombot@google.com"
+        },
+        {
+          "name": "ofrobots",
+          "email": "ofrobots@google.com"
+        },
+        {
+          "name": "mrdoob",
+          "email": "info@mrdoob.com"
+        }
+      ],
+      "homepage": "https://github.com/google-gemini/gemini-cli#readme",
+      "bugs": {
+        "url": "https://github.com/google-gemini/gemini-cli/issues"
+      },
+      "bin": {
+        "gemini": "bundle/gemini.js"
+      },
+      "dist": {
+        "shasum": "ad932ff9d2f7c5ae3e2122c6e7fc42b6d9443f6c",
+        "tarball": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.61.0-preview.0.tgz",
+        "fileCount": 449,
+        "integrity": "sha512-OnirqHHQrdeLi4J6MpyxBiMQAtWAdkB2Dv/nA9z8cdcqecml+mDZJSdf2eIWh74f8lNshYxMkZiSf/lgmlscMg==",
+        "signatures": [
+          {
+            "sig": "MEUCIGmhqdjpk616o0Jz4OVZ7YFjE1T7i8RJubH5VRAxJxE1AiEAzbhDJJ9vHFQ56ZS5PmhTLRyvAlOTG/CH9BTpfuTaTCE=",
+            "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+          },
+          {
+            "sig": "MEYCIQDLuUNuRkM2hF5ZKyJueVfP6yQdzQKNHPlYRXAwWd3CwAIhAKOOoQ1EKxJPBwwEN+l3xL3/FJ1ZCJ0Yg9Q6ahKgMhhM",
+            "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+          }
+        ],
+        "unpackedSize": 98261709
+      },
+      "type": "module",
+      "_from": "file:google-gemini-cli-0.61.0-preview.0.tgz",
+      "engines": {
+        "node": ">=20"
+      },
+      "_npmUser": {
+        "name": "google-wombot",
+        "email": "node-team-npm+wombot@google.com"
+      },
+      "_resolved": "/home/runner/work/gemini-cli/gemini-cli/release/google-gemini-cli-0.61.0-preview.0.tgz",
+      "_integrity": "sha512-OnirqHHQrdeLi4J6MpyxBiMQAtWAdkB2Dv/nA9z8cdcqecml+mDZJSdf2eIWh74f8lNshYxMkZiSf/lgmlscMg==",
+      "repository": {
+        "url": "git+https://github.com/google-gemini/gemini-cli.git",
+        "type": "git"
+      },
+      "_npmVersion": "10.8.2",
+      "description": "Gemini CLI",
+      "directories": {},
+      "_nodeVersion": "20.20.2",
+      "_hasShrinkwrap": false,
+      "readmeFilename": "README.md",
+      "optionalDependencies": {
+        "node-pty": "1.0.0",
+        "@github/keytar": "7.10.6",
+        "@lydell/node-pty": "1.1.0",
+        "@lydell/node-pty-linux-x64": "1.1.0",
+        "@lydell/node-pty-win32-x64": "1.1.0",
+        "@lydell/node-pty-darwin-x64": "1.1.0",
+        "@lydell/node-pty-win32-arm64": "1.1.0",
+        "@lydell/node-pty-darwin-arm64": "1.1.0"
+      },
+      "_npmOperationalInternal": {
+        "tmp": "tmp/gemini-cli_0.61.0-preview.0_1789504006489_0.604967836980048",
+        "host": "s3://npm-registry-packages-npm-production"
+      }
+    },
+    "0.60.0": {
+      "name": "@google/gemini-cli",
+      "version": "0.60.0",
+      "license": "Apache-2.0",
+      "_id": "@google/gemini-cli@0.60.0",
+      "maintainers": [
+        {
+          "name": "google-wombot",
+          "email": "node-team-npm+wombot@google.com"
+        },
+        {
+          "name": "ofrobots",
+          "email": "ofrobots@google.com"
+        },
+        {
+          "name": "mrdoob",
+          "email": "info@mrdoob.com"
+        }
+      ],
+      "homepage": "https://github.com/google-gemini/gemini-cli#readme",
+      "bugs": {
+        "url": "https://github.com/google-gemini/gemini-cli/issues"
+      },
+      "bin": {
+        "gemini": "bundle/gemini.js"
+      },
+      "dist": {
+        "shasum": "4409788ee6be767e66cdb50cd9eaac9a9de63e65",
+        "tarball": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.60.0.tgz",
+        "fileCount": 449,
+        "integrity": "sha512-bp6aLytN+beto8sTHIzMyK5Y6Ry5mMZrBdNGx3EiAjqIpS99B8c/Elha6xyYRIabgFs0Q75/xDauNRAqHGY34w==",
+        "signatures": [
+          {
+            "sig": "MEYCIQD32VkOwC428KL+iT8HiewdCyIpF4dOG2crIE8WbJGrCgIhANR/JacnyGhbcVYn+jqxPtJJvq5x7Def7DyAAJptjHaP",
+            "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+          },
+          {
+            "sig": "MEYCIQC8Sq6M+Gj2Qhvo1taBEet40CfQvxcxM4IUdWhL7d4BYwIhAJb/P6oaWChe11Hik4npC+KZ8urwTKxEwwpClITHgJUW",
+            "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+          }
+        ],
+        "unpackedSize": 98146098
+      },
+      "type": "module",
+      "_from": "file:google-gemini-cli-0.60.0.tgz",
+      "engines": {
+        "node": ">=20"
+      },
+      "_npmUser": {
+        "name": "google-wombot",
+        "email": "node-team-npm+wombot@google.com"
+      },
+      "_resolved": "/home/runner/work/gemini-cli/gemini-cli/release/google-gemini-cli-0.60.0.tgz",
+      "_integrity": "sha512-bp6aLytN+beto8sTHIzMyK5Y6Ry5mMZrBdNGx3EiAjqIpS99B8c/Elha6xyYRIabgFs0Q75/xDauNRAqHGY34w==",
+      "repository": {
+        "url": "git+https://github.com/google-gemini/gemini-cli.git",
+        "type": "git"
+      },
+      "_npmVersion": "10.8.2",
+      "description": "Gemini CLI",
+      "directories": {},
+      "_nodeVersion": "20.20.2",
+      "_hasShrinkwrap": false,
+      "optionalDependencies": {
+        "node-pty": "1.0.0",
+        "@github/keytar": "7.10.6",
+        "@lydell/node-pty": "1.1.0",
+        "@lydell/node-pty-linux-x64": "1.1.0",
+        "@lydell/node-pty-win32-x64": "1.1.0",
+        "@lydell/node-pty-darwin-x64": "1.1.0",
+        "@lydell/node-pty-win32-arm64": "1.1.0",
+        "@lydell/node-pty-darwin-arm64": "1.1.0"
+      },
+      "_npmOperationalInternal": {
+        "tmp": "tmp/gemini-cli_0.60.0_1789504599620_0.9863573011870128",
+        "host": "s3://npm-registry-packages-npm-production"
+      }
+    }
+  },
+  "time": {
+    "created": "2025-06-25T13:03:27.977Z",
+    "modified": "2026-09-23T01:27:58.978Z",
+    "0.61.0-nightly.20260915.g9c1b0a610": "2026-09-15T01:32:52.720Z",
+    "0.61.0-preview.0": "2026-09-15T20:26:46.830Z",
+    "0.60.0": "2026-09-15T20:36:40.030Z"
+  }
+}

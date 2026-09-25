@@ -14,11 +14,6 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.jobs import JobSubmissionRefused
-from ge_api.services.runner_image_builds import (
-    build_status_note,
-    latest_succeeded_build,
-    latest_succeeded_finished_at,
-)
 from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
@@ -26,8 +21,6 @@ from ge_core.config import RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.models.sandbox_images import ImagePullPolicy
-from ge_core.runner_contract import worker_runner_contract_digest
-from ge_core.runner_image_build import runner_image_reference, valid_build_reference
 
 logger = logging.getLogger(__name__)
 
@@ -85,38 +78,6 @@ async def require_docker_lane(services: Services) -> None:
     await require_local_docker()
 
 
-#: 233c-2b: public so the launch-path hook (`run_groups.create_run_group`) can
-#: tell a behind-contract reason apart from every other refusal, without a
-#: second copy of the literal string.
-CONTRACT_REASON_PREFIX = "runner_image_behind_contract"
-
-
-def requires_runner_rebuild(reasons: list[str]) -> bool:
-    """Only image incompatibility may defer launch through the rebuild queue."""
-    return bool(reasons) and all(r.startswith(CONTRACT_REASON_PREFIX) for r in reasons)
-
-
-async def _annotate_contract_reason(
-    session: AsyncSession, reason: str, provider: str = "gcpbatch"
-) -> str:
-    """233c-2 review adjustment 1: append rebuild-in-progress/last-failed
-    news from `runner_image_builds` to the readiness reason -- read-only,
-    fails open like the rest of readiness by leaving the reason unchanged."""
-    if not reason.startswith(CONTRACT_REASON_PREFIX):
-        return reason
-    digest = await asyncio.to_thread(worker_runner_contract_digest)
-    if digest is None:
-        return reason
-    try:
-        note = await build_status_note(session, digest, provider)
-    except Exception as exc:  # review finding 8: a DB error must not 500 readiness
-        logger.warning(
-            "runner image build status note failed: %s: %s", type(exc).__name__, exc
-        )
-        return reason
-    return reason if note is None else reason + note
-
-
 async def _docker_reasons(services: Services, session: AsyncSession) -> list[str]:
     del session
     try:
@@ -124,45 +85,6 @@ async def _docker_reasons(services: Services, session: AsyncSession) -> list[str
     except JobSubmissionRefused as exc:
         return [str(exc)]
     return []
-
-
-async def _reset_if_rebuilt(
-    runner: GcpBatchRunner | AwsBatchRunner,
-    session: AsyncSession,
-    services: Services | None = None,
-    provider: str = "gcpbatch",
-) -> None:
-    """The API process never sees the worker's cache bust: when the newest
-    succeeded build differs from the one last applied here, reset (round 3/4)."""
-    try:
-        digest = await asyncio.to_thread(worker_runner_contract_digest)
-        if digest is None:
-            return
-        finished = await latest_succeeded_finished_at(session, digest, provider)
-        if services is not None:
-            build = await latest_succeeded_build(session, digest, provider)
-            if (
-                build is not None
-                and build.pushed_digest
-                and build.finished_at != runner.contract_cache_marker
-            ):
-                if not valid_build_reference(
-                    build.pushed_digest,
-                    runner_image_reference(services.settings, provider),
-                ):
-                    raise ValueError(
-                        "stored runner build has an invalid or foreign image reference"
-                    )
-                runner.adopt_runner_image(build.pushed_digest)
-                runner.contract_cache_marker = build.finished_at
-            return
-    except Exception as exc:  # readiness must not 500 on this lookup
-        logger.warning("rebuild lookup failed: %s: %s", type(exc).__name__, exc)
-        return
-    # Equality, not ordering: clock skew between worker and API cannot hide a build.
-    if finished is not None and finished != runner.contract_cache_marker:
-        runner.reset_contract_cache()
-        runner.contract_cache_marker = finished
 
 
 async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
@@ -185,14 +107,12 @@ async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[s
     # 233c: skip the live contract check when settings already refuse the
     # lane -- a readiness poll must not add a registry call to a dead lane.
     runner = services.runner_for(RunnerEnvironment.GCPBATCH.value)
-    if not reasons and isinstance(runner, GcpBatchRunner):
-        await _reset_if_rebuilt(runner, session, services, "gcpbatch")
     if (
         not reasons
         and isinstance(runner, GcpBatchRunner)
         and (reason := await runner.contract_reason()) is not None
     ):
-        reasons.append(await _annotate_contract_reason(session, reason))
+        reasons.append(reason)
     return reasons
 
 
@@ -200,13 +120,7 @@ async def _awsbatch_reasons(services: Services, session: AsyncSession) -> list[s
     reasons = services.settings.awsbatch.missing()
     runner = services.runner_for(RunnerEnvironment.AWSBATCH.value)
     if not reasons and isinstance(runner, AwsBatchRunner):
-        await _reset_if_rebuilt(runner, session, services, "awsbatch")
-        reasons.extend(
-            [
-                await _annotate_contract_reason(session, reason, "awsbatch")
-                for reason in await runner.contract_reasons()
-            ]
-        )
+        reasons.extend(await runner.contract_reasons())
     return reasons
 
 
@@ -280,10 +194,6 @@ def lane_for(provider: str) -> ExecutionLane:
 class LaneStatus:
     lane: ExecutionLane
     reasons: list[str]
-
-    @property
-    def rebuild_required(self) -> bool:
-        return requires_runner_rebuild(self.reasons)
 
     @property
     def ready(self) -> bool:

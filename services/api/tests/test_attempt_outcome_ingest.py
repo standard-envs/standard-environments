@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     Job,
     JobCredential,
+    JobEnv,
     JobGatewayRoute,
     JobSubmission,
     Trial,
@@ -355,36 +356,118 @@ async def test_live_ingest_excludes_shared_gateway_key_with_distinct_judge_model
     assert trial.evaluation_config_digest is None
 
 
-async def test_gcp_agent_phase_with_judge_credential_is_not_comparable(
-    session, users
+@pytest.mark.parametrize("credentials_shared", [True, False])
+@pytest.mark.parametrize("via_job_ingest", [True, False])
+async def test_gcp_agent_phase_compares_agent_and_judge_credential_identity(
+    session, users, via_job_ingest, credentials_shared
 ) -> None:
     trial_id = uuid4()
     job_id = uuid4()
+    agent_credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label=f"agent-{job_id}",
+        secret_ref=f"test:agent-{job_id}",
+        fingerprint=uuid4().hex,
+        hint="agent credential",
+    )
+    judge_credential = (
+        agent_credential
+        if credentials_shared
+        else UserCredential(
+            user_id=users["contributor"],
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            label=f"judge-{job_id}",
+            secret_ref=f"test:judge-{job_id}",
+            fingerprint=uuid4().hex,
+            hint="distinct judge credential",
+        )
+    )
+    session.add(agent_credential)
+    if judge_credential is not agent_credential:
+        session.add(judge_credential)
+    await session.flush()
     session.add(
         JobSubmission(
             job_id=job_id,
             submitted_by=users["contributor"],
             environment="gcpbatch",
-            harbor_job_config={"agents": [{"name": "goose"}]},
+            harbor_job_config={"agents": [{"name": "claude-code"}]},
         )
     )
-    await session.flush()
-    session.add(Job(job_id=job_id, harbor_payload={}))
-    await session.flush()
-
-    await ingest_trial_result(
-        session,
-        _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
-        job_id=job_id,
-        submitted_by=users["contributor"],
-        credential_source=CredentialSource.BYO_API_KEY,
-        _judge_credential_source=CredentialSource.BYO_OAUTH,
+    session.add_all(
+        [
+            JobCredential(
+                job_id=job_id,
+                role=CredentialRole.AGENT,
+                credential_id=agent_credential.credential_id,
+            ),
+            JobCredential(
+                job_id=job_id,
+                role=CredentialRole.JUDGE,
+                credential_id=judge_credential.credential_id,
+            ),
+        ]
     )
+    session.add_all(
+        [
+            JobEnv(job_id=job_id, name="REWARDKIT_JUDGE", value="claude-code"),
+            JobEnv(
+                job_id=job_id,
+                name="REWARDKIT_MODEL",
+                value="claude-haiku-4-5-20251001",
+            ),
+        ]
+    )
+    await session.flush()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 1.0})
+    result["agent_info"] = {
+        "name": "claude-code",
+        "version": "2.1.266",
+        "model_info": {"name": "claude-sonnet-5", "provider": "anthropic"},
+    }
+    result["config"] = {
+        "agent": {
+            "name": "claude-code",
+            "model_name": "anthropic/claude-sonnet-5",
+            "kwargs": {"reasoning_effort": "xhigh"},
+        }
+    }
+
+    if via_job_ingest:
+        await ingest_job_result(
+            session,
+            job_id,
+            {"id": str(uuid4()), "trial_results": [result]},
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_OAUTH,
+            credential_id=agent_credential.credential_id,
+        )
+    else:
+        session.add(Job(job_id=job_id, harbor_payload={}))
+        await session.flush()
+        await ingest_trial_result(
+            session,
+            result,
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_OAUTH,
+            credential_id=agent_credential.credential_id,
+        )
 
     trial = await session.get(Trial, trial_id)
     assert trial is not None
-    assert trial.evaluation_config is None
-    assert trial.evaluation_config_digest is None
+    if credentials_shared:
+        assert trial.evaluation_config is not None
+        assert trial.evaluation_config["judge"]["model"] == (
+            "claude-haiku-4-5-20251001"
+        )
+        assert trial.evaluation_config_digest is not None
+    else:
+        assert trial.evaluation_config is None
+        assert trial.evaluation_config_digest is None
 
 
 async def test_funding_source_recomputation_preserves_self_hosted_quantization(

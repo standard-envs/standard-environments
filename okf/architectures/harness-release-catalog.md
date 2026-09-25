@@ -1,0 +1,63 @@
+---
+type: architecture
+title: "Harness Release Catalog"
+description: "Which harness CLIs accept a version pick, the synced table of their stable releases, and the operator command that refreshes it."
+resource: "services/api/src/ge_api/services/harness_releases.py"
+tags:
+  - architecture
+  - harbor
+  - agent-harness
+  - harness-versions
+  - catalog
+timestamp: "2026-09-24T17:00:00Z"
+status: draft
+sources:
+  - resource: "packages/ge-core/src/ge_core/harbor/harness_releases.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/npm_releases.py"
+  - resource: "services/api/src/ge_api/db/tables/harness_releases.py"
+  - resource: "services/api/migrations/versions/20260923_harness_releases.py"
+  - resource: "services/api/scripts/sync_harness_releases.py"
+verified:
+  by: "controller"
+  at: "2026-09-24T17:00:00Z"
+  method: "harness versions PR 489 review 6 (2026-09-24): a fetch tied with the last applied one is stale (>=), and first_seen_at/withdrawn_at also come from the database clock (_database_now); sentence updated; sync tests red then green. Earlier: harness versions PR 489 review 4 (2026-09-24): a present non-string deprecated field now rejects the listing; sentence updated; npm test red then green (the superseded non-string-is-live test removed). Earlier: harness versions PR 489 review 3 (2026-09-24): fetch_npm_packument now has a 120-second total deadline (FETCH_DEADLINE_SECONDS) around the stream; sentence added; npm test red then green. Earlier: harness versions PR 489 review 2 (2026-09-24): fetch order uses the database clock (clock_timestamp), a listing with non-object metadata or a naive publish time is refused, an empty deprecated message counts as live, and the fetch checks the size cap before buffering a chunk. Three sentences updated; npm and sync tests red then green. Earlier: harness versions PR 489 review (2026-09-24): the sync refuses a listing with an admitted version lacking a publish time, serializes per harness with an advisory lock and skips a stale fetch (last_seen_at is now the fetch time), and the script disposes the engine inside run(). Refreshing it section updated; npm, sync and script tests red then green. Earlier: harness versions layer 1 (2026-09-23): written against the registry, npm adapter, table, migration 463a1b2c3d4e, sync service and script as committed; test_harness_releases.py, test_npm_releases.py and test_harness_releases_sync.py green on a fresh ge_test database."
+  status: pass
+stale_after: "2027-03-23"
+related:
+  - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/architectures/run-submission.md"
+depends_on: []
+covers:
+  - "packages/ge-core/src/ge_core/harbor/harness_releases.py"
+  - "packages/ge-core/src/ge_core/adapters/npm_releases.py"
+  - "services/api/src/ge_api/services/harness_releases.py"
+  - "services/api/src/ge_api/db/tables/harness_releases.py"
+  - "services/api/migrations/versions/20260923_harness_releases.py"
+  - "services/api/scripts/sync_harness_releases.py"
+---
+
+# Harness Release Catalog
+
+A harness CLI's version can be picked only when its pinned Harbor installer reads the requested version. `HARNESS_RELEASES` in `packages/ge-core/src/ge_core/harbor/harness_releases.py` holds one row per such harness: the Harbor kwarg carrying the version, the release source and package, the accepted version shape, and whether the trajectory reports the CLI's own version.
+
+## Rows today
+
+| Harness | Package | Self-reports version |
+|---|---|---|
+| `claude-code` | `@anthropic-ai/claude-code` | yes |
+| `codex` | `@openai/codex` | yes |
+| `gemini-cli` | `@google/gemini-cli` | no: its trajectory echoes `self.version()` |
+
+`antigravity-cli`, `aider` and `cursor-cli` have no row because their `install()` never reads the version; a pick would be ignored while the trial still reported it. `test_harness_releases.py` re-derives every row's kwarg, package and self-report flag from the installed Harbor source, so a Harbor bump that changes any of them fails there.
+
+## Admission
+
+Installers splice the version into shell unquoted, so `HarnessRelease.admits()` requires both the row's anchored shape and the character set `[A-Za-z0-9._+-]`. A row whose shape is unanchored, fails to compile, or matches a shell probe such as `1.2.3;id` is refused at construction.
+
+## The catalog table
+
+`harness_releases` (migration `463a1b2c3d4e`) is keyed by `(harness, version)` and stores `published_at`, `source`, `first_seen_at`, `last_seen_at` and `withdrawn_at`. The sync upserts and never deletes. A release that is deprecated in the registry (a non-empty `deprecated` message; npm writes an empty one to undeprecate), or missing from a later registry body, gets `withdrawn_at` set once; a release that becomes live again has it cleared. Read helpers return the newest live releases, the newest live release, whether a version was ever cataloged (withdrawn or not), and the last successful sync time.
+
+## Refreshing it
+
+`services/api/scripts/sync_harness_releases.py` syncs every row from `registry.npmjs.org`, keeping only versions the row admits, which drops alpha, nightly, preview and per-platform builds. Each download is capped at 64 MB and 120 seconds in total, since HTTPX's own timeout is per read. Each harness syncs in its own transaction; an empty or failed listing, or one where an admitted version has non-object metadata, a non-string `deprecated` field, or no timezone-aware publish time, leaves that harness's rows untouched, and the script exits non-zero naming it. Overlapping syncs take a per-harness advisory lock, `last_seen_at` records when the applied body was fetched by the database clock, and a sync whose fetch began at or before the last applied one changes nothing; every catalog timestamp comes from the database clock. Nothing on the launch path waits for the sync. Where the scheduled run lives is not decided yet.

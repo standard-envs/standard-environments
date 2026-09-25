@@ -5,7 +5,6 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from ge_core.gcp_batch.manifest import MANIFEST_SCHEMA_LABEL
 from ge_core.gcp_batch.registry import (
     ImageResolveError,
     RegistryImageResolver,
@@ -15,6 +14,8 @@ from ge_core.gcp_batch.registry import (
 REF = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
 DIGEST = "sha256:" + "d" * 64
 CONFIG_DIGEST = "sha256:" + "c" * 64
+#: A label the runner image bakes (`ge_core.runner_contract`).
+LABEL = "ge.harbor.commit"
 
 
 def _resolver(handler, *, clock=None) -> RegistryImageResolver:
@@ -123,22 +124,22 @@ def _label_handler(labels: dict[str, str], *, calls: list[httpx.Request] | None 
     return handler
 
 
-async def test_manifest_schema_hash_for_reads_the_baked_label() -> None:
-    handler = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123", "other": "x"})
-    resolved = await _resolver(handler).manifest_schema_hash_for(REF)
+async def test_labels_for_reads_the_baked_label() -> None:
+    handler = _label_handler({LABEL: "abc123", "other": "x"})
+    resolved = (await _resolver(handler).labels_for(REF)).get(LABEL)
     assert resolved == "abc123"
 
 
-async def test_manifest_schema_hash_for_a_digest_reference_needs_no_head() -> None:
+async def test_labels_for_a_digest_reference_needs_no_head() -> None:
     calls: list[httpx.Request] = []
-    handler = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"}, calls=calls)
+    handler = _label_handler({LABEL: "abc123"}, calls=calls)
     digest_ref = f"us-east1-docker.pkg.dev/proj/ge/batch-runner@{DIGEST}"
-    resolved = await _resolver(handler).manifest_schema_hash_for(digest_ref)
+    resolved = (await _resolver(handler).labels_for(digest_ref)).get(LABEL)
     assert resolved == "abc123"
     assert all(c.method != "HEAD" for c in calls)
 
 
-async def test_manifest_schema_hash_for_follows_the_blob_redirect() -> None:
+async def test_labels_for_follows_the_blob_redirect() -> None:
     """Artifact Registry answers a config-blob GET with a 302 to a same-host
     download path (observed 2026-09-07); the label must survive the hop."""
 
@@ -153,20 +154,18 @@ async def test_manifest_schema_hash_for_follows_the_blob_redirect() -> None:
                 302, headers={"Location": "/artifacts-downloads/ns/proj/blob.json"}
             )
         if path == "/artifacts-downloads/ns/proj/blob.json":
-            return httpx.Response(
-                200, json={"config": {"Labels": {MANIFEST_SCHEMA_LABEL: "abc123"}}}
-            )
+            return httpx.Response(200, json={"config": {"Labels": {LABEL: "abc123"}}})
         raise AssertionError(f"unexpected request: {request.method} {path}")
 
-    assert await _resolver(handler).manifest_schema_hash_for(REF) == "abc123"
+    assert (await _resolver(handler).labels_for(REF)).get(LABEL) == "abc123"
 
 
-async def test_manifest_schema_hash_for_is_none_when_the_label_is_absent() -> None:
+async def test_labels_for_lacks_a_label_the_image_never_baked() -> None:
     handler = _label_handler({"other": "x"})
-    assert await _resolver(handler).manifest_schema_hash_for(REF) is None
+    assert (await _resolver(handler).labels_for(REF)).get(LABEL) is None
 
 
-async def test_manifest_schema_hash_for_selects_the_linux_amd64_platform() -> None:
+async def test_labels_for_selects_the_linux_amd64_platform() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.method == "HEAD":
@@ -191,26 +190,26 @@ async def test_manifest_schema_hash_for_selects_the_linux_amd64_platform() -> No
             return httpx.Response(200, json={"config": {"digest": CONFIG_DIGEST}})
         if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
             return httpx.Response(
-                200, json={"config": {"Labels": {MANIFEST_SCHEMA_LABEL: "amd64-hash"}}}
+                200, json={"config": {"Labels": {LABEL: "amd64-hash"}}}
             )
         raise AssertionError(f"unexpected request: {request.method} {path}")
 
-    assert await _resolver(handler).manifest_schema_hash_for(REF) == "amd64-hash"
+    assert (await _resolver(handler).labels_for(REF)).get(LABEL) == "amd64-hash"
 
 
-async def test_manifest_schema_hash_for_fails_open_on_an_unreadable_registry() -> None:
+async def test_labels_for_raises_on_an_unreadable_registry() -> None:
     def broken(request: httpx.Request) -> httpx.Response:
         if request.method == "HEAD":
             return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
         return httpx.Response(500)
 
     with pytest.raises(ImageResolveError, match="labels unreadable"):
-        await _resolver(broken).manifest_schema_hash_for(REF)
+        (await _resolver(broken).labels_for(REF)).get(LABEL)
 
 
 async def test_an_unreadable_registry_is_not_cached_as_an_unlabeled_image() -> None:
     """A transient blob failure must not disable the preflight for that digest."""
-    healthy = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"})
+    healthy = _label_handler({LABEL: "abc123"})
     failures = {"left": 1}
 
     def flaky(request: httpx.Request) -> httpx.Response:
@@ -221,49 +220,37 @@ async def test_an_unreadable_registry_is_not_cached_as_an_unlabeled_image() -> N
 
     resolver = _resolver(flaky)
     with pytest.raises(ImageResolveError):
-        await resolver.manifest_schema_hash_for(REF)
-    assert await resolver.manifest_schema_hash_for(REF) == "abc123"
+        (await resolver.labels_for(REF)).get(LABEL)
+    assert (await resolver.labels_for(REF)).get(LABEL) == "abc123"
 
 
-async def test_manifest_schema_hash_for_is_cached_per_digest() -> None:
+async def test_labels_for_is_cached_per_digest() -> None:
     calls: list[httpx.Request] = []
-    handler = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"}, calls=calls)
+    handler = _label_handler({LABEL: "abc123"}, calls=calls)
     resolver = _resolver(handler)
-    await resolver.manifest_schema_hash_for(REF)
-    await resolver.manifest_schema_hash_for(REF)
+    (await resolver.labels_for(REF)).get(LABEL)
+    (await resolver.labels_for(REF)).get(LABEL)
     manifest_gets = [c for c in calls if c.method == "GET"]
     assert len(manifest_gets) == 2  # one manifest GET + one blob GET, once only
 
 
 async def test_labels_for_returns_every_config_label() -> None:
-    """233a: `labels_for` reads the full dict, not just the schema hash."""
+    """233a: `labels_for` reads the full dict, not one label."""
     from ge_core.gcp_batch.manifest import BUILT_AT_LABEL, SOURCE_COMMIT_LABEL
 
     handler = _label_handler(
         {
-            MANIFEST_SCHEMA_LABEL: "abc123",
+            LABEL: "abc123",
             SOURCE_COMMIT_LABEL: "deadbeef",
             BUILT_AT_LABEL: "2026-09-09T00:00:00Z",
         }
     )
     labels = await _resolver(handler).labels_for(REF)
     assert labels == {
-        MANIFEST_SCHEMA_LABEL: "abc123",
+        LABEL: "abc123",
         SOURCE_COMMIT_LABEL: "deadbeef",
         BUILT_AT_LABEL: "2026-09-09T00:00:00Z",
     }
-
-
-async def test_labels_for_and_manifest_schema_hash_for_share_one_fetch() -> None:
-    """233a: both accessors read the same cached label dict per digest --
-    233a must not double the registry round trips 187 already pays."""
-    calls: list[httpx.Request] = []
-    handler = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"}, calls=calls)
-    resolver = _resolver(handler)
-    await resolver.manifest_schema_hash_for(REF)
-    await resolver.labels_for(REF)
-    manifest_gets = [c for c in calls if c.method == "GET"]
-    assert len(manifest_gets) == 2  # one manifest GET + one blob GET, once only
 
 
 async def test_an_oversized_image_config_is_unreadable_not_buffered() -> None:
@@ -286,7 +273,7 @@ async def test_an_oversized_image_config_is_unreadable_not_buffered() -> None:
         raise AssertionError(f"unexpected request: {request.method} {path}")
 
     with pytest.raises(ImageResolveError, match="labels unreadable"):
-        await _resolver(handler).manifest_schema_hash_for(REF)
+        (await _resolver(handler).labels_for(REF)).get(LABEL)
 
 
 async def test_a_token_refresh_failure_reads_as_unreadable_not_a_crash() -> None:
@@ -299,7 +286,7 @@ async def test_a_token_refresh_failure_reads_as_unreadable_not_a_crash() -> None
     digest_ref = f"us-east1-docker.pkg.dev/proj/ge/batch-runner@{DIGEST}"
     resolver = RegistryImageResolver(token=broken_token)
     with pytest.raises(ImageResolveError, match="labels unreadable"):
-        await resolver.manifest_schema_hash_for(digest_ref)
+        (await resolver.labels_for(digest_ref)).get(LABEL)
 
 
 async def test_a_token_failure_during_tag_resolution_is_an_image_resolve_error() -> (

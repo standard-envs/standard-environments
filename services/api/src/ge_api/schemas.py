@@ -840,7 +840,6 @@ class RunGroupLaneRead(BaseModel):
     supports_parallelism: bool
     accepts_drafts: bool
     sizes_boot_disk: bool = False
-    rebuild_required: bool = False
     ready: bool
     reason: str | None = None
 
@@ -1004,9 +1003,6 @@ class RunGroupRead(BaseModel):
     harbor_aggregates: list[RunGroupHarborAggregateRead]
     #: Null when the group's placement decision has a full fit, or none yet (180).
     quota_paced: RunGroupQuotaPacedRead | None = None
-    #: 233c-2b: set only when the launch queued a runner-image rebuild instead
-    #: of refusing; the child jobs stay queued until it succeeds.
-    notice: str | None = None
 
 
 class OperatorRetryReason(StrEnum):

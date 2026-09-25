@@ -94,6 +94,7 @@ from ge_api.db.tables.harbor import (
     TrialAnalysis,
     TrialReward,
 )
+from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
     Contributor,
     ContributorDomain,
@@ -147,7 +148,6 @@ from ge_api.db.tables.run_groups import (
     RunGroupTask,
 )
 from ge_api.db.tables.run_purges import RunPurge, RunPurgeJobOutcome
-from ge_api.db.tables.runner_image_builds import RunnerImageBuild
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -217,6 +217,7 @@ __all__ = [
     "GateHistoryRung",
     "GateHistoryTrial",
     "GtGrade",
+    "HarnessReleaseRow",
     "Identity",
     "IdentityDeletion",
     "IdentityEventCursor",
@@ -249,7 +250,6 @@ __all__ = [
     "RelaySlot",
     "Review",
     "ReviewComment",
-    "RunnerImageBuild",
     "RunGroup",
     "RunGroupAttemptCurrentExecution",
     "RunGroupAttemptExecution",

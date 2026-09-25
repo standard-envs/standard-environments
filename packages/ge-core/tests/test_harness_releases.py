@@ -1,0 +1,124 @@
+"""Harness release rows, re-derived from the pinned Harbor installers they describe."""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+from typing import Any
+
+import pytest
+from harbor.agents.factory import AgentFactory
+from harbor.models.agent.name import AgentName
+
+from ge_core.harbor.harness_releases import (
+    HARNESS_RELEASES,
+    HarnessRelease,
+    ReleaseSource,
+    harness_release,
+)
+
+#: Pinned installers whose ``install()`` never reads the requested version.
+_IGNORES_VERSION = ("antigravity-cli", "aider", "cursor-cli")
+_UNSAFE = ("1.2.3;id", "$(id)", "1.2.3 && id", "1.2.3\nid", "`id`", "1.2.3|sh")
+
+
+def _agent_class(harness: str) -> Any:
+    module_path, _, name = AgentFactory._AGENT_MAP[AgentName(harness)].partition(":")
+    return getattr(importlib.import_module(module_path), name)
+
+
+def _row(**overrides: object) -> HarnessRelease:
+    fields: dict[str, object] = {
+        "harness": "claude-code",
+        "version_kwarg": "version",
+        "source": ReleaseSource.NPM,
+        "package": "@anthropic-ai/claude-code",
+        "version_shape": r"^\d+\.\d+\.\d+$",
+        "self_reports_version": True,
+    }
+    return HarnessRelease(**{**fields, **overrides})  # type: ignore[arg-type]
+
+
+def test_the_first_rows_are_the_three_npm_harnesses() -> None:
+    assert set(HARNESS_RELEASES) == {"claude-code", "codex", "gemini-cli"}
+    assert {row.package for row in HARNESS_RELEASES.values()} == {
+        "@anthropic-ai/claude-code",
+        "@openai/codex",
+        "@google/gemini-cli",
+    }
+
+
+@pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
+def test_each_row_names_a_pinned_harbor_agent(harness: str) -> None:
+    assert AgentName(harness) in AgentFactory._AGENT_MAP
+
+
+@pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
+def test_each_installer_reads_its_version_kwarg_and_installs_the_package(
+    harness: str,
+) -> None:
+    row = HARNESS_RELEASES[harness]
+    agent = _agent_class(harness)
+    assert row.version_kwarg in inspect.signature(agent.__init__).parameters or (
+        row.version_kwarg == "version"
+    )
+    install = inspect.getsource(agent.install)
+    assert f"self._{row.version_kwarg}" in install
+    assert row.package in install
+
+
+@pytest.mark.parametrize("harness", _IGNORES_VERSION)
+def test_an_installer_that_ignores_the_version_has_no_row(harness: str) -> None:
+    assert "self._version" not in inspect.getsource(_agent_class(harness).install)
+    assert harness_release(harness) is None
+
+
+@pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
+def test_self_reports_version_matches_the_trajectory_builder(harness: str) -> None:
+    # An ATIF agent built from ``self.version()`` echoes the request back.
+    module = inspect.getmodule(_agent_class(harness))
+    echoes = "version=self.version()" in inspect.getsource(module)  # type: ignore[arg-type]
+    assert HARNESS_RELEASES[harness].self_reports_version is not echoes
+
+
+def test_gemini_cannot_self_report_but_claude_and_codex_can() -> None:
+    assert HARNESS_RELEASES["claude-code"].self_reports_version
+    assert HARNESS_RELEASES["codex"].self_reports_version
+    assert not HARNESS_RELEASES["gemini-cli"].self_reports_version
+
+
+def test_lookup() -> None:
+    assert harness_release("claude-code") is HARNESS_RELEASES["claude-code"]
+    assert harness_release("antigravity-cli") is None
+
+
+@pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
+@pytest.mark.parametrize("value", _UNSAFE)
+def test_no_row_admits_a_shell_metacharacter(harness: str, value: str) -> None:
+    assert not HARNESS_RELEASES[harness].admits(value)
+
+
+@pytest.mark.parametrize("value", ["2.1.280", "0.156.1", "0.60.0"])
+def test_a_plain_release_is_admitted(value: str) -> None:
+    assert _row().admits(value)
+
+
+@pytest.mark.parametrize("value", ["", "2.1", "v2.1.280", "2.1.280-beta", " 2.1.280"])
+def test_the_npm_shape_refuses_anything_but_a_stable_release(value: str) -> None:
+    assert not _row().admits(value)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"version_kwarg": ""}, "kwarg"),
+        ({"version_shape": r"\d+\.\d+\.\d+"}, "anchored"),
+        ({"version_shape": r"^\d+\.\d+\.\d+"}, "anchored"),
+        ({"version_shape": r"^(\d+$"}, "compile"),
+        ({"version_shape": r"^.*$"}, "unsafe"),
+        ({"package": ""}, "package"),
+    ],
+)
+def test_a_malformed_row_is_refused(overrides: dict[str, object], reason: str) -> None:
+    with pytest.raises(ValueError, match=reason):
+        _row(**overrides)

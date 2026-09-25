@@ -158,25 +158,17 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
   --repository aws-batch-runner --image-version awsbatch-<sha>
 ```
 
-426 (was 233c): the runner contract is the manifest schema plus the Harbor
-commit. Readiness derives the image's contract from its `ge.manifest_schema` and
-`ge.harbor.commit` labels (`image_contract_digest`) and compares it with the
-worker's `runner_contract_digest()` (`GcpBatchRunner.contract_reason()`,
-`AwsBatchRunner.contract_reasons()`), never at launch. Source edits that leave
-the boundary alone never flip a lane to `rebuild_required`. The digest needs no
-checkout: a deployed wheel computes it from its own process. `GE_RUNNER_CONTRACT`
-remains only as an override and must carry a digest in this derived format;
-setting it to a commit or an old-format digest forces false mismatches.
+2026-09-23: the runner image carries only the toolchain and each job ships the
+worker's ge-core wheels (`ge_core.runner_code`); see
+[runner code per job](../../okf/runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23).
+The contract is the Harbor commit, the ge-core requirements digest and the
+bootstrap digest (`ge.harbor.commit`, `ge.requirements`, `ge.bootstrap`), compared
+at readiness (`AwsBatchRunner.contract_reasons()`) and in `ensure_ready()` before
+any launch. It needs the worker's checkout to read the lock; `GE_RUNNER_CONTRACT`
+remains an override in the same derived format. The 426 contract (manifest schema
+plus Harbor commit) and the rebuild queue below are history.
 
-2026-09-10: the current recovery flow supersedes the launch-only trigger below.
-The worker detects incompatible images automatically, builds the provider's target
-on Beast from a clean committed snapshot, verifies the published image, and adopts
-its digest without editing environment settings. Builds and admission are keyed by
-provider plus contract. See [automatic recovery](../../okf/runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
-for migration, retry and operational details. The former launch-only design follows
-as historical context.
-
-233c-2: build on demand. When a launch (233c-2b, follow-on PR) finds the
+233c-2 (removed 2026-09-23): build on demand. When a launch (233c-2b, follow-on PR) finds the
 target lane behind-contract, the API enqueues one `runner_image_builds` row
 keyed by the wanted digest (`ge_api.services.runner_image_builds`); a second
 request for the same digest joins it via a partial unique index, never a
@@ -465,13 +457,9 @@ regardless of the estate's actual `home_region` setting. `admit()` now passes
 `home_region=self.settings.home_region` through explicitly.
 
 `ensure_ready()` never checked the runner image's baked `ge.manifest_schema`
-label the way the GCP lane checks before launch. New
-`ge_core.aws_batch.image_schema.check_manifest_schema` reads the label via
-ECR's `batch_get_image` + `get_download_url_for_layer` (no bearer-token dance
-needed: AWS hands back a presigned S3 URL for the config blob) and refuses a
-genuinely mismatched image; a missing label or an unreadable registry response
-is treated leniently, matching the GCP lane's pre-187 fallback. `ensure_ready()`
-checks the home region's runner image once per runner instance.
+label the way the GCP lane checks before launch. A schema check was added here
+and later replaced (2026-09-23) by the toolchain contract; the label read that
+remains is `ge_core.aws_batch.image_schema.read_runner_image_labels`.
 
 `admit()` fanned out one `regional_capacity()` call per region per
 resource-shape group with no bound, so many concurrent groups (heterogeneous

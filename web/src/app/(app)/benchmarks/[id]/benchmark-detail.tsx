@@ -440,9 +440,9 @@ function BenchmarkDetailForDataset({
         <div
           className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
           role="group"
-          aria-label="Categories"
+          aria-label="Capabilities"
         >
-          <span className="section-label mr-1">Category</span>
+          <span className="section-label mr-1">Capability</span>
           <button type="button" onClick={() => filter({ category: "" })}>
             <Chip tone={category === "" ? "accent" : "neutral"}>
               all · {categories.data?.total ?? "—"}
@@ -529,7 +529,7 @@ function BenchmarkDetailForDataset({
           >
             <thead>
               <tr className="border-b border-border-soft text-left">
-                {["Task", "Domain", "Category", "Graded runs", "Difficulty", "Apps", "Digest", ""].map(
+                {["Task", "Domain", "Capability", "Graded runs", "Difficulty", "Apps", "Digest", ""].map(
                   (heading, index) => (
                     <th
                       key={heading || `actions-${index}`}

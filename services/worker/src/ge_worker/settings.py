@@ -97,10 +97,6 @@ class WorkerSettings(BaseSettings):
     #: Tasks whose runtime facts are indexed per reconcile pass; 0 disables (166).
     runtime_index_batch: int = Field(default=64, ge=0, le=1000)
 
-    #: 233c-2 review finding 6: which `RUNNER_IMAGE_BUILD_EXECUTORS` rows this
-    #: pool can run -- a worker with no SSH path to beast never claims one.
-    runner_image_build_executors: list[str] = ["beast_ssh"]
-
     log_level: str = "INFO"
 
 

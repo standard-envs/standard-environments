@@ -46,7 +46,6 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     RunGroupPlacementDecision,
-    RunnerImageBuild,
     Task,
 )
 from ge_api.services.job_env import build_job_env
@@ -68,19 +67,6 @@ def claim_readiness_conditions(now: datetime) -> list[Any]:
         JobSubmission.available_at <= now,
         JobSubmission.cancel_requested_at.is_(None),
         JobSubmission.terminal_status.is_(None),
-        # 233c-2b: a job stamped with the wanted contract digest waits for
-        # that rebuild to succeed; a NULL digest is unaffected.
-        sa.or_(
-            JobSubmission.runner_contract_digest.is_(None),
-            sa.select(RunnerImageBuild.id)
-            .where(
-                RunnerImageBuild.contract_digest
-                == JobSubmission.runner_contract_digest,
-                RunnerImageBuild.provider == JobSubmission.environment,
-                RunnerImageBuild.status == RunStatus.SUCCEEDED,
-            )
-            .exists(),
-        ),
     ]
 
 

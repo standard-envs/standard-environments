@@ -1,12 +1,14 @@
-"""Build and push the GCP Batch runner image, pinned by digest (ticket 121).
+"""Build and push the batch runner image, pinned by digest (ticket 121).
 
-Stages three wheels into the build context -- `harbor` and `harbor-rewardkit`
-from the exactly pinned private fork commit, `ge-core` from this checkout --
-plus a `requirements.txt` exported from `uv.lock` for everything else. The
-Dockerfile installs the requirements, then the wheels with `--no-deps`, so no
-version is named twice (the 138.D lesson). Prints the `:main` tag to put in
-`GE_GCPBATCH__RUNNER_IMAGE` (a tag, never a digest -- ruling 2026-09-03) and
-the pushed digest for the boot-image bake.
+Stages the toolchain into the build context: `harbor` and `harbor-rewardkit`
+wheels from the exactly pinned private fork commit, a `requirements.txt`
+exported from `uv.lock` for ge-core's dependencies, and the bootstrap. The
+runner targets carry no ge-core: each job ships its own (`ge_core.runner_code`).
+Only `catalogsync`, a Cloud Run Job, also stages ge-core wheels from this
+checkout. The Dockerfile installs the requirements, then the wheels with
+`--no-deps`, so no version is named twice (the 138.D lesson). Prints the `:main`
+tag to put in `GE_GCPBATCH__RUNNER_IMAGE` (a tag, never a digest -- ruling
+2026-09-03) and the pushed digest for the boot-image bake.
 
     uv run python scripts/build_batch_runner_image.py --registry <host>/<proj>/ge
     uv run python scripts/build_batch_runner_image.py --print
@@ -25,14 +27,23 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ge_core.gcp_batch.manifest import manifest_schema_hash
+from ge_core import runner_bootstrap
 from ge_core.harbor.pin import HarborPin
-from ge_core.runner_contract import runner_contract_digest
+from ge_core.runner_code import (
+    build_wheels,
+    export_requirements,
+    requirements_digest,
+    uv_export,
+    workspace_members,
+)
+from ge_core.runner_contract import bootstrap_ingredient
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GE_CORE = REPO_ROOT / "packages" / "ge-core"
 DOCKERFILE = REPO_ROOT / "images" / "batch-runner" / "Dockerfile"
 STAGE_DIR = REPO_ROOT / ".ge-data" / "batch-runner-stage"
+#: Only this target bakes ge-core; the runner targets install it per job.
+CODE_PROVIDERS = frozenset({"catalogsync"})
 DEFAULT_IMAGE_VERSION = "main"
 DEFAULT_REPOSITORY = "batch-runner"
 
@@ -75,36 +86,35 @@ class BuildInputs:
     harbor_commit: str
     harbor_wheel: str
     rewardkit_wheel: str
-    ge_core_wheel: str
-    #: 187: baked as OCI labels so a worker can preflight-refuse a stale image.
-    manifest_schema: str
-    ge_core_version: str
+    #: The contract ingredients (`ge_core.runner_contract`), baked as OCI labels.
+    requirements: str
+    bootstrap: str
     #: 233a: baked as OCI labels for provenance surfacing (never a refusal).
     source_commit: str
     source_branch: str
     built_at: str
-    #: 233c: `runner_contract_digest()` of this checkout, baked alongside them.
-    runner_contract: str
     tag: str
     provider: str = "gcpbatch"
-    #: Wheels of the workspace members ge-core depends on (`ge-cloud-run-identity`
-    #: since #357): pip cannot install `-e ./packages/...` inside the build.
+    #: Set only for `CODE_PROVIDERS`: ge-core and the workspace members it
+    #: depends on, since pip cannot install `-e ./packages/...` in the build.
+    ge_core_wheel: str = ""
     workspace_wheels: tuple[str, ...] = ()
 
     def build_args(self) -> dict[str, str]:
-        return {
+        args = {
             "HARBOR_WHEEL": self.harbor_wheel,
             "REWARDKIT_WHEEL": self.rewardkit_wheel,
-            "GE_CORE_WHEEL": self.ge_core_wheel,
-            "GE_WORKSPACE_WHEELS": " ".join(self.workspace_wheels),
             "HARBOR_COMMIT": self.harbor_commit,
-            "GE_MANIFEST_SCHEMA": self.manifest_schema,
-            "GE_CORE_VERSION": self.ge_core_version,
+            "GE_REQUIREMENTS": self.requirements,
+            "GE_BOOTSTRAP": self.bootstrap,
             "GE_SOURCE_COMMIT": self.source_commit,
             "GE_SOURCE_BRANCH": self.source_branch,
             "GE_BUILT_AT": self.built_at,
-            "GE_RUNNER_CONTRACT": self.runner_contract,
         }
+        if self.ge_core_wheel:
+            args["GE_CORE_WHEEL"] = self.ge_core_wheel
+            args["GE_WORKSPACE_WHEELS"] = " ".join(self.workspace_wheels)
+        return args
 
     def docker_command(
         self, *, push: bool, context: Path, metadata_file: Path | None = None
@@ -146,75 +156,12 @@ def declared_harbor_spec() -> str:
     raise PinMismatch("ge-core declares no harbor dependency")
 
 
-def ge_core_version() -> str:
-    import tomllib
-
-    data = tomllib.loads((GE_CORE / "pyproject.toml").read_text())
-    return str(data["project"]["version"])
-
-
-#: What ge-core needs at runtime, from `uv.lock`; harbor and rewardkit travel as
-#: wheels from the pinned fork commit, so they are never named here.
-REQUIREMENTS_EXPORT_ARGS: tuple[str, ...] = (
-    "export",
-    "--frozen",
-    "--no-hashes",
-    "--no-dev",
-    "--package",
-    "ge-core",
-    "--no-emit-package",
-    "harbor",
-    "--no-emit-package",
-    "harbor-rewardkit",
-)
-
-
-def _uv_export(*extra: str) -> str:
-    return subprocess.run(
-        ["uv", *REQUIREMENTS_EXPORT_ARGS, *extra],
-        cwd=REPO_ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-
-
-def workspace_members(export_text: str) -> list[str]:
-    """Repo-relative paths of the editable (`-e ./...`) members in an export."""
-    members: list[str] = []
-    for raw in export_text.splitlines():
-        line = raw.strip()
-        if not line.startswith("-e "):
-            continue
-        path = line[3:].strip()
-        if not path.startswith("./"):
-            raise PinMismatch(f"unexpected editable requirement: {line!r}")
-        members.append(path[2:])
-    return members
-
-
-def export_workspace_members() -> list[str]:
-    """Workspace members ge-core depends on, other than ge-core itself."""
-    return workspace_members(_uv_export("--no-emit-project"))
-
-
-def export_requirements() -> str:
-    """`requirements.txt` for the image: every workspace member left out, since
-    each one is staged as a wheel and installed with `--no-deps`."""
-    return _uv_export("--no-emit-workspace")
-
-
-def _wheel_key(project_dir: Path) -> str:
-    import re
-    import tomllib
-
-    name = tomllib.loads((project_dir / "pyproject.toml").read_text())["project"][
-        "name"
-    ]
-    return re.sub(r"[-_.]+", "_", str(name)).lower()
-
-
-def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInputs:
+def stage(
+    stage_dir: Path = STAGE_DIR,
+    *,
+    provider: str = "gcpbatch",
+    allow_dirty: bool = False,
+) -> BuildInputs:
     _refuse_if_dirty(allow_dirty=allow_dirty)
     pin = HarborPin.parse(declared_harbor_spec(), distribution="harbor")
     if pin.kind != "git" or pin.commit is None or pin.url is None:
@@ -223,7 +170,8 @@ def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInp
         raise PinMismatch("git and uv must be on PATH")
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
-    stage_dir.mkdir(parents=True)
+    toolchain = stage_dir / "toolchain"
+    toolchain.mkdir(parents=True)
 
     with tempfile.TemporaryDirectory(prefix="ge-harbor-") as scratch:
         checkout = Path(scratch) / "fork"
@@ -251,41 +199,56 @@ def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInp
             raise PinMismatch(f"{pin.url} resolved to {head}, not {pin.commit}")
         for source in (checkout, checkout / "packages" / "rewardkit"):
             subprocess.run(
-                ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage_dir)],
+                ["uv", "build", "--quiet", "--wheel", "--out-dir", str(toolchain)],
                 cwd=source,
                 check=True,
             )
-    members = export_workspace_members()
-    for project in (GE_CORE, *(REPO_ROOT / rel for rel in members)):
-        subprocess.run(
-            ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage_dir)],
-            cwd=project,
-            check=True,
-        )
-    (stage_dir / "requirements.txt").write_text(export_requirements())
+    requirements = export_requirements(REPO_ROOT)
+    (toolchain / "requirements.txt").write_text(requirements)
+    shutil.copy2(runner_bootstrap.__file__, toolchain / "runner_bootstrap.py")
 
-    wheels = {w.name.split("-", 1)[0]: w.name for w in stage_dir.glob("*.whl")}
+    wheels = {w.name.split("-", 1)[0]: w.name for w in toolchain.glob("*.whl")}
+    code: dict[str, str] = {}
+    if provider in CODE_PROVIDERS:
+        code_dir = stage_dir / "code"
+        code_dir.mkdir()
+        code = {
+            w.filename.split("-", 1)[0]: w.filename
+            for w in build_wheels(REPO_ROOT, code_dir)
+        }
     try:
-        workspace_wheels = tuple(
-            wheels[_wheel_key(REPO_ROOT / rel)] for rel in sorted(members)
-        )
+        members = workspace_members(uv_export(REPO_ROOT, "--no-emit-project"))
         return BuildInputs(
             harbor_url=pin.url,
             harbor_commit=pin.commit,
             harbor_wheel=wheels["harbor"],
             rewardkit_wheel=wheels["harbor_rewardkit"],
-            ge_core_wheel=wheels["ge_core"],
-            manifest_schema=manifest_schema_hash(),
-            ge_core_version=ge_core_version(),
+            requirements=requirements_digest(requirements),
+            bootstrap=bootstrap_ingredient(),
             source_commit=_current_source_commit(),
             source_branch=_current_source_branch(),
             built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            runner_contract=runner_contract_digest(),
             tag="",
-            workspace_wheels=workspace_wheels,
+            provider=provider,
+            ge_core_wheel=code["ge_core"] if code else "",
+            workspace_wheels=tuple(
+                code[_wheel_key(REPO_ROOT / rel)] for rel in sorted(members)
+            )
+            if code
+            else (),
         )
     except KeyError as exc:
-        raise PinMismatch(f"staged wheels {sorted(wheels)} lack {exc}") from exc
+        raise PinMismatch(f"staged wheels {sorted(wheels | code)} lack {exc}") from exc
+
+
+def _wheel_key(project_dir: Path) -> str:
+    import re
+    import tomllib
+
+    name = tomllib.loads((project_dir / "pyproject.toml").read_text())["project"][
+        "name"
+    ]
+    return re.sub(r"[-_.]+", "_", str(name)).lower()
 
 
 def digest_from_metadata(path: Path | None, tag: str) -> str | None:
@@ -342,8 +305,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
         return 0
-    inputs = stage(allow_dirty=args.allow_dirty)
-    inputs = BuildInputs(**{**inputs.__dict__, "tag": tag, "provider": args.provider})
+    inputs = stage(provider=args.provider, allow_dirty=args.allow_dirty)
+    inputs = BuildInputs(**{**inputs.__dict__, "tag": tag})
     # The context holds only the stage: a symlinked `.ge-data` (worktree stacks)
     # cannot be followed by Docker, and the repo's blobs must never be sent.
     push = not args.no_push
