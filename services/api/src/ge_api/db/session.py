@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -55,7 +55,7 @@ def _note_job_changes(session: Session, _context: Any) -> None:
     for row in (*session.new, *session.dirty):
         if not isinstance(row, JobSubmission):
             continue
-        state = row._sa_instance_state  # type: ignore[attr-defined]
+        state = inspect(row)
         if row in session.new or any(
             state.attrs[name].history.has_changes() for name in _WAKE_COLUMNS
         ):

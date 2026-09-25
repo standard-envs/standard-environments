@@ -26,7 +26,6 @@ _WAIT_REASONS = (
 )
 _NEEDS_WORKFLOW = (
     "orchestration = 'temporal' AND workflow_run_id IS NULL "
-    "AND terminal_status IS NULL "
     "AND status IN ('pending'::run_status, 'running'::run_status)"
 )
 
@@ -99,14 +98,30 @@ def downgrade() -> None:
         "UPDATE job_submissions SET sandbox_preflight_pending_at = now() "
         "WHERE wait_reason = 'sandbox_preflight'"
     )
-    # `submit_task_job` held on `images_workflow_id(task.org)`; NULL run polls latest.
+    # `submit_task_job` held on `images_workflow_id(org)` of the task or the draft
+    # (`jobs.publish_org`); a NULL run id polls the latest run.
+    held = (
+        "SELECT j.job_id, COALESCE(t.org, d.org) AS org FROM job_submissions AS j "
+        "LEFT JOIN tasks AS t ON t.task_id = j.task_id "
+        "LEFT JOIN draft_revision_runs AS r ON r.job_id = j.job_id "
+        "LEFT JOIN draft_revisions AS v ON v.revision_id = r.revision_id "
+        "LEFT JOIN task_drafts AS d ON d.draft_id = v.draft_id "
+        "WHERE j.wait_reason = 'image_publish'"
+    )
+    unresolved = op.get_bind().scalar(
+        sa.text(f"SELECT count(*) FROM ({held}) AS h WHERE h.org IS NULL")
+    )
+    if unresolved:
+        raise RuntimeError(
+            f"{unresolved} job(s) held on an image publish name no task or draft org; "
+            "the old worker would launch them unheld"
+        )
     op.execute(
         "UPDATE job_submissions AS j SET "
-        "pending_image_publish_workflow_id = 'dataset-images/plain/' || t.org, "
-        "pending_image_publish_dataset = t.org, "
+        "pending_image_publish_workflow_id = 'dataset-images/plain/' || h.org, "
+        "pending_image_publish_dataset = h.org, "
         "pending_image_publish_deadline_at = j.submitted_at + interval '45 minutes' "
-        "FROM tasks AS t WHERE t.task_id = j.task_id "
-        "AND j.wait_reason = 'image_publish'"
+        f"FROM ({held}) AS h WHERE h.job_id = j.job_id"
     )
     op.drop_index("ix_job_submissions_needs_workflow", table_name="job_submissions")
     op.drop_constraint(

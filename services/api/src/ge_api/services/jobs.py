@@ -210,6 +210,22 @@ class JobSubmissionRefused(RuntimeError):
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
 
+async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
+    """The org whose images a held job waits on: its task's, or its draft's."""
+    if job.task_id is not None:
+        return await session.scalar(
+            sa.select(Task.org).where(Task.task_id == job.task_id)
+        )
+    return await session.scalar(
+        sa.select(TaskDraft.org)
+        .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
+        .join(
+            DraftRevisionRun, DraftRevisionRun.revision_id == DraftRevision.revision_id
+        )
+        .where(DraftRevisionRun.job_id == job.job_id)
+    )
+
+
 async def pending_publish_hold(
     session: AsyncSession, source: JobSubmission
 ) -> dict[str, Any]:
@@ -219,9 +235,7 @@ async def pending_publish_hold(
         return {}
     from ge_api.services.temporal_control import images_workflow_id
 
-    org = await session.scalar(
-        sa.select(Task.org).where(Task.task_id == source.task_id)
-    )
+    org = await publish_org(session, source)
     return {
         "wait_reason": "image_publish",
         "last_error": (

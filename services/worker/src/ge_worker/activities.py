@@ -7,7 +7,7 @@ import contextlib
 import functools
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -184,7 +184,6 @@ class JobActivities:
                     .where(
                         JobSubmission.orchestration == "temporal",
                         JobSubmission.workflow_run_id.is_(None),
-                        JobSubmission.terminal_status.is_(None),
                         JobSubmission.status.in_(_ACTIVE),
                     )
                     .order_by(JobSubmission.submitted_at)
@@ -255,40 +254,51 @@ class JobActivities:
     # -- scheduled housekeeping -------------------------------------------------
 
     async def reconcile_orphans(self) -> int:
-        """Release rows whose workflow is gone, so the dispatcher restarts them."""
-        async with self._service.sessionmaker() as session:
-            owned = (
-                await session.execute(
-                    sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
-                    .where(
-                        JobSubmission.orchestration == "temporal",
-                        JobSubmission.workflow_run_id.is_not(None),
-                        JobSubmission.status.in_(_ACTIVE),
-                    )
-                    .limit(_PASS_LIMIT)
-                )
-            ).all()
-
-        async def release(row: sa.Row[tuple[UUID, str | None]]) -> bool:
-            job_id, run_id = row
-            if await self._workflow_running(job_id):
-                return False
+        """Release rows whose workflow is gone, so the dispatcher restarts them;
+        every owned row is checked, a page at a time."""
+        released = 0
+        after: UUID | None = None
+        while True:
             async with self._service.sessionmaker() as session:
-                result = await session.execute(
+                owned = (
+                    await session.execute(
+                        sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
+                        .where(
+                            JobSubmission.orchestration == "temporal",
+                            JobSubmission.workflow_run_id.is_not(None),
+                            JobSubmission.status.in_(_ACTIVE),
+                            *(() if after is None else (JobSubmission.job_id > after,)),
+                        )
+                        .order_by(JobSubmission.job_id)
+                        .limit(_PASS_LIMIT)
+                    )
+                ).all()
+            if not owned:
+                return released
+            released += await _fan_out(owned, self._release_orphan)
+            after = owned[-1][0]
+
+    async def _release_orphan(self, row: sa.Row[tuple[UUID, str | None]]) -> bool:
+        job_id, run_id = row
+        if await self._workflow_running(job_id):
+            return False
+        async with self._service.sessionmaker() as session:
+            result = cast(
+                sa.CursorResult[Any],
+                await session.execute(
                     sa.update(JobSubmission)
                     .where(
                         JobSubmission.job_id == job_id,
                         JobSubmission.workflow_run_id == run_id,
                     )
                     .values(workflow_run_id=None)
-                )
-                await session.commit()
-            if not result.rowcount:  # type: ignore[attr-defined]
-                return False
-            logger.warning("job %s had no running workflow; released", job_id)
-            return True
-
-        return await _fan_out(owned, release)
+                ),
+            )
+            await session.commit()
+        if not result.rowcount:
+            return False
+        logger.warning("job %s had no running workflow; released", job_id)
+        return True
 
     @activity.defn(name="housekeeping")
     @boundary
@@ -327,24 +337,11 @@ class JobActivities:
         ]
 
 
-#: Activities every job's queue serves; the rest run on the control queue.
-JOB_ACTIVITY_NAMES = frozenset(
-    {
-        "job_bind",
-        "job_state",
-        "job_mark_waiting",
-        "job_prepare",
-        "job_launch",
-        "job_recover_launch",
-        "job_poll",
-        "job_terminalize",
-        "job_cancel",
-        "job_finish",
-    }
-)
+#: Activities every job's queue serves are named `job_*`; the rest run on control.
+JOB_ACTIVITY_PREFIX = "job_"
 
 __all__ = [
-    "JOB_ACTIVITY_NAMES",
+    "JOB_ACTIVITY_PREFIX",
     "JobActivities",
     "boundary",
     "fail_fast",

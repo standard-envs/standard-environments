@@ -609,7 +609,7 @@ async def recover_run_group_results(
     )
     recovered: list[UUID] = []
     for source in sources:
-        # The worker's terminalization lane claims RUNNING rows with a terminal status.
+        # A job workflow terminalizes a RUNNING row that has a terminal status.
         source.status = RunStatus.RUNNING
         source.finished_at = None
         source.terminalization_attempts = 0

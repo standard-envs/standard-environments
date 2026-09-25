@@ -221,7 +221,7 @@ verifier image parity, and takes an instance lock per exclusive queue.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase: `job_prepare` looks at the dataset's images workflow
-(`images_workflow_id(<task org>)`, its latest run) every 10 seconds. Still
+(`images_workflow_id(<org>)` of the task or draft, its latest run) every 10 seconds. Still
 running keeps the job waiting. A finished publish remaps the job's images, and the job then waits for capacity. A
 failed publish fails the job with the activity's own cause, unless that cause is
 retryable (`CONNECTIVITY_ERRORS`, ticket 458); then the publish is started again
@@ -328,12 +328,12 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
 Cutover is one stop-and-adopt with no period where both engines run.
 1. SIGTERM the old worker (Harbor children and Batch VMs keep running).
 2. Apply migration `0a0bcd627c72`.
-3. Start the new worker. The dispatcher starts `job-<id>` for every non-terminal
-   `temporal` row and each enters at its row's phase.
-4. Check that every non-terminal `temporal` row has an owner:
+3. Start the new worker. The dispatcher starts `job-<id>` for every pending or
+   running `temporal` row, a terminal status kept or not, and each enters at its row's phase.
+4. Check that every pending or running `temporal` row has an owner:
    ```sql
    SELECT count(*) FROM job_submissions
-   WHERE orchestration = 'temporal' AND terminal_status IS NULL
+   WHERE orchestration = 'temporal'
      AND status IN ('pending', 'running') AND workflow_run_id IS NULL;
    ```
 
@@ -349,8 +349,8 @@ Rollback:
    ```
    The old `resume()` adopts RUNNING rows that have a handle; PENDING rows follow
    the old lanes. The downgrade rebuilds a waiting job's
-   `pending_image_publish_*` hold from its task's org, so the old worker keeps
-   gating it.
+   `pending_image_publish_*` hold from its task's or draft's org, so the old
+   worker keeps gating it, and refuses when a held row has neither.
 
 Both were rehearsed on a disposable copy of `ge-dev-pg` against the hosted
 server on 2026-09-25 (the PR carries the transcript).

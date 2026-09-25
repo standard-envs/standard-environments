@@ -100,6 +100,7 @@ from ge_api.services.jobs import (
     bounded_tree_digest,
     prepare_grading_retry,
     prepare_task_job,
+    publish_org,
     shipped_regrade_root,
 )
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
@@ -550,7 +551,6 @@ class JobService:
             ):
                 runner.registry_credentials.lock = RegistryRefreshLock(sessionmaker)
         self._trial_watcher = trial_watcher or TrialWatcher()
-        self._last_reconcile_at: float | None = None
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
         #: 422: built lazily, one client for every held job's poll.
@@ -1807,7 +1807,8 @@ class JobService:
                 failure_retryable=False,
             )
             return
-        job.wait_reason = "capacity"
+        # Cleared, not "capacity": only the ADMIT step (`mark_waiting`) admits.
+        job.wait_reason = None
         job.last_error = None
         await session.flush()
 
@@ -1823,7 +1824,7 @@ class JobService:
     ) -> float | None:
         """One look at 422's wait: start or join the dataset's images workflow;
         seconds until the next look, or None once the job no longer waits."""
-        dataset = await store.task_org(session, job)
+        dataset = await publish_org(session, job)
         if dataset is None:
             await store.fail_pending(
                 session,
@@ -1938,7 +1939,7 @@ class JobService:
                     registry_reference=registry,
                 )
             )
-        job.wait_reason = "capacity"
+        job.wait_reason = None
         job.last_error = None
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
@@ -2329,7 +2330,7 @@ class JobService:
             # terminal result through the ordinary ingest path.
             try:
                 current = await self._runner_status(job, rehydrated or handle)
-            except Exception as exc:  # noqa: BLE001 -- retry under the lease
+            except Exception as exc:  # noqa: BLE001 -- the job's workflow runs the step again
                 logger.exception(
                     "terminal status check failed during cancellation for %s",
                     job.job_id,
@@ -2361,7 +2362,7 @@ class JobService:
         ):
             try:
                 cancelled = await self._runner_cancel(job, handle)
-            except Exception as exc:  # noqa: BLE001 -- retry under the lease
+            except Exception as exc:  # noqa: BLE001 -- the job's workflow runs the step again
                 logger.exception("cancellation failed for job %s", job.job_id)
                 await session.flush()
                 return PollOutcome(
@@ -4045,7 +4046,8 @@ class JobService:
                 await session.commit()
                 return
             job.status = RunStatus.RUNNING
-            job.wait_reason = None
+            if job.wait_reason not in PREPARE_WAIT_REASONS:
+                job.wait_reason = None
             job.cancellation_started_at = job.cancellation_started_at or datetime.now(
                 UTC
             )

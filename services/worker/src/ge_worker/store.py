@@ -332,9 +332,9 @@ async def fail_pending(
     failure_retryable: bool,
     failure_stage: str = "agent",
 ) -> None:
-    """Fail a PENDING job before admission; no attempt was charged, so none moves."""
+    """Fail a PENDING job before admission; no attempt was charged, so none moves.
+    Its hold stays, so a replacement (`pending_publish_hold`) is held too."""
     job.status = RunStatus.FAILED
-    job.wait_reason = None
     job.last_error = error
     job.failure_stage, job.failure_reason, job.failure_retryable = _failure_metadata(
         job,

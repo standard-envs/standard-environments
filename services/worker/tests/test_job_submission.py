@@ -517,6 +517,115 @@ async def test_an_unreachable_publish_is_looked_at_again_after_the_backoff(
     assert running is not None and running < outage
 
 
+async def test_a_resolved_hold_is_admitted_only_after_its_workflow_sees_admit(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Only `mark_waiting` (the ADMIT step) makes a row admissible, so the workflow
+    reaches LAUNCH straight from ADMIT and launches instead of recovering."""
+    from ge_api.db.tables import EnvironmentImage
+    from ge_api.services.temporal_control import ImagesPublishStatus
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+    from ge_worker.testing import bind_all
+
+    session.add(
+        EnvironmentImage(
+            reference="python:3.12-slim",
+            repository="us-east1-docker.pkg.dev/p/ge/python",
+            tag="3.12-slim",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest="sha256:" + "a" * 64,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+
+    data_dir = tmp_path / "data-resolved"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    owner = (await bind_all(service))[job.job_id]
+
+    class Done:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(done=True, failed=False, error=None)
+
+    service._image_publish_client = Done()
+    assert await service.prepare(job.job_id, owner) is None
+    admitted_early = await service.admit()
+    await service.mark_waiting(job.job_id, owner)
+    admitted = await service.admit()
+
+    await session.refresh(job)
+    assert admitted_early == []
+    assert admitted == [job.job_id]
+    assert job.attempts == 1
+
+
+async def test_a_source_failed_on_its_publish_hands_its_hold_to_a_replacement(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """An operator rerun of an `image_publish_timeout` source must be held too, or
+    it launches with the source's unresolved local tags (422, 427)."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.services.jobs import pending_publish_hold
+    from ge_api.services.temporal_control import ImagesPublishStatus
+    from ge_worker.testing import bind_all
+
+    data_dir = tmp_path / "data-timeout"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    job.submitted_at = datetime.now(UTC) - timedelta(hours=1)
+    await session.commit()
+    owner = (await bind_all(service))[job.job_id]
+
+    class StillRunning:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(done=False, failed=False, error=None)
+
+    service._image_publish_client = StillRunning()
+    assert await service.prepare(job.job_id, owner) is None
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "image_publish_timeout"
+    hold = await pending_publish_hold(session, job)
+    assert hold["wait_reason"] == "image_publish"
+
+
+async def test_cancelling_a_held_job_keeps_its_hold_for_a_rerun(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from datetime import UTC, datetime
+
+    from ge_worker.testing import bind_all
+
+    data_dir = tmp_path / "data-cancel-held"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    owner = (await bind_all(service))[job.job_id]
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.commit()
+
+    await service.cancel(job.job_id, owner)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert job.wait_reason == "image_publish"
+
+
 def test_every_prepare_wait_reason_has_a_step() -> None:
     from ge_worker.phases import PREPARE_WAIT_REASONS
     from ge_worker.service import PREPARE_STEPS
@@ -3418,6 +3527,60 @@ async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence
         await authored_revision_run_status(session, revision, CONTRIBUTOR.user_id)
         is AuthoredRunStatus.COMPLETED
     )
+
+
+async def test_a_held_draft_run_waits_on_its_drafts_org_publish(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A draft row has no `task_id`; its org is the draft's, reached through
+    `draft_revision_runs`, as `pending_image_publish_dataset` used to carry it."""
+    from ge_api.services.temporal_control import ImagesPublishStatus
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, CONTRIBUTOR, org="authoring", name="held-draft"
+    )
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    assert revision is not None
+    data_dir = tmp_path / "draft-held"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job = await submit_task_job(
+        session,
+        DraftRunSubject(
+            task_id=None,
+            draft_id=draft.draft_id,
+            draft_revision_id=revision.revision_id,
+            archive_digest=revision.manifest_digest,
+            digest=revision.harbor_digest,
+            org=draft.org,
+        ),
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by=CONTRIBUTOR.user_id,
+        estimated_usd=0.0,
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "p", "region": "r"},
+        image_publish_workflow_id="dataset-images/plain/authoring",
+    )
+
+    class StillRunning:
+        polled: list[str] = []
+
+        async def poll_images(self, workflow_id, *, run_id=None):
+            self.polled.append(workflow_id)
+            return ImagesPublishStatus(done=False, failed=False, error=None)
+
+    fake = StillRunning()
+    service._image_publish_client = fake
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.wait_reason == "image_publish"
+    assert fake.polled == ["dataset-images/plain/authoring"]
 
 
 async def test_materialising_twice_is_a_no_op(

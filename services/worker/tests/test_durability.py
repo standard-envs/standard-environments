@@ -1255,9 +1255,8 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
     try:
         await asyncio.wait_for(runner.started.wait(), timeout=5)
         await asyncio.sleep(1.2)
-        # Generous bound: the first pass holds the runner until `release`, so
-        # a second admission pass completing proves the lock was released
-        # (CI flaked at 0.5s). Both reservations are held, so it admits none.
+        # A second admission pass completing proves the first released the lock
+        # (bound generous: CI flaked at 0.5s); both slots are held, so it admits none.
         assert await asyncio.wait_for(second.admit(), timeout=10) == []
         assert len(runner.submissions) == 0
     finally:
@@ -2444,6 +2443,70 @@ async def test_a_launch_that_lost_its_row_mid_submit_records_no_handle(
     assert job.status is RunStatus.RUNNING
 
 
+async def test_the_start_pass_restarts_a_recovered_result(
+    session, users, runner, worker_settings
+) -> None:
+    """`recover_run_group_results` leaves a row RUNNING with its terminal status kept
+    and no owner; the start pass is the only thing that gives it a workflow."""
+    from temporalio.testing import ActivityEnvironment
+
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job.status = RunStatus.RUNNING
+    job.terminal_status = RunStatus.SUCCEEDED
+    job.terminalization_attempts = 0
+    job.workflow_run_id = None
+    await session.commit()
+    started: list[str] = []
+
+    class Client:
+        async def start_workflow(self, workflow, request, *, id, **_) -> None:
+            started.append(id)
+
+    activities = JobActivities(service, Client(), TemporalSettings())  # type: ignore[arg-type]
+
+    assert await ActivityEnvironment().run(activities.start_workflows) == 1
+    assert started == [f"job-{job.job_id}"]
+
+
+async def test_orphan_reconcile_pages_through_every_owned_row(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from ge_core.config import TemporalSettings
+    from ge_worker import activities as activities_module
+    from ge_worker.activities import JobActivities
+    from ge_worker.testing import bind_all
+
+    service = make_service(session, runner, worker_settings)
+    for _ in range(3):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    owners = await bind_all(service)
+
+    class Gone:
+        async def describe(self) -> None:
+            raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
+
+    class Client:
+        def get_workflow_handle(self, workflow_id: str) -> Gone:
+            return Gone()
+
+    monkeypatch.setattr(activities_module, "_PASS_LIMIT", 1)
+    activities = JobActivities(service, Client(), TemporalSettings())  # type: ignore[arg-type]
+
+    assert await activities.reconcile_orphans() == len(owners)
+    rows = await session.scalars(
+        sa.select(JobSubmission.workflow_run_id).where(
+            JobSubmission.job_id.in_(list(owners))
+        )
+    )
+    assert set(rows) == {None}
+
+
 async def test_a_launch_holds_no_row_lock_across_submit(
     session, users, worker_settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2506,6 +2569,31 @@ async def test_a_launch_that_lost_its_row_before_submit_starts_nothing(
     assert runner.submissions == []
     assert job.external_ref is None
     assert job.workflow_run_id == "a-new-chain"
+
+
+async def test_a_chain_that_lost_the_row_neither_cancels_nor_terminalizes_it(
+    session, users, runner, worker_settings
+) -> None:
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    job.terminal_status = RunStatus.SUCCEEDED
+    await session.commit()
+    stale = job.workflow_run_id
+    assert stale is not None
+    await _another_chain_takes(session, job.job_id)
+    await session.commit()
+
+    await service.cancel(job.job_id, stale)
+    await service.terminalize(job.job_id, stale)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.cancellation_started_at is None
+    assert job.finished_at is None
+    assert runner.cancellations == []
 
 
 async def test_running_poll_refreshes_live_preview_with_job_scrubber(

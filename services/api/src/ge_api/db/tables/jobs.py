@@ -277,7 +277,6 @@ class JobSubmission(Base):
             "submitted_at",
             postgresql_where=sa.text(
                 "orchestration = 'temporal' AND workflow_run_id IS NULL "
-                "AND terminal_status IS NULL "
                 "AND status IN ('pending'::run_status, 'running'::run_status)"
             ),
         ),

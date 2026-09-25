@@ -421,3 +421,18 @@ async def test_a_pass_signals_rows_in_parallel_up_to_its_bound() -> None:
 
     assert await activities._wake([uuid4() for _ in range(FAN_OUT * 2)]) == FAN_OUT * 2
     assert peak == FAN_OUT
+
+
+def test_a_new_job_activity_is_served_on_the_job_queue_by_its_name() -> None:
+    from ge_worker.main import split_activities
+
+    @activity.defn(name="job_next_step")
+    async def next_step(step: JobStep) -> None: ...
+
+    @activity.defn(name="dispatch_next_pass")
+    async def next_pass() -> None: ...
+
+    job, control = split_activities([next_step, next_pass])
+
+    assert job == [next_step]
+    assert control == [next_pass]

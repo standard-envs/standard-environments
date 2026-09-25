@@ -13,7 +13,8 @@ import asyncio
 import contextlib
 import logging
 import signal
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
@@ -33,7 +34,7 @@ from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_worker.activities import (
-    JOB_ACTIVITY_NAMES,
+    JOB_ACTIVITY_PREFIX,
     JobActivities,
     fail_fast,
     fail_fast_causes,
@@ -152,6 +153,18 @@ def served_queues(
     return {scope: names[scope] for scope in settings.serves}
 
 
+def split_activities(
+    handlers: Sequence[Callable[..., Any]],
+) -> tuple[list[Callable[..., Any]], list[Callable[..., Any]]]:
+    """Job-queue activities (`job_*`) and control-queue activities, in order."""
+    job = [
+        fn
+        for fn in handlers
+        if (activity_name(fn) or "").startswith(JOB_ACTIVITY_PREFIX)
+    ]
+    return job, [fn for fn in handlers if fn not in job]
+
+
 def _worker(
     client: Client,
     scope: str,
@@ -159,21 +172,19 @@ def _worker(
     activities: JobActivities,
     settings: WorkerSettings,
 ) -> Worker:
-    handlers = activities.all()
+    job, control = split_activities(activities.all())
     if scope == "control":
         return Worker(
             client,
             task_queue=queue,
             workflows=[JobDispatcherWorkflow, HousekeepingWorkflow],
-            activities=[
-                fn for fn in handlers if activity_name(fn) not in JOB_ACTIVITY_NAMES
-            ],
+            activities=control,
         )
     return Worker(
         client,
         task_queue=queue,
         workflows=[JobWorkflow],
-        activities=[fn for fn in handlers if activity_name(fn) in JOB_ACTIVITY_NAMES],
+        activities=job,
         max_concurrent_activities=settings.max_concurrent_activities,
     )
 
