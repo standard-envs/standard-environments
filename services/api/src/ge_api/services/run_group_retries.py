@@ -52,6 +52,10 @@ from ge_api.services.jobs import (
     sandbox_preflight_hold,
     user_spend_cap_usd,
 )
+from ge_api.services.platform_spend import (
+    PLATFORM_SPEND_REFUSAL,
+    group_spends_platform,
+)
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -1382,6 +1386,7 @@ async def retry_run_group_failures(
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
+    may_spend_platform: bool = True,
 ) -> OperatorRetryResult:
     """Replace selected failed current slots under fresh operator authority.
 
@@ -1424,6 +1429,8 @@ async def retry_run_group_failures(
     )
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
+    if not may_spend_platform and await group_spends_platform(session, group_id):
+        raise RunGroupRefused(PLATFORM_SPEND_REFUSAL)
     existing = await session.scalar(
         sa.select(RunGroupOperatorRetryRequest).where(
             RunGroupOperatorRetryRequest.submitted_by == principal.user_id,

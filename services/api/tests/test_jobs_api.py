@@ -926,6 +926,94 @@ async def test_platform_gateway_freezes_the_resolved_channel_and_still_refuses_u
     )
 
 
+def _hosted(api_app) -> None:
+    """Outside `local` every identity is real, so the platform key is the owner's."""
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"environment_name": "dev-hosted"}
+        ),
+    )
+
+
+def _platform_gateway_app(api_app, tmp_path: Path) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="terminus-2")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _hosted(api_app)
+
+
+_PLATFORM_RUN = {
+    "targets": [
+        {"harness": "terminus-2", "provider_model_id": "deepseek/deepseek-chat"}
+    ],
+    "gateway": "litellm",
+}
+
+
+@pytest.mark.parametrize("user", ["dev-dev", "dev-contributor"])
+async def test_only_the_owner_spends_the_platform_key_when_identities_are_real(
+    client, api_app, session, task, tmp_path, user
+) -> None:
+    _platform_gateway_app(api_app, tmp_path)
+
+    refused = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), **_PLATFORM_RUN},
+        headers=as_user(user),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "your own provider credential" in refused.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobGatewayRoute))
+        == 0
+    )
+
+
+async def test_the_owner_spends_the_platform_key_when_identities_are_real(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _platform_gateway_app(api_app, tmp_path)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), **_PLATFORM_RUN},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None and route.funding_route == "platform"
+
+
+async def test_a_non_owner_launches_on_their_own_key_when_identities_are_real(
+    client, api_app, session, task, tmp_path
+) -> None:
+    credential = await _with_deepseek_byok(api_app, session, tmp_path)
+    _hosted(api_app)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "deepseek/deepseek-flash"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None and route.funding_route == "byo_api_key"
+
+
 async def test_platform_route_keeps_openrouters_deepseek_namespace(
     client, api_app, session, task, tmp_path
 ) -> None:

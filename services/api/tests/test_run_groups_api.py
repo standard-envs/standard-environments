@@ -2371,6 +2371,64 @@ async def test_operator_retry_rolls_back_a_partially_affordable_source(
     assert accepted.json()["created_count"] == 4
 
 
+async def test_a_dev_cannot_retry_a_group_that_spends_the_platform_key(
+    client, api_app, session, users
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-platform-funded"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    # The row PlatformGatewayIntent.route_row writes for a no-credential route.
+    session.add(
+        JobGatewayRoute(
+            job_id=source_id,
+            gateway_id="litellm-test",
+            key_alias=f"ge-job-{source_id}",
+            model="openrouter/deepseek/deepseek-chat",
+            secret_ref=f"litellm-test/ge-job-{source_id}",
+            funding_route="platform",
+        )
+    )
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "bundle_unavailable"
+    source.failure_retryable = True
+    await session.flush()
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"environment_name": "dev-hosted"}
+        ),
+    )
+
+    response = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-platform-funded-dev",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user("dev-dev"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "your own provider credential" in response.json()["detail"]
+    assert not await session.scalar(
+        sa.select(RunGroupOperatorRetryRequest).where(
+            RunGroupOperatorRetryRequest.idempotency_key
+            == "operator-retry-platform-funded-dev"
+        )
+    )
+
+
 async def test_operator_retry_conceals_another_principals_group(
     client, session, users
 ) -> None:

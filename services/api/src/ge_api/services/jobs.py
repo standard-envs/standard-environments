@@ -92,6 +92,7 @@ from ge_api.services.model_catalogs import (
     enumeration_credential,
     rejected_elsewhere,
 )
+from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, platform_funded
 from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
@@ -2449,6 +2450,7 @@ async def submit_task_job(
     sandbox_preflight_pending: bool = False,
     harness_versions: Mapping[str, str] | None = None,
     picked_harnesses: Collection[str] | None = None,
+    may_spend_platform: bool = True,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -2581,6 +2583,16 @@ async def submit_task_job(
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
         )
+    if (
+        not may_spend_platform
+        and gateway_intent is not None
+        and platform_funded(
+            "byo_api_key" if gateway_intent.credential_id else "platform",
+            gateway_intent.plan.gateway_model,
+            gateway_intent.judge_model,
+        )
+    ):
+        raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
     gateway_model = gateway_intent.plan.gateway_model if gateway_intent else None
     effective_agents = (
         list(dict.fromkeys(target.harness for target in normalized_targets))

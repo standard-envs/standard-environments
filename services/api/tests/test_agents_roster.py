@@ -1142,8 +1142,9 @@ async def test_a_model_past_the_roster_page_is_reachable_via_search(
     assert [item["provider_model_id"] for item in search.json()["items"]] == [target]
 
 
+@pytest.mark.parametrize("platform_funded_routes", [True, False])
 async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
-    session: AsyncSession,
+    session: AsyncSession, platform_funded_routes: bool
 ) -> None:
     """A proven gateway offers live OpenRouter and provider-tagged DB rows."""
     from ge_api.services.agents import list_agent_roster
@@ -1241,9 +1242,16 @@ async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
         harness_registry=registry,
         platform_gateway_available=True,
         platform_gateway_models=(registered,),
+        platform_funded_routes=platform_funded_routes,
     )
 
     goose = next(row for row in roster if row.name == "goose")
+    if not platform_funded_routes:
+        # Not the owner, and identities are real: the platform key is not offered.
+        assert goose.state != "available"
+        assert "owner" in (goose.reason or "")
+        assert all(route.funding_route != "platform" for route in goose.model_routes)
+        return
     assert goose.gateway_models is not None
     assert goose.gateway_models.state == "gateway_proven"
     assert goose.gateway_models.choices == [

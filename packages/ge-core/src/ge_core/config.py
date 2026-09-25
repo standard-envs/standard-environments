@@ -698,11 +698,16 @@ class Settings(BaseSettings):
                 "AWS Batch must be selected per job, not as the worker default"
             )
         if (
-            self.environment_name.casefold() != "local"
+            not self.is_local_environment
             and self.identity.backend is IdentityBackend.DEV_HEADER
         ):
             raise ValueError("dev_header identity is local-only")
         return self
+
+    @property
+    def is_local_environment(self) -> bool:
+        """The laptop stack, where every identity is a dev fixture of the owner's."""
+        return self.environment_name.casefold() == "local"
 
     @property
     def secrets_root(self) -> Path:

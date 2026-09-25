@@ -80,6 +80,7 @@ from ge_api.services.jobs import (
     retry_agent_job,
     submit_task_job,
 )
+from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
 from ge_api.services.visibility import visible_to
@@ -336,6 +337,7 @@ async def create_job(
             pending_image_publish_dataset=(
                 pending.dataset if pending is not None else None
             ),
+            may_spend_platform=may_spend_platform(principal, services.settings),
         )
     except SpendRefused as exc:
         raise HTTPException(

@@ -25,6 +25,7 @@ from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
 from ge_api.services.model_catalogs import single_provider_catalog
+from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.model_catalogs import rank_and_filter_models
@@ -118,6 +119,7 @@ async def list_agents(
             if services.settings.harness_versions_enabled
             else None
         ),
+        platform_funded_routes=may_spend_platform(principal, services.settings),
     )
     # Opt-in (ticket 236): a client that does not send the flag keeps every
     # list inline, so an older web build never reads an empty `models`.
