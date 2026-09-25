@@ -39,16 +39,20 @@ def test_kind(path: str) -> str | None:
     return None
 
 
-def read_manifest(path_file: Path) -> tuple[list[str], list[tuple[str, list[str]]]]:
+def read_manifest(
+    path_file: Path,
+) -> tuple[list[str], list[tuple[str, list[str]]], dict[str, str]]:
+    """Touched paths, per-revision groups, and each revision's merge base."""
     payload: Any = json.loads(path_file.read_text(encoding="utf-8"))
     if isinstance(payload, list):
         paths = list(
             dict.fromkeys(path for path in payload if isinstance(path, str) and path)
         )
-        return paths, []
+        return paths, [], {}
     if not isinstance(payload, dict) or payload.get("version") != 1:
         raise ValueError("unsupported touched-test manifest")
     grouped: dict[str, list[str]] = {}
+    bases: dict[str, str] = {}
     for raw_group in payload.get("groups", []):
         if not isinstance(raw_group, dict) or not isinstance(raw_group.get("sha"), str):
             raise ValueError("invalid touched-test manifest group")
@@ -58,9 +62,11 @@ def read_manifest(path_file: Path) -> tuple[list[str], list[tuple[str, list[str]
             raise ValueError("invalid touched-test path group")
         paths = [path for path in raw_paths if isinstance(path, str) and path]
         grouped.setdefault(sha, []).extend(paths)
+        if isinstance(raw_group.get("base"), str):
+            bases[sha] = raw_group["base"]
     groups = [(sha, list(dict.fromkeys(paths))) for sha, paths in grouped.items()]
     paths = list(dict.fromkeys(path for _sha, group in groups for path in group))
-    return paths, groups
+    return paths, groups, bases
 
 
 def existing(paths: list[str]) -> list[str]:
@@ -137,6 +143,8 @@ def _diff_paths(base: str, head: str) -> list[str]:
 
 
 def _is_metadata(path: str) -> bool:
+    if path.startswith("okf/"):
+        return False
     return (
         path in {".gitignore", ".gitattributes"}
         or path.endswith(".md")
@@ -150,6 +158,7 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
     if not updates:
         return 1
     grouped: dict[str, list[str]] = {}
+    bases: dict[str, str] = {}
     status = 0
     try:
         for update in updates:
@@ -163,6 +172,7 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
             grouped.setdefault(local_sha, [])
         for local_sha in grouped:
             base = _remote_base(remote_name, local_sha)
+            bases[local_sha] = base
             grouped[local_sha] = [
                 path for path in _diff_paths(base, local_sha) if not _is_metadata(path)
             ]
@@ -173,7 +183,8 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
             {
                 "version": 1,
                 "groups": [
-                    {"sha": sha, "paths": paths} for sha, paths in grouped.items()
+                    {"sha": sha, "paths": paths, "base": bases.get(sha)}
+                    for sha, paths in grouped.items()
                 ],
             }
         )
@@ -349,7 +360,50 @@ def execute(
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
 
 
-def execute_gate(paths: list[str], *, full: bool = False) -> None:
+OKF_POLICY = "okf/coverage-policy.json"
+
+
+def okf_gate(base: str | None) -> None:
+    """The OKF checks CI ran before it went local: integrity, then the notes a
+    change must update and new drift, both against the pushed branch's base."""
+    if not Path(OKF_POLICY).is_file():
+        return
+    print("pre-push: running OKF validate, impact and freshness", flush=True)
+    okf = ["uv", "run", "ge-okf"]
+    run(
+        [
+            *okf,
+            "validate",
+            "okf/",
+            "--profile",
+            "ge-graph",
+            "--strict",
+            "--external-root",
+            ".notes",
+        ]
+    )
+    if base is None:
+        print("pre-push: no merge base recorded; OKF impact skipped", flush=True)
+        return
+    run([*okf, "impact", "okf/", "--policy", OKF_POLICY, "--base", base])
+    run(
+        [
+            *okf,
+            "freshness",
+            "okf/",
+            "--no-strict",
+            "--external-root",
+            ".notes",
+            "--base",
+            base,
+        ]
+    )
+
+
+def execute_gate(
+    paths: list[str], *, full: bool = False, base: str | None = None
+) -> None:
+    okf_gate(base)
     if full:
         print(
             "pre-push: running the optional full gate (make contracts check)",
@@ -392,10 +446,11 @@ def execute_groups(
     *,
     gate: bool = False,
     full: bool = False,
+    bases: dict[str, str] | None = None,
 ) -> None:
-    def execute_current(current: list[str]) -> None:
+    def execute_current(current: list[str], base: str | None = None) -> None:
         if gate:
-            execute_gate(current, full=full)
+            execute_gate(current, full=full, base=base)
         else:
             execute(current)
 
@@ -406,7 +461,7 @@ def execute_groups(
         if not group_paths and not full:
             continue
         with _pushed_tree(sha) as tree, _working_directory(tree):
-            execute_current(group_paths)
+            execute_current(group_paths, (bases or {}).get(sha))
 
 
 def main() -> int:
@@ -425,7 +480,7 @@ def main() -> int:
     if args.collect:
         remote_name, updates_file = args.collect
         return collect_paths(remote_name, Path(updates_file), args.paths_file)
-    paths, groups = read_manifest(args.paths_file)
+    paths, groups, bases = read_manifest(args.paths_file)
     if args.has_paths:
         return 0 if paths else 1
     if args.label:
@@ -442,7 +497,7 @@ def main() -> int:
         return 0
     if args.run_gate:
         args.paths_file.unlink(missing_ok=True)
-        execute_groups(paths, groups, gate=True, full=args.full)
+        execute_groups(paths, groups, gate=True, full=args.full, bases=bases)
         return 0
     if not paths or any(test_kind(path) is None for path in paths):
         return 1

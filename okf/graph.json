@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-25T17:30:52.400624+00:00",
+    "extracted_at": "2026-09-25T17:45:58.137574+00:00",
     "root_path": ".",
     "node_count": 396,
     "edge_count": 935,
@@ -667,13 +667,13 @@
       ],
       "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
       "resource": "packages/ge-okf/src/ge_okf/impact.py",
-      "timestamp": "2026-09-25T17:00:00Z",
+      "timestamp": "2026-09-25T19:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3ba3140fcd5734bcd9b82d468c3733c50e66a74595743fe094675ee66a745c34",
-        "word_count": 1080,
+        "sha256": "738d3e0403f31d31e70befe6da1e500734d199590ffbb4475e0d3f096d58edef",
+        "word_count": 1135,
         "verified_count": 1
       }
     },
@@ -12958,7 +12958,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 95,
+        "line_number": 96,
         "raw_target": "../research/okf-freshness-triage.md"
       }
     },

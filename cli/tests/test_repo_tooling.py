@@ -643,6 +643,17 @@ def test_pre_push_skips_application_gate_for_repository_metadata(tmp_path: Path)
     assert "no application test surface" in output
 
 
+def test_pre_push_checks_a_push_that_only_edits_okf_notes(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "okf/architectures/knowledge-integrity.md",
+        capture_all=True,
+        extra_base_paths=("okf/coverage-policy.json",),
+    )
+    okf = [call.split()[3] for call in calls if call.startswith("uv <run> <ge-okf>")]
+    assert okf == ["<validate>", "<impact>", "<freshness>"]
+
+
 @pytest.mark.parametrize(
     ("path", "root"),
     (
@@ -751,6 +762,28 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     assert calls[-1].endswith(
         "<pyproject.toml> <cli/tests> <-q> <-n> <auto> <--dist> <loadfile>"
     )
+
+
+def test_pre_push_runs_the_okf_checks_against_the_pushed_merge_base(
+    tmp_path: Path,
+):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "packages/ge-core/src/ge_core/example.py",
+        capture_all=True,
+        extra_base_paths=("okf/coverage-policy.json",),
+    )
+    okf = [call for call in calls if call.startswith("uv <run> <ge-okf>")]
+    assert [call.split()[3] for call in okf] == [
+        "<validate>",
+        "<impact>",
+        "<freshness>",
+    ]
+    assert okf[0].endswith("<--strict> <--external-root> <.notes>")
+    assert "<--policy> <okf/coverage-policy.json>" in okf[1]
+    assert "<--no-strict> <--external-root> <.notes>" in okf[2]
+    for call in okf[1:]:
+        assert re.search(r"<--base> <[0-9a-f]{40}>$", call), call
 
 
 def test_pre_push_unmapped_path_reports_ci_coverage_without_forcing_full_gate(
