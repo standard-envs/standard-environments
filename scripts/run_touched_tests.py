@@ -137,8 +137,12 @@ def _diff_paths(base: str, head: str) -> list[str]:
     return paths
 
 
+def _is_okf_note(path: str) -> bool:
+    return path.startswith("okf/") and path.endswith(".md")
+
+
 def _is_metadata(path: str) -> bool:
-    return (
+    return not _is_okf_note(path) and (
         path in {".gitignore", ".gitattributes"}
         or path.endswith(".md")
         or path.startswith("docs/")
@@ -185,11 +189,15 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
 
 
 def production_gate(paths: list[str]) -> tuple[str, str]:
-    production = [path for path in paths if test_kind(path) is None]
+    # OKF notes need only `make contracts`, which runs ge-okf validate and impact.
+    notes = "contracts " if any(_is_okf_note(path) for path in paths) else ""
+    production = [
+        path for path in paths if test_kind(path) is None and not _is_okf_note(path)
+    ]
     if not production:
-        return "", "touched tests"
+        return ("contracts", "OKF checks") if notes else ("", "touched tests")
     if all(path.startswith("web/") for path in production):
-        return "lint-web", "web static checks"
+        return f"{notes}lint-web", "web static checks"
     if all(
         python_surface(path) is not None
         or path in {"pyproject.toml", "uv.lock", "conftest.py"}
@@ -213,7 +221,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     web = False
     unknown: list[str] = []
     for path in paths:
-        if test_kind(path) is not None:
+        if test_kind(path) is not None or _is_okf_note(path):
             continue
         if path in {"pyproject.toml", "uv.lock", "conftest.py"}:
             python_roots.extend(("packages", "services", "cli"))

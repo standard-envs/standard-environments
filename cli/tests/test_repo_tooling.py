@@ -1061,6 +1061,76 @@ def test_pre_push_reads_the_receipt_checker_beside_the_hook(tmp_path: Path):
     assert "no readable review receipt" in result.stderr
 
 
+def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
+    """A branch cut before the classifier existed is still gated by the one
+    shared hook's classifier, not refused for a missing file."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    (tooling / "scripts").mkdir()
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    for script in ("run_touched_tests.py", "review_receipt.py"):
+        shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "README.md").write_text("old branch\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=repo, check=True)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    subprocess.run(
+        ["git", "update-ref", "refs/remotes/origin/main", base.strip()],
+        cwd=repo,
+        check=True,
+    )
+    (repo / "cli" / "tests").mkdir(parents=True)
+    (repo / "cli" / "tests" / "test_old.py").write_text("VALUE = 1\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "change"], cwd=repo, check=True)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "commands.log"
+    for command in ("make", "uv", "pnpm"):
+        (bin_dir / command).write_text(
+            f'#!/bin/sh\necho {command} "$@" >> {log}\n', encoding="utf-8"
+        )
+        (bin_dir / command).chmod(0o755)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/old {head.strip()} refs/heads/old {base.strip()}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ
+        | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "cli/tests/test_old.py" in log.read_text()
+
+
+@pytest.mark.parametrize(
+    ("paths", "first_call"),
+    (
+        (("okf/architectures/note.md",), "make <contracts>"),
+        (
+            ("okf/architectures/note.md", "web/src/screen.tsx"),
+            "make <contracts> <lint-web>",
+        ),
+    ),
+)
+def test_pre_push_validates_okf_notes_without_the_test_suites(
+    tmp_path: Path, paths: tuple[str, ...], first_call: str
+):
+    calls, output = _hook_make_calls_for_change(tmp_path, paths, capture_all=True)
+
+    assert calls[0] == first_call
+    assert "no application test surface" not in output
+    assert not any("ge-okf/tests" in call or "cli/tests" in call for call in calls)
+
+
 def _load_review_receipt():
     path = Path(__file__).parents[2] / "scripts" / "review_receipt.py"
     spec = importlib.util.spec_from_file_location("review_receipt", path)
@@ -1096,6 +1166,20 @@ BASE = "b" * 40
             ),
             "no findings list",
         ),
+        (
+            _review_receipt(HEAD, BASE, findings=({"severity": "high"},)),
+            "no P0-P3 severity",
+        ),
+        (
+            _review_receipt(HEAD, BASE, findings=({"title": "unrated"},)),
+            "no P0-P3 severity",
+        ),
+        (
+            _review_receipt(
+                HEAD, BASE, findings=({"severity": "P1", "pre_existing": "false"},)
+            ),
+            "non-boolean pre_existing",
+        ),
     ],
     ids=[
         "no-result",
@@ -1109,6 +1193,9 @@ BASE = "b" * 40
         "unknown-verdict",
         "p2-left",
         "no-findings-list",
+        "unknown-severity",
+        "no-severity",
+        "string-pre-existing",
     ],
 )
 def test_review_receipt_refuses_anything_short_of_a_clean_opus_review(

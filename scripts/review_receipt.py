@@ -12,6 +12,7 @@ REVIEW_MODEL = "claude-opus-5-5"
 # P3 findings are suggestions; no waiver: an invalid finding gets a note at the
 # flagged code instead (CLAUDE.md Git rule 8), so the next review passes it.
 BLOCKING = frozenset({"P0", "P1", "P2"})
+SEVERITIES = BLOCKING | {"P3"}
 READY = frozenset({"Ready to merge", "Ready with fixes"})
 
 
@@ -46,6 +47,12 @@ def refusal(receipt: Path, sha: str, base: str) -> str | None:
     findings = report.get("findings")
     if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
         return "the review report has no findings list"
+    if any(
+        f.get("severity") not in SEVERITIES
+        or not isinstance(f.get("pre_existing", False), bool)
+        for f in findings
+    ):
+        return "a finding has no P0-P3 severity or a non-boolean pre_existing"
     blocking = [
         f
         for f in findings
