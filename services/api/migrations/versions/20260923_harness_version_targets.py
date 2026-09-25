@@ -1,5 +1,5 @@
 """A run-group target's frozen harness version, and the id linking sibling groups.
-Revision ID: 464a1b2c3d4e. Revises: 463a1b2c3d4e."""
+Revision ID: 464a1b2c3d4e. Revises: 63a252230ed3."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "464a1b2c3d4e"
-down_revision: str | None = "463a1b2c3d4e"
+down_revision: str | None = "63a252230ed3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

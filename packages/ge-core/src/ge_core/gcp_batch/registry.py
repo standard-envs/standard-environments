@@ -18,7 +18,6 @@ import httpx
 from google.auth.exceptions import GoogleAuthError
 
 from .credentials import service_account_credentials
-from .manifest import MANIFEST_SCHEMA_LABEL
 
 #: Largest OCI manifest/config we will buffer; real configs are a few KB.
 MAX_METADATA_BYTES = 1_048_576
@@ -56,8 +55,6 @@ class ImageResolveError(RuntimeError):
 
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
-
-    async def manifest_schema_hash_for(self, reference: str) -> str | None: ...
 
     async def labels_for(self, reference: str) -> dict[str, str]: ...
 
@@ -178,13 +175,6 @@ class RegistryImageResolver:
         if not digest.startswith("sha256:"):
             raise ImageResolveError(f"{host}/{path}:{tag}: no digest in the manifest")
         return digest
-
-    async def manifest_schema_hash_for(self, reference: str) -> str | None:
-        """187: the `ge.manifest_schema` OCI label of the resolved image, or
-        `None` when unset (pre-187 image) or unreadable."""
-        labels = await self.labels_for(reference)
-        value = labels.get(MANIFEST_SCHEMA_LABEL)
-        return value if isinstance(value, str) else None
 
     async def labels_for(self, reference: str) -> dict[str, str]:
         """233a: every OCI config label of the resolved image, cached per

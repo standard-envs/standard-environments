@@ -48,12 +48,6 @@ type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
 type RunLane = string;
 
-function imageNotice(created: readonly { notice?: string | null }[]): string {
-  return created.some((group) => group.notice)
-    ? " Runs queued while the runner image is prepared automatically."
-    : "";
-}
-
 export function BenchmarkRunLauncher({
   datasetId,
   devUserId,
@@ -148,8 +142,8 @@ function BenchmarkRunLauncherIntent({
   const [runLane, setRunLane] = useState<RunLane | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
+  const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
   const comparisonKey = useRef<string | null>(null);
   // Siblings a partial launch created, by exact request: a corrected retry replays them.
@@ -269,7 +263,7 @@ function BenchmarkRunLauncherIntent({
         ? "Checking execution lane readiness…"
         : laneReadiness.error
           ? laneReadiness.error.message
-          : selectedLaneStatus?.ready || selectedLaneStatus?.rebuildRequired
+          : selectedLaneStatus?.ready
             ? null
             : (selectedLaneStatus?.reason ?? "Selected execution lane is unavailable.");
   const pageStart = page && page.items.length > 0 ? page.offset + 1 : 0;
@@ -471,10 +465,8 @@ function BenchmarkRunLauncherIntent({
       setLaunched(group.groupId);
       setLaunchNotice(
         created.length > 1
-          ? `Launched ${created.length} linked run groups to compare harness versions.${imageNotice(created)}`
-          : group.notice
-            ? "Run queued while the runner image is prepared automatically."
-            : null,
+          ? `Launched ${created.length} linked run groups to compare harness versions.`
+          : null,
       );
     } catch (cause) {
       if (launchGeneration.current !== generation) return;
@@ -483,7 +475,7 @@ function BenchmarkRunLauncherIntent({
       if (created[0]) {
         setLaunched(created[0].groupId);
         setLaunchNotice(
-          `Launched ${created.length} of ${groups.length} linked run groups; a retry launches only the rest.${imageNotice(created)}`,
+          `Launched ${created.length} of ${groups.length} linked run groups; a retry launches only the rest.`,
         );
       }
     } finally {
@@ -805,7 +797,7 @@ function BenchmarkRunLauncherIntent({
                   aria-hidden="true"
                   className={lane.ready ? "text-ok" : "text-warn"}
                 >
-                  {lane.ready ? "ready" : lane.rebuildRequired ? "preparing image" : "unavailable"}
+                  {lane.ready ? "ready" : "unavailable"}
                 </span>
               </label>
             ))}
@@ -845,12 +837,6 @@ function BenchmarkRunLauncherIntent({
           Recheck readiness
         </Button>
       </div>
-
-      {selectedLaneStatus?.rebuildRequired ? (
-        <p role="status" className="mb-2 font-mono text-[11px] text-warn">
-          Runner image preparation starts automatically. You can launch now; the run will wait until it is ready.
-        </p>
-      ) : null}
 
       {laneRefusal ? <p className="mb-2 font-mono text-[11px] text-warn">{laneRefusal}</p> : null}
 

@@ -9517,11 +9517,6 @@
             ],
             "title": "Reason"
           },
-          "rebuild_required": {
-            "default": false,
-            "title": "Rebuild Required",
-            "type": "boolean"
-          },
           "sizes_boot_disk": {
             "default": false,
             "title": "Sizes Boot Disk",
@@ -10201,17 +10196,6 @@
           "n_attempts": {
             "title": "N Attempts",
             "type": "integer"
-          },
-          "notice": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notice"
           },
           "parallelism": {
             "anyOf": [

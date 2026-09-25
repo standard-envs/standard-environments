@@ -40,7 +40,6 @@ from ge_api.db.tables import (
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
-    RunnerImageBuild,
     Task,
     TaskEnvironmentImage,
     Trial,
@@ -713,96 +712,37 @@ async def _bare_sandboxes(_selection, *, tasks, **_kwargs):
     return [("gcpbatch", {}) for _task in tasks]
 
 
-async def test_gcpbatch_launch_queues_a_rebuild_instead_of_refusing(
+async def test_a_gcpbatch_launch_behind_its_toolchain_refuses_with_the_rebuild(
     client, session, users, monkeypatch
 ) -> None:
+    """Code ships per job, so only a toolchain change leaves an image behind;
+    the launch refuses as readiness reports, and queues no job."""
     dataset_id, tasks = await _benchmark(session, count=1)
-    _stub_lane_reasons(
-        monkeypatch,
-        "gcpbatch",
-        [f"{_run_group_lanes.CONTRACT_REASON_PREFIX}: ge/batch-runner@sha256:aa"],
+    reason = (
+        "runner_image_behind_contract: ge/batch-runner@sha256:aa has contract old, "
+        "worker wants new; rebuild with `make build-batch-runner`"
     )
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [reason])
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
-    )
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.worker_runner_contract_digest",
-        lambda: "digest-a",
     )
     request = _request(dataset_id, tasks, key="gcpbatch-behind-contract")
     request["run"]["sandbox"] = {"provider": "gcpbatch"}
 
     response = await client.post("/run-groups", json=request, headers=as_user(USER))
 
-    assert response.status_code == 202, response.text
-    assert response.json()["notice"].startswith(
-        "runner image is being rebuilt for contract digest-a, started"
+    assert response.status_code == 409, response.text
+    assert "make build-batch-runner" in response.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )
-    builds = (
-        await session.scalars(
-            sa.select(RunnerImageBuild).where(
-                RunnerImageBuild.contract_digest == "digest-a"
-            )
-        )
-    ).all()
-    assert len(builds) == 1
-    assert builds[0].status is RunStatus.PENDING
-    for child in response.json()["children"]:
-        job = await session.get(JobSubmission, UUID(child["job_id"]))
-        assert job.runner_contract_digest == "digest-a"
-
-
-async def test_a_second_gcpbatch_launch_for_the_same_digest_joins_the_build(
-    client, session, users, monkeypatch
-) -> None:
-    dataset_id, tasks = await _benchmark(session, count=1)
-    _stub_lane_reasons(
-        monkeypatch,
-        "gcpbatch",
-        [f"{_run_group_lanes.CONTRACT_REASON_PREFIX}: ge/batch-runner@sha256:aa"],
-    )
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
-    )
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.worker_runner_contract_digest",
-        lambda: "digest-b",
-    )
-    common = {"run": {"sandbox": {"provider": "gcpbatch"}}}
-
-    def make_request(key: str) -> dict[str, object]:
-        payload = _request(dataset_id, tasks, key=key)
-        payload["run"]["sandbox"] = common["run"]["sandbox"]
-        return payload
-
-    first = await client.post(
-        "/run-groups", json=make_request("gcpbatch-join-1"), headers=as_user(USER)
-    )
-    second = await client.post(
-        "/run-groups", json=make_request("gcpbatch-join-2"), headers=as_user(USER)
-    )
-
-    assert first.status_code == 202, first.text
-    assert second.status_code == 202, second.text
-    builds = (
-        await session.scalars(
-            sa.select(RunnerImageBuild).where(
-                RunnerImageBuild.contract_digest == "digest-b"
-            )
-        )
-    ).all()
-    assert len(builds) == 1
-    for response in (first, second):
-        for child in response.json()["children"]:
-            job = await session.get(JobSubmission, UUID(child["job_id"]))
-            assert job.runner_contract_digest == "digest-b"
 
 
 async def test_gcpbatch_launch_still_refuses_for_a_non_contract_reason(
     client, session, users, monkeypatch
 ) -> None:
     """Isolated from the real gcpbatch preflight (patched to pass) so this
-    409 can only come from the launch-path hook itself, not settings."""
+    409 can only come from the lane's own readiness reason, not settings."""
     dataset_id, tasks = await _benchmark(session, count=1)
     _stub_lane_reasons(
         monkeypatch, "gcpbatch", ["a marker reason unrelated to any contract"]
@@ -817,10 +757,6 @@ async def test_gcpbatch_launch_still_refuses_for_a_non_contract_reason(
 
     assert response.status_code == 409, response.text
     assert "a marker reason unrelated to any contract" in response.json()["detail"]
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(RunnerImageBuild))
-        == 0
-    )
 
 
 async def test_catalog_image_digest_changes_separate_docker_fingerprints(

@@ -1219,52 +1219,6 @@ describe("BenchmarkRunLauncher", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["runs"] });
   });
 
-  it("keeps the runner-image notice on a linked launch (Codex, PR 491 r11)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    vi.spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockResolvedValueOnce(
-        runGroup({
-          notice:
-            "runner image is being rebuilt for contract sha256:abc, started 2026-09-25T06:00:00+00:00",
-        }),
-      );
-    const user = userEvent.setup();
-    await renderLauncher();
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-
-    expect(await screen.findByText(/Launched 2 linked run groups/)).toBeVisible();
-    expect(screen.getByText(/queued while the runner image is prepared/)).toBeVisible();
-  });
-
   it("starts a new comparison when a sibling with a lost response is changed (Codex, PR 491 r8)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -1446,28 +1400,25 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0].run.sandbox).toBe(provider);
   });
 
-  it("queues a stale GCP image for automatic preparation and hides other lane errors", async () => {
-    const readiness = laneReadiness({
-      gcpbatch: "runner_image_behind_contract: old manifest schema",
-      awsbatch: "AWS unrelated error",
-    });
-    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue({
-      lanes: readiness.lanes.map((lane) => ({ ...lane, rebuildRequired: lane.provider === "gcpbatch" })),
-    });
+  it("refuses a stale GCP image with the rebuild it needs", async () => {
+    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue(
+      laneReadiness({
+        gcpbatch:
+          "runner_image_behind_contract: repo@sha256:e has contract old, worker wants new; " +
+          "rebuild with `make build-batch-runner`",
+      }),
+    );
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
     vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
-    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup({ environment: "gcpbatch" }));
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();
     await renderLauncher(DATASET_ID, "dev-contributor", false);
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
     await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
-    expect(screen.queryByText("AWS unrelated error")).not.toBeInTheDocument();
-    expect(screen.getByText(/Runner image preparation starts automatically/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]?.[0].run.sandbox).toBe("gcpbatch");
+    expect(screen.getByText(/make build-batch-runner/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it("rechecks readiness after an unavailable lane recovers", async () => {

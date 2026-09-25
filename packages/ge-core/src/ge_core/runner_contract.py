@@ -1,6 +1,5 @@
-"""The runner-image contract (426): the worker-to-VM manifest schema plus the
-Harbor pin, baked as labels at build and compared at readiness. Source bytes
-are not part of it, so a merge that leaves the boundary alone never blocks a lane.
+"""The runner-image contract: what the image itself must supply, now that each
+job ships its own ge-core (`runner_code`). Only a toolchain change moves it.
 """
 
 from __future__ import annotations
@@ -10,15 +9,18 @@ import logging
 import os
 import subprocess
 from collections.abc import Mapping
+from functools import lru_cache
 from pathlib import Path
 
-from ge_core.gcp_batch.manifest import MANIFEST_SCHEMA_LABEL, manifest_schema_hash
+from ge_core import runner_bootstrap
 from ge_core.harbor.pin import PinUnreadable, harbor_pin
 
-#: OCI label baked at build: `runner_contract_digest()` of the building process.
-RUNNER_CONTRACT_LABEL = "ge.runner_contract"
 #: OCI label baked at build: the Harbor fork commit the image installs.
 HARBOR_COMMIT_LABEL = "ge.harbor.commit"
+#: OCI label baked at build: `requirements_digest` of the installed lock export.
+REQUIREMENTS_LABEL = "ge.requirements"
+#: OCI label baked at build: `bootstrap_ingredient()` of the entrypoint script.
+BOOTSTRAP_LABEL = "ge.bootstrap"
 #: A readiness poll must not add a registry round trip per call.
 READINESS_CACHE_TTL_SECONDS = 60.0
 #: Set by a deploy to override the computed digest (233c-2).
@@ -55,33 +57,59 @@ def harbor_commit_ingredient() -> str:
     return pin.commit or pin.identity
 
 
-def contract_digest(*, manifest_schema: str, harbor_commit: str) -> str:
-    """The one derivation both sides use; truncated like `manifest_schema_hash`."""
+def bootstrap_ingredient() -> str:
+    return hashlib.sha256(Path(runner_bootstrap.__file__).read_bytes()).hexdigest()[:16]
+
+
+@lru_cache(maxsize=1)
+def requirements_ingredient() -> str | None:
+    """This checkout's requirements digest, or `None` for a deployed install."""
+    from ge_core.runner_code import export_requirements, requirements_digest
+
+    root = repo_root()
+    if root is None:
+        return None
+    try:
+        return requirements_digest(export_requirements(root))
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def contract_digest(*, harbor_commit: str, requirements: str, bootstrap: str) -> str:
+    """The one derivation the worker and an image's labels both go through."""
     hasher = hashlib.sha256()
-    hasher.update(f"manifest_schema={manifest_schema}\n".encode())
     hasher.update(f"harbor_commit={harbor_commit}\n".encode())
+    hasher.update(f"requirements={requirements}\n".encode())
+    hasher.update(f"bootstrap={bootstrap}\n".encode())
     return hasher.hexdigest()[:16]
 
 
-def runner_contract_digest() -> str:
-    """This process's contract: the schema it sends across the boundary and
-    the Harbor pin it installed."""
+def runner_contract_digest() -> str | None:
+    """This process's contract: the Harbor pin, its dependency lock and the
+    bootstrap it expects; `None` when the lock cannot be read."""
+    requirements = requirements_ingredient()
+    if requirements is None:
+        return None
     return contract_digest(
-        manifest_schema=manifest_schema_hash(),
         harbor_commit=harbor_commit_ingredient(),
+        requirements=requirements,
+        bootstrap=bootstrap_ingredient(),
     )
 
 
 def image_contract_digest(labels: Mapping[str, object]) -> str | None:
-    """The contract a published image was built for, from the labels it
-    carries; `None` when either ingredient label is missing."""
-    schema = labels.get(MANIFEST_SCHEMA_LABEL)
-    commit = labels.get(HARBOR_COMMIT_LABEL)
-    if not isinstance(schema, str) or not isinstance(commit, str):
+    """The contract a published image was built for, from its labels; `None`
+    when any ingredient is missing, as on an image that still bakes code."""
+    values = [
+        labels.get(k)
+        for k in (HARBOR_COMMIT_LABEL, REQUIREMENTS_LABEL, BOOTSTRAP_LABEL)
+    ]
+    if not all(isinstance(value, str) and value for value in values):
         return None
-    if not schema or not commit:
-        return None
-    return contract_digest(manifest_schema=schema, harbor_commit=commit)
+    harbor_commit, requirements, bootstrap = (str(value) for value in values)
+    return contract_digest(
+        harbor_commit=harbor_commit, requirements=requirements, bootstrap=bootstrap
+    )
 
 
 def worker_runner_contract_digest() -> str | None:
@@ -90,18 +118,6 @@ def worker_runner_contract_digest() -> str | None:
     if env:
         return env
     return runner_contract_digest()
-
-
-def contract_unknown_side(
-    *, image_contract: str | None, worker_contract: str | None
-) -> str | None:
-    """`"worker"` or `"image"` -- whichever digest is unavailable to compare,
-    for a one-line INFO log; `None` when both sides are known."""
-    if worker_contract is None:
-        return "worker"
-    if image_contract is None:
-        return "image"
-    return None
 
 
 def contract_mismatch_reason(
@@ -116,16 +132,17 @@ def contract_mismatch_reason(
 ) -> str | None:
     """`runner_image_behind_contract`, or `None`; a digest-pinned reference
     also names the setting to repoint, since a rebuild alone won't repair it."""
-    if (
-        worker_contract is None
-        or image_contract is None
-        or image_contract == worker_contract
-    ):
+    if worker_contract is None or image_contract == worker_contract:
         return None
+    found = (
+        "predates per-job runner code"
+        if image_contract is None
+        else f"has contract {image_contract}"
+    )
     return (
-        f"runner_image_behind_contract: {image_digest} has contract "
-        f"{image_contract} (commit {source_commit or 'unknown'}, built "
-        f"{built_at or 'unknown'}), worker wants {worker_contract}; "
+        f"runner_image_behind_contract: {image_digest} {found} (commit "
+        f"{source_commit or 'unknown'}, built {built_at or 'unknown'}), "
+        f"worker wants {worker_contract}; "
         "rebuild with `make build-batch-runner`"
         + (
             f"; then point {reference_setting} at the newly pushed image"
@@ -138,13 +155,15 @@ def contract_mismatch_reason(
 __all__ = [
     "HARBOR_COMMIT_LABEL",
     "READINESS_CACHE_TTL_SECONDS",
-    "RUNNER_CONTRACT_LABEL",
+    "BOOTSTRAP_LABEL",
+    "REQUIREMENTS_LABEL",
     "contract_digest",
     "contract_mismatch_reason",
-    "contract_unknown_side",
+    "bootstrap_ingredient",
     "harbor_commit_ingredient",
     "image_contract_digest",
     "repo_root",
+    "requirements_ingredient",
     "runner_contract_digest",
     "worker_runner_contract_digest",
 ]

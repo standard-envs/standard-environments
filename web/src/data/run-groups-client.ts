@@ -104,7 +104,6 @@ const groupWireSchema = z.object({
   created_at: z.string().datetime({ offset: true }),
   environment: z.string(),
   root_error: z.string().nullable().default(null),
-  notice: z.string().nullable().optional().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
   targets: z.array(
     z.object({
@@ -186,7 +185,6 @@ const laneWireSchema = z.object({
   accepts_drafts: z.boolean(),
   sizes_boot_disk: z.boolean().default(false),
   ready: z.boolean(),
-  rebuild_required: z.boolean().optional().default(false),
   reason: z.string().nullable(),
 });
 
@@ -316,7 +314,6 @@ export interface RunGroup {
   readonly createdAt: string;
   readonly environment: string;
   readonly rootError?: string | null;
-  readonly notice?: string | null;
   /** A user-set cap on concurrent trials for a subscription-routed run
    *  (429); pair with `progress.runningCount` for "N of M running". */
   readonly maxConcurrency?: number | null;
@@ -400,7 +397,6 @@ export interface RunGroupLane {
   /** True when the lane boots a VM disk a launch may size (415). */
   readonly sizesBootDisk?: boolean;
   readonly ready: boolean;
-  readonly rebuildRequired?: boolean;
   readonly reason: string | null;
 }
 
@@ -517,7 +513,6 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     createdAt: wire.created_at,
     environment: wire.environment,
     rootError: wire.root_error,
-    notice: wire.notice,
     maxConcurrency: wire.max_concurrency,
     targets: wire.targets.map((target) => ({
       harness: target.harness,
@@ -636,7 +631,6 @@ export async function fetchRunGroupLaneReadiness(
       acceptsDrafts: lane.accepts_drafts,
       sizesBootDisk: lane.sizes_boot_disk,
       ready: lane.ready,
-      rebuildRequired: lane.rebuild_required,
       reason: lane.reason,
     })),
   };

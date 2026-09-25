@@ -14,11 +14,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from collections.abc import Mapping
 
 from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_core.adapters.factory import build_services
 from ge_core.config import get_settings
+from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
 from ge_worker.service import JobService
@@ -51,11 +54,11 @@ async def run() -> None:
     # (job 3990fc52). Raising here means the worker never claims that job.
     await assert_verifier_parity(settings.verifier_image)
 
-    service = JobService(
-        sessionmaker,
-        build_services(principal_repository=DatabasePrincipalRepository(sessionmaker)),
-        settings,
+    services = build_services(
+        principal_repository=DatabasePrincipalRepository(sessionmaker)
     )
+    await warm_runner_code(services.runners)
+    service = JobService(sessionmaker, services, settings)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -70,6 +73,17 @@ async def run() -> None:
         await dispose_engine()
         locks.release()
         logger.info("worker stopped")
+
+
+async def warm_runner_code(runners: Mapping[str, object]) -> None:
+    """Build the wheels batch VMs install before the first claim, so the code a
+    VM runs is the code this process started with, not a later edit."""
+    if not REMOTE_PHASE_LANES & set(runners):
+        return
+    try:
+        await asyncio.to_thread(process_wheels)
+    except CodeBundleUnavailable as exc:
+        logger.error("batch phases will fail runner_code_unavailable: %s", exc)
 
 
 def main() -> None:
