@@ -45,3 +45,16 @@ output "migrator_database_user" {
 output "migration_workload_identity_provider" {
   value = google_iam_workload_identity_pool_provider.github_migrations.name
 }
+
+output "hosted_vm_ip" {
+  description = "Point the hosted hostname's A record here."
+  value       = one([for address in google_compute_address.hosted_vm : address.address])
+}
+
+output "hosted_vm_name" {
+  value = one([for vm in google_compute_instance.hosted_vm : vm.name])
+}
+
+output "hosted_vm_zone" {
+  value = one([for vm in google_compute_instance.hosted_vm : vm.zone])
+}

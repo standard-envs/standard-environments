@@ -85,3 +85,35 @@ variable "github_migration_approver_id" {
     error_message = "github_migration_approver_id must be numeric."
   }
 }
+
+variable "hosted_vm_enabled" {
+  description = "Create the hosted dev VM (invite friends). Off until the principal turns it on."
+  type        = bool
+  default     = false
+}
+
+variable "hosted_vm_hostname" {
+  description = "The public hostname Caddy serves and WorkOS redirects to."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.hosted_vm_hostname == "" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.hosted_vm_hostname))
+    error_message = "hosted_vm_hostname must be a lowercase DNS name."
+  }
+}
+
+variable "hosted_vm_machine_type" {
+  type    = string
+  default = "e2-medium"
+}
+
+variable "hosted_vm_data_disk_gb" {
+  type    = number
+  default = 20
+}
+
+variable "hosted_vm_snapshot_retention_days" {
+  type    = number
+  default = 14
+}
