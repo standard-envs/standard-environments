@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-25T13:37:55.905413+00:00",
+    "extracted_at": "2026-09-25T15:10:21.453239+00:00",
     "root_path": ".",
     "node_count": 389,
     "edge_count": 926,
@@ -668,13 +668,13 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-25T13:55:00Z",
+      "timestamp": "2026-09-25T15:10:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b23a882f11b48e83d71a47ff8000db15140f62431ea732255428a6452119e3c2",
-        "word_count": 736,
+        "sha256": "f0a87652b944d18b2a50c53548faf71dd018c2c2df33057b19eddd01697e4667",
+        "word_count": 737,
         "verified_count": 1
       }
     },

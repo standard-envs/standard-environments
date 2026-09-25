@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -978,6 +978,39 @@ describe("editing a credential", () => {
 
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("keeps the latest selected file when an earlier read finishes last", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    let finishWrong: (text: string) => void = () => {};
+    const wrong = new File(["x"], "wrong.json", { type: "application/json" });
+    wrong.text = () => new Promise<string>((done) => (finishWrong = done));
+    const right = '{"tokens":{"access_token":"the-file-meant-to-be-sent"}}';
+    await user.upload(screen.getByLabelText("replacement file"), wrong);
+    await user.upload(
+      screen.getByLabelText("replacement file"),
+      new File([right], "auth.json", { type: "application/json" }),
+    );
+    expect(await screen.findByText("auth.json loaded")).toBeInTheDocument();
+    await act(async () => finishWrong('{"tokens":{"access_token":"stale-read"}}'));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { secret: right });
   });
 
   it("closes without a request when nothing changed", async () => {

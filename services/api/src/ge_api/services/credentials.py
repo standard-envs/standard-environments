@@ -1517,6 +1517,9 @@ def unusable_reason(credential: UserCredential, health: CredentialHealth) -> str
     return f"credential {credential.label!r} is not usable ({health.value})"
 
 
+_REPLACEMENT_FOLLOWS = 3
+
+
 async def resolve_for_run(
     session: AsyncSession,
     store: SecretStore,
@@ -1554,17 +1557,20 @@ async def resolve_for_run(
     secret: str | None = None
     with contextlib.suppress(SecretNotFound):
         secret = await store.get(credential.secret_ref)
-    if secret is None:
-        # An edit deletes the blob it replaced once it commits; follow the row once.
+    # An edit deletes the blob it replaced once it commits; follow the row until
+    # its ref holds still, gating each replacement as a later launch would.
+    for _ in range(_REPLACEMENT_FOLLOWS):
+        if secret is not None:
+            break
         read_ref = credential.secret_ref
         await session.refresh(credential)
-        if credential.secret_ref != read_ref:
-            # The replacement passes the gate a launch after the edit would.
-            health = credential_health(credential, now=moment)
-            if health not in RUNNABLE_HEALTH:
-                raise CredentialUnusable(unusable_reason(credential, health))
-            with contextlib.suppress(SecretNotFound):
-                secret = await store.get(credential.secret_ref)
+        if credential.secret_ref == read_ref:
+            break
+        health = credential_health(credential, now=moment)
+        if health not in RUNNABLE_HEALTH:
+            raise CredentialUnusable(unusable_reason(credential, health))
+        with contextlib.suppress(SecretNotFound):
+            secret = await store.get(credential.secret_ref)
     if secret is None:
         raise CredentialUnusable(
             f"credential {credential.label!r} has no material behind its "

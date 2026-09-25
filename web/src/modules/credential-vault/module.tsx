@@ -293,20 +293,25 @@ function EditCredentialForm({
   const [busy, setBusy] = useState(false);
   // Save waits for a selected file, or it would close with nothing to send.
   const [reading, setReading] = useState(false);
+  // Only the latest selection may land; an earlier, slower read is dropped.
+  const readGeneration = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const descriptor = secretDescriptor(credential.provider, credential.kind);
 
   async function readFile(file: File | undefined) {
     if (!file) return;
+    const generation = ++readGeneration.current;
     setError(null);
     setReading(true);
     try {
-      setSecret(await file.text());
+      const text = await file.text();
+      if (generation !== readGeneration.current) return;
+      setSecret(text);
       setSourceFile(file.name);
     } catch {
-      setError(`Could not read ${file.name}.`);
+      if (generation === readGeneration.current) setError(`Could not read ${file.name}.`);
     } finally {
-      setReading(false);
+      if (generation === readGeneration.current) setReading(false);
     }
   }
 

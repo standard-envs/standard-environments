@@ -1621,6 +1621,86 @@ async def test_a_launch_reading_across_an_edit_resolves_the_new_secret(
             await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
+async def test_a_launch_follows_back_to_back_edits_to_the_live_secret(
+    engine, tmp_path, monkeypatch
+) -> None:
+    """A second edit can reclaim the first replacement while the launch follows
+    it; the launch keeps following until the row's ref holds still."""
+    import ge_api.services.credentials as credentials_service
+    from ge_api.services.credentials import replace_credential_secret
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"launch-two-edits-{uuid4()}"
+    first = "sk-ant-api03-" + "Fa1_Qx8" * 8
+    second = "sk-ant-api03-" + "Sb2_Wy9" * 8
+
+    async def edit(secret: str) -> None:
+        async with factory() as editor:
+            _, replaced = await replace_credential_secret(
+                editor,
+                store,
+                credential_id=credential_id,
+                user_id=user_id,
+                secret=secret,
+                salt=SALT,
+            )
+            await editor.commit()
+        assert replaced is not None
+        await LocalFileSecretStore.delete(store, replaced)
+
+    class SecondEditOnFirstRead(LocalFileSecretStore):
+        async def get(self, ref: str) -> str:
+            if ref == first_ref and not edits:
+                edits.append("second")
+                await edit(second)
+            return await super().get(ref)
+
+    store = SecondEditOnFirstRead(tmp_path / "launch-two-edits")
+    edits: list[str] = []
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.API_KEY,
+            secret=FAKE_ANTHROPIC_KEY,
+            salt=SALT,
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    read = credentials_service.read_credential
+    first_ref = ""
+
+    async def read_then_edit(session, **kwargs):
+        nonlocal first_ref
+        row = await read(session, **kwargs)
+        if first_ref:
+            return row
+        first_ref = "pending"
+        await edit(first)
+        async with factory() as observer:
+            edited = await observer.get(UserCredential, credential_id)
+            assert edited is not None
+            first_ref = edited.secret_ref
+        return row
+
+    monkeypatch.setattr(credentials_service, "read_credential", read_then_edit)
+    try:
+        async with factory() as launcher:
+            material = await resolve_for_run(
+                launcher, store, credential_id=credential_id, user_id=user_id
+            )
+        assert edits == ["second"]
+        assert second in material.env.values()
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
 async def test_a_launch_following_an_edit_still_refuses_an_expired_bundle(
     engine, tmp_path, monkeypatch
 ) -> None:
