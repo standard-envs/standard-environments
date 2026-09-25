@@ -4151,3 +4151,100 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
                 {"job_id": job_id},
             )
         engine.dispose()
+
+
+def test_temporal_job_execution_migration_backfills_from_row_shape(
+    migrated_database: str,
+) -> None:
+    """Row shapes are the writers': `ingest._ensure_submission` (never leased),
+    `store.claim` (leased reservation), and `submit_task_job`'s 422/427 holds."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    corpus, reserved, held, preflight = (uuid4() for _ in range(4))
+    insert = sa.text(
+        "INSERT INTO job_submissions (job_id, kind, status, environment, "
+        "harbor_job_config, attempts, lease_token, lease_expires_at, "
+        "pending_image_publish_workflow_id, pending_image_publish_run_id, "
+        "pending_image_publish_dataset, sandbox_preflight_pending_at) VALUES "
+        "(:job_id, 'harbor_run', CAST(:status AS run_status), :environment, "
+        "'{}', :attempts, :lease, :lease_at, :publish, :publish_run, "
+        ":publish_dataset, :preflight_at)"
+    )
+    now = datetime.now(UTC)
+    base = {
+        "environment": "docker",
+        "attempts": 0,
+        "lease": None,
+        "lease_at": None,
+        "publish": None,
+        "publish_run": None,
+        "publish_dataset": None,
+        "preflight_at": None,
+    }
+    try:
+        command.downgrade(config, "63a252230ed3")
+        with engine.begin() as connection:
+            connection.execute(insert, {**base, "job_id": corpus, "status": "running"})
+            connection.execute(
+                insert,
+                {
+                    **base,
+                    "job_id": reserved,
+                    "status": "running",
+                    "environment": "gcpbatch",
+                    "attempts": 1,
+                    "lease": uuid4(),
+                    "lease_at": now,
+                },
+            )
+            connection.execute(
+                insert,
+                {
+                    **base,
+                    "job_id": held,
+                    "status": "pending",
+                    "publish": "dataset-images/plain/or-clarify",
+                    "publish_run": "run-1",
+                    "publish_dataset": "plain/or-clarify",
+                },
+            )
+            connection.execute(
+                insert,
+                {**base, "job_id": preflight, "status": "pending", "preflight_at": now},
+            )
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            rows = {
+                row.job_id: row
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT job_id, orchestration, workflow_run_id, wait_reason "
+                        "FROM job_submissions WHERE job_id IN "
+                        "(:a, :b, :c, :d)"
+                    ),
+                    {"a": corpus, "b": reserved, "c": held, "d": preflight},
+                )
+            }
+        assert rows[corpus].orchestration == "external"
+        assert rows[reserved].orchestration == "temporal"
+        assert all(row.workflow_run_id is None for row in rows.values())
+        assert rows[held].wait_reason == "image_publish"
+        assert rows[preflight].wait_reason == "sandbox_preflight"
+
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "UPDATE job_submissions SET wait_reason = 'someday' "
+                    "WHERE job_id = :job_id"
+                ),
+                {"job_id": held},
+            )
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id IN (:a, :b, :c, :d)"),
+                {"a": corpus, "b": reserved, "c": held, "d": preflight},
+            )
+        engine.dispose()

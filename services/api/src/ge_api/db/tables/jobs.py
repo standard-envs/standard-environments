@@ -266,6 +266,25 @@ class JobSubmission(Base):
             ),
         ),
         sa.Index("ix_job_submissions_status", "status"),
+        sa.CheckConstraint(
+            "orchestration IN ('temporal', 'external')", name="orchestration_known"
+        ),
+        sa.CheckConstraint(
+            "wait_reason IS NULL OR wait_reason IN ('image_publish', "
+            "'sandbox_preflight', 'capacity', 'studio_lane', 'group_concurrency', "
+            "'not_before')",
+            name="wait_reason_known",
+        ),
+        # The dispatcher's start pass: live rows that have no workflow yet.
+        sa.Index(
+            "ix_job_submissions_needs_workflow",
+            "submitted_at",
+            postgresql_where=sa.text(
+                "orchestration = 'temporal' AND workflow_run_id IS NULL "
+                "AND terminal_status IS NULL "
+                "AND status IN ('pending'::run_status, 'running'::run_status)"
+            ),
+        ),
         sa.Index(
             "ix_job_submissions_task_recent_runs",
             "task_id",
@@ -339,6 +358,14 @@ class JobSubmission(Base):
     #: 427: submit deferred this gcpbatch job's registry liveness probe; the
     #: worker clears it once the images are verified at claim.
     sandbox_preflight_pending_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: `external` rows record runs we did not launch; no workflow adopts them.
+    orchestration: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default="temporal", server_default="temporal"
+    )
+    #: The `job-<job_id>` run driving this row; NULL means it needs one started.
+    workflow_run_id: Mapped[str | None] = mapped_column(sa.Text)
+    #: What a PENDING job waits on, for the API.
+    wait_reason: Mapped[str | None] = mapped_column(sa.Text)
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,

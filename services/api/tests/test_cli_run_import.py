@@ -805,6 +805,7 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
     )
     assert len(analysis_jobs) == 3
     assert {job.task_id for job in analysis_jobs} == {task.task_id for task in tasks}
+    assert {job.orchestration for job in (*runs, *analysis_jobs)} == {"external"}
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(TrialAnalysis)) == 3
     )

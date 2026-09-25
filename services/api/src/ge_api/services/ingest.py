@@ -1627,6 +1627,7 @@ async def _ensure_submission(
         # snapshot; recording it as succeeded would make a re-import look
         # unnecessary when it is exactly what is needed.
         status=RunStatus.SUCCEEDED if finished_at else RunStatus.RUNNING,
+        orchestration="external",
         environment=_environment_of(job_dir),
         harbor_job_config=_read_json(job_dir / CONFIG_JSON) or {},
         output_dir=str(job_dir),
