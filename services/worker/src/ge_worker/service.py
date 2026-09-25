@@ -2610,7 +2610,7 @@ class JobService:
                 secrets.append(
                     await self._services.secrets.get(job.gateway_route.secret_ref)
                 )
-        # Ingest falls back to the vault copy when the capture cannot be read.
+        # An unreadable capture raises into the terminal retry, not a partial scrub.
         secrets.extend(await self._captured_redaction_materials(session, job) or [])
         return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
@@ -3572,7 +3572,10 @@ class JobService:
                 )
             except SecretNotFound:
                 return None
-        captured = await self._captured_redaction_materials(session, job)
+        try:
+            captured = await self._captured_redaction_materials(session, job)
+        except JobLogRedactionUnavailable:
+            return None
         if captured is None:
             return None
         secrets.extend(captured)
@@ -3581,13 +3584,13 @@ class JobService:
     async def _captured_redaction_materials(
         self, session: AsyncSession, job: JobSubmission
     ) -> list[str] | None:
-        """The values injected at launch, or None when a recorded capture cannot be
-        read; an in-place edit swaps the vault copy, so the blob alone misses them."""
+        """The values injected at launch, None once revoked or purged; an unreadable
+        capture raises, since an in-place edit leaves the vault without them."""
         try:
             captured = await load_job_log_redaction_materials(
                 session, self._services.secrets, job.job_id
             )
-        except JobLogRedactionUnavailable:
+        except JobLogRedactionUncertified:
             return None
         return captured or []
 

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-24T23:20:04.147001+00:00",
+    "extracted_at": "2026-09-25T13:26:16.698270+00:00",
     "root_path": ".",
     "node_count": 389,
     "edge_count": 926,
@@ -668,13 +668,13 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-24T23:30:00Z",
+      "timestamp": "2026-09-25T13:40:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6bcaab55d1f70d8960f72ac2437aa165dfcd76e5b95ed8c9f4028d12c1eb8e39",
-        "word_count": 691,
+        "sha256": "7c6381537573e2db6c1ca51bd9014c833f5f40c3b68c45270bb1627cfb121d0d",
+        "word_count": 727,
         "verified_count": 1
       }
     },
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-24T23:05:00Z",
+      "timestamp": "2026-09-25T13:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2323e2071c5d94558e90773dd9aa524e91b83a2148be4b94300a790bdc062190",
-        "word_count": 7046,
+        "sha256": "6e49f54bb721fc0b34b8bab9ffc4370237bd937b3a37b4d1a17b0c9c1afcebe9",
+        "word_count": 7070,
         "verified_count": 1
       }
     },
@@ -12907,7 +12907,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 124,
+        "line_number": 127,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -12921,7 +12921,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 130,
+        "line_number": 133,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12935,7 +12935,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 130,
+        "line_number": 133,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12949,7 +12949,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 137,
+        "line_number": 140,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -13521,7 +13521,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 505,
+        "line_number": 507,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13535,7 +13535,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 506,
+        "line_number": 508,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13550,7 +13550,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 507,
+        "line_number": 509,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13564,7 +13564,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 507,
+        "line_number": 509,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13578,7 +13578,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 530,
+        "line_number": 532,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13592,7 +13592,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 629,
+        "line_number": 631,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

@@ -2341,6 +2341,41 @@ async def test_agent_retry_accepts_compatible_openrouter_api_key(
     assert len(gateway.selections) == 2
 
 
+async def test_agent_retry_refuses_a_route_key_edited_before_enqueue(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.services.jobs as jobs_service
+    from ge_core.ports.model_gateway import UsageDisposition
+
+    source = await _failed_openrouter_source(client, api_app, session, task, tmp_path)
+    lock_retry = jobs_service._lock_retry_scope_and_refuse_active
+
+    async def edit_while_retry_waits(locked_session, **kwargs):
+        await lock_retry(locked_session, **kwargs)
+        await locked_session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == source.model_route.credential_id)
+            .values(secret_ref="file:edited-in-place")
+        )
+
+    monkeypatch.setattr(
+        jobs_service, "_lock_retry_scope_and_refuse_active", edit_while_retry_waits
+    )
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "OpenRouter credential became unusable before enqueue"
+    )
+    gateway = api_app.state.services.model_gateway
+    assert [usage.disposition for _, usage in gateway.finished] == [
+        UsageDisposition.ABANDONED_BEFORE_ENQUEUE
+    ]
+
+
 async def test_route_less_agent_retry_rejects_override_incompatible_with_harness(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -5887,6 +5922,64 @@ async def test_openrouter_refuses_a_key_edited_during_route_preparation(
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
         "OpenRouter credential became unusable during route preparation"
+    )
+    assert [usage.disposition for _, usage in gateway.finished] == [
+        UsageDisposition.ABANDONED_BEFORE_ENQUEUE
+    ]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_openrouter_refuses_a_key_edited_while_submission_waits(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.services.jobs as jobs_service
+    from ge_core.ports.model_gateway import UsageDisposition
+
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = _PreparedOpenRouterGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "edited while waiting",
+            "secret": "sk-or-v1-waiting-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    lock_submission = jobs_service._lock_submission_scope
+
+    async def edit_while_submission_waits(locked_session, **kwargs):
+        await lock_submission(locked_session, **kwargs)
+        await locked_session.execute(
+            sa.update(UserCredential)
+            .where(
+                UserCredential.credential_id == UUID(created.json()["credential_id"])
+            )
+            .values(secret_ref="file:edited-in-place")
+        )
+
+    monkeypatch.setattr(
+        jobs_service, "_lock_submission_scope", edit_while_submission_waits
+    )
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "credential_id": created.json()["credential_id"],
+            "n_attempts": 1,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "OpenRouter credential became unusable before enqueue"
     )
     assert [usage.disposition for _, usage in gateway.finished] == [
         UsageDisposition.ABANDONED_BEFORE_ENQUEUE

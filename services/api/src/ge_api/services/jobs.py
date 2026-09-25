@@ -1094,6 +1094,7 @@ async def retry_agent_job(
         raise JobSubmissionRefused("the original attempt has no judge credential")
 
     prepared_route: ModelRoute | None = None
+    route_admission: tuple[UserCredential, str] | None = None
     if source.model_route is not None:
         route = source.model_route
         selected_agent = selected_credentials.get(CredentialRole.AGENT)
@@ -1110,6 +1111,7 @@ async def retry_agent_job(
                 attempts=int(source.harbor_job_config.get("n_attempts") or 1),
                 token_bound=estimated_tokens_per_trial,
             )
+            admitted_ref = selected_agent.secret_ref
             ceiling = await meter.ceiling_for(submitted_by)
             spent_usd = await meter.total_spend(user_id=submitted_by)
             prepared_route = await model_gateway.prepare_run(
@@ -1141,7 +1143,10 @@ async def retry_agent_job(
                 "model gateway changed the frozen retry target selection"
             )
         await session.refresh(selected_agent)
-        if credential_health(selected_agent) not in RUNNABLE_HEALTH:
+        if (
+            credential_health(selected_agent) not in RUNNABLE_HEALTH
+            or selected_agent.secret_ref != admitted_ref
+        ):
             await _abandon_prepared_route(model_gateway, prepared_route)
             raise JobSubmissionRefused(
                 "agent credential became unusable during route preparation"
@@ -1149,6 +1154,7 @@ async def retry_agent_job(
         if datetime.now(UTC) >= prepared_route.fresh_until:
             await _abandon_prepared_route(model_gateway, prepared_route)
             raise JobSubmissionRefused("model catalog changed during route preparation")
+        route_admission = (selected_agent, admitted_ref)
 
     try:
         await _lock_retry_scope_and_refuse_active(
@@ -1157,6 +1163,8 @@ async def retry_agent_job(
             task_id=source.task_id,
             draft_revision_id=(draft_run.revision_id if draft_run else None),
         )
+        if route_admission is not None:
+            await _hold_route_admission(session, *route_admission)
         if draft_run is not None:
             assert revision is not None and draft is not None
             await _lock_current_draft_revision(
@@ -1818,6 +1826,24 @@ async def prepare_grading_retry(
     ]
     job.harbor_job_config = config
     await session.flush()
+
+
+async def _hold_route_admission(
+    session: AsyncSession, credential: UserCredential, admitted_ref: str
+) -> None:
+    """Hold the key's admission lock to enqueue, refusing one edited since admission."""
+    await lock_credential_admission_scope(
+        session, credential_id=credential.credential_id
+    )
+    await session.refresh(credential)
+    if (
+        credential_health(credential) not in RUNNABLE_HEALTH
+        or credential.secret_ref != admitted_ref
+    ):
+        raise JobSubmissionRefused(
+            f"{provider_display_name(credential.provider)} "
+            "credential became unusable before enqueue"
+        )
 
 
 async def _abandon_prepared_route(
@@ -2687,6 +2713,7 @@ async def submit_task_job(
         )
 
     prepared_route: ModelRoute | None = None
+    route_admission: tuple[UserCredential, str] | None = None
     if normalized_targets and platform_gateway is None:
         route_credential = selected.get(CredentialRole.AGENT)
         if route_credential is None:
@@ -2725,6 +2752,7 @@ async def submit_task_job(
             raise JobSubmissionRefused(
                 "OpenRouter credential became unusable during route preparation"
             )
+        route_admission = (route_credential, admitted_ref)
         normalized_targets = tuple(
             ModelTarget(target.harness, target.provider_model_id)
             for target in prepared_route.targets
@@ -2745,6 +2773,8 @@ async def submit_task_job(
             await _lock_submission_scope(
                 session, submitted_by=submitted_by, task_id=subject_id
             )
+        if route_admission is not None:
+            await _hold_route_admission(session, *route_admission)
         if byok_selected and credential_id is not None:
             await lock_credential_admission_scope(session, credential_id=credential_id)
             route_credential = await read_credential(

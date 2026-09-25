@@ -5453,11 +5453,11 @@ async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
         assert replacement not in masked
 
 
-async def test_an_unreadable_capture_after_an_edit_skips_the_live_preview(
+async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_ingest(
     session, users, bundle_storage, tmp_path
 ) -> None:
-    """After an in-place edit the capture is the only copy of the launch key; if
-    it cannot be read the preview is skipped, not scrubbed for the new key alone."""
+    """After an in-place edit the capture is the only copy of the launch key; if it
+    cannot be read, the preview is skipped and terminal ingest fails closed."""
     from ge_api.db.tables import JobCredential, JobLogRedactionContext
     from ge_api.services.credentials import replace_credential_secret
     from ge_api.services.job_log_redaction import (
@@ -5526,6 +5526,9 @@ async def test_an_unreadable_capture_after_an_edit_skips_the_live_preview(
             session, service._services.secrets, job.job_id
         )
     assert await service._live_preview_scrubber(session, job) is None
+    # Terminal ingest raises into its retry path rather than scrub for the new key.
+    with pytest.raises(JobLogRedactionUnavailable):
+        await service._credential_provenance(session, job)
 
 
 async def test_an_uncertified_capture_skips_the_live_preview(

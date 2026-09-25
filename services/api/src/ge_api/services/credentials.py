@@ -1324,10 +1324,10 @@ async def replace_credential_secret(
     user_id: str,
     secret: str,
     salt: str,
-) -> UserCredential:
+) -> tuple[UserCredential, str | None]:
     """Swap this credential's material in place behind registration's checks.
 
-    The old blob is left for `collect_orphaned_secrets`, as a refresh leaves it."""
+    Returns the replaced ref, for the caller to delete once this commits."""
     # Ownership before locks, then the refresh publish's own lock order.
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
@@ -1356,8 +1356,9 @@ async def replace_credential_secret(
         excluding=credential_id,
     )
     if printed == credential.fingerprint:
-        return credential
+        return credential, None
 
+    replaced = credential.secret_ref
     ref = await store.put(secret)
     credential.secret_ref = ref
     credential.fingerprint = printed
@@ -1373,7 +1374,7 @@ async def replace_credential_secret(
         # Same guard as `register_credential`: no material without its row.
         await store.delete(ref)
         raise
-    return credential
+    return credential, replaced
 
 
 async def set_default_credential(
@@ -1550,13 +1551,21 @@ async def resolve_for_run(
     if health not in RUNNABLE_HEALTH:
         raise CredentialUnusable(unusable_reason(credential, health))
 
-    try:
+    secret: str | None = None
+    with contextlib.suppress(SecretNotFound):
         secret = await store.get(credential.secret_ref)
-    except SecretNotFound as exc:
+    if secret is None:
+        # An edit deletes the blob it replaced once it commits; follow the row once.
+        read_ref = credential.secret_ref
+        await session.refresh(credential)
+        if credential.secret_ref != read_ref:
+            with contextlib.suppress(SecretNotFound):
+                secret = await store.get(credential.secret_ref)
+    if secret is None:
         raise CredentialUnusable(
             f"credential {credential.label!r} has no material behind its "
             "reference; re-register it"
-        ) from exc
+        )
 
     try:
         material = env_for(credential.provider, credential.kind, secret)

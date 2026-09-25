@@ -1560,6 +1560,67 @@ async def test_replace_waits_for_a_submission_holding_admission(
             await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
+async def test_a_launch_reading_across_an_edit_resolves_the_new_secret(
+    engine, tmp_path, monkeypatch
+) -> None:
+    """The edit deletes the replaced blob after it commits; a launch that read
+    the row before that must follow the row, not refuse as unregistered."""
+    import ge_api.services.credentials as credentials_service
+    from ge_api.services.credentials import replace_credential_secret
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"launch-across-edit-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "launch-across-edit")
+    replacement = "sk-ant-api03-" + "Nw6_Tz3" * 8
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.API_KEY,
+            secret=FAKE_ANTHROPIC_KEY,
+            salt=SALT,
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    read = credentials_service.read_credential
+    edited: list[str] = []
+
+    async def read_then_edit(session, **kwargs):
+        row = await read(session, **kwargs)
+        if edited:
+            return row
+        edited.append("once")
+        async with factory() as editor:
+            _, replaced = await replace_credential_secret(
+                editor,
+                store,
+                credential_id=credential_id,
+                user_id=user_id,
+                secret=replacement,
+                salt=SALT,
+            )
+            await editor.commit()
+        assert replaced is not None
+        await store.delete(replaced)
+        return row
+
+    monkeypatch.setattr(credentials_service, "read_credential", read_then_edit)
+    try:
+        async with factory() as launcher:
+            material = await resolve_for_run(
+                launcher, store, credential_id=credential_id, user_id=user_id
+            )
+        assert replacement in material.env.values()
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
 async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
     engine, tmp_path
 ) -> None:
@@ -4731,7 +4792,7 @@ async def test_replacing_a_secret_keeps_the_rows_identity(
     }
     old = (credential.secret_ref, credential.fingerprint, credential.hint)
 
-    replaced = await replace_credential_secret(
+    replaced, _ = await replace_credential_secret(
         session,
         secret_store,
         credential_id=credential.credential_id,
@@ -5102,6 +5163,35 @@ async def test_patch_replaces_the_label_and_secret_in_one_request(
     assert after["fingerprint"] != before["fingerprint"]
     assert after["hint"] != before["hint"]
     assert new_secret not in edited.text
+
+
+async def test_patch_reclaims_the_replaced_blob_once_the_edit_commits(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """A PATCH per rotation must not leave a blob per rotation behind (Codex P2)."""
+    headers = as_user(users["contributor"])
+    created = (
+        await client.post("/settings/credentials", json=_body(), headers=headers)
+    ).json()
+    credential_id = UUID(created["credential_id"])
+    old_ref = (await session.get(UserCredential, credential_id)).secret_ref
+    new_secret = "sk-ant-oat01-" + "Rk4_Wq2" * 8
+
+    edited = await client.patch(
+        f"/settings/credentials/{credential_id}",
+        json={"secret": new_secret},
+        headers=headers,
+    )
+
+    assert edited.status_code == 200, edited.text
+    row = await session.get(UserCredential, credential_id)
+    await session.refresh(row)
+    assert await secret_store.get(row.secret_ref) == new_secret
+    with pytest.raises(SecretNotFound):
+        await secret_store.get(old_ref)
 
 
 async def test_patch_with_a_short_secret_is_the_scrubber_refusal(

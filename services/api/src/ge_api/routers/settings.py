@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections import OrderedDict, deque
 from collections.abc import Iterator
@@ -85,6 +86,7 @@ from ge_core.models.model_providers import (
 from ge_core.ports.secrets import SecretStore
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 _VALIDATION_TTL_SECONDS = 15.0
@@ -512,6 +514,7 @@ async def update_user_credential(
                 "not imply access to it"
             ),
         ) from exc
+    replaced: str | None = None
     if body.secret is not None:
         if credential.revoked_at is not None:
             raise HTTPException(
@@ -538,7 +541,7 @@ async def update_user_credential(
                 salt=salt,
                 store=services.secrets,
             )
-            credential = await replace_credential_secret(
+            credential, replaced = await replace_credential_secret(
                 session,
                 services.secrets,
                 credential_id=credential_id,
@@ -553,6 +556,13 @@ async def update_user_credential(
             user_id=principal.user_id,
             label=body.label,
         )
+    # As the endpoint edit does: commit, then destroy the blob nothing points at.
+    await session.commit()
+    if replaced is not None:
+        try:
+            await services.secrets.delete(replaced)
+        except Exception:
+            logger.exception("credential edit: cleanup pending for %s", replaced)
     return _read(credential)
 
 
