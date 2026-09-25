@@ -8,7 +8,6 @@ import json
 import os
 import shutil
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -255,14 +254,12 @@ async def test_r15a_worker_refuses_each_cross_authority_identity_independently(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "already-paid-terminal-run"
     job.output_dir = str(output)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.commit()
 
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
     outcome = await service.poll(session, job)
     await session.commit()

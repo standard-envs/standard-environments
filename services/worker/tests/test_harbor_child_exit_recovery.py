@@ -11,7 +11,6 @@ import shutil
 import stat
 import sys
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -839,15 +838,13 @@ async def test_r13_worker_persists_fail_closed_aggregate_without_sidecars(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = f"dead-supervisor-{failure_reason}"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.flush()
 
     runner = _NoRelaunchRunner(tmp_path / "runner-work")
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
     outcome = await service.poll(session, job)
 
@@ -924,8 +921,6 @@ async def test_r13_later_restart_ingests_once_without_relaunch(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = f"dead-supervisor-after-{restart_state}"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.flush()
 
     runner = _NoRelaunchRunner(tmp_path / "runner-work")
@@ -933,7 +928,7 @@ async def test_r13_later_restart_ingests_once_without_relaunch(
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         services,
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
     outcome = await service.poll(session, job)
     await session.commit()

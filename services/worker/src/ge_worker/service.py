@@ -3520,6 +3520,8 @@ class JobService:
                 current.external_ref
             )  # placement moved; survive a host loss
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
+            # A moved placement handle is durable before the next look.
+            await session.flush()
             self._schedule_live_preview(job)
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
 

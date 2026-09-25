@@ -8,7 +8,7 @@ import json
 import threading
 from collections import Counter
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -166,8 +166,6 @@ async def _leased_job(
     )
     job.status = RunStatus.RUNNING
     job.external_ref = "already-paid-terminal-run"
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=30)
     await session.commit()
     return job
 
@@ -175,14 +173,14 @@ async def _leased_job(
 async def _heartbeat_once(
     factory: async_sessionmaker[AsyncSession], job_id: UUID
 ) -> datetime:
+    """A concurrent row write, as an activity heartbeat's session makes."""
     async with factory() as heartbeat_session:
         job = await heartbeat_session.get(JobSubmission, job_id)
         assert job is not None
-        await store.heartbeat(heartbeat_session, job, lease_seconds=120)
-        expires = job.lease_expires_at
-        assert expires is not None
+        job.available_at = datetime.now(UTC)
+        stamped = job.available_at
         await heartbeat_session.commit()
-        return expires
+        return stamped
 
 
 @pytest.mark.parametrize(
@@ -195,7 +193,7 @@ async def _heartbeat_once(
         "receipt_publish",
     ],
 )
-async def test_r14a_reconciliation_barriers_leave_event_loop_free_for_lease_work(
+async def test_r14a_reconciliation_barriers_leave_event_loop_free_for_heartbeats(
     session: AsyncSession,
     users,
     engine,
@@ -214,7 +212,7 @@ async def test_r14a_reconciliation_barriers_leave_event_loop_free_for_lease_work
     async with factory() as setup:
         lease_probe = await _leased_job(setup, submitted_by=None)
         lease_probe_id = lease_probe.job_id
-        previous_expiry = lease_probe.lease_expires_at
+        previous_expiry = lease_probe.available_at
 
     ingest = asyncio.create_task(
         ingest_job_result(
@@ -316,7 +314,7 @@ async def test_r14a_cleanup_waits_for_durable_convergence_and_ack_waits_for_clea
         service = JobService(
             factory,
             replace(build_services(Settings()), runner=runner),
-            WorkerSettings(lease_seconds=60),
+            WorkerSettings(),
         )
         job.terminal_status = RunStatus.SUCCEEDED
         await session.commit()
@@ -403,7 +401,7 @@ async def test_r14a_untampered_real_ops_worker_control_has_no_fault_selector(
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
     job.terminal_status = RunStatus.SUCCEEDED
     await session.commit()

@@ -63,7 +63,6 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine):
             FakeRunner(),
             WorkerSettings(
                 max_running_jobs=1,
-                max_running_remote_jobs=1,
                 max_launches_per_tick=1,
                 max_aws_launches_per_tick=500,
                 runtime_index_batch=0,
@@ -79,7 +78,8 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine):
         service._services = replace(
             service._services, runners={"awsbatch": remote}, settings=wide_settings
         )
-    await drive(service)
+    # Each admitted job's launch is its own activity, so they run at once.
+    await drive(service, concurrent_launches=True)
     assert {spec.job_id for spec in remote.submissions} == set(job_ids)
     assert all(
         spec.environment_kwargs["resources"]["vcpus"] == 4
@@ -115,6 +115,9 @@ async def test_aws_candidate_selection_obeys_its_own_tick_limit(isolated_engine,
                     "harbor_job_config": {"jobs": []},
                     "submitted_at": now,
                     "available_at": now,
+                    # What a waiting workflow leaves (`JobService.mark_waiting`).
+                    "workflow_run_id": f"test-run-{job_id}",
+                    "wait_reason": "capacity",
                 }
                 for job_id in job_ids
             ],
@@ -331,7 +334,7 @@ async def test_late_initial_group_jobs_get_a_fresh_acquisition_window(isolated_e
             runners={"awsbatch": SimpleNamespace(admit=admit)},
         )
         service.claim_and_launch = AsyncMock()
-    await service._launch_aws_jobs([job.job_id for job in jobs], set())
+    await service._admit_aws_groups([job.job_id for job in jobs])
     assert [deadline for _, deadline in admitted] == [None]
 
 
@@ -505,7 +508,6 @@ async def test_unready_aws_profile_leaves_pending_jobs_unclaimed(isolated_engine
         job = await session.get(JobSubmission, job_id)
         assert job.status == RunStatus.PENDING
         assert job.attempts == 0
-        assert job.lease_token is None
 
 
 def test_invalid_aws_configuration_is_not_a_served_worker_lane(tmp_path):

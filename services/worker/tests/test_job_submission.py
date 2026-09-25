@@ -38,7 +38,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from driver import drive
+from driver import claim, drive
 from harbor_fixtures import job_result, rung_trial, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -219,7 +219,7 @@ def make_service(
     return JobService(
         _Sessionmaker(),
         services,
-        worker_settings or WorkerSettings(lease_seconds=60, max_attempts=2),
+        worker_settings or WorkerSettings(max_attempts=2),
     )
 
 
@@ -407,9 +407,7 @@ async def _submit_pending_gcpbatch_job(
         estimated_usd=0.0,
         environment="gcpbatch",
         environment_kwargs={"project_id": "p", "region": "r"},
-        pending_image_publish_workflow_id="dataset-images/plain/example",
-        pending_image_publish_run_id="run-1",
-        pending_image_publish_dataset="example",
+        image_publish_workflow_id="dataset-images/plain/example",
     ), deadline or (datetime.now(UTC) + timedelta(minutes=45))
 
 
@@ -443,19 +441,19 @@ async def test_claim_defers_a_job_still_waiting_on_its_image_publish(
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert job.last_error == "waiting for image publish dataset-images/plain/example"
-    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
-    # A defer restores the attempt claim() charged: no ground is lost waiting.
+    assert job.wait_reason == "image_publish"
+    # Waiting is never an attempt: no ground is lost waiting.
     assert job.attempts == attempts_before
     assert runner.submissions == []
-    assert fake.calls == [("dataset-images/plain/example", "run-1")]
+    # The workflow id's latest run: any job's restart is every job's publish.
+    assert fake.calls == [("dataset-images/plain/example", None)]
 
 
 async def test_claim_defers_a_held_job_when_the_publish_poll_itself_fails(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
     """CodeRabbit r1, PR 425: a Temporal connect or describe failure is an
-    outage, not a verdict; the claim is returned with its attempt restored.
-    Red before: the exception escaped `tick()` and the job stayed RUNNING."""
+    outage, not a verdict; the job keeps waiting with its attempts unspent."""
     data_dir = tmp_path / "data-poll-fails"
     runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
     service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
@@ -476,11 +474,10 @@ async def test_claim_defers_a_held_job_when_the_publish_poll_itself_fails(
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert job.attempts == attempts_before
-    assert job.lease_token is None
-    assert "poll failed: RuntimeError: temporal frontend unreachable" in (
+    assert "unreachable: RuntimeError: temporal frontend unreachable" in (
         job.last_error or ""
     )
-    assert job.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    assert job.wait_reason == "image_publish"
     assert runner.submissions == []
 
 
@@ -556,7 +553,7 @@ async def test_claim_restarts_a_publish_that_failed_for_a_retryable_cause(
     assert job.status is RunStatus.PENDING
     assert job.attempts == attempts_before
     assert fake.started == [("example", False)]
-    assert job.pending_image_publish_run_id == "run-2"
+    assert job.wait_reason == "image_publish"
     assert cause in (job.last_error or "")
     assert runner.submissions == []
 
@@ -618,7 +615,7 @@ async def test_a_held_job_uses_a_newer_publish_that_already_succeeded(
     await session.refresh(job)
     assert fake.started == []
     assert job.status is RunStatus.SUCCEEDED
-    assert job.pending_image_publish_run_id is None
+    assert job.wait_reason is None
     assert [spec.job_id for spec in runner.submissions] == [job.job_id]
 
 
@@ -660,8 +657,8 @@ async def test_a_failed_publish_error_is_scrubbed_and_bounded_on_the_job(
 async def test_a_replacement_that_inherits_a_failed_publish_restarts_it(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """458, F7: `pending_publish_hold` gives a replacement its source's hold, run id
-    included; that run had failed, so before 458 no operator retry could succeed."""
+    """458, F7: `pending_publish_hold` gives a replacement its source's hold; the
+    publish it waited on had failed, so the replacement starts it again."""
     from ge_api.services.jobs import pending_publish_hold
     from ge_api.services.temporal_control import ImagesPublishStatus, StartedImages
 
@@ -672,9 +669,8 @@ async def test_a_replacement_that_inherits_a_failed_publish_restarts_it(
     source, _deadline = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, data_dir
     )
-    source.pending_image_publish_run_id = "run-that-failed"
     inherited = pending_publish_hold(source)
-    assert inherited["pending_image_publish_run_id"] == "run-that-failed"
+    assert inherited["wait_reason"] == "image_publish"
     source.status = RunStatus.FAILED
     replacement, _deadline = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, data_dir
@@ -701,18 +697,17 @@ async def test_a_replacement_that_inherits_a_failed_publish_restarts_it(
     await drive(service)
 
     await session.refresh(replacement)
-    # The inherited run, then the workflow id's latest run (`_newer_publish_succeeded`).
-    assert fake.polled == ["run-that-failed", None]
+    assert fake.polled == [None]
     assert replacement.status is RunStatus.PENDING
-    assert replacement.pending_image_publish_run_id == "fresh-run"
+    assert replacement.wait_reason == "image_publish"
     assert runner.submissions == []
 
 
 async def test_the_publish_ceiling_wins_over_a_retryable_failure(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """458: the restart is bounded only by the hold's deadline, so the deadline is
-    checked first and a restart never extends it."""
+    """458: the restart is bounded only by the ceiling from submit, so the ceiling
+    is checked first and a restart never extends it."""
     from datetime import UTC, datetime, timedelta
 
     from ge_api.services.temporal_control import ImagesPublishStatus, StartedImages
@@ -740,16 +735,14 @@ async def test_the_publish_ceiling_wins_over_a_retryable_failure(
     service._image_publish_client = HostDown()
     await drive(service)
     await session.refresh(job)
-    held_until = job.pending_image_publish_deadline_at
     assert job.status is RunStatus.PENDING and HostDown.started == 1
 
-    job.pending_image_publish_deadline_at = datetime.now(UTC) - timedelta(seconds=1)
+    job.submitted_at = datetime.now(UTC) - timedelta(minutes=46)
     job.available_at = datetime.now(UTC)
     await session.flush()
     await drive(service)
 
     await session.refresh(job)
-    assert held_until is not None
     assert job.status is RunStatus.FAILED
     assert job.failure_reason == "image_publish_timeout"
     assert HostDown.started == 1
@@ -758,7 +751,7 @@ async def test_the_publish_ceiling_wins_over_a_retryable_failure(
 async def test_a_restart_that_cannot_reach_temporal_defers_the_claim(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """458: `start_images` failing is an outage; the claim returns with its attempt."""
+    """458: `start_images` failing is an outage; the job keeps waiting."""
     from ge_api.services.temporal_control import ImagesPublishStatus
 
     data_dir = tmp_path / "data"
@@ -785,7 +778,7 @@ async def test_a_restart_that_cannot_reach_temporal_defers_the_claim(
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert job.attempts == attempts_before
-    assert job.pending_image_publish_run_id == "run-1"
+    assert job.wait_reason == "image_publish"
     assert "restart failed: RuntimeError: temporal frontend unreachable" in (
         job.last_error or ""
     )
@@ -805,7 +798,7 @@ async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
     job, _deadline = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, data_dir
     )
-    job.pending_image_publish_deadline_at = datetime.now(UTC) - timedelta(seconds=1)
+    job.submitted_at = datetime.now(UTC) - timedelta(minutes=46)
     await session.flush()
 
     class StillRunning:
@@ -854,7 +847,7 @@ async def test_a_job_claimed_after_its_deadline_launches_when_the_publish_comple
     job, _deadline = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, data_dir
     )
-    job.pending_image_publish_deadline_at = datetime.now(UTC) - timedelta(minutes=5)
+    job.submitted_at = datetime.now(UTC) - timedelta(minutes=50)
     await session.flush()
 
     class Completed:
@@ -867,7 +860,7 @@ async def test_a_job_claimed_after_its_deadline_launches_when_the_publish_comple
 
     await session.refresh(job)
     assert job.status is RunStatus.SUCCEEDED
-    assert job.pending_image_publish_run_id is None
+    assert job.wait_reason is None
     assert [spec.job_id for spec in runner.submissions] == [job.job_id]
 
 
@@ -901,8 +894,7 @@ async def test_a_newer_successful_run_still_wins_past_the_deadline(
     job, _deadline = await _submit_pending_gcpbatch_job(
         session, service, ingested_task, data_dir
     )
-    job.pending_image_publish_run_id = "run-1"
-    job.pending_image_publish_deadline_at = datetime.now(UTC) - timedelta(minutes=5)
+    job.submitted_at = datetime.now(UTC) - timedelta(minutes=50)
     await session.flush()
 
     class NewerRunSucceeded:
@@ -1010,10 +1002,7 @@ async def test_claim_submits_a_job_once_its_image_publish_completes_and_remaps(
     # The fake runner resolves synchronously, so one tick both launches and
     # ingests; what 422 cares about is that the launch happened at all.
     assert job.status is RunStatus.SUCCEEDED
-    assert job.pending_image_publish_workflow_id is None
-    assert job.pending_image_publish_run_id is None
-    assert job.pending_image_publish_dataset is None
-    assert job.pending_image_publish_deadline_at is None
+    assert job.wait_reason is None
     assert job.last_error is None
     assert [spec.job_id for spec in runner.submissions] == [job.job_id]
     assert runner.submissions[0].environment_kwargs["images"] == {
@@ -1089,7 +1078,7 @@ async def test_claim_resolves_a_deferred_sandbox_preflight_and_launches(
 
     await session.refresh(job)
     assert live_calls == [{f"us-east1-docker.pkg.dev/p/ge/python@{digest}"}]
-    assert job.sandbox_preflight_pending_at is None
+    assert job.wait_reason is None
     assert job.last_error is None
     # The fake runner resolves synchronously, so one tick both launches and
     # ingests; what 427 cares about is that the deferred images got written
@@ -1177,7 +1166,6 @@ async def test_a_deferred_preflight_claimed_long_after_submit_still_launches(
         session, service, ingested_task, data_dir
     )
     long_ago = datetime.now(UTC) - timedelta(hours=1)
-    job.sandbox_preflight_pending_at = long_ago
     job.submitted_at = long_ago
     await session.flush()
 
@@ -1414,8 +1402,6 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
         harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
-        lease_token=uuid4(),
-        lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
         gateway_route=JobGatewayRoute(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
@@ -1557,8 +1543,6 @@ async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
         harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
-        lease_token=uuid4(),
-        lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
         gateway_route=JobGatewayRoute(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
@@ -2047,18 +2031,17 @@ async def test_gateway_activation_refuses_a_replaced_job_lease(
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
     )
-    claimed = await store.claim(session)
+    claimed = await claim(session)
     assert claimed is job
-    expected_lease = job.lease_token
-    assert expected_lease is not None
+    assert job.workflow_run_id is not None
     await session.execute(
         sa.update(JobSubmission)
         .where(JobSubmission.job_id == job.job_id)
-        .values(lease_token=uuid4())
+        .values(workflow_run_id="a-replacement-chain")
         .execution_options(synchronize_session=False)
     )
 
-    with pytest.raises(store.StaleLease):
+    with pytest.raises(store.StaleRun):
         await service._gateway_runtime(session, job)
 
     assert lifecycle.prepared == []
@@ -2092,7 +2075,6 @@ async def test_gateway_activation_keeps_integrity_error_when_compensation_fails(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
         worker_settings=WorkerSettings(
-            lease_seconds=60,
             max_attempts=1,
         ),
     )
@@ -2682,8 +2664,8 @@ async def test_overlapping_gateway_activation_keeps_one_token_route_pair(
 
     job_id = uuid4()
     user_id = f"gateway-race-{job_id}"
-    first_lease = uuid4()
-    second_lease = uuid4()
+    first_run = "test-run-first"
+    second_run = "test-run-second"
     lifecycle = BlockingGatewayRoutes()
     service = make_service(
         session,
@@ -2703,8 +2685,7 @@ async def test_overlapping_gateway_activation_keeps_one_token_route_pair(
                     submitted_by=user_id,
                     status=RunStatus.RUNNING,
                     harbor_job_config={},
-                    lease_token=first_lease,
-                    lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+                    workflow_run_id=first_run,
                 )
             )
             setup.add(
@@ -2746,7 +2727,7 @@ async def test_overlapping_gateway_activation_keeps_one_token_route_pair(
             await replacement.execute(
                 sa.update(JobSubmission)
                 .where(JobSubmission.job_id == job_id)
-                .values(lease_token=second_lease)
+                .values(workflow_run_id=second_run)
             )
             await replacement.commit()
             replacement_job = await replacement.scalar(
@@ -2816,8 +2797,6 @@ async def test_gateway_token_is_durable_before_runner_submit(
                     submitted_by=user_id,
                     status=RunStatus.RUNNING,
                     harbor_job_config={"jobs": [{"name": "acme/widget"}]},
-                    lease_token=uuid4(),
-                    lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
                     attempts=1,
                     gateway_route=JobGatewayRoute(
                         gateway_id=lifecycle.gateway_id,
@@ -3004,7 +2983,6 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
         worker_settings=WorkerSettings(
-            lease_seconds=60,
             max_attempts=2,
             gateway_release_escalation_attempts=2,
         ),
@@ -3060,7 +3038,6 @@ async def test_permanently_failed_gateway_release_stays_escalated(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
         worker_settings=WorkerSettings(
-            lease_seconds=60,
             max_attempts=2,
             gateway_release_escalation_attempts=2,
         ),
@@ -3126,9 +3103,7 @@ async def test_gateway_release_escalates_once_across_a_worker_restart(
     ERROR (CodeRabbit, PR 414)."""
     advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=100)
-    settings = WorkerSettings(
-        lease_seconds=60, max_attempts=2, gateway_release_escalation_attempts=2
-    )
+    settings = WorkerSettings(max_attempts=2, gateway_release_escalation_attempts=2)
 
     def fresh_worker():
         return make_service(
@@ -3172,9 +3147,7 @@ async def test_backed_off_routes_do_not_hold_a_sweep_slot(
         data_dir=tmp_path / "gateway-page-release-data",
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
-        worker_settings=WorkerSettings(
-            lease_seconds=60, max_attempts=2, max_gateway_releases_per_tick=2
-        ),
+        worker_settings=WorkerSettings(max_attempts=2, max_gateway_releases_per_tick=2),
     )
     jobs = [_failed_job_with_route(lifecycle) for _ in range(3)]
     session.add_all(jobs)
@@ -3200,7 +3173,6 @@ async def test_gateway_release_sweep_is_bounded_per_tick(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
         worker_settings=WorkerSettings(
-            lease_seconds=60,
             max_attempts=2,
             max_gateway_releases_per_tick=2,
         ),
@@ -3258,7 +3230,6 @@ async def test_gateway_release_sweep_runs_its_bounded_batch_concurrently(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
         worker_settings=WorkerSettings(
-            lease_seconds=60,
             max_attempts=2,
             max_gateway_releases_per_tick=2,
         ),
@@ -3299,7 +3270,6 @@ async def test_failed_gateway_releases_do_not_starve_newer_orphans(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
         worker_settings=WorkerSettings(
-            lease_seconds=60,
             max_attempts=2,
             max_gateway_releases_per_tick=2,
         ),
@@ -4199,7 +4169,7 @@ async def _claimed_gateway_job(session, ingested_task, service, lifecycle, envir
     )
     job.environment = environment
     await session.commit()
-    claimed = await store.claim(session)
+    claimed = await claim(session)
     assert claimed is job
     return job
 

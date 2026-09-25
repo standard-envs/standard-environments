@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import logging
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -302,7 +302,6 @@ def _gcp_settings() -> GcpBatchSettings:
 def _service(session, runner, gcp: GcpBatchSettings | None = None, **overrides: Any):
     gcp = gcp or _gcp_settings()
     settings = WorkerSettings(
-        lease_seconds=60,
         poll_interval_seconds=0.01,
         max_running_jobs=8,
         gcpbatch=gcp,
@@ -342,8 +341,6 @@ async def _launch(service, session, job: JobSubmission) -> None:
     """Lease exactly this sibling the way `store.claim` does, then launch it."""
     now = datetime.now(UTC)
     job.status = RunStatus.RUNNING
-    job.lease_token = uuid4()
-    job.lease_expires_at = now + timedelta(seconds=60)
     job.attempts += 1
     job.started_at = now
     await session.commit()
@@ -532,9 +529,7 @@ async def test_the_local_runner_receives_no_observer_or_candidate(
     _, jobs = await _seed_group(session, count=1, environment="docker")
     await session.commit()
     local = FakeRunner()
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=8
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=8)
     service = make_service(session, local, settings)
     await _launch(service, session, jobs[0])
     assert len(local.submissions) == 1

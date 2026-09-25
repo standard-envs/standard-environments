@@ -332,7 +332,6 @@ def _service(session, runner, storage) -> JobService:
         _Sessionmaker(),
         services,
         WorkerSettings(
-            lease_seconds=60,
             poll_interval_seconds=0.01,
             max_launches_per_tick=1,
             max_running_jobs=1,

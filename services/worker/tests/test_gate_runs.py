@@ -48,7 +48,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from driver import drive, launch_next
+from driver import claim, drive, launch_next
 from harbor_fixtures import gate_job_result, job_result, rung_job_result, rung_trial
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -266,7 +266,7 @@ def make_service(session, runner, settings, *, storage=None, meter=None) -> JobS
 
 @pytest.fixture
 def worker_settings() -> WorkerSettings:
-    return WorkerSettings(lease_seconds=60, poll_interval_seconds=0.01)
+    return WorkerSettings(poll_interval_seconds=0.01)
 
 
 @pytest.fixture
@@ -1493,8 +1493,8 @@ async def test_a_gate_job_is_claimable_by_kind(
         estimated_usd=0.25,
     )
 
-    assert await store.claim(session, kinds=["harbor_run"]) is None
-    claimed = await store.claim(session, kinds=[GATE_KIND])
+    assert await claim(session, kinds=["harbor_run"]) is None
+    claimed = await claim(session, kinds=[GATE_KIND])
     assert claimed is not None and claimed.kind == GATE_KIND
 
 
@@ -1629,7 +1629,6 @@ async def _repoll_rung(
     written inside one transaction, and Postgres `now()` is transaction start,
     so the two timestamps are identical and "the latest job" is a coin flip.
     """
-    from uuid import uuid4
 
     statement = (
         sa.select(JobSubmission)
@@ -1641,7 +1640,6 @@ async def _repoll_rung(
     job = await session.scalar(statement)
     assert job is not None
     job.status = RunStatus.RUNNING
-    job.lease_token = uuid4()
     await session.flush()
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
     await service.poll(session, job)

@@ -133,6 +133,9 @@ def _job(
         submitted_by="dev-contributor",
         harbor_job_config=config,
         max_attempts=3,
+        # The shape a job's workflow leaves: owned, and PENDING waits on capacity.
+        workflow_run_id=f"test-run-{job_id}",
+        wait_reason="capacity" if status is RunStatus.PENDING else None,
         gateway_route=JobGatewayRoute(
             gateway_id=_GATEWAY_ID,
             key_alias=f"ge-job-{job_id}",
@@ -283,7 +286,7 @@ async def test_gcpbatch_tick_admits_only_one_lane_worth(session, users) -> None:
 
     runner = FakeRunner()
     remote_runner = FakeRunner()
-    settings = WorkerSettings(lease_seconds=60, poll_interval_seconds=0.01)
+    settings = WorkerSettings(poll_interval_seconds=0.01)
     service = make_service(session, runner, settings)
     service._services = replace(
         service._services,
@@ -323,7 +326,6 @@ async def test_awsbatch_tick_also_respects_the_studio_ceiling(session, users) ->
 
     remote = FakeRunner()
     settings = WorkerSettings(
-        lease_seconds=60,
         poll_interval_seconds=0.01,
         max_running_jobs=1,
         max_running_remote_jobs=1,

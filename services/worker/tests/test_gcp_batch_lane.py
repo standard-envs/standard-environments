@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from driver import drive
+from driver import claim, drive
 
 from ge_api.db.tables.jobs import JobSubmission
 from ge_core.ports.runner import RunHandle, RunStatus
@@ -33,14 +33,14 @@ async def test_claim_leaves_unserved_lanes_for_another_worker(session, users) ->
     batch = await _enqueue(session, "gcpbatch")
     local = await _enqueue(session, "docker")
 
-    claimed = await store.claim(session, environments=["docker"])
+    claimed = await claim(session, environments=["docker"])
     assert claimed is not None and claimed.job_id == local.job_id
     await session.commit()
 
-    assert await store.claim(session, environments=["docker"]) is None
+    assert await claim(session, environments=["docker"]) is None
     await session.commit()
 
-    claimed = await store.claim(session, environments=["docker", "gcpbatch"])
+    claimed = await claim(session, environments=["docker", "gcpbatch"])
     assert claimed is not None and claimed.job_id == batch.job_id
     assert claimed.environment_kwargs == {"project_id": "p", "region": "r"}
 
@@ -140,9 +140,7 @@ async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) ->
 
     runner = FakeRunner()
     remote_runner = FakeRunner()
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, runner, settings)
     service._services = replace(service._services, runners={"gcpbatch": remote_runner})
 
@@ -168,9 +166,7 @@ async def test_a_runner_classified_capacity_failure_keeps_its_reason(
 
     from ge_worker.settings import WorkerSettings
 
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, FakeRunner(), settings)
     service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
     job = await _enqueue(session, "gcpbatch")
@@ -203,9 +199,7 @@ async def test_a_quota_paced_capacity_failure_keeps_its_retryable_reason(
 
     from ge_worker.settings import WorkerSettings
 
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, FakeRunner(), settings)
     service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
     job = await _enqueue(session, "gcpbatch")
@@ -239,9 +233,7 @@ async def test_a_prompt_no_capacity_refusal_keeps_its_retryable_reason(
 
     from ge_worker.settings import WorkerSettings
 
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, FakeRunner(), settings)
     service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
     job = await _enqueue(session, "gcpbatch")
@@ -270,9 +262,7 @@ async def test_an_unclassified_failed_handle_still_reports_missing_results(
 
     from ge_worker.settings import WorkerSettings
 
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, FakeRunner(), settings)
     job = await _enqueue(session, "docker")
 

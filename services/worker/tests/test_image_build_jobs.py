@@ -9,12 +9,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import ANY
-from uuid import uuid4
 
 import httpx
 import pytest
 import sqlalchemy as sa
-from driver import drive
+from driver import claim, drive
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -111,7 +110,6 @@ def _service(
             _Sessionmaker(session),
             services,
             WorkerSettings(
-                lease_seconds=60,
                 max_attempts=max_attempts,
                 retry_backoff_seconds=retry_backoff_seconds,
                 mcp_catalog_root=mcp_catalog_root,
@@ -258,7 +256,6 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     assert touched == 1
     assert job.attempts == 1
     assert job.status is RunStatus.SUCCEEDED
-    assert job.lease_token is None
     assert row.status is ImageBuildStatus.BUILT
     assert row.built_image_id is not None
     assert row.build_error is None
@@ -497,7 +494,7 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
     await session.commit()
-    claimed = await store.claim(session, kinds=[IMAGE_BUILD_KIND])
+    claimed = await claim(session, kinds=[IMAGE_BUILD_KIND])
     assert claimed is not None
     await session.commit()
     real_commit = session.commit
@@ -527,7 +524,6 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
     assert pending.state is LiveStreamState.RUNNING
 
     monkeypatch.setattr(session, "commit", real_commit)
-    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.commit()
     await drive(service)
     await session.refresh(job)
@@ -975,8 +971,6 @@ async def test_exhausted_expired_build_fails_its_spec_instead_of_sticking_pendin
     _, row, job = await _pending_spec_and_job(session, max_attempts=1)
     job.status = RunStatus.RUNNING
     job.attempts = 1
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
     service, _ = _service(session, tmp_path, max_attempts=1)
 
@@ -1013,8 +1007,6 @@ async def test_exhausted_image_build_stream_is_recovered_as_failed(
 
     job.status = RunStatus.RUNNING
     job.attempts = 2
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.commit()
     await drive(service)
     await session.refresh(job)
@@ -1042,8 +1034,6 @@ async def test_exhausted_expired_build_fails_referenced_spec_on_digest_mismatch(
     }
     job.status = RunStatus.RUNNING
     job.attempts = 1
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
     service, _ = _service(session, tmp_path, max_attempts=1)
 

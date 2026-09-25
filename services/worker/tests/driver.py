@@ -5,6 +5,8 @@ workflow wiring itself is covered in `test_job_workflow.py`."""
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -20,41 +22,44 @@ _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 
 def run_id_for(job_id: UUID) -> str:
-    """The chain id a test workflow for `job_id` binds with."""
+    """The chain id a test workflow for an unowned `job_id` binds with."""
     return f"test-run-{job_id}"
 
 
-async def bind_all(service: JobService) -> list[UUID]:
-    """What `dispatch_start_workflows` plus each workflow's `job_bind` achieve."""
+async def bind_all(service: JobService) -> dict[UUID, str]:
+    """What `dispatch_start_workflows` plus each workflow's `job_bind` achieve:
+    every active row's owning chain, oldest first."""
     async with service.sessionmaker() as session:
-        job_ids = list(
-            await session.scalars(
-                sa.select(JobSubmission.job_id)
+        rows = (
+            await session.execute(
+                sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
                 .where(
                     JobSubmission.orchestration == "temporal",
                     JobSubmission.status.in_(_ACTIVE),
-                    sa.or_(
-                        JobSubmission.workflow_run_id.is_(None),
-                        JobSubmission.workflow_run_id.like("test-run-%"),
-                    ),
                 )
                 .order_by(JobSubmission.submitted_at)
             )
-        )
-    for job_id in job_ids:
-        await service.bind(job_id, run_id_for(job_id))
-    return job_ids
+        ).all()
+    owners: dict[UUID, str] = {}
+    for job_id, run_id in rows:
+        owner = run_id or run_id_for(job_id)
+        if run_id is None:
+            await service.bind(job_id, owner)
+        owners[job_id] = owner
+    return owners
 
 
-async def _phase(service: JobService, job_id: UUID) -> Phase:
-    return (await service.job_state(job_id, run_id_for(job_id))).phase
+async def _each(
+    service: JobService, owners: dict[UUID, str], phase: Phase
+) -> list[UUID]:
+    return [
+        job_id
+        for job_id, run_id in owners.items()
+        if (await service.job_state(job_id, run_id)).phase is phase
+    ]
 
 
-async def _each(service: JobService, job_ids: list[UUID], phase: Phase) -> list[UUID]:
-    return [job_id for job_id in job_ids if await _phase(service, job_id) is phase]
-
-
-async def drive(service: JobService) -> int:
+async def drive(service: JobService, *, concurrent_launches: bool = False) -> int:
     """One pass, in the order the retired tick ran its lanes; returns steps run."""
     touched = 0
     await service.sweep_gateway_routes()
@@ -62,34 +67,64 @@ async def drive(service: JobService) -> int:
     await service.refresh_credentials()
     await service.index_task_runtime()
     await service.recover_image_build_progress()
-    job_ids = await bind_all(service)
-    for job_id in await _each(service, job_ids, Phase.CANCEL):
-        await service.cancel(job_id, run_id_for(job_id))
+    owners = await bind_all(service)
+    for job_id in await _each(service, owners, Phase.CANCEL):
+        await service.cancel(job_id, owners[job_id])
         touched += 1
-    for job_id in await _each(service, job_ids, Phase.TERMINALIZE):
-        await service.terminalize(job_id, run_id_for(job_id))
+    for job_id in await _each(service, owners, Phase.TERMINALIZE):
+        await service.terminalize(job_id, owners[job_id])
         touched += 1
     await service.sweep_automatic_retries()
     # A reservation from an earlier pass is recovered, never relaunched blind.
-    for job_id in await _each(service, job_ids, Phase.LAUNCH):
-        await service.recover_launch(job_id, run_id_for(job_id))
+    for job_id in await _each(service, owners, Phase.LAUNCH):
+        await service.recover_launch(job_id, owners[job_id])
         touched += 1
-    job_ids = await bind_all(service)
-    for job_id in await _each(service, job_ids, Phase.PREPARE):
-        await service.prepare(job_id, run_id_for(job_id))
-    for job_id in await _each(service, job_ids, Phase.ADMIT):
-        await service.mark_waiting(job_id, run_id_for(job_id))
+    owners = await bind_all(service)
+    for job_id in await _each(service, owners, Phase.PREPARE):
+        await service.prepare(job_id, owners[job_id])
+    for job_id in await _each(service, owners, Phase.ADMIT):
+        await service.mark_waiting(job_id, owners[job_id])
     admitted = await service.admit()
-    for job_id in admitted:
-        await service.launch(job_id, run_id_for(job_id))
-        touched += 1
+    launches = [service.launch(job_id, owners[job_id]) for job_id in admitted]
+    if concurrent_launches:
+        await asyncio.gather(*launches)
+    else:
+        for launch in launches:
+            await launch
+    touched += len(admitted)
     await service.reconcile_remote_lanes()
-    for job_id in await _each(service, job_ids, Phase.POLL):
-        if job_id not in admitted:
-            await service.poll_once(job_id, run_id_for(job_id))
-            touched += 1
+    for job_id in await _each(service, owners, Phase.POLL):
+        await service.poll_once(job_id, owners[job_id])
+        touched += 1
     await service.sweep_live_previews()
     return touched
+
+
+async def make_admissible(session: AsyncSession) -> None:
+    """Every unheld PENDING row as its workflow leaves it: owned and waiting."""
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.orchestration == "temporal",
+            JobSubmission.status == RunStatus.PENDING,
+            JobSubmission.wait_reason.is_(None),
+        )
+        .values(
+            workflow_run_id=sa.func.coalesce(
+                JobSubmission.workflow_run_id,
+                sa.literal("test-run-") + sa.cast(JobSubmission.job_id, sa.Text),
+            ),
+            wait_reason="capacity",
+        )
+        .execution_options(synchronize_session="fetch")
+    )
+    await session.flush()
+
+
+async def claim(session: AsyncSession, **kwargs: Any) -> JobSubmission | None:
+    """`store.claim` over rows in the shape a waiting workflow leaves them."""
+    await make_admissible(session)
+    return await store.claim(session, **kwargs)
 
 
 async def launch_next(
@@ -97,8 +132,11 @@ async def launch_next(
 ) -> JobSubmission | None:
     """Admit the oldest waiting row this worker serves and launch it."""
     await session.commit()
-    for job_id in await bind_all(service):
-        await service.mark_waiting(job_id, run_id_for(job_id))
+    if not await service._runner_ready():
+        return None
+    owners = await bind_all(service)
+    for job_id, run_id in owners.items():
+        await service.mark_waiting(job_id, run_id)
     job = await store.claim(
         session,
         kinds=service._settings.kinds,
@@ -110,4 +148,11 @@ async def launch_next(
     return await service.claim_and_launch(session, claimed_job=job)
 
 
-__all__ = ["bind_all", "drive", "launch_next", "run_id_for"]
+__all__ = [
+    "bind_all",
+    "claim",
+    "drive",
+    "launch_next",
+    "make_admissible",
+    "run_id_for",
+]

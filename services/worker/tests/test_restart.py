@@ -352,7 +352,7 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
         adopted = await _wait_for(
             factory,
             job_id,
-            lambda j: j.lease_token is not None and j.status is RunStatus.RUNNING,
+            lambda j: j.workflow_run_id is not None and j.status is RunStatus.RUNNING,
             "the replacement worker to adopt the running job",
         )
 

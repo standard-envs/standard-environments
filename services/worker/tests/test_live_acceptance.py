@@ -190,7 +190,7 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
     worker = JobService(
         _Sessionmaker(session),
         services,
-        WorkerSettings(lease_seconds=60, poll_interval_seconds=0.01),
+        WorkerSettings(poll_interval_seconds=0.01),
     )
     job_id: UUID | None = None
     stream_request: asyncio.Task | None = None

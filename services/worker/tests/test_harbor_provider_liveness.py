@@ -12,7 +12,7 @@ import threading
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -672,8 +672,6 @@ async def test_r11_worker_blocks_admission_while_quarantine_is_retained(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "reference-staged-terminal"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.flush()
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
@@ -681,7 +679,7 @@ async def test_r11_worker_blocks_admission_while_quarantine_is_retained(
             build_services(Settings()),
             runner=LocalHarborRunner(tmp_path / "runner-work"),
         ),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
 
     writer = (
@@ -1031,15 +1029,13 @@ async def test_r12_terminal_worker_resumes_bounded_quarantine_gc_before_ack(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "reference-staged-terminal"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     attempts_before = job.attempts
     terminalization_attempts_before = job.terminalization_attempts
     await session.flush()
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
 
     before = _tree_entry_count(quarantine)
@@ -1143,13 +1139,11 @@ async def _terminal_gc_case(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "reference-staged-terminal"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.flush()
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
     return SimpleNamespace(
         job=job,

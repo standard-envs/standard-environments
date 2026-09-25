@@ -31,7 +31,12 @@ from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
-from ge_worker.activities import JOB_ACTIVITY_NAMES, JobActivities
+from ge_worker.activities import (
+    JOB_ACTIVITY_NAMES,
+    JobActivities,
+    fail_fast,
+    fail_fast_causes,
+)
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.schedules import ensure_schedules
 from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
@@ -113,7 +118,14 @@ async def run() -> None:
         async with contextlib.AsyncExitStack() as stack:
             for worker in workers:
                 await stack.enter_async_context(worker)
-            await stop.wait()
+            stopped = asyncio.create_task(stop.wait())
+            failed = asyncio.create_task(fail_fast.wait())
+            await asyncio.wait({stopped, failed}, return_when=asyncio.FIRST_COMPLETED)
+            stopped.cancel()
+            failed.cancel()
+        if fail_fast_causes:
+            # Another process, or this one restarted, retries the activity.
+            raise fail_fast_causes[0]
     finally:
         await service.close()
         await dispose_engine()

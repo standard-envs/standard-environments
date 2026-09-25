@@ -22,6 +22,7 @@ from ge_core.config import TemporalSettings
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
+from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
 from ge_worker.store import StaleRun
 from ge_worker.workflows.payloads import JobInput, JobState, JobStep
@@ -34,6 +35,12 @@ _HEARTBEAT_EVERY = 30.0
 #: How often a held image publish is looked at again.
 _PREPARE_EVERY = 10.0
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
+
+#: Set when an activity hits a fault only a restart clears (stale schema
+#: state); `main` then stops serving and exits with the first cause.
+fail_fast = asyncio.Event()
+fail_fast_causes: list[WorkerFailFast] = []
 
 
 def job_workflow_id(job_id: UUID | str) -> str:
@@ -51,6 +58,9 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
             raise
         except Exception as exc:
             kind = type(exc).__name__
+            if isinstance(exc, WorkerFailFast):
+                fail_fast_causes.append(exc)
+                fail_fast.set()
             message = scrub(f"{kind}: {exc}")
             logger.warning("activity %s failed: %s", fn.__name__, message)
             raise ApplicationError(
@@ -314,6 +324,8 @@ __all__ = [
     "JOB_ACTIVITY_NAMES",
     "JobActivities",
     "boundary",
+    "fail_fast",
+    "fail_fast_causes",
     "heartbeating",
     "job_workflow_id",
 ]
