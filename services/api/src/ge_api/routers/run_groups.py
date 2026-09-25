@@ -74,6 +74,7 @@ from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
     cancel_run_group,
+    comparison_group_count,
     finalize_run_group,
     list_run_groups,
     prepare_run_group,
@@ -518,6 +519,10 @@ def _comparison_siblings(
 ) -> list[RunGroupSubmitRequest]:
     """One single-group request per compared version; the caps are the total."""
     count = len(body.runs)
+    for field in ("parallelism", "max_concurrency"):
+        # The total is the comparison's, so every version must state the same one.
+        if len({getattr(run, field) for run in body.runs}) > 1:
+            raise RunGroupRefused(f"compared versions must share one {field} total")
     siblings = []
     for index, run in enumerate(body.runs):
         split = {}
@@ -572,7 +577,10 @@ async def create_run_group_comparison(
             )
             linked = {group.comparison_id for group in replayed}
             replayed_id = linked.pop() if len(linked) == 1 else None
-            if replayed_id is None:
+            # A replay naming fewer versions than were created is a different intent.
+            if replayed_id is None or await comparison_group_count(
+                session, replayed_id
+            ) != len(prepared):
                 raise RunGroupRefused("idempotency key belongs to another run intent")
             return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
         if any(entry.replayed for entry in prepared):

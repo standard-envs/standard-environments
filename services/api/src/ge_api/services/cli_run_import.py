@@ -833,9 +833,13 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
     projected["exception_info"] = None
     config = payload.get("config")
     agent_config = config.get("agent") if isinstance(config, dict) else None
-    name = agent_config.get("name") if isinstance(agent_config, dict) else None
+    name = agent.get("name")
+    # As ingest reads it: a config.agent with no name is the trial's own CLI.
+    own = isinstance(agent_config, dict) and agent_config.get("name") in (None, name)
     release = (
-        harness_release(name) if isinstance(name, str) and role != "analysis" else None
+        harness_release(name)
+        if own and isinstance(name, str) and role != "analysis"
+        else None
     )
     pinned = (
         pinned_version(release.harness, agent_config.get("kwargs"))

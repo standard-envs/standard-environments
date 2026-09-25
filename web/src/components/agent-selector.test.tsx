@@ -4099,6 +4099,16 @@ describe("harness versions", () => {
     ).toBeDisabled();
   });
 
+  it("counts a kept pick that aged out of the window as a release to compare (Codex, PR 499)", () => {
+    const windowOfOne = { ...pickable, harnessVersions: { ...versions, versions: ["2.1.280"] } };
+    renderSelector([windowOfOne], [{ ...card, harnessVersion: "2.1.279" }]);
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /^claude-code/,
+      }),
+    ).toBeEnabled();
+  });
+
   it("offers another card only while an unused release remains (Codex, PR 491 r3)", () => {
     const one = { ...pickable, harnessVersions: { ...versions, versions: ["2.1.280"] } };
     const { unmount } = renderSelector([one], [card]);

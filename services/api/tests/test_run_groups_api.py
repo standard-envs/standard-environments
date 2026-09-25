@@ -9627,6 +9627,61 @@ async def test_a_comparisons_versions_share_one_aws_slot_ceiling(
     assert await _group_count(session) == 0
 
 
+async def test_a_replay_that_leaves_out_a_version_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex, PR 499: the left-out version still runs, so this is a new intent."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    runs = (
+        {"harness_versions": {"codex": "0.156.1"}},
+        {"harness_versions": {"codex": "0.155.0"}},
+        {"harness_versions": {"codex": "0.154.0"}},
+    )
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(request, "compare-three", *runs),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+
+    shortened = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(request, "compare-three", *runs[:2]),
+        headers=as_user(USER),
+    )
+
+    assert shortened.status_code == 409, shortened.text
+    assert shortened.json()["detail"] == "idempotency key belongs to another run intent"
+
+
+async def test_compared_versions_must_carry_the_same_cap_total(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex, PR 499: a version with no cap beside a capped one would run unbounded."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-uneven-cap",
+            {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 4},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "compared versions must share one max_concurrency total"
+    )
+    assert await _group_count(session) == 0
+
+
 async def test_a_comparison_resolves_its_sandbox_under_any_versions_gateway(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:

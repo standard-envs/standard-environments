@@ -185,11 +185,16 @@ function harnessReason(
     return "gate probe — use Run gate on the task";
   }
   if (agent.state !== "available") return agent.reason;
-  const cards = targets.filter((target) => target.harness === agent.name).length;
+  const own = targets.filter((target) => target.harness === agent.name);
+  const cards = own.length;
   if (cards > 0) {
-    // Another card of a pickable harness is a version A/B while a release is unused.
-    return pickHarnessVersions &&
-      cards < Math.min(agent.harnessVersions?.versions.length ?? 0, MAX_COMPARED_VERSIONS)
+    // Another card of a pickable harness is a version A/B while a release is unused;
+    // a kept pick that aged out of the roster window still counts as a release.
+    const listed = agent.harnessVersions?.versions ?? [];
+    const releases = listed.length
+      ? new Set([...listed, ...own.flatMap((target) => target.harnessVersion ?? [])]).size
+      : 0;
+    return pickHarnessVersions && cards < Math.min(releases, MAX_COMPARED_VERSIONS)
       ? undefined
       : "already selected";
   }

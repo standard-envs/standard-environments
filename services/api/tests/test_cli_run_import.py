@@ -1903,6 +1903,32 @@ def test_a_numeric_projection_keeps_only_a_real_agents_admitted_pin(
     assert projected.result.get("config") == expected
 
 
+def test_a_numeric_projection_reads_a_nameless_config_agent_as_the_trials_own() -> None:
+    """Codex, PR 499: ingest reads a config.agent with no name as the trial's CLI."""
+
+    def projected(config_name: str | None) -> object:
+        agent: dict[str, object] = {"kwargs": {"version": "2.1.280"}}
+        if config_name is not None:
+            agent["name"] = config_name
+        candidate = _TrialCandidate(
+            result={
+                "id": str(uuid4()),
+                "agent_info": {"name": "claude-code"},
+                "config": {"agent": agent},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+            },
+            evidence=_TrialEvidence(),
+        )
+        return cli_run_import._projection_candidate(
+            candidate, "numeric-grading-v1", "real_agent"
+        ).result.get("config")
+
+    assert projected(None) == {
+        "agent": {"name": "claude-code", "kwargs": {"version": "2.1.280"}}
+    }
+    assert projected("codex") is None
+
+
 @pytest.mark.parametrize(
     ("role", "expected"), (("analysis", None), ("real_agent", "2.1.280"))
 )

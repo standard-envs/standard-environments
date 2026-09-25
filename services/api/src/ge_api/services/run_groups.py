@@ -903,6 +903,18 @@ async def read_run_groups(
     return await _run_group_reads(session, tuple(groups))
 
 
+async def comparison_group_count(session: AsyncSession, comparison_id: UUID) -> int:
+    """How many run groups one comparison created."""
+    return (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunGroup)
+            .where(RunGroup.comparison_id == comparison_id)
+        )
+        or 0
+    )
+
+
 async def read_run_group_cohort(
     session: AsyncSession,
     group_id: UUID,
