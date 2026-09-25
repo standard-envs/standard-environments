@@ -208,10 +208,6 @@ from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,
 )
-from ge_worker.runner_image_builds import (
-    advance_runner_image_builds,
-    reconcile_runner_images,
-)
 from ge_worker.schema_gate import (
     WorkerFailFast,
     WorkerRestartRequired,
@@ -550,7 +546,6 @@ class JobService:
         self._retiring_previews: set[UUID] = set()
         #: 233c-2 review finding 1: one background build at a time, tracked so
         #: `close()` can wait for it instead of leaving it orphaned.
-        self._runner_image_build_task: asyncio.Task[None] | None = None
         self._last_runner_unavailable_warning_at: float | None = None
         self._last_aws_runner_unavailable_warning_at: float | None = None
         self._last_capacity_exhausted_warning_at: float | None = None
@@ -1599,16 +1594,6 @@ class JobService:
 
         try:
             runner = self._runner_for(job)
-            if job.runner_contract_digest is not None:
-                from ge_api.services.run_group_lanes import _reset_if_rebuilt
-                from ge_core.adapters.aws_batch_runner import AwsBatchRunner
-                from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
-
-                if isinstance(runner, (GcpBatchRunner, AwsBatchRunner)):
-                    await _reset_if_rebuilt(
-                        runner, session, self._services, job.environment
-                    )
-
         except UnservedEnvironment as exc:
             await self._nack(
                 session,
@@ -4075,27 +4060,6 @@ class JobService:
             if indexed:
                 await session.commit()
                 touched += indexed
-            if time.monotonic() >= getattr(self, "_runner_image_reconcile_after", 0.0):
-                self._runner_image_reconcile_after = time.monotonic() + 30.0
-                try:
-                    touched += await reconcile_runner_images(session, self._services)
-                except Exception:
-                    await session.rollback()
-                    logger.exception("automatic runner image reconciliation failed")
-            # 233c-2: outside the Harbor job-claim/lease path entirely; the
-            # build itself runs as a tracked background task (review finding
-            # 1) so a slow build never blocks cancellation or launches below.
-            (
-                build_touched,
-                self._runner_image_build_task,
-            ) = await advance_runner_image_builds(
-                session,
-                self._sessionmaker,
-                self._services,
-                executors=self._settings.runner_image_build_executors,
-                current_task=self._runner_image_build_task,
-            )
-            touched += build_touched
             if IMAGE_BUILD_KIND in self._settings.kinds:
                 recovered_streams = await recover_terminal_image_build_progress(
                     session,
@@ -4507,11 +4471,6 @@ class JobService:
                 continue
 
     async def close(self) -> None:
-        # 233c-2 review finding 1: never leave the tracked background build
-        # orphaned -- wait for it (it always records its own outcome first).
-        if self._runner_image_build_task is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._runner_image_build_task
         # 423: a load cut off here reads as unloaded, so the next start reloads.
         for load in list(self._studio_load_jobs.values()):
             if load.task is not None and not load.task.done():

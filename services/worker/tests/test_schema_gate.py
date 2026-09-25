@@ -106,3 +106,34 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
         "worker refused to poll: database schema mismatch: "
         f"code={ALEMBIC_HEAD} database=136a1b2c3d4e"
     ]
+
+
+async def test_a_worker_serving_a_batch_lane_builds_its_wheels_before_claiming(
+    monkeypatch,
+) -> None:
+    """The VM installs this process's code; building it at the first launch
+    would ship whatever the checkout holds by then."""
+    from ge_worker import main
+
+    built: list[str] = []
+    monkeypatch.setattr(main, "process_wheels", lambda: built.append("built"))
+
+    await main.warm_runner_code({"docker": object()})
+    assert built == []
+    await main.warm_runner_code({"docker": object(), "gcpbatch": object()})
+    assert built == ["built"]
+
+
+async def test_a_worker_that_cannot_build_its_wheels_still_starts(
+    monkeypatch, caplog
+) -> None:
+    from ge_core.runner_code import CodeBundleUnavailable
+    from ge_worker import main
+
+    def unavailable():
+        raise CodeBundleUnavailable("this worker is not running from a checkout")
+
+    monkeypatch.setattr(main, "process_wheels", unavailable)
+    with caplog.at_level("ERROR"):
+        await main.warm_runner_code({"awsbatch": object()})
+    assert "runner_code_unavailable" in caplog.text

@@ -323,9 +323,6 @@ class JobSubmission(Base):
     #: 182: a durable digest this job retained (e.g. a completed agent phase),
     #: so a grader-stage retry can regrade it instead of re-running the agent.
     retained_output_ref: Mapped[str | None] = mapped_column(sa.Text)
-    #: 233c-2b: the wanted `runner_contract_digest` set only when the launch
-    #: hook queued this job behind a rebuild; NULL leaves `claim()` unaffected.
-    runner_contract_digest: Mapped[str | None] = mapped_column(sa.Text)
     #: 422: transport launch retries spent so far, on the row so a worker
     #: handoff or restart never restarts the budget (Codex security r2).
     gateway_launch_retries: Mapped[int] = mapped_column(

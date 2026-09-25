@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import logging
@@ -50,7 +49,6 @@ from ge_api.services.run_group_lanes import (
     lane_for,
     lane_readiness,
     require_docker_lane,
-    requires_runner_rebuild,
 )
 from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
@@ -70,10 +68,6 @@ from ge_api.services.run_groups import (
     read_run_group,
     read_run_group_cohort,
 )
-from ge_api.services.runner_image_builds import (
-    ensure_runner_image_build,
-    rebuilding_message,
-)
 from ge_api.services.sandbox import (
     ImagePublishPending,
     SandboxPreflightPending,
@@ -83,7 +77,6 @@ from ge_core.config import RunnerEnvironment
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
-from ge_core.runner_contract import worker_runner_contract_digest
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
@@ -146,7 +139,6 @@ async def read_run_group_lane_readiness(
                 accepts_drafts=status.lane.accepts_drafts,
                 sizes_boot_disk=status.lane.sizes_boot_disk,
                 ready=status.ready,
-                rebuild_required=status.rebuild_required,
                 reason="; ".join(status.reasons) or None,
             )
             for status in await lane_readiness(services, session)
@@ -203,8 +195,6 @@ async def create_run_group(
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         if body.run.sandbox.provider == RunnerEnvironment.DOCKER.value:
             await require_docker_lane(services)
-        wanted_runner_contract_digest: str | None = None
-        notice: str | None = None
         if body.run.sandbox.provider in (
             RunnerEnvironment.GCPBATCH.value,
             RunnerEnvironment.AWSBATCH.value,
@@ -217,24 +207,7 @@ async def create_run_group(
                 round((time.monotonic() - contract_check_started) * 1000),
             )
             if reasons:
-                # 233c-2b: a launch never refuses solely for a behind-contract
-                # image; every other reason refuses exactly as readiness reports.
-                digest = (
-                    await asyncio.to_thread(worker_runner_contract_digest)
-                    if requires_runner_rebuild(reasons)
-                    else None
-                )
-                if digest is None:
-                    raise RunGroupRefused("; ".join(reasons))
-                build = await ensure_runner_image_build(
-                    session,
-                    contract_digest=digest,
-                    executor=services.settings.runner_image_build_executor,
-                    requested_by=principal.user_id,
-                    provider=lane.provider,
-                )
-                wanted_runner_contract_digest = digest
-                notice = rebuilding_message(build)
+                raise RunGroupRefused("; ".join(reasons))
         credential_preflight = CredentialPreflight(
             session,
             services.secrets,
@@ -360,7 +333,6 @@ async def create_run_group(
                         environment=child_environment,
                         environment_kwargs=child_kwargs,
                         run_group_id=prepared.group_id,
-                        runner_contract_digest=wanted_runner_contract_digest,
                         cheaperinference_byok_enabled=(
                             services.settings.cheaperinference_byok_enabled
                         ),
@@ -390,9 +362,7 @@ async def create_run_group(
             user_id=principal.user_id,
             estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
         )
-        group_read = await read_run_group(session, group.group_id, principal)
-        group_read.notice = notice
-        return group_read
+        return await read_run_group(session, group.group_id, principal)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

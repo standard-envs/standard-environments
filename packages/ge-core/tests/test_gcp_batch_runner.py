@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hashlib
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -51,7 +52,6 @@ from ge_core.gcp_batch.client import (
 from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
-    MANIFEST_SCHEMA_LABEL,
     SECRET_ENV_NAME,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
@@ -64,7 +64,6 @@ from ge_core.gcp_batch.manifest import (
     SecretPayload,
     done_object,
     manifest_object,
-    manifest_schema_hash,
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.placement import (
@@ -83,27 +82,65 @@ from ge_core.ports.runner import (
     RuntimeState,
     SettledPlacement,
 )
-from ge_core.runner_contract import HARBOR_COMMIT_LABEL, contract_digest
+from ge_core.runner_bootstrap import CODE_STORE_ENV, CODE_WHEELS_ENV
+from ge_core.runner_code import CodeBundleUnavailable, CodeWheel, RunnerCode
+from ge_core.runner_contract import (
+    BOOTSTRAP_LABEL,
+    HARBOR_COMMIT_LABEL,
+    REQUIREMENTS_LABEL,
+    bootstrap_ingredient,
+    contract_digest,
+    harbor_commit_ingredient,
+    requirements_ingredient,
+)
 
 PROJECT = "proj"
 REGION = "us-east1"
 DIGEST = "sha256:" + "a" * 64
 
-#: 426: fake images carry the two ingredient labels the Dockerfile bakes; a
-#: distinct Harbor commit per fixture gives each image its own contract.
+#: Fake images carry the ingredient labels the Dockerfile bakes; a distinct
+#: Harbor commit per fixture gives each image its own contract.
 IMAGE_PIN, WORKER_PIN, SAME_PIN, EAST_PIN = "1" * 40, "2" * 40, "3" * 40, "4" * 40
+REQUIREMENTS, BOOTSTRAP = "r" * 16, "b" * 16
 
 
 def _image_labels(harbor_commit: str) -> dict[str, str]:
     return {
-        MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
         HARBOR_COMMIT_LABEL: harbor_commit,
+        REQUIREMENTS_LABEL: REQUIREMENTS,
+        BOOTSTRAP_LABEL: BOOTSTRAP,
     }
 
 
 def _contract_for(harbor_commit: str) -> str:
     return contract_digest(
-        manifest_schema=manifest_schema_hash(), harbor_commit=harbor_commit
+        harbor_commit=harbor_commit, requirements=REQUIREMENTS, bootstrap=BOOTSTRAP
+    )
+
+
+def _current_labels() -> dict[str, str]:
+    """What an image built from this checkout carries: this worker's contract."""
+    requirements = requirements_ingredient()
+    assert requirements is not None
+    return {
+        HARBOR_COMMIT_LABEL: harbor_commit_ingredient(),
+        REQUIREMENTS_LABEL: requirements,
+        BOOTSTRAP_LABEL: bootstrap_ingredient(),
+    }
+
+
+#: Named like the wheel `uv build` writes for ge-core.
+CODE_WHEEL_NAME = "ge_core-0.1.0-py3-none-any.whl"
+
+
+def _code_wheel(directory: Path) -> CodeWheel:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / CODE_WHEEL_NAME
+    path.write_bytes(b"PK\x03\x04 a built ge-core wheel")
+    return CodeWheel(
+        filename=path.name,
+        digest="sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+        path=path,
     )
 
 
@@ -500,28 +537,17 @@ class RecordingObserver:
 class FakeImages:
     """Answers a tag with a digest and counts how often it was asked."""
 
-    def __init__(
-        self,
-        digest: str,
-        *,
-        schema_hash: str | None = None,
-        labels: dict[str, str] | None = None,
-    ) -> None:
+    def __init__(self, digest: str, *, labels: dict[str, str] | None = None) -> None:
         self.digest = digest
         self.asked: list[str] = []
-        #: 187: `None` mimics a pre-187 image (no label); the runner fails open.
-        self.schema_hash = schema_hash
-        #: 233a: OCI labels the resolved digest carries.
-        self.labels = labels or {}
+        #: 233a: OCI labels the resolved digest carries, over a current toolchain.
+        self.labels = {**_current_labels(), **(labels or {})}
 
     async def digest_for(self, reference: str) -> str:
         self.asked.append(reference)
         if "@sha256:" in reference:
             return reference
         return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
-
-    async def manifest_schema_hash_for(self, reference: str) -> str | None:
-        return self.schema_hash
 
     async def labels_for(self, reference: str) -> dict[str, str]:
         return self.labels
@@ -536,6 +562,7 @@ class Harness:
         self.capacity: FakeCapacity | None = FakeCapacity()
         self.now = datetime(2026, 8, 28, 12, 0, tzinfo=UTC)
         self.settings = settings or _settings()
+        self.wheel = _code_wheel(tmp_path / "wheels")
         self.runner = GcpBatchRunner(
             tmp_path / "runs",
             settings=self.settings,
@@ -543,6 +570,7 @@ class Harness:
             clients=self._clients,
             n_concurrent_trials=2,
             clock=lambda: self.now,
+            code=RunnerCode(lambda: (self.wheel,)),
         )
         self.bundle_root = tmp_path / "bundles"
         self.images: FakeImages | None = None
@@ -4539,51 +4567,52 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     assert h.images.asked and set(h.images.asked) == {tag}
 
 
-async def test_an_absent_manifest_schema_label_proceeds_with_a_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """187: a pre-187 image carries no label; the launch fails open, once."""
-    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, schema_hash=None)
-
-    with caplog.at_level("WARNING"):
-        handle = await h.launch(h.spec())
-
-    assert handle.status is RunStatus.RUNNING
-    assert len(h.batch.requests) == 1
-    assert any("no ge.manifest_schema label" in r.message for r in caplog.records)
-
-
-async def test_a_stale_manifest_schema_label_refuses_the_submit(
+async def test_an_image_that_still_bakes_code_refuses_the_submit(
     tmp_path: Path,
 ) -> None:
-    """187: an older image is refused before a manifest or Batch job exists."""
+    """An image without the toolchain labels predates the bootstrap: it would
+    ignore the shipped wheels and run the code baked into it."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, schema_hash="stale-hash")
+    h.images = FakeImages("sha256:" + "e" * 64)
+    h.images.labels = {"ge.manifest_schema": "2d1b4e740f99fb6f"}
     spec = h.spec()
 
-    with pytest.raises(GcpBatchRefused, match="different manifest schema") as excinfo:
+    with pytest.raises(GcpBatchRefused, match="predates per-job runner code"):
         await h.runner.submit(spec)
 
-    message = str(excinfo.value)
-    assert "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64 in message
-    assert "GE_BATCH_REGISTRY=us-east1-docker.pkg.dev/proj/ge" in message
-    assert "DOCKER_HOST=ssh://beast make build-batch-runner" in message
     assert h.batch.requests == []
     for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
         assert not await h.named.exists(manifest_object(spec.job_id, phase))
 
 
-async def test_a_stale_manifest_schema_label_fails_the_grader_phase(
-    tmp_path: Path,
-) -> None:
-    """187: the tag can move between phases; a stale image is refused at every
+async def test_a_stale_toolchain_refuses_the_submit(tmp_path: Path) -> None:
+    """An image built for another Harbor pin or lock is refused before a
+    manifest or Batch job exists."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16})
+    spec = h.spec()
+
+    with pytest.raises(
+        GcpBatchRefused, match="runner_image_behind_contract"
+    ) as excinfo:
+        await h.runner.submit(spec)
+
+    message = str(excinfo.value)
+    assert "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64 in message
+    assert "make build-batch-runner" in message
+    assert h.batch.requests == []
+    for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
+        assert not await h.named.exists(manifest_object(spec.job_id, phase))
+
+
+async def test_a_stale_toolchain_fails_the_grader_phase(tmp_path: Path) -> None:
+    """The tag can move between phases; a stale image is refused at every
     phase's image resolution, not only at submit."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, schema_hash=manifest_schema_hash())
+    h.images = FakeImages("sha256:" + "e" * 64)
     spec = h.spec()
     handle = await h.launch(spec)
     assert handle.status is RunStatus.RUNNING
@@ -4593,18 +4622,19 @@ async def test_a_stale_manifest_schema_label_fails_the_grader_phase(
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
     created_before = len(h.batch.requests)
 
-    h.images.schema_hash = "stale-hash"
+    h.images.digest = "sha256:" + "f" * 64
+    h.images.labels = {**h.images.labels, HARBOR_COMMIT_LABEL: IMAGE_PIN}
     handle = await h.runner.status(handle)
 
     assert handle.status is RunStatus.FAILED
-    assert handle.error is not None and "different manifest schema" in handle.error
+    assert handle.error is not None and "runner_image_behind_contract" in handle.error
     assert len(h.batch.requests) == created_before
     grader = _typed(handle).grader
     assert grader is None or grader.job_name is None
     # Devin (PR 252): the diagnostic must survive later polls of the settled handle.
     again = await h.runner.status(handle)
     assert again.status is RunStatus.FAILED
-    assert again.error is not None and "different manifest schema" in again.error
+    assert again.error is not None and "runner_image_behind_contract" in again.error
     assert again.failure_reason == "runner_image_stale"
     assert again.failure_retryable is False
 
@@ -4738,8 +4768,8 @@ async def test_runner_image_info_is_replaced_not_stale_on_a_new_digest(
     tmp_path: Path,
 ) -> None:
     """233a review round 3 #1: when the mutable tag resolves to a new digest
-    and its schema-label read fails, `runner_image_info` must describe the
-    new digest (provenance unknown), never the previous one's stale data."""
+    and its label read fails, `runner_image_info` must describe the new
+    digest (provenance unknown), never the previous one's stale data."""
     from ge_core.gcp_batch.registry import ImageResolveError
 
     class MutableImages(FakeImages):
@@ -4749,18 +4779,17 @@ async def test_runner_image_info_is_replaced_not_stale_on_a_new_digest(
 
         def __init__(self, digest: str) -> None:
             super().__init__(digest)
-            self.fail_schema = False
+            self.fail_labels = False
 
-        async def manifest_schema_hash_for(self, reference: str) -> str | None:
-            if self.fail_schema:
+        async def labels_for(self, reference: str) -> dict[str, str]:
+            if self.fail_labels:
                 raise ImageResolveError("registry unreachable")
-            return self.schema_hash
+            return self.labels
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = MutableImages("sha256:" + "a" * 64)
-    h.images.schema_hash = manifest_schema_hash()
-    h.images.labels = {SOURCE_COMMIT_LABEL: "abc1234"}
+    h.images.labels = {**h.images.labels, SOURCE_COMMIT_LABEL: "abc1234"}
 
     digest_a = await h.runner._runner_image()
     assert h.runner.runner_image_info is not None
@@ -4768,8 +4797,7 @@ async def test_runner_image_info_is_replaced_not_stale_on_a_new_digest(
     assert h.runner.runner_image_info["source_commit"] == "abc1234"
 
     h.images.digest = "sha256:" + "b" * 64
-    h.images.fail_schema = True
-    h.images.labels = {SOURCE_COMMIT_LABEL: "bbbbbbb"}
+    h.images.fail_labels = True
 
     digest_b = await h.runner._runner_image()
 
@@ -4778,36 +4806,26 @@ async def test_runner_image_info_is_replaced_not_stale_on_a_new_digest(
     assert h.runner.runner_image_info["source_commit"] is None
 
 
-async def test_a_schema_read_failure_skips_the_redundant_provenance_read(
+async def test_a_label_read_failure_launches_the_resolved_digest(
     tmp_path: Path,
 ) -> None:
-    """233a review #3: a registry outage during the schema check must not
-    trigger a second, separately-failing provenance fetch in the same
-    `_runner_image()` call."""
+    """A registry outage while reading labels fails open: the digest the tag
+    resolved to still launches, with no contract to compare."""
     from ge_core.gcp_batch.registry import ImageResolveError
 
     class OutageImages(FakeImages):
-        def __init__(self, digest: str) -> None:
-            super().__init__(digest)
-            self.schema_calls = 0
-
-        async def manifest_schema_hash_for(self, reference: str) -> str | None:
-            self.schema_calls += 1
-            raise ImageResolveError("registry unreachable")
-
         async def labels_for(self, reference: str) -> dict[str, str]:
-            raise AssertionError(
-                "provenance read must be skipped after a schema read failure"
-            )
+            raise ImageResolveError("registry unreachable")
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = OutageImages("sha256:" + "e" * 64)
 
-    digest = await h.runner._runner_image()  # a single call, in isolation
+    digest = await h.runner._runner_image()
 
     assert digest == f"{tag.rsplit(':', 1)[0]}@sha256:" + "e" * 64
-    assert h.images.schema_calls == 1  # exactly one attempt for this call
+    assert h.runner.runner_image_info is not None
+    assert h.runner.runner_image_info["contract_mismatch"] is None
 
 
 async def test_the_non_ancestor_warning_is_logged_once_per_digest(
@@ -5043,24 +5061,11 @@ def test_regrade_reference_ignores_malformed_source_jobs() -> None:
     )
 
 
-def test_the_rebuild_hint_strips_a_digest_reference_to_its_registry() -> None:
-    """`GE_BATCH_REGISTRY` must be `host/project/repo` for a digest-pinned runner
-    image too, or the hint rebuilds into a nonsense repository (Codex, PR 252)."""
-    from ge_core.adapters.gcp_batch_runner import _registry_hint
-
-    digest = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
-    assert _registry_hint(digest) == "us-east1-docker.pkg.dev/proj/ge"
-    assert (
-        _registry_hint("us-east1-docker.pkg.dev/proj/ge/batch-runner:main")
-        == "us-east1-docker.pkg.dev/proj/ge"
-    )
-
-
-async def test_an_unresolved_tag_skips_the_schema_check_and_launches_the_tag(
+async def test_an_unresolved_tag_skips_the_contract_check_and_launches_the_tag(
     tmp_path: Path,
 ) -> None:
     """CodeRabbit (PR 252): when the tag lookup fails the launch uses the tag,
-    so the label must not be checked against a digest Batch will not run."""
+    so labels must not be checked against a digest Batch will not run."""
     from ge_core.gcp_batch.registry import ImageResolveError
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
@@ -5071,10 +5076,10 @@ async def test_an_unresolved_tag_skips_the_schema_check_and_launches_the_tag(
             self.asked.append(reference)
             raise ImageResolveError("registry answered 403")
 
-        async def manifest_schema_hash_for(self, reference: str) -> str | None:
-            raise AssertionError(f"label checked for unresolved {reference}")
+        async def labels_for(self, reference: str) -> dict[str, str]:
+            raise AssertionError(f"labels checked for unresolved {reference}")
 
-    h.images = LookupFails("sha256:" + "e" * 64, schema_hash="stale-hash")
+    h.images = LookupFails("sha256:" + "e" * 64)
     spec = h.spec()
     handle = await h.launch(spec)
     assert handle.status is RunStatus.RUNNING
@@ -5089,9 +5094,11 @@ async def test_a_digest_pinned_runner_image_hint_says_to_repoint_the_setting(
     the operator updates GE_GCPBATCH__RUNNER_IMAGE, so the hint must say so."""
     pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
     h = Harness(tmp_path, settings=_settings(runner_image=pinned))
-    h.images = FakeImages("sha256:" + "e" * 64, schema_hash="stale-hash")
+    h.images = FakeImages("sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16})
 
-    with pytest.raises(GcpBatchRefused, match="different manifest schema") as excinfo:
+    with pytest.raises(
+        GcpBatchRefused, match="runner_image_behind_contract"
+    ) as excinfo:
         await h.runner.submit(h.spec())
 
     assert "GE_GCPBATCH__RUNNER_IMAGE" in str(excinfo.value)
@@ -5100,8 +5107,7 @@ async def test_a_digest_pinned_runner_image_hint_says_to_repoint_the_setting(
 async def test_contract_reason_surfaces_a_behind_contract_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """233c: a differing `ge.runner_contract` label surfaces through
-    `contract_reason()`, never a launch refusal."""
+    """233c: a differing toolchain surfaces through `contract_reason()`."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: _contract_for(WORKER_PIN),
@@ -5110,7 +5116,6 @@ async def test_contract_reason_surfaces_a_behind_contract_mismatch(
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
-        schema_hash=manifest_schema_hash(),
         labels=_image_labels(IMAGE_PIN),
     )
 
@@ -5133,32 +5138,30 @@ async def test_contract_reason_is_none_on_a_matching_contract(
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
-        schema_hash=manifest_schema_hash(),
         labels=_image_labels(SAME_PIN),
     )
 
     assert await h.runner.contract_reason() is None
 
 
-async def test_schema_mismatch_requests_a_rebuild_before_launch(
+async def test_a_contract_mismatch_is_both_the_readiness_reason_and_a_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An incompatible manifest must enter the same rebuild gate as runtime drift."""
+    """Readiness and launch read the same verdict: no lane shows ready while
+    its launches would be refused."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: _contract_for(WORKER_PIN),
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, schema_hash="stale-hash")
+    h.images = FakeImages("sha256:" + "e" * 64, labels=_image_labels(IMAGE_PIN))
 
     reason = await h.runner.contract_reason()
 
     assert reason is not None
     assert reason.startswith("runner_image_behind_contract:")
-    assert "stale-hash" in reason
-    assert manifest_schema_hash() in reason
-    with pytest.raises(GcpBatchRefused, match="different manifest schema"):
+    with pytest.raises(GcpBatchRefused, match="runner_image_behind_contract"):
         await h.runner.submit(h.spec())
 
 
@@ -5188,7 +5191,6 @@ async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
 
     h.images = CountingImages(
         "sha256:" + "e" * 64,
-        schema_hash=manifest_schema_hash(),
         labels=_image_labels(IMAGE_PIN),
     )
 
@@ -5216,7 +5218,6 @@ async def test_contract_reason_resets_on_a_new_digest(
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "a" * 64,
-        schema_hash=manifest_schema_hash(),
         labels=_image_labels(IMAGE_PIN),
     )
     reason = await h.runner.contract_reason()
@@ -5232,38 +5233,11 @@ async def test_contract_reason_resets_on_a_new_digest(
     assert h.runner.runner_image_info["contract_mismatch"] is None
 
 
-async def test_reset_contract_cache_forces_a_fresh_registry_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """233c-2: a successful runner-image build must flip readiness without a
-    worker restart -- `reset_contract_cache()` is what the build poller calls."""
-    monkeypatch.setattr(
-        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: _contract_for(WORKER_PIN),
-    )
-    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages(
-        "sha256:" + "a" * 64,
-        schema_hash=manifest_schema_hash(),
-        labels=_image_labels(IMAGE_PIN),
-    )
-    assert await h.runner.contract_reason() is not None
-    reads_before = len(h.images.asked)
-
-    h.images.labels = _image_labels(WORKER_PIN)
-    assert await h.runner.contract_reason() is not None  # still cached, stale
-
-    h.runner.reset_contract_cache()
-    assert await h.runner.contract_reason() is None  # re-read, now matches
-    assert len(h.images.asked) == reads_before + 1
-
-
 async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """233c: missing/unknown means no reason, but the deployed-wheel case is
-    visible in the log -- INFO only, never a WARNING."""
+    """233c: an unknown worker contract means no reason, but the deployed-wheel
+    case is visible in the log -- INFO only, never a WARNING."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: None,
@@ -5272,7 +5246,6 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
-        schema_hash=manifest_schema_hash(),
         labels=_image_labels(IMAGE_PIN),
     )
 
@@ -5316,7 +5289,6 @@ async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_rea
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FlakyImages("sha256:" + "e" * 64)
-    h.images.schema_hash = manifest_schema_hash()
     h.images.labels = _image_labels(IMAGE_PIN)
 
     first = await h.runner.contract_reason()
@@ -5347,30 +5319,6 @@ async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
     assert reason is not None
     assert reason.startswith("gcpbatch_probe_failed: ValueError")
     assert "malformed JSON" in reason
-
-
-def test_reset_contract_cache_also_forgets_the_resolver_tag_entry() -> None:
-    """Round 2: the resolver caches the tag for 300 s; a rebuilt tag must re-resolve."""
-    from ge_core.adapters import gcp_batch_runner as module
-
-    class _Images:
-        forgotten: list[str] = []
-
-        def forget(self, reference: str) -> None:
-            self.forgotten.append(reference)
-
-    class _Clients:
-        images = _Images()
-
-    runner = object.__new__(module.GcpBatchRunner)
-    runner._contract_reason_cache = (1.0, "stale")
-    runner._clients = _Clients()
-    runner._settings = type("S", (), {"runner_image": "reg/proj/batch-runner:main"})()
-
-    runner.reset_contract_cache()
-
-    assert runner._contract_reason_cache is None
-    assert _Images.forgotten == ["reg/proj/batch-runner:main"]
 
 
 async def test_two_concurrent_terminal_polls_materialise_once_without_error(
@@ -5616,3 +5564,66 @@ async def test_collect_on_another_worker_recovers_from_the_durable_handle(
 
     assert isinstance(result, dict) and result
     assert (replica._output_dir(spec.job_id) / "result.json").is_file()
+
+
+async def test_every_phase_ships_the_workers_own_code_to_the_batch_cas(
+    tmp_path: Path,
+) -> None:
+    """The VM installs the launching worker's wheels, so a code change never
+    needs a new runner image; both phases name the same bytes."""
+    h = Harness(tmp_path)
+    h.images = FakeImages("sha256:" + "e" * 64)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    await h.runner.status(handle)
+
+    agent, grader = h.batch.requests
+    for request in (agent, grader):
+        assert request.plain_env[CODE_STORE_ENV] == f"gs://{h.settings.bucket}"
+        assert request.plain_env[CODE_WHEELS_ENV] == (
+            f"{CODE_WHEEL_NAME}={h.wheel.digest}"
+        )
+    assert await h.cas.get_bytes(h.wheel.digest) == h.wheel.path.read_bytes()
+
+
+async def test_a_wheel_already_in_the_store_is_not_uploaded_again(
+    tmp_path: Path,
+) -> None:
+    h = Harness(tmp_path)
+    h.images = FakeImages("sha256:" + "e" * 64)
+    puts: list[str] = []
+    put_file = h.cas.put_file
+
+    async def counting_put(source: Path, **kwargs: object):
+        puts.append(str(source))
+        return await put_file(source, **kwargs)  # type: ignore[arg-type]
+
+    h.cas.put_file = counting_put  # type: ignore[method-assign]
+    await h.launch(h.spec())
+    await h.launch(h.spec())
+
+    assert puts == [str(h.wheel.path)]
+    assert len(h.batch.requests) == 2
+
+
+async def test_a_worker_that_cannot_build_its_code_fails_the_phase(
+    tmp_path: Path,
+) -> None:
+    """Launching without the wheels would run whatever the image happens to
+    hold; the phase fails, non-retryable, before any Batch job exists."""
+    h = Harness(tmp_path)
+    h.images = FakeImages("sha256:" + "e" * 64)
+
+    def unavailable() -> tuple[CodeWheel, ...]:
+        raise CodeBundleUnavailable("this worker is not running from a checkout")
+
+    h.runner._code = RunnerCode(unavailable)
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "runner_code_unavailable"
+    assert handle.failure_retryable is False
+    assert handle.error is not None and "not running from a checkout" in handle.error
+    assert h.batch.requests == []
