@@ -375,6 +375,7 @@ async def users(session: AsyncSession) -> dict[str, str]:
                 display_name="Dev Reviewer",
             ),
             User(user_id="dev-lab", role=Role.LAB, display_name="Dev Lab"),
+            User(user_id="dev-dev", role=Role.DEV, display_name="Dev Friend"),
             User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"),
         ]
     )
@@ -401,6 +402,7 @@ async def users(session: AsyncSession) -> dict[str, str]:
         "contributor": "dev-contributor",
         "reviewer": "dev-reviewer",
         "lab": "dev-lab",
+        "dev": "dev-dev",
         "admin": "dev-admin",
     }
 

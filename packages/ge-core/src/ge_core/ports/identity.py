@@ -26,15 +26,16 @@ from pydantic import BaseModel, Field
 
 
 class Role(StrEnum):
-    """The three identities of SPEC 6.2.
+    """The SPEC 6.2 identities, plus `dev`: a friend the owner lets operate GE.
 
     rl-studio had 7 role types across 3 scopes plus arbitrary subroles, driving
-    9 parallel page trees. Everything finer-grained than these three is a
-    Capability instead.
+    9 parallel page trees. Everything finer-grained than these is a Capability
+    instead.
     """
 
     CONTRIBUTOR = "contributor"
     LAB = "lab"
+    DEV = "dev"
     ADMIN = "admin"
 
 
@@ -66,6 +67,12 @@ class Principal(BaseModel):
 
     @property
     def is_admin(self) -> bool:
+        """The operator boundary: the owner, or a dev the owner granted it to."""
+        return self.role in (Role.ADMIN, Role.DEV)
+
+    @property
+    def is_owner(self) -> bool:
+        """Only the owner spends platform keys, invites people or changes roles."""
         return self.role is Role.ADMIN
 
     def has(self, capability: Capability) -> bool:

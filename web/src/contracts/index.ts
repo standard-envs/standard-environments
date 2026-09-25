@@ -9,7 +9,9 @@
 
 /* ── Identity (SPEC §6.2, D2) ─────────────────────────────────────────── */
 
-export type Role = "contributor" | "lab" | "admin";
+/** `dev` is a friend the owner promoted: admin reach, not the owner (`admin`). */
+export const ROLES = ["contributor", "lab", "dev", "admin"] as const;
+export type Role = (typeof ROLES)[number];
 
 export interface Identity {
   /** Opaque internal id. Provider subjects live elsewhere, per SPEC D2. */

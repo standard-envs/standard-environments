@@ -8,13 +8,11 @@ import type { ReactNode } from "react";
 import { CommandPalette, openCommandPalette } from "@/components/command-palette";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
-import type { Role } from "@/contracts";
+import { ROLES } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 import { signOutAccount } from "@/app/auth/actions";
-
-const ROLES: readonly Role[] = ["contributor", "lab", "admin"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();

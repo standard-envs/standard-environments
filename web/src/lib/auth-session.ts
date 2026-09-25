@@ -5,12 +5,12 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import type { Identity } from "@/contracts";
+import { ROLES, type Identity } from "@/contracts";
 import { authConfiguration, safeReturnPath } from "@/lib/auth-config";
 
 const principalSchema = z.object({
   user_id: z.string().min(1),
-  role: z.enum(["contributor", "lab", "admin"]),
+  role: z.enum(ROLES),
   capabilities: z.array(z.string()),
   display_name: z.string().nullable(),
 });

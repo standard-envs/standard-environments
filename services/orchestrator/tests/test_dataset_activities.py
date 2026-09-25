@@ -530,8 +530,13 @@ async def test_prepare_revalidates_admission_before_side_effects(
     assert caught.value.non_retryable is True
 
 
+class _ReachedExpunge(Exception):
+    pass
+
+
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.DEV])
 async def test_context_rejects_a_requester_demoted_after_enqueue(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: Role
 ) -> None:
     definition, _ = _write_valid_catalog(tmp_path / "catalog")
     definition_id = uuid4()
@@ -555,11 +560,11 @@ async def test_context_rejects_a_requester_demoted_after_enqueue(
             if name == "DatasetPipelineRun":
                 return run
             if name == "User":
-                return SimpleNamespace(role=Role.CONTRIBUTOR)
+                return SimpleNamespace(user_id="requester", role=role)
             raise AssertionError((model, identity))
 
         def expunge(self, value: object) -> None:
-            raise AssertionError(f"demoted request should fail before expunge: {value}")
+            raise _ReachedExpunge(value)
 
     @asynccontextmanager
     async def fake_session_scope(settings):
@@ -581,6 +586,11 @@ async def test_context_rejects_a_requester_demoted_after_enqueue(
         definition=definition.model_dump(mode="json"),
     )
 
+    if role is Role.DEV:
+        # A dev holds the operator boundary, so the check passes.
+        with pytest.raises(_ReachedExpunge):
+            await activities._context(request)
+        return
     with pytest.raises(ApplicationError) as caught:
         await activities._context(request)
 

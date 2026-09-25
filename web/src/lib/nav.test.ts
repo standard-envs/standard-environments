@@ -9,6 +9,7 @@ const ALL_CAPS: ModuleCapabilities = {
   canWrite: true,
   canReview: true,
   isAdmin: true,
+  isOwner: true,
 };
 
 describe("NAV", () => {
@@ -19,6 +20,7 @@ describe("NAV", () => {
           canWrite: false,
           canReview: false,
           isAdmin: false,
+          isOwner: false,
         }),
       ).toContainEqual(
         expect.objectContaining({
@@ -69,6 +71,7 @@ describe("NAV", () => {
           canWrite: false,
           canReview: false,
           isAdmin: false,
+          isOwner: false,
         }).map((item) => item.href),
       ).toContain("/runs");
     }

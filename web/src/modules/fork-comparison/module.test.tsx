@@ -15,6 +15,7 @@ const capabilities: ModuleCapabilities = {
   canWrite: true,
   canReview: false,
   isAdmin: false,
+  isOwner: false,
 };
 
 const comparison = {

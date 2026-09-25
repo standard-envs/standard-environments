@@ -433,7 +433,12 @@ class DatasetActivities:
                     non_retryable=True,
                 )
             requester = await session.get(User, run.requested_by)
-            if requester is None or requester.role.value != "admin":
+            if (
+                requester is None
+                or not Principal(
+                    user_id=requester.user_id, role=requester.role
+                ).is_admin
+            ):
                 raise ApplicationError(
                     "dataset_requester_not_admin",
                     type="dataset_requester_not_admin",
@@ -888,7 +893,10 @@ class DatasetActivities:
                 raise ApplicationError(code, type=code, non_retryable=True) from exc
         async with session_scope(self._settings) as session:
             user = await session.get(User, context.run.requested_by)
-            if user is None or not user.role.value == "admin":
+            if (
+                user is None
+                or not Principal(user_id=user.user_id, role=user.role).is_admin
+            ):
                 raise ApplicationError(
                     "publisher_not_admin",
                     type="publisher_not_admin",

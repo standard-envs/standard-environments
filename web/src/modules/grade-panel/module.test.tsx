@@ -7,7 +7,7 @@ import type { ModuleCapabilities } from "../types";
 import { gradePanelConfigSchema } from "./manifest";
 import GradePanel from "./module";
 
-const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false };
+const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false, isOwner: false };
 const CRITERIA: CriteriaSet = { aggregation: "weighted_mean", criteria: [] };
 
 function renderGrade(grade: GradeReport) {

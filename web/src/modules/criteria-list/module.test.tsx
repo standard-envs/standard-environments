@@ -8,7 +8,7 @@ import type { ModuleCapabilities } from "../types";
 import { criteriaListConfigSchema } from "./manifest";
 import CriteriaList from "./module";
 
-const CAPS: ModuleCapabilities = { canWrite: true, canReview: false, isAdmin: false };
+const CAPS: ModuleCapabilities = { canWrite: true, canReview: false, isAdmin: false, isOwner: false };
 const criteria: CriteriaSet = {
   aggregation: "weighted_mean",
   criteria: [

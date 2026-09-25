@@ -21,11 +21,13 @@ const noSubscription = () => () => {};
  * admin, which is what removes the entire subrole system.
  */
 export function capabilitiesFor(identity: Identity): ModuleCapabilities {
-  const isAdmin = identity.role === "admin";
+  const isOwner = identity.role === "admin";
+  const isAdmin = isOwner || identity.role === "dev";
   return {
     canWrite: isAdmin || identity.role === "contributor",
     canReview: isAdmin || identity.canReview,
     isAdmin,
+    isOwner,
   };
 }
 

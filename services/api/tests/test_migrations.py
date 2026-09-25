@@ -1060,6 +1060,29 @@ def test_deepseek_enum_downgrade_is_refused_while_credentials_exist(
         engine.dispose()
 
 
+def test_dev_role_downgrade_is_refused_while_a_dev_exists(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"dev-role-{uuid4()}"
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:user, 'dev')"),
+                {"user": user_id},
+            )
+        with pytest.raises(sa.exc.DBAPIError, match="users hold the dev role"):
+            command.downgrade(config, "466a1b2c3d4e")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_live_claude_model_shape_reaches_the_database(migrated_database: str) -> None:
     """A current OAuth alias is accepted without admitting another CLI's model."""
     sync_url = migrated_database.replace("+asyncpg", "+psycopg")
