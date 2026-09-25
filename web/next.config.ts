@@ -7,6 +7,8 @@ const apiProxy = process.env.GE_API_PROXY_URL?.replace(/\/$/, "");
 
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_GE_AUTH_BACKEND: process.env.GE_IDENTITY__BACKEND ?? "dev_header" },
+  // The hosted image runs `server.js` from a self-contained tree; local stays on `next start`.
+  output: process.env.GE_WEB_STANDALONE === "1" ? "standalone" : undefined,
   // Credential key policy is shared with ge-core rather than duplicated in
   // the browser bundle. Make the monorepo the explicit Turbopack boundary so
   // that package-owned source remains resolvable in production builds.
