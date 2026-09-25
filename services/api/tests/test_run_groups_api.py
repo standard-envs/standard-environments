@@ -9207,6 +9207,35 @@ async def test_compared_versions_must_share_one_lane(
     assert await _group_count(session) == 0
 
 
+async def test_compared_versions_must_share_one_sandbox_so_it_resolves_once(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-disks",
+            {
+                "harness_versions": {"codex": "0.156.1"},
+                "sandbox": {"provider": "gcpbatch", "disk_gb": 50},
+            },
+            {
+                "harness_versions": {"codex": "0.154.0"},
+                "sandbox": {"provider": "gcpbatch", "disk_gb": 60},
+            },
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "one lane and sandbox" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+
+
 async def test_the_concurrency_cap_is_the_comparison_total(
     client, session, users, fake_catalogs
 ) -> None:
@@ -9276,6 +9305,118 @@ async def test_newest_is_resolved_once_for_the_whole_comparison(
     assert [
         group["targets"][0]["harness_version"] for group in created.json()["groups"]
     ] == ["0.156.1", "0.156.1"]
+
+
+async def test_a_comparison_reads_its_groups_in_one_batch(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review, PR 499: one batched read for every sibling, not one per sibling."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    batches: list[int] = []
+    real_reads = run_groups_service._run_group_reads
+
+    async def counted(session, groups):
+        batches.append(len(groups))
+        return await real_reads(session, groups)
+
+    monkeypatch.setattr(run_groups_service, "_run_group_reads", counted)
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-batch-read",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert batches == [2]
+
+
+async def test_a_comparison_preflights_a_shared_credential_once(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review, PR 499: the credential refresh and probe run once per request."""
+    from ge_api.services import credentials as credentials_service
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    refreshed: list[list[UUID]] = []
+    real_refresh = credentials_service.preflight_refresh
+
+    async def counted(session, store, *, credential_ids, **kwargs):
+        refreshed.append(list(credential_ids))
+        return await real_refresh(
+            session, store, credential_ids=credential_ids, **kwargs
+        )
+
+    monkeypatch.setattr(credentials_service, "preflight_refresh", counted)
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-one-probe",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert len(refreshed) == 1
+
+
+async def test_a_comparison_resolves_sandboxes_once_and_never_before_a_refusal(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review, PR 499: resolution can start an image publish, so it runs once,
+    after every compared version passed its checks."""
+    from ge_api.routers import run_groups as run_groups_router
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    resolutions: list[int] = []
+    real_resolve = run_groups_router.resolve_run_group_sandboxes
+
+    async def counted(sandbox, **kwargs):
+        resolutions.append(len(kwargs["tasks"]))
+        return await real_resolve(sandbox, **kwargs)
+
+    monkeypatch.setattr(run_groups_router, "resolve_run_group_sandboxes", counted)
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-refused-late",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}, "credential_id": str(uuid4())},
+        ),
+        headers=as_user(USER),
+    )
+    assert refused.status_code == 404, refused.text
+    assert resolutions == []
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-resolve-once",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    assert resolutions == [2]
 
 
 async def test_the_single_group_request_no_longer_takes_a_comparison_id(

@@ -1797,6 +1797,7 @@ describe("BenchmarkDetail runs tab", () => {
           datasetManifestDigest: `sha256:${"a".repeat(64)}`,
           taskSetDigest: `sha256:${"b".repeat(64)}`,
           comparisonFingerprint: null,
+          comparisonId: null,
           selectedTaskCount: 3,
           totalTaskCount: 5,
           targetCount: 1,

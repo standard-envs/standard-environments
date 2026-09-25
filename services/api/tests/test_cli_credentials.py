@@ -195,7 +195,7 @@ async def test_job_submit_freezes_harness_versions_like_the_api(
         lambda session, user: _async_value(SimpleNamespace(user_id=user)),
     )
     monkeypatch.setattr(api_cli, "submit_task_job", fake_submit)
-    monkeypatch.setattr(api_cli, "freeze_harness_versions", fake_freeze)
+    monkeypatch.setattr(api_cli, "freeze_launch_versions", fake_freeze)
 
     args = build_parser().parse_args(["job-submit", str(task_id), "--agent", "codex"])
     assert await api_cli._run_job_submit(args) == 0
@@ -203,9 +203,11 @@ async def test_job_submit_freezes_harness_versions_like_the_api(
 
     assert frozen_calls == [
         {
-            "harnesses": ["codex"],
+            "targets": [],
+            "agents": ["codex"],
             "requested": {},
             "enabled": api_cli.get_settings().harness_versions_enabled,
+            "refusal": api_cli.JobSubmissionRefused,
         }
     ]
     assert captured["harness_versions"] == {"codex": "0.156.1"}

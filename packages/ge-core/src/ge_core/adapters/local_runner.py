@@ -59,7 +59,7 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
-from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
@@ -276,9 +276,10 @@ def _admit_harness_version(harness: str, kwargs: dict[str, Any]) -> dict[str, st
         return {}
     if release.version_kwarg not in kwargs:
         return {}
-    version = kwargs.pop(release.version_kwarg)
-    if not isinstance(version, str) or not release.admits(version):
-        raise UnsafeModelRoute(f"{harness} version {version!r} is not a release")
+    version = pinned_version(harness, kwargs)
+    rejected = kwargs.pop(release.version_kwarg)
+    if version is None:
+        raise UnsafeModelRoute(f"{harness} version {rejected!r} is not a release")
     return {release.version_kwarg: version}
 
 

@@ -95,6 +95,7 @@ const groupWireSchema = z.object({
   comparison_fingerprint: z
     .object({ version: z.string().min(1), digest: z.string().min(1) })
     .nullable(),
+  comparison_id: z.string().uuid().nullable().optional().default(null),
   selected_task_count: z.number().int().positive(),
   total_task_count: z.number().int().positive().nullable(),
   target_count: z.number().int().positive(),
@@ -305,6 +306,8 @@ export interface RunGroup {
     readonly version: string;
     readonly digest: string;
   } | null;
+  /** Shared by the sibling groups one harness-version comparison created. */
+  readonly comparisonId: string | null;
   readonly selectedTaskCount: number;
   readonly totalTaskCount: number | null;
   readonly targetCount: number;
@@ -502,6 +505,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     datasetManifestDigest: wire.dataset_manifest_digest,
     taskSetDigest: wire.task_set_digest,
     comparisonFingerprint: wire.comparison_fingerprint,
+    comparisonId: wire.comparison_id,
     selectedTaskCount: wire.selected_task_count,
     totalTaskCount: wire.total_task_count,
     targetCount: wire.target_count,

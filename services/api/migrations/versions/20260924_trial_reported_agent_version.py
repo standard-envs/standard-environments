@@ -14,25 +14,33 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
-def upgrade() -> None:
-    op.add_column("trials", sa.Column("reported_agent_version", sa.Text()))
-    op.create_check_constraint(
-        "reported_agent_version_bounded",
-        "trials",
+_CHECKS = (
+    (
+        "ck_trials_reported_agent_version_bounded",
         "reported_agent_version IS NULL "
         "OR length(reported_agent_version) BETWEEN 1 AND 64",
-    )
-    op.add_column("trials", sa.Column("agent_version_check", sa.Text()))
-    op.create_check_constraint(
-        "agent_version_check",
-        "trials",
+    ),
+    (
+        "ck_trials_agent_version_check",
         "agent_version_check IS NULL "
         "OR agent_version_check IN ('match', 'mismatch', 'unverified')",
-    )
+    ),
+)
+
+
+def upgrade() -> None:
+    op.add_column("trials", sa.Column("reported_agent_version", sa.Text()))
+    op.add_column("trials", sa.Column("agent_version_check", sa.Text()))
+    # NOT VALID then VALIDATE: `trials` is never held under a lock for a full scan.
+    for name, condition in _CHECKS:
+        op.create_check_constraint(
+            op.f(name), "trials", condition, postgresql_not_valid=True
+        )
+        op.execute(f"ALTER TABLE trials VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:
-    op.drop_constraint("agent_version_check", "trials", type_="check")
+    for name, _condition in reversed(_CHECKS):
+        op.drop_constraint(op.f(name), "trials", type_="check")
     op.drop_column("trials", "agent_version_check")
-    op.drop_constraint("reported_agent_version_bounded", "trials", type_="check")
     op.drop_column("trials", "reported_agent_version")

@@ -55,7 +55,16 @@ interface PendingLaunch {
   readonly fingerprint: string;
 }
 
-/** The launch still waiting on a response, per viewer and dataset; storage may be off. */
+/** FNV-1a over the request fingerprint: a short, stable storage-slot suffix. */
+function fingerprintHash(fingerprint: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < fingerprint.length; index += 1) {
+    hash = Math.imul(hash ^ fingerprint.charCodeAt(index), 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+/** The launch still waiting on a response for one exact request; storage may be off. */
 function readPendingLaunch(slot: string): PendingLaunch | null {
   try {
     const stored: unknown = JSON.parse(window.localStorage.getItem(slot) ?? "null");
@@ -429,7 +438,8 @@ function BenchmarkRunLauncherIntent({
       runFor(configured!, groups[index] ?? []),
     );
     const fingerprint = JSON.stringify({ selection, requests });
-    const pendingSlot = `ge.pending-launch:${devUserId}:${datasetId}`;
+    // One slot per exact request, so another launch or tab never touches this one.
+    const pendingSlot = `ge.pending-launch:${devUserId}:${datasetId}:${fingerprintHash(fingerprint)}`;
     // A launch whose response was lost, even across a reload, replays under its key.
     const pending = readPendingLaunch(pendingSlot);
     const key =

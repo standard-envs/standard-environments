@@ -10,7 +10,7 @@ from pathlib import PurePath
 from typing import Any
 from uuid import UUID
 
-from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.launch_options import (
     admit_launch_options,
     provider_row_for_harness,
@@ -492,10 +492,9 @@ def _safe_options(
         release = harness_release(harness)
         if release is not None and release.version_kwarg in candidate_kwargs:
             # A pin is identity only when Harbor echoed it as agent_info.version.
-            pinned = candidate_kwargs.pop(release.version_kwarg)
-            if not isinstance(pinned, str) or not release.admits(pinned):
-                return None
-            if pinned != harness_version:
+            pinned = pinned_version(harness, candidate_kwargs)
+            candidate_kwargs.pop(release.version_kwarg)
+            if pinned is None or pinned != harness_version:
                 return None
         admitted = {option.name for option in user_facing_launch_options(harness)}
         if any(name not in admitted for name in candidate_kwargs):

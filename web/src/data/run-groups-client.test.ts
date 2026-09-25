@@ -599,44 +599,69 @@ it("sends launch options as agent_options on a run group launch (layer 3)", asyn
   });
 });
 
-it("sends harness version picks, and a comparison as one request (PR 499)", async () => {
-  const response = {
-    group_id: GROUP_ID,
-    dataset_id: DATASET_ID,
-    dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
-    task_set_digest: `sha256:${"b".repeat(64)}`,
-    comparison_fingerprint: null,
-    selected_task_count: 1,
-    total_task_count: 1,
-    target_count: 1,
-    n_attempts: 1,
-    planned_trial_count: 1,
-    submitted_by: "dev-contributor",
-    created_at: "2026-09-23T12:00:00Z",
-    environment: "docker",
-    targets: [
-      { harness: "codex", model_name: "openai/gpt-6", harness_version: "0.155.0" },
-    ],
-    children: [],
-    progress: {
-      queued_count: 1,
-      running_count: 0,
-      terminal_count: 0,
-      succeeded_count: 0,
-      failed_count: 0,
-      cancelled_count: 0,
-    },
-    attempts: {
-      complete_count: 0,
-      scored_count: 0,
-      void_count: 0,
-      unscored_count: 0,
-      total_count: 1,
-    },
-    elapsed_seconds: null,
-    cost_usd: null,
-    harbor_aggregates: [],
+/** Wire shape of RunGroupRead (services/api/src/ge_api/schemas.py). */
+function groupWire(extra: Record<string, unknown> = {}) {
+  return {
+      group_id: GROUP_ID,
+      dataset_id: DATASET_ID,
+      dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+      task_set_digest: `sha256:${"b".repeat(64)}`,
+      comparison_fingerprint: null,
+      selected_task_count: 1,
+      total_task_count: 1,
+      target_count: 1,
+      n_attempts: 1,
+      planned_trial_count: 1,
+      submitted_by: "dev-contributor",
+      created_at: "2026-09-23T12:00:00Z",
+      environment: "docker",
+      targets: [
+        { harness: "codex", model_name: "openai/gpt-6", harness_version: "0.155.0" },
+      ],
+      children: [],
+      progress: {
+        queued_count: 1,
+        running_count: 0,
+        terminal_count: 0,
+        succeeded_count: 0,
+        failed_count: 0,
+        cancelled_count: 0,
+      },
+      attempts: {
+        complete_count: 0,
+        scored_count: 0,
+        void_count: 0,
+        unscored_count: 0,
+        total_count: 1,
+      },
+      elapsed_seconds: null,
+      cost_usd: null,
+      harbor_aggregates: [],
+  
+    ...extra,
   };
+}
+
+async function readBack(extra: Record<string, unknown>) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(groupWire(extra)), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      }),
+    ),
+  );
+  return submitRunGroup({
+    datasetId: DATASET_ID,
+    selection: { mode: "all" },
+    idempotencyKey: "read-back",
+    run: { agents: ["codex"], nAttempts: 1, sandbox: "docker" },
+  });
+}
+
+it("sends harness version picks, and a comparison as one request (PR 499)", async () => {
+  const response = groupWire();
   const comparisonId = "9f7c1e2a-0000-4000-8000-000000000001";
   const fetchMock = vi.fn().mockImplementation(
     async (url: string) =>
@@ -685,6 +710,15 @@ it("sends harness version picks, and a comparison as one request (PR 499)", asyn
   });
   expect(compared.comparisonId).toBe(comparisonId);
   expect(compared.groups).toHaveLength(2);
+});
+
+it("keeps a group's comparison id when reading it back (code review, PR 499)", async () => {
+  const comparisonId = "9f7c1e2a-0000-4000-8000-000000000002";
+  const linked = await readBack({ comparison_id: comparisonId });
+  const unlinked = await readBack({ comparison_id: null });
+
+  expect(linked.comparisonId).toBe(comparisonId);
+  expect(unlinked.comparisonId).toBeNull();
 });
 
 it("reads the server's execution-lane registry with readiness", async () => {

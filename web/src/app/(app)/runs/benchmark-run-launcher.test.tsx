@@ -21,6 +21,7 @@ const JUDGE_CREDENTIAL_ID = "8b5d42ab-2692-4787-8f92-1bc591dff778";
 const EMPTY_GROUP_DETAIL = {
   totalTaskCount: 1,
   comparisonFingerprint: null,
+  comparisonId: null,
   attempts: {
     completeCount: 0,
     scoredCount: 0,
@@ -836,6 +837,55 @@ describe("BenchmarkRunLauncher", () => {
 
     await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
     const [lost, retried] = compare.mock.calls.map(([input]) => input);
+    expect(retried?.idempotencyKey).toBe(lost?.idempotencyKey);
+  });
+
+  it("keeps a lost launch's key while another launch comes and goes (code review, PR 499)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0", "0.8.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const compare = vi
+      .spyOn(runGroupsApi, "submitComparison")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    const second = () => screen.getAllByRole("combobox", { name: "aider version" })[1]!;
+    await user.selectOptions(second(), "0.9.0");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await screen.findByText(/Failed to fetch/);
+
+    await user.selectOptions(second(), "0.8.0");
+    await user.click(screen.getByRole("button", { name: /launch/i }));
+    await screen.findByText(/Launched 2 linked run groups/);
+    await user.selectOptions(second(), "0.9.0");
+    await user.click(screen.getByRole("button", { name: /launch/i }));
+
+    await waitFor(() => expect(compare).toHaveBeenCalledTimes(3));
+    const [lost, other, retried] = compare.mock.calls.map(([input]) => input);
+    expect(other?.idempotencyKey).not.toBe(lost?.idempotencyKey);
     expect(retried?.idempotencyKey).toBe(lost?.idempotencyKey);
   });
 

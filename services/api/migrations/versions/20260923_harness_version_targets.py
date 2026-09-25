@@ -18,11 +18,15 @@ def upgrade() -> None:
     op.add_column(
         "run_group_targets", sa.Column("harness_version", sa.Text(), nullable=True)
     )
+    # NOT VALID then VALIDATE: the add is metadata-only, the scan takes no write lock.
+    name = op.f("ck_run_group_targets_harness_version_bounded")
     op.create_check_constraint(
-        "harness_version_bounded",
+        name,
         "run_group_targets",
         "harness_version IS NULL OR length(harness_version) BETWEEN 1 AND 64",
+        postgresql_not_valid=True,
     )
+    op.execute(f"ALTER TABLE run_group_targets VALIDATE CONSTRAINT {name}")
     op.add_column("run_groups", sa.Column("comparison_id", sa.Uuid(), nullable=True))
     op.create_index("ix_run_groups_comparison_id", "run_groups", ["comparison_id"])
 
@@ -30,5 +34,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_run_groups_comparison_id", table_name="run_groups")
     op.drop_column("run_groups", "comparison_id")
-    op.drop_constraint("harness_version_bounded", "run_group_targets", type_="check")
+    op.drop_constraint(
+        op.f("ck_run_group_targets_harness_version_bounded"),
+        "run_group_targets",
+        type_="check",
+    )
     op.drop_column("run_group_targets", "harness_version")

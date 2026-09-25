@@ -3,7 +3,7 @@ back for the version picker; nothing here is on the launch path."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -247,7 +247,7 @@ async def freeze_launch_versions(
     agents: Sequence[str],
     requested: Mapping[str, str],
     enabled: bool,
-    refusal: type[Exception],
+    refusal: Callable[[str], Exception],
 ) -> dict[str, str]:
     """Freeze one launch's harnesses (its targets, else its agents), refusing as the
     caller's own error so each route keeps its status mapping."""

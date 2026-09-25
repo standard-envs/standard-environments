@@ -8,10 +8,10 @@ import json
 import logging
 import struct
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -52,6 +52,7 @@ from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    read_credential,
 )
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
@@ -78,6 +79,7 @@ from ge_api.services.run_groups import (
     prepare_run_group,
     read_run_group,
     read_run_group_cohort,
+    read_run_groups,
 )
 from ge_api.services.sandbox import (
     ImageLiveness,
@@ -97,6 +99,9 @@ from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
 
 logger = logging.getLogger(__name__)
+type ResolvedSandbox = (
+    tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending
+)
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
 _LINEAGE_CURSOR = struct.Struct("!IIII")
 
@@ -206,45 +211,29 @@ def _slot_count(run: RunGroupLaunchRequest, task_count: int) -> int:
     return task_count * launches * run.n_attempts
 
 
-async def _build_group(
-    *,
-    session: AsyncSession,
-    principal: Principal,
-    services: Services,
-    settings: ApiSettings,
-    catalogs: ModelCatalogService,
-    harness_registry: HarnessRegistryView,
-    image_publisher: ImagePublishStarter | None,
-    image_liveness: ImageLiveness | None,
-    body: RunGroupSubmitRequest,
-    prepared: PreparedRunGroup,
-    frozen_versions: dict[str, str],
-    comparison_id: UUID | None,
-) -> tuple[RunGroup, list[JobSubmission]]:
-    """Preflight, fan out and finalize one prepared group inside the request."""
-    # Refuse an oversized fan-out against the lane ceiling before the matrix
-    # is expanded or any sandbox resolved (229d).
-    is_aws = body.run.sandbox.provider == "awsbatch"
-    model_choices: list[str | None] = list(body.run.models or ()) or [None]
-    samples = body.run.n_attempts if is_aws else 1
-    slots_per_task = _slot_count(body.run, 1)
-    lane = lane_for(body.run.sandbox.provider)
+def _refuse_slots(services: Services, run: RunGroupLaunchRequest, slots: int) -> None:
+    """Refuse a fan-out past the lane ceiling before anything is expanded (229d)."""
+    lane = lane_for(run.sandbox.provider)
     ceiling = lane.slot_ceiling(services.settings)
-    slots = _slot_count(body.run, len(prepared.tasks))
     if ceiling is not None and slots > ceiling:
         raise RunGroupRefused(
             f"{slots} physical executions exceed the {lane.provider} lane "
             f"ceiling of {ceiling} (max_group_slots); lower n_attempts, agents, "
             "models or the task selection"
         )
-    if body.run.gateway == "litellm" and services.gateway_route_lifecycle is None:
-        raise JobSubmissionRefused("LiteLLM gateway is not configured")
-    if body.run.sandbox.provider == RunnerEnvironment.DOCKER.value:
+
+
+async def _preflight_lane(
+    session: AsyncSession, services: Services, run: RunGroupLaunchRequest
+) -> None:
+    """The lane's own readiness, checked once per request."""
+    if run.sandbox.provider == RunnerEnvironment.DOCKER.value:
         await require_docker_lane(services)
-    if body.run.sandbox.provider in (
+    if run.sandbox.provider in (
         RunnerEnvironment.GCPBATCH.value,
         RunnerEnvironment.AWSBATCH.value,
     ):
+        lane = lane_for(run.sandbox.provider)
         contract_check_started = time.monotonic()
         reasons = await lane.readiness(services, session)
         logger.info(
@@ -254,21 +243,43 @@ async def _build_group(
         )
         if reasons:
             raise RunGroupRefused("; ".join(reasons))
-    credential_preflight = CredentialPreflight(
-        session,
-        services.secrets,
-        user_id=principal.user_id,
-        enabled=services.settings.secrets.live_probe,
-    )
-    await credential_preflight([body.run.credential_id, body.run.judge_credential_id])
+
+
+async def _check_launch(
+    session: AsyncSession,
+    principal: Principal,
+    services: Services,
+    run: RunGroupLaunchRequest,
+) -> None:
+    """A launch's own refusals that reach nothing outside this request."""
+    if run.gateway == "litellm" and services.gateway_route_lifecycle is None:
+        raise JobSubmissionRefused("LiteLLM gateway is not configured")
+    for credential_id in (run.credential_id, run.judge_credential_id):
+        if credential_id is not None:
+            await read_credential(
+                session, credential_id=credential_id, user_id=principal.user_id
+            )
+
+
+async def _resolve_sandboxes(
+    *,
+    session: AsyncSession,
+    principal: Principal,
+    services: Services,
+    image_publisher: ImagePublishStarter | None,
+    image_liveness: ImageLiveness | None,
+    run: RunGroupLaunchRequest,
+    prepared: PreparedRunGroup,
+) -> list[ResolvedSandbox]:
+    """Resolve every task's sandbox; this may start an image publish."""
     resolved_sandboxes = await resolve_run_group_sandboxes(
-        body.run.sandbox,
+        run.sandbox,
         settings=services.settings,
         tasks=[selected.task for selected in prepared.tasks],
         session=session,
         image_publisher=image_publisher if principal.is_admin else None,
         image_liveness=image_liveness,
-        gateway=body.run.gateway,
+        gateway=run.gateway,
         storage=services.storage,
         bundle_root=services.settings.bundle_root,
     )
@@ -295,7 +306,29 @@ async def _build_group(
     }
     if len(shared_sandbox_plans) > 1:
         raise RunGroupRefused("child jobs resolved to different execution plans")
+    return list(resolved_sandboxes)
 
+
+async def _fan_out_group(
+    *,
+    session: AsyncSession,
+    principal: Principal,
+    services: Services,
+    settings: ApiSettings,
+    catalogs: ModelCatalogService,
+    harness_registry: HarnessRegistryView,
+    body: RunGroupSubmitRequest,
+    prepared: PreparedRunGroup,
+    frozen_versions: dict[str, str],
+    comparison_id: UUID | None,
+    resolved_sandboxes: list[ResolvedSandbox],
+    credential_preflight: CredentialPreflight,
+) -> tuple[RunGroup, list[JobSubmission]]:
+    """Create one prepared group's child jobs and persist the group."""
+    is_aws = body.run.sandbox.provider == "awsbatch"
+    model_choices: list[str | None] = list(body.run.models or ()) or [None]
+    samples = body.run.n_attempts if is_aws else 1
+    slots_per_task = _slot_count(body.run, 1)
     jobs = []
     job_slots: list[tuple[int, int]] = []
     launches = [body.run]
@@ -437,19 +470,40 @@ async def create_run_group(
             enabled=services.settings.harness_versions_enabled,
             refusal=RunGroupRefused,
         )
-        group, jobs = await _build_group(
+        _refuse_slots(services, body.run, _slot_count(body.run, len(prepared.tasks)))
+        await _check_launch(session, principal, services, body.run)
+        await _preflight_lane(session, services, body.run)
+        credential_preflight = CredentialPreflight(
+            session,
+            services.secrets,
+            user_id=principal.user_id,
+            enabled=services.settings.secrets.live_probe,
+        )
+        await credential_preflight(
+            [body.run.credential_id, body.run.judge_credential_id]
+        )
+        resolved = await _resolve_sandboxes(
+            session=session,
+            principal=principal,
+            services=services,
+            image_publisher=image_publisher,
+            image_liveness=image_liveness,
+            run=body.run,
+            prepared=prepared,
+        )
+        group, jobs = await _fan_out_group(
             session=session,
             principal=principal,
             services=services,
             settings=settings,
             catalogs=catalogs,
             harness_registry=harness_registry,
-            image_publisher=image_publisher,
-            image_liveness=image_liveness,
             body=body,
             prepared=prepared,
             frozen_versions=frozen_versions,
             comparison_id=None,
+            resolved_sandboxes=resolved,
+            credential_preflight=credential_preflight,
         )
         await enforce_ceiling(
             services.meter,
@@ -482,6 +536,10 @@ def _comparison_siblings(
     return siblings
 
 
+def _compared(index: int) -> Callable[[object], RunGroupRefused]:
+    return lambda exc: RunGroupRefused(f"compared version {index}: {exc}")
+
+
 @router.post(
     "/comparisons",
     response_model=RunGroupComparisonRead,
@@ -499,17 +557,17 @@ async def create_run_group_comparison(
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
 ) -> RunGroupComparisonRead:
-    """Create every compared version in this request's one transaction, or none."""
+    """Create every compared version in this request's one transaction, or none.
+    Every check that can refuse runs for every version before anything leaves it."""
     with _http_refusals():
         siblings = _comparison_siblings(body)
         prepared = [
             await prepare_run_group(session, principal, sibling) for sibling in siblings
         ]
         if all(entry.replayed for entry in prepared):
-            replayed = [
-                await read_run_group(session, entry.group_id, principal)
-                for entry in prepared
-            ]
+            replayed = await read_run_groups(
+                session, [entry.group_id for entry in prepared], principal
+            )
             linked = {group.comparison_id for group in replayed}
             replayed_id = linked.pop() if len(linked) == 1 else None
             if replayed_id is None:
@@ -517,20 +575,17 @@ async def create_run_group_comparison(
             return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
         if any(entry.replayed for entry in prepared):
             raise RunGroupRefused("idempotency key belongs to another run intent")
-        providers = {sibling.run.sandbox.provider for sibling in siblings}
-        if len(providers) != 1:
-            raise RunGroupRefused("compared versions must run on one lane")
-        lane = lane_for(providers.pop())
-        ceiling = lane.slot_ceiling(services.settings)
-        slots = sum(
-            _slot_count(sibling.run, len(entry.tasks))
-            for sibling, entry in zip(siblings, prepared, strict=True)
+        # One sandbox for all, so it is resolved once and a publish starts at most once.
+        if len({sibling.run.sandbox.model_dump_json() for sibling in siblings}) != 1:
+            raise RunGroupRefused("compared versions must run on one lane and sandbox")
+        _refuse_slots(
+            services,
+            siblings[0].run,
+            sum(
+                _slot_count(sibling.run, len(entry.tasks))
+                for sibling, entry in zip(siblings, prepared, strict=True)
+            ),
         )
-        if ceiling is not None and slots > ceiling:
-            raise RunGroupRefused(
-                f"{slots} physical executions across the compared versions exceed "
-                f"the {lane.provider} lane ceiling of {ceiling} (max_group_slots)"
-            )
         enabled = services.settings.harness_versions_enabled
         # "Newest" resolves once, so a sync mid-request cannot split the siblings.
         newest = await freeze_launch_versions(
@@ -553,17 +608,14 @@ async def create_run_group_comparison(
             requested = {
                 harness: newest[harness] for harness in harnesses if harness in newest
             } | dict(sibling.run.harness_versions)
-            try:
-                versions = await freeze_launch_versions(
-                    session,
-                    targets=harnesses,
-                    agents=[],
-                    requested=requested if enabled else sibling.run.harness_versions,
-                    enabled=enabled,
-                    refusal=RunGroupRefused,
-                )
-            except RunGroupRefused as exc:
-                raise RunGroupRefused(f"compared version {index}: {exc}") from exc
+            versions = await freeze_launch_versions(
+                session,
+                targets=harnesses,
+                agents=[],
+                requested=requested if enabled else sibling.run.harness_versions,
+                enabled=enabled,
+                refusal=_compared(index),
+            )
             identity = json.dumps(
                 [
                     sibling.run.model_dump(mode="json", exclude={"harness_versions"}),
@@ -577,6 +629,37 @@ async def create_run_group_comparison(
                 )
             identities.add(identity)
             frozen.append(versions)
+            try:
+                await _check_launch(session, principal, services, sibling.run)
+            except JobSubmissionRefused as exc:
+                raise _compared(index)(exc) from exc
+        await _preflight_lane(session, services, siblings[0].run)
+        # One preflight for the request: a credential shared by versions is probed once.
+        credential_preflight = CredentialPreflight(
+            session,
+            services.secrets,
+            user_id=principal.user_id,
+            enabled=services.settings.secrets.live_probe,
+        )
+        await credential_preflight(
+            [
+                credential_id
+                for sibling in siblings
+                for credential_id in (
+                    sibling.run.credential_id,
+                    sibling.run.judge_credential_id,
+                )
+            ]
+        )
+        resolved = await _resolve_sandboxes(
+            session=session,
+            principal=principal,
+            services=services,
+            image_publisher=image_publisher,
+            image_liveness=image_liveness,
+            run=siblings[0].run,
+            prepared=prepared[0],
+        )
         comparison_id = uuid4()
         created: list[RunGroup] = []
         jobs: list[JobSubmission] = []
@@ -584,22 +667,22 @@ async def create_run_group_comparison(
             zip(siblings, prepared, frozen, strict=True), start=1
         ):
             try:
-                group, children = await _build_group(
+                group, children = await _fan_out_group(
                     session=session,
                     principal=principal,
                     services=services,
                     settings=settings,
                     catalogs=catalogs,
                     harness_registry=harness_registry,
-                    image_publisher=image_publisher,
-                    image_liveness=image_liveness,
                     body=sibling,
                     prepared=entry,
                     frozen_versions=versions,
                     comparison_id=comparison_id,
+                    resolved_sandboxes=resolved,
+                    credential_preflight=credential_preflight,
                 )
             except (RunGroupRefused, JobSubmissionRefused) as exc:
-                raise RunGroupRefused(f"compared version {index}: {exc}") from exc
+                raise _compared(index)(exc) from exc
             created.append(group)
             jobs.extend(children)
         await enforce_ceiling(
@@ -609,10 +692,9 @@ async def create_run_group_comparison(
         )
         return RunGroupComparisonRead(
             comparison_id=comparison_id,
-            groups=[
-                await read_run_group(session, group.group_id, principal)
-                for group in created
-            ],
+            groups=await read_run_groups(
+                session, [group.group_id for group in created], principal
+            ),
         )
 
 

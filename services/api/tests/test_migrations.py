@@ -4151,3 +4151,40 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
                 {"job_id": job_id},
             )
         engine.dispose()
+
+
+def test_harness_version_checks_are_named_and_added_without_a_blocking_scan(
+    migrated_database: str,
+) -> None:
+    """Code review, PR 499: the new checks follow the ck_ naming convention and are
+    added NOT VALID then validated, so `trials` is never locked for a full scan."""
+    import io
+
+    names = (
+        "ck_run_group_targets_harness_version_bounded",
+        "ck_trials_reported_agent_version_bounded",
+        "ck_trials_agent_version_check",
+    )
+    buffer = io.StringIO()
+    config = _alembic_config(migrated_database)
+    config.output_buffer = buffer
+    command.upgrade(config, "63a252230ed3:465a1b2c3d4e", sql=True)
+    sql = buffer.getvalue()
+    for name in names:
+        added = next(line for line in sql.splitlines() if f"CONSTRAINT {name} " in line)
+        assert "NOT VALID" in added
+        assert f"VALIDATE CONSTRAINT {name}" in sql
+
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    with engine.connect() as connection:
+        validated = dict(
+            connection.execute(
+                sa.text(
+                    "SELECT conname, convalidated FROM pg_constraint "
+                    "WHERE conname = ANY(:names)"
+                ),
+                {"names": list(names)},
+            ).all()
+        )
+    engine.dispose()
+    assert validated == dict.fromkeys(names, True)
