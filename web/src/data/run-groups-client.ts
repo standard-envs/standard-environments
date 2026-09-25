@@ -3,6 +3,7 @@ import type { CredentialSource, JudgeSelectors, LaunchOptions } from "@/contract
 
 import { runStatusSchema, type RunStatus } from "./runs-client";
 import {
+  ApiRequestError,
   credentialSourceWireSchema,
   judgeSelectorsWireSchema,
   requestErrorDetail,
@@ -807,7 +808,10 @@ export async function submitRunGroup(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
+    );
   }
   return fromWire(groupWireSchema.parse(payload));
 }

@@ -19,7 +19,7 @@ import {
   siblingDuplicateRefusal,
   siblingRunGroups,
 } from "@/lib/harness-versions";
-import type { CredentialModelListing } from "@/data/client";
+import { ApiRequestError, type CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
 import {
   credentialListingRefusal,
@@ -417,22 +417,33 @@ function BenchmarkRunLauncherIntent({
     const created: Awaited<ReturnType<typeof submitRunGroup>>[] = [];
     try {
       for (const [index, run] of requests.entries()) {
+        if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
         const signature = signatures[index]!;
         const siblingKey =
           launchedSiblings.current?.keys.get(signature) ??
           (groups.length > 1 ? `${key}:${index}` : key);
-        created.push(
-          await submitRunGroup({
-            datasetId,
-            selection,
-            idempotencyKey: siblingKey,
-            ...(comparisonId ? { comparisonId } : {}),
-            run,
-          }),
-        );
+        // Kept before the POST: a lost response may still have launched the sibling.
         if (comparisonId) {
           launchedSiblings.current ??= { comparisonId, keys: new Map() };
           launchedSiblings.current.keys.set(signature, siblingKey);
+        }
+        try {
+          created.push(
+            await submitRunGroup({
+              datasetId,
+              selection,
+              idempotencyKey: siblingKey,
+              ...(comparisonId ? { comparisonId } : {}),
+              run,
+            }),
+          );
+        } catch (cause) {
+          // Only an API refusal proves the sibling was never launched.
+          if (cause instanceof ApiRequestError && cause.status < 500) {
+            launchedSiblings.current?.keys.delete(signature);
+            if (launchedSiblings.current?.keys.size === 0) launchedSiblings.current = null;
+          }
+          throw cause;
         }
       }
       const group = created[0]!;
