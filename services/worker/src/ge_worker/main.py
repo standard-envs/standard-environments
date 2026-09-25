@@ -99,10 +99,14 @@ async def run() -> None:
         for scope, queue in queues.items()
     ]
     if "control" in queues:
-        await ensure_schedules(client, temporal.control_task_queue)
+        await ensure_schedules(
+            client,
+            temporal.control_task_queue,
+            heartbeat_seconds=settings.activity_heartbeat_seconds,
+        )
         await client.start_workflow(
             JobDispatcherWorkflow.run,
-            DispatcherInput(),
+            DispatcherInput(heartbeat_seconds=settings.activity_heartbeat_seconds),
             id=DISPATCHER_WORKFLOW_ID,
             task_queue=temporal.control_task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,

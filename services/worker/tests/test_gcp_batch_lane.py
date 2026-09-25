@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from uuid import uuid4
 
 from driver import claim, drive
@@ -110,26 +109,6 @@ async def test_the_task_org_selects_the_dataset_template(session, users) -> None
     assert await store.task_org(session, await _enqueue(session, "docker")) is None
 
 
-async def test_unserved_lanes_are_not_adopted_cancelled_or_terminalized(
-    session, users
-) -> None:
-    batch = await _enqueue(session, "gcpbatch")
-    batch.status = RunStatus.RUNNING
-    batch.external_ref = "{}"
-    await session.flush()
-
-    assert await store.adopt_running(session, environments=["docker"]) == []
-    adopted = await store.adopt_running(session, environments=["docker", "gcpbatch"])
-    assert [j.job_id for j in adopted] == [batch.job_id]
-
-    batch.cancel_requested_at = datetime.now(UTC)
-    await session.flush()
-    assert await store.claim_cancellation(session, environments=["docker"]) is None
-    assert await store.claim_terminalization(session, environments=["docker"]) is None
-    claimed = await store.claim_cancellation(session, environments=["gcpbatch"])
-    assert claimed is not None and claimed.job_id == batch.job_id
-
-
 async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) -> None:
     """Batch jobs hold slots for a VM lifetime; they get their own cap (121)."""
     from dataclasses import replace
@@ -146,6 +125,7 @@ async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) ->
 
     local_running = await _enqueue(session, "docker")
     local_running.status = RunStatus.RUNNING
+    local_running.external_ref = "4242"  # launched: it holds the local slot
     await _enqueue(session, "docker")
     batch = await _enqueue(session, "gcpbatch")
     await session.flush()

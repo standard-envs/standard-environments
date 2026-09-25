@@ -2015,6 +2015,7 @@ class JobService:
             job.last_error = (
                 f"{error}; runtime cleanup deferred: shutdown is not proven"
             )
+            await session.flush()
             return
         await self._finish_exhausted_launch_cleanup(
             session,
@@ -2057,6 +2058,7 @@ class JobService:
                 f"{launch_error}; runtime cleanup incomplete; "
                 "launch failure finalization will resume"
             )
+            await session.flush()
             return
 
         job.terminalization_attempts += 1
@@ -2082,6 +2084,7 @@ class JobService:
                 failure_stage=failure_stage,
             )
             return
+        await session.flush()
 
     async def _lane_output_storage(
         self, job: JobSubmission, phase: str
@@ -2189,6 +2192,7 @@ class JobService:
         if durable is None and not invalid:
             return False
         if invalid:
+            await session.flush()
             return True
         assert durable is not None
 
@@ -2241,6 +2245,7 @@ class JobService:
             )
         runtime_state = await self._runtime_state(job)
         if runtime_state is RuntimeState.UNKNOWN:
+            await session.flush()
             return PollOutcome(
                 job_id=job.job_id,
                 status=RunStatus.RUNNING,
@@ -2252,6 +2257,7 @@ class JobService:
         if runtime_state is RuntimeState.INACTIVE:
             rehydrated, invalid_handle = self._read_valid_durable_handle(job)
             if invalid_handle:
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2281,12 +2287,14 @@ class JobService:
                     "terminal status check failed during cancellation for %s",
                     job.job_id,
                 )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
                     error=f"terminal status unproven: {type(exc).__name__}: {exc}",
                 )
             if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2308,6 +2316,7 @@ class JobService:
                 cancelled = await self._runner_cancel(job, handle)
             except Exception as exc:  # noqa: BLE001 -- retry under the lease
                 logger.exception("cancellation failed for job %s", job.job_id)
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2322,6 +2331,7 @@ class JobService:
                     session, job, handle, cancelled
                 )
             if cancelled.status is not RunStatus.CANCELLED:
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2332,6 +2342,7 @@ class JobService:
         if not cleanup.complete:
             if cleanup.progressed:
                 job.terminalization_attempts = 0
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2909,6 +2920,7 @@ class JobService:
         if not cleanup.complete:
             if cleanup.progressed:
                 job.terminalization_attempts = 0
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -3105,6 +3117,7 @@ class JobService:
                 )
             except Exception as exc:  # noqa: BLE001 -- retry bookkeeping lane
                 logger.exception("gate failure bookkeeping failed for %s", job.job_id)
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -3792,6 +3805,10 @@ class JobService:
     def poll_interval_seconds(self) -> float:
         return self._settings.poll_interval_seconds
 
+    @property
+    def heartbeat_seconds(self) -> float:
+        return self._settings.activity_heartbeat_seconds
+
     # -- one job's steps, each run by its JobWorkflow as an activity ----------
 
     async def bind(self, job_id: UUID, run_id: str) -> bool:
@@ -3924,8 +3941,25 @@ class JobService:
             # Polling may ingest, remove credentials, and acknowledge a
             # terminal job: its own durable boundary.
             await session.commit()
-            return outcome.status is RunStatus.RUNNING and (
-                row.terminal_status is None and row.cancel_requested_at is None
+            if outcome.status is not RunStatus.RUNNING:
+                return False
+            # A fresh read: a poll that rolled back has expired `row`.
+            current = (
+                await session.execute(
+                    sa.select(
+                        JobSubmission.status,
+                        JobSubmission.terminal_status,
+                        JobSubmission.cancel_requested_at,
+                        JobSubmission.workflow_run_id,
+                    ).where(JobSubmission.job_id == job_id)
+                )
+            ).one_or_none()
+            return (
+                current is not None
+                and current.status is RunStatus.RUNNING
+                and current.terminal_status is None
+                and current.cancel_requested_at is None
+                and current.workflow_run_id == run_id
             )
 
     async def terminalize(self, job_id: UUID, run_id: str) -> None:
@@ -4033,13 +4067,14 @@ class JobService:
         """Backstop for failed sources no workflow evaluated (rows from before
         the move); each workflow evaluates its own source when it ends."""
         async with self._sessionmaker() as session:
-            created = await self._schedule_automatic_retries(session)
+            evaluated = await self._schedule_automatic_retries(session)
             await session.commit()
-            return created
+            return evaluated
 
     async def _schedule_automatic_retries(
         self, session: AsyncSession, *, source_job_ids: list[UUID] | None = None
     ) -> int:
+        """Evaluate failed group sources; returns how many were evaluated."""
         result = await schedule_automatic_run_group_retries(
             session,
             now=datetime.now(UTC),
@@ -4051,7 +4086,16 @@ class JobService:
             ),
             source_job_ids=source_job_ids,
         )
-        return result.created
+        if result.evaluated:
+            logger.info(
+                "automatic run-group retry evaluated=%d created=%d exhausted=%d "
+                "refused=%d",
+                result.evaluated,
+                result.created,
+                result.exhausted,
+                result.refused,
+            )
+        return result.evaluated
 
     async def sweep_live_previews(self) -> None:
         async with self._sessionmaker() as session:

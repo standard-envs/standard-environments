@@ -45,11 +45,11 @@ HOUSEKEEPING: tuple[Sweep, ...] = (
 )
 
 
-def _schedule(sweep: Sweep, task_queue: str) -> Schedule:
+def _schedule(sweep: Sweep, task_queue: str, heartbeat_seconds: float) -> Schedule:
     return Schedule(
         action=ScheduleActionStartWorkflow(
             "HousekeepingWorkflow",
-            HousekeepingInput(method=sweep.method),
+            HousekeepingInput(method=sweep.method, heartbeat_seconds=heartbeat_seconds),
             id=f"housekeeping-{sweep.schedule_id}",
             task_queue=task_queue,
         ),
@@ -59,10 +59,12 @@ def _schedule(sweep: Sweep, task_queue: str) -> Schedule:
     )
 
 
-async def ensure_schedules(client: Client, task_queue: str) -> None:
+async def ensure_schedules(
+    client: Client, task_queue: str, *, heartbeat_seconds: float = 120.0
+) -> None:
     """Create each row's Schedule, or bring an existing one to the row."""
     for sweep in HOUSEKEEPING:
-        schedule = _schedule(sweep, task_queue)
+        schedule = _schedule(sweep, task_queue, heartbeat_seconds)
         try:
             await client.create_schedule(sweep.schedule_id, schedule)
         except ScheduleAlreadyRunningError:

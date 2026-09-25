@@ -339,13 +339,18 @@ async def _cleanup_cancellation_case(session, worker_settings, results):
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
     job.cancel_requested_at = datetime.now(UTC)
+    # What `JobService.cancel` does before its runner work: the row is RUNNING
+    # and cancellation-owned from here on.
+    job.status = RunStatus.RUNNING
+    job.cancellation_started_at = datetime.now(UTC)
     await session.flush()
-    claimed = await store.claim_cancellation(
-        session,
-        kinds=worker_settings.kinds,
-        lease_seconds=worker_settings.lease_seconds,
+    # The step re-reads its row under lock; that read loads its relationships.
+    await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    assert claimed is job
     return runner, service, job
 
 
@@ -1231,9 +1236,7 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
             return await super().submit(spec)
 
     runner = BlockingRunner()
-    settings = WorkerSettings(
-        max_launches_per_tick=2, max_running_jobs=2, lease_seconds=1
-    )
+    settings = WorkerSettings(max_launches_per_tick=2, max_running_jobs=2)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     services = replace(
         build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
@@ -1252,9 +1255,10 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
     try:
         await asyncio.wait_for(runner.started.wait(), timeout=5)
         await asyncio.sleep(1.2)
-        # Generous bound: the first tick holds the runner until `release`, so
-        # any completion here proves the lock was released (CI flaked at 0.5s).
-        await asyncio.wait_for(drive(second), timeout=10)
+        # Generous bound: the first pass holds the runner until `release`, so
+        # a second admission pass completing proves the lock was released
+        # (CI flaked at 0.5s). Both reservations are held, so it admits none.
+        assert await asyncio.wait_for(second.admit(), timeout=10) == []
         assert len(runner.submissions) == 0
     finally:
         runner.release.set()
@@ -1496,7 +1500,7 @@ async def test_cancel_intent_after_reservation_prevents_first_launch(
     """A cancel committed during pre-launch IO closes the final launch race."""
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    claimed = await claim(session, lease_seconds=worker_settings.lease_seconds)
+    claimed = await claim(session)
     assert claimed is not None
     claimed.cancel_requested_at = datetime.now(UTC)
     await session.flush()
@@ -1514,7 +1518,7 @@ async def test_cancel_intent_recovers_a_crash_before_handle_persistence(
     """A dead pre-launch reservation is cleaned up without spending an attempt."""
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await claim(session, lease_seconds=worker_settings.lease_seconds)
+    job = await claim(session)
     assert job is not None
     job.cancel_requested_at = datetime.now(UTC)
     await session.flush()
@@ -1545,7 +1549,7 @@ async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
     runner = EventuallyInactiveRunner()
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
-    job = await claim(session, lease_seconds=worker_settings.lease_seconds)
+    job = await claim(session)
     assert job is not None
     attempts = job.attempts
     job.cancel_requested_at = datetime.now(UTC)
@@ -1970,53 +1974,6 @@ async def test_later_terminal_failure_cannot_rollback_an_earlier_terminal_job(
     )
 
 
-async def test_live_terminal_retry_lease_preserves_attempt_budget_across_workers(
-    engine,
-) -> None:
-    """A second worker waits for the first retry owner's lease to expire."""
-    from ge_core.adapters.factory import build_services
-
-    class CountingFailingRunner(FakeRunner):
-        def __init__(self) -> None:
-            super().__init__()
-            self.collect_calls = 0
-
-        async def collect(self, handle: RunHandle) -> dict[str, Any]:
-            self.collect_calls += 1
-            raise RuntimeError("result store is temporarily unavailable")
-
-    runner = CountingFailingRunner()
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    services = replace(
-        build_services(Settings(gcpbatch=GcpBatchSettings())), runner=runner
-    )
-    settings = WorkerSettings(max_attempts=2)
-    workers = [JobService(factory, services, settings) for _ in range(2)]
-    async with factory() as setup:
-        job = await store.enqueue(setup, harbor_job_config={"jobs": []})
-        job_id = job.job_id
-        job.status = RunStatus.RUNNING
-        job.external_ref = "4242"
-        job.terminal_status = RunStatus.SUCCEEDED
-        await setup.commit()
-
-    try:
-        await drive(workers[0])
-        await drive(workers[1])
-
-        async with factory() as check:
-            persisted = await check.get(JobSubmission, job_id)
-            assert persisted is not None
-            assert persisted.status is RunStatus.RUNNING
-            assert persisted.terminalization_attempts == 1
-        assert runner.collect_calls == 1
-    finally:
-        async with engine.begin() as connection:
-            await connection.execute(
-                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
-            )
-
-
 async def test_schema_ingest_error_parks_completed_job_and_stops_worker(
     session, users, runner, worker_settings, monkeypatch, caplog
 ) -> None:
@@ -2104,7 +2061,6 @@ async def test_missing_success_result_is_bounded_without_relaunch(
     await service.poll(session, job)
     await session.commit()
     await session.flush()
-    assert await store.reclaim_expired(session) == 0
     assert await claim(session) is None
     for _ in range(job.max_attempts + 1):
         await session.commit()
@@ -2901,7 +2857,13 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
     calls = []
 
     async def schedule(
-        session_arg, *, now, limit, gateway_route_lifecycle, image_liveness
+        session_arg,
+        *,
+        now,
+        limit,
+        gateway_route_lifecycle,
+        image_liveness,
+        source_job_ids=None,
     ):
         calls.append((session_arg, now, limit, gateway_route_lifecycle, image_liveness))
         return SimpleNamespace(evaluated=2, created=1, exhausted=1, refused=0)

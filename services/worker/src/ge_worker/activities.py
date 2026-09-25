@@ -53,7 +53,8 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
     @functools.wraps(fn)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
         try:
-            return await fn(*args, **kwargs)
+            async with heartbeating():
+                return await fn(*args, **kwargs)
         except (ApplicationError, asyncio.CancelledError):
             raise
         except Exception as exc:
@@ -74,12 +75,17 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
 
 @contextlib.asynccontextmanager
 async def heartbeating() -> AsyncIterator[None]:
-    """Heartbeat while a long step runs, so a dead worker is noticed in minutes."""
+    """Heartbeat while a step runs, so a dead worker's step is retried promptly."""
+    if not activity.in_activity():
+        yield
+        return
+    timeout = activity.info().heartbeat_timeout
+    every = min(_HEARTBEAT_EVERY, timeout.total_seconds() / 4) if timeout else 30.0
 
     async def beat() -> None:
         while True:
             activity.heartbeat()
-            await asyncio.sleep(_HEARTBEAT_EVERY)
+            await asyncio.sleep(every)
 
     task = asyncio.create_task(beat())
     try:
@@ -118,15 +124,13 @@ class JobActivities:
     @activity.defn(name="job_prepare")
     @boundary
     async def prepare(self, step: JobStep) -> None:
-        async with heartbeating():
-            while not await self._service.prepare(UUID(step.job_id), step.run_id):
-                await asyncio.sleep(_PREPARE_EVERY)
+        while not await self._service.prepare(UUID(step.job_id), step.run_id):
+            await asyncio.sleep(_PREPARE_EVERY)
 
     @activity.defn(name="job_launch")
     @boundary
     async def launch(self, step: JobStep) -> None:
-        async with heartbeating():
-            await self._service.launch(UUID(step.job_id), step.run_id)
+        await self._service.launch(UUID(step.job_id), step.run_id)
 
     @activity.defn(name="job_recover_launch")
     @boundary
@@ -137,21 +141,18 @@ class JobActivities:
     @boundary
     async def poll(self, step: JobStep) -> None:
         interval = self._service.poll_interval_seconds
-        async with heartbeating():
-            while await self._service.poll_once(UUID(step.job_id), step.run_id):
-                await asyncio.sleep(interval)
+        while await self._service.poll_once(UUID(step.job_id), step.run_id):
+            await asyncio.sleep(interval)
 
     @activity.defn(name="job_terminalize")
     @boundary
     async def terminalize(self, step: JobStep) -> None:
-        async with heartbeating():
-            await self._service.terminalize(UUID(step.job_id), step.run_id)
+        await self._service.terminalize(UUID(step.job_id), step.run_id)
 
     @activity.defn(name="job_cancel")
     @boundary
     async def cancel(self, step: JobStep) -> None:
-        async with heartbeating():
-            await self._service.cancel(UUID(step.job_id), step.run_id)
+        await self._service.cancel(UUID(step.job_id), step.run_id)
 
     @activity.defn(name="job_finish")
     @boundary
@@ -183,7 +184,10 @@ class JobActivities:
             try:
                 await self._client.start_workflow(
                     "JobWorkflow",
-                    JobInput(job_id=str(job_id)),
+                    JobInput(
+                        job_id=str(job_id),
+                        heartbeat_seconds=self._service.heartbeat_seconds,
+                    ),
                     id=job_workflow_id(job_id),
                     task_queue=task_queue_for(environment, self._temporal),
                     id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,

@@ -37,6 +37,8 @@ class JobInput:
     retry_seconds: float = 30.0
     #: The phase before a continue-as-new, so an admission is not forgotten.
     last_phase: Phase | None = None
+    #: Long steps unheard this long are retried on another worker.
+    heartbeat_seconds: float = 120.0
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ class JobStep:
 class DispatcherInput:
     #: Fallback pass interval when no `wake` arrives.
     pass_seconds: float = 30.0
+    heartbeat_seconds: float = 120.0
 
 
 __all__ = ["DispatcherInput", "JobInput", "JobState", "JobStep", "Phase"]

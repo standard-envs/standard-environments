@@ -52,6 +52,8 @@ class WorkerSettings(BaseSettings):
     poll_interval_seconds: float = Field(default=10.0, gt=0)
     #: Poll activities one process runs at once: one per running job it serves.
     max_concurrent_activities: int = Field(default=1000, gt=0)
+    #: How long a long step may go unheard before Temporal retries it elsewhere.
+    activity_heartbeat_seconds: float = Field(default=120.0, gt=0)
     #: Bounded so one tick cannot launch a hundred Harbor processes at once and
     #: take the host down. Throughput comes from more workers, not a bigger
     #: batch.

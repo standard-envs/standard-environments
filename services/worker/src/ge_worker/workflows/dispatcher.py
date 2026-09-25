@@ -47,6 +47,7 @@ class JobDispatcherWorkflow:
                 await workflow.execute_activity(
                     name,
                     start_to_close_timeout=_PASS_TIMEOUT,
+                    heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
                     retry_policy=_RETRY,
                 )
             if workflow.info().is_continue_as_new_suggested():

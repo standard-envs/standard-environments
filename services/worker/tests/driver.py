@@ -61,12 +61,11 @@ async def _each(
 
 async def drive(service: JobService, *, concurrent_launches: bool = False) -> int:
     """One pass, in the order the retired tick ran its lanes; returns steps run."""
-    touched = 0
-    await service.sweep_gateway_routes()
-    await service.purge_log_contexts()
-    await service.refresh_credentials()
-    await service.index_task_runtime()
-    await service.recover_image_build_progress()
+    touched = await service.sweep_gateway_routes()
+    touched += await service.purge_log_contexts()
+    touched += await service.refresh_credentials()
+    touched += await service.index_task_runtime()
+    touched += await service.recover_image_build_progress()
     owners = await bind_all(service)
     for job_id in await _each(service, owners, Phase.CANCEL):
         await service.cancel(job_id, owners[job_id])
@@ -74,7 +73,7 @@ async def drive(service: JobService, *, concurrent_launches: bool = False) -> in
     for job_id in await _each(service, owners, Phase.TERMINALIZE):
         await service.terminalize(job_id, owners[job_id])
         touched += 1
-    await service.sweep_automatic_retries()
+    touched += await service.sweep_automatic_retries()
     # A reservation from an earlier pass is recovered, never relaunched blind.
     for job_id in await _each(service, owners, Phase.LAUNCH):
         await service.recover_launch(job_id, owners[job_id])

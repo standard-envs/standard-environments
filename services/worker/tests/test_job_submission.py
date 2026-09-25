@@ -407,7 +407,8 @@ async def _submit_pending_gcpbatch_job(
         estimated_usd=0.0,
         environment="gcpbatch",
         environment_kwargs={"project_id": "p", "region": "r"},
-        image_publish_workflow_id="dataset-images/plain/example",
+        # Submit holds on the task org's publish (`sandbox.ImagePublishPending`).
+        image_publish_workflow_id=f"dataset-images/plain/{ingested_task.org}",
     ), deadline or (datetime.now(UTC) + timedelta(minutes=45))
 
 
@@ -440,13 +441,13 @@ async def test_claim_defers_a_job_still_waiting_on_its_image_publish(
 
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
-    assert job.last_error == "waiting for image publish dataset-images/plain/example"
+    assert job.last_error == "waiting for image publish dataset-images/plain/acme"
     assert job.wait_reason == "image_publish"
     # Waiting is never an attempt: no ground is lost waiting.
     assert job.attempts == attempts_before
     assert runner.submissions == []
     # The workflow id's latest run: any job's restart is every job's publish.
-    assert fake.calls == [("dataset-images/plain/example", None)]
+    assert fake.calls == [("dataset-images/plain/acme", None)]
 
 
 async def test_claim_defers_a_held_job_when_the_publish_poll_itself_fails(
@@ -542,7 +543,7 @@ async def test_claim_restarts_a_publish_that_failed_for_a_retryable_cause(
 
         async def start_images(self, dataset, *, force=False):
             self.started.append((dataset, force))
-            return StartedImages("dataset-images/plain/example", "run-2")
+            return StartedImages("dataset-images/plain/acme", "run-2")
 
     fake = HostDown()
     service._image_publish_client = fake
@@ -552,7 +553,7 @@ async def test_claim_restarts_a_publish_that_failed_for_a_retryable_cause(
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert job.attempts == attempts_before
-    assert fake.started == [("example", False)]
+    assert fake.started == [("acme", False)]
     assert job.wait_reason == "image_publish"
     assert cause in (job.last_error or "")
     assert runner.submissions == []
@@ -605,7 +606,7 @@ async def test_a_held_job_uses_a_newer_publish_that_already_succeeded(
 
         async def start_images(self, dataset, *, force=False):
             self.started.append(dataset)
-            return StartedImages("dataset-images/plain/example", "run-3")
+            return StartedImages("dataset-images/plain/acme", "run-3")
 
     fake = NewerRunSucceeded()
     service._image_publish_client = fake
@@ -690,7 +691,7 @@ async def test_a_replacement_that_inherits_a_failed_publish_restarts_it(
             )
 
         async def start_images(self, dataset, *, force=False):
-            return StartedImages("dataset-images/plain/example", "fresh-run")
+            return StartedImages("dataset-images/plain/acme", "fresh-run")
 
     fake = FailedThenRestarted()
     service._image_publish_client = fake
@@ -730,7 +731,7 @@ async def test_the_publish_ceiling_wins_over_a_retryable_failure(
 
         async def start_images(self, dataset, *, force=False):
             HostDown.started += 1
-            return StartedImages("dataset-images/plain/example", "run-2")
+            return StartedImages("dataset-images/plain/acme", "run-2")
 
     service._image_publish_client = HostDown()
     await drive(service)
@@ -813,7 +814,7 @@ async def test_claim_fails_a_job_whose_image_publish_wait_exceeded_the_ceiling(
     assert job.status is RunStatus.FAILED
     assert job.failure_reason == "image_publish_timeout"
     assert job.failure_retryable is False
-    assert "run `ge-ingest dataset-images publish example`" in job.last_error
+    assert "run `ge-ingest dataset-images publish acme`" in job.last_error
     assert runner.submissions == []
 
 
@@ -914,7 +915,7 @@ async def test_a_newer_successful_run_still_wins_past_the_deadline(
 
         async def start_images(self, dataset, *, force=False):
             self.started.append(dataset)
-            return StartedImages("dataset-images/plain/example", "run-3")
+            return StartedImages("dataset-images/plain/acme", "run-3")
 
     fake = NewerRunSucceeded()
     service._image_publish_client = fake
@@ -1401,6 +1402,8 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
         job_id=job_id,
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
+        # Owned by its workflow, as every launched row is.
+        workflow_run_id="test-run-fixture",
         harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
         gateway_route=JobGatewayRoute(
             gateway_id=lifecycle.gateway_id,
@@ -1542,6 +1545,8 @@ async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
         job_id=job_id,
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
+        # Owned by its workflow, as every launched row is.
+        workflow_run_id="test-run-fixture",
         harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
         gateway_route=JobGatewayRoute(
             gateway_id=lifecycle.gateway_id,
@@ -2796,6 +2801,8 @@ async def test_gateway_token_is_durable_before_runner_submit(
                     job_id=job_id,
                     submitted_by=user_id,
                     status=RunStatus.RUNNING,
+                    # Owned by its workflow, as every launched row is.
+                    workflow_run_id="test-run-fixture",
                     harbor_job_config={"jobs": [{"name": "acme/widget"}]},
                     attempts=1,
                     gateway_route=JobGatewayRoute(

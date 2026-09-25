@@ -12,6 +12,7 @@ from temporalio.common import RetryPolicy
 @dataclass(frozen=True)
 class HousekeepingInput:
     method: str
+    heartbeat_seconds: float = 120.0
 
 
 @workflow.defn(name="HousekeepingWorkflow")
@@ -23,6 +24,7 @@ class HousekeepingWorkflow:
             "housekeeping",
             request.method,
             start_to_close_timeout=timedelta(minutes=30),
+            heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
             retry_policy=RetryPolicy(maximum_attempts=1),
         )
 

@@ -21,10 +21,9 @@ _STEP_RETRY = RetryPolicy(
 #: A launch is never retried blind: a failed attempt goes through recovery.
 _LAUNCH_RETRY = RetryPolicy(maximum_attempts=1)
 _SHORT = timedelta(minutes=10)
-#: Polls, image waits and in-process builds outlive any one step; the
-#: heartbeat, not the timeout, proves they are still going.
+#: Polls, image waits and in-process builds outlive any one step; every step's
+#: heartbeat, not its timeout, is what notices a dead worker.
 _LONG = timedelta(hours=24)
-_HEARTBEAT = timedelta(minutes=2)
 #: A lost `wake` costs at most this long.
 _WAKE_FALLBACK = timedelta(seconds=60)
 
@@ -33,6 +32,7 @@ _WAKE_FALLBACK = timedelta(seconds=60)
 class JobWorkflow:
     def __init__(self) -> None:
         self._woken = False
+        self._heartbeat = timedelta(minutes=2)
 
     @workflow.signal
     def wake(self) -> None:
@@ -51,7 +51,7 @@ class JobWorkflow:
             name,
             step,
             start_to_close_timeout=_LONG if long else _SHORT,
-            heartbeat_timeout=_HEARTBEAT if long else None,
+            heartbeat_timeout=self._heartbeat,
             retry_policy=retry,
         )
 
@@ -74,6 +74,7 @@ class JobWorkflow:
             "job_bind",
             step,
             start_to_close_timeout=_SHORT,
+            heartbeat_timeout=self._heartbeat,
             retry_policy=_STEP_RETRY,
             result_type=bool,
         )
@@ -87,12 +88,14 @@ class JobWorkflow:
                         job_id=request.job_id,
                         retry_seconds=request.retry_seconds,
                         last_phase=last,
+                        heartbeat_seconds=request.heartbeat_seconds,
                     )
                 )
             state: JobState = await workflow.execute_activity(
                 "job_state",
                 step,
                 start_to_close_timeout=_SHORT,
+                heartbeat_timeout=self._heartbeat,
                 retry_policy=_STEP_RETRY,
                 result_type=JobState,
             )
@@ -127,6 +130,7 @@ class JobWorkflow:
                     "job_state",
                     step,
                     start_to_close_timeout=_SHORT,
+                    heartbeat_timeout=self._heartbeat,
                     retry_policy=_STEP_RETRY,
                     result_type=JobState,
                 )

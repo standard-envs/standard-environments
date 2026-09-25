@@ -509,11 +509,7 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
 
     monkeypatch.setattr(session, "commit", fail_terminal_commit)
     with pytest.raises(RuntimeError, match="terminal commit failed"):
-        await service.claim_and_launch(
-            session,
-            claimed_job=claimed,
-            check_ready=False,
-        )
+        await service.claim_and_launch(session, claimed_job=claimed)
 
     await session.rollback()
     await session.refresh(job)
@@ -643,13 +639,13 @@ async def test_failed_recovery_releases_row_lock_before_other_tick_lanes(
     reached_unrelated_lane = asyncio.Event()
     release_unrelated_lane = asyncio.Event()
 
-    async def block_cancellation_lane(*args, **kwargs):
+    async def block_retry_sweep(*args, **kwargs):
         del args, kwargs
         reached_unrelated_lane.set()
         await release_unrelated_lane.wait()
-        return None
+        return 0
 
-    monkeypatch.setattr(store, "claim_cancellation", block_cancellation_lane)
+    monkeypatch.setattr(JobService, "sweep_automatic_retries", block_retry_sweep)
     async with factory() as worker_session:
         service, _ = _service(worker_session, tmp_path)
         running = asyncio.create_task(drive(service))
@@ -980,7 +976,7 @@ async def test_exhausted_expired_build_fails_its_spec_instead_of_sticking_pendin
     await session.refresh(row)
     assert job.status is RunStatus.FAILED
     assert row.status is ImageBuildStatus.FAILED
-    assert row.build_error == "image build lease expired after 1 attempt(s)"
+    assert row.build_error == "image build interrupted after 1 attempt(s)"
 
 
 async def test_exhausted_image_build_stream_is_recovered_as_failed(
@@ -1043,7 +1039,7 @@ async def test_exhausted_expired_build_fails_referenced_spec_on_digest_mismatch(
     await session.refresh(row)
     assert job.status is RunStatus.FAILED
     assert row.status is ImageBuildStatus.FAILED
-    assert row.build_error == "image build lease expired after 1 attempt(s)"
+    assert row.build_error == "image build interrupted after 1 attempt(s)"
 
 
 async def test_a_submitter_suspended_during_compose_cancels_the_image_build(
