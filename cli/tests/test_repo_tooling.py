@@ -201,6 +201,7 @@ def _hook_make_calls_for_change(
     fail_command: str | None = None,
     overlap_during: str | None = None,
     crash_hook: bool = False,
+    review_receipt: str | None = '{"type": "result", "is_error": false}',
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -312,6 +313,12 @@ def _hook_make_calls_for_change(
         )
         fake_command.chmod(0o755)
     previous = "0" * 40 if new_branch else remote_tip
+    if review_receipt is not None:
+        short = subprocess.check_output(
+            ["git", "rev-parse", "--short", head], cwd=repo, text=True
+        ).strip()
+        (repo / ".review").mkdir(exist_ok=True)
+        (repo / ".review" / f"{short}.json").write_text(review_receipt)
     update = f"refs/heads/topic {head} refs/heads/topic {previous}\n"
     if second_head is not None:
         update += f"refs/heads/other {second_head} refs/heads/other {head}\n"
@@ -933,6 +940,35 @@ def test_pre_push_clone_lock_survives_hook_crash_during_selected_tests(tmp_path:
 
 def test_pre_push_scopes_first_push_against_remote_main(tmp_path: Path):
     calls, output = _hook_make_calls_for_change(tmp_path, ".gitignore", new_branch=True)
+    assert calls == []
+    assert "no application test surface" in output
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [None, '{"type": "result", "is_error": true}', '{"type": "assistant"}'],
+    ids=["missing", "errored", "unfinished"],
+)
+def test_pre_push_refuses_a_first_push_without_a_clean_review_receipt(
+    tmp_path: Path, receipt: str | None
+):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        new_branch=True,
+        review_receipt=receipt,
+        expect_success=False,
+    )
+
+    assert calls == []
+    assert "needs a clean Opus review receipt" in output
+
+
+def test_pre_push_follow_up_pushes_need_no_review_receipt(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path, ".gitignore", review_receipt=None
+    )
+
     assert calls == []
     assert "no application test surface" in output
 

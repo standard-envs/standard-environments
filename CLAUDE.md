@@ -50,12 +50,14 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
 4. Every opened non-draft PR enters `/compound-engineering:ce-babysit-pr`.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
-6. Before a branch becomes a PR, a Claude Code session runs `/compound-engineering:ce-code-review` headlessly on Opus through the `sr` alias and fixes or records its findings, and a Codex session runs the same skill through its own subprocess:
+6. Before a branch's first push, a headless Claude Code session reviews it with `/compound-engineering:ce-code-review` on Opus 5.5, and the branch is fixed and re-reviewed until only suggestions remain; the pre-push hook refuses a first push without that commit's receipt, and a Codex session runs the same skill through its own subprocess:
    ```
-   mkdir -p .review && sr -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
+   mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:origin/main" --model claude-opus-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
-   The report is the `result` field of the last event whose `type` is `result`.
-7. That review is its own `sr` session on Opus, not a delegated agent, so Agents rule 1 does not bind it.
+   The report is the `result` field of that JSON.
+7. That review is its own headless session, not a delegated agent, so Agents rule 1 does not bind it; after the last pass the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.
+8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence and resolved, and nothing is parked in an unapplied-findings list.
+9. GitHub Actions runs no tests: the pre-push gate is the test record, and CI on `main` only marks the merge that `migrate-database.yml` follows.
 
 ## Agents
 

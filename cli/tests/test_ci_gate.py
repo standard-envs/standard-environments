@@ -162,7 +162,7 @@ def test_aggregate_accepts_only_expected_outcomes(
     python_selected, web_selected, python_result, web_result, passed
 ):
     gate = workflow()["jobs"]["full-tests"]
-    assert gate["if"] == "always()"
+    assert gate["if"] == "always() && github.event_name == 'workflow_dispatch'"
     assert set(gate["needs"]) == {"plan", "lint", "python-tests", "web-tests"}
     result = run_aggregate(
         PYTHON_SELECTED=python_selected,
@@ -171,6 +171,24 @@ def test_aggregate_accepts_only_expected_outcomes(
         WEB_RESULT=web_result,
     )
     assert (result.returncode == 0) == passed
+
+
+def test_tests_run_only_on_dispatch_and_main_pushes_mark_the_merge() -> None:
+    """Tests are paused to save Actions minutes; a push to main still concludes
+    CI with success, which migrate-database.yml chains on."""
+    config = workflow()
+    triggers = config.get("on", config.get(True))
+    assert set(triggers) == {"push", "workflow_dispatch"}
+    assert triggers["push"] == {"branches": ["main"]}
+    jobs = config["jobs"]
+    assert jobs["plan"]["if"] == "github.event_name == 'workflow_dispatch'"
+    assert jobs["python-tests"]["needs"] == "plan"
+    assert jobs["merged"]["if"] == "github.event_name == 'push'"
+    assert "needs" not in jobs["merged"]
+    migrate = yaml.safe_load(
+        (ROOT / ".github/workflows/migrate-database.yml").read_text()
+    )
+    assert migrate.get("on", migrate.get(True))["workflow_run"]["workflows"] == ["CI"]
 
 
 def run_aggregate(**overrides):

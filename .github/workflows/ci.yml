@@ -1,9 +1,10 @@
 name: CI
 
+# Tests run only on dispatch (the local pre-push gate is the record); a push to main
+# runs `merged`, the success migrate-database.yml chains on. Re-add pull_request: to resume.
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -14,7 +15,15 @@ permissions:
   contents: read
 
 jobs:
+  merged:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "main moved; tests ran in the local pre-push gate"
+
   plan:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 1
     outputs:
@@ -165,7 +174,7 @@ jobs:
           retention-days: 14
 
   full-tests:
-    if: always()
+    if: always() && github.event_name == 'workflow_dispatch'
     needs: [plan, python-tests, web-tests, lint]
     runs-on: ubuntu-latest
     timeout-minutes: 1
