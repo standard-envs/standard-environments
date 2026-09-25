@@ -955,6 +955,31 @@ describe("editing a credential", () => {
     expect(update).toHaveBeenCalledWith("cred", { secret: contents });
   });
 
+  it("holds Save until a selected replacement file has been read", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const file = new File(["{}"], "auth.json", { type: "application/json" });
+    file.text = () => new Promise<string>(() => {});
+    await user.upload(screen.getByLabelText("replacement file"), file);
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("closes without a request when nothing changed", async () => {
     const user = userEvent.setup();
     const update = vi.fn(async () => {});

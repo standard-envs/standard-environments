@@ -291,17 +291,22 @@ function EditCredentialForm({
   const [sourceFile, setSourceFile] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Save waits for a selected file, or it would close with nothing to send.
+  const [reading, setReading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const descriptor = secretDescriptor(credential.provider, credential.kind);
 
   async function readFile(file: File | undefined) {
     if (!file) return;
     setError(null);
+    setReading(true);
     try {
       setSecret(await file.text());
       setSourceFile(file.name);
     } catch {
       setError(`Could not read ${file.name}.`);
+    } finally {
+      setReading(false);
     }
   }
 
@@ -406,7 +411,12 @@ function EditCredentialForm({
       ) : null}
 
       <div className="flex items-center gap-2">
-        <Button variant="primary" size="sm" onClick={() => void save()} disabled={busy}>
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => void save()}
+          disabled={busy || reading}
+        >
           {busy ? "Saving…" : "Save"}
         </Button>
         <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
