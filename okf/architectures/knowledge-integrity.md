@@ -14,7 +14,7 @@ status: stable
 verified:
   by: "controller"
   at: "2026-09-25T17:00:00Z"
-  method: "CI trim (2026-09-25): ci.yml now runs one step on main pushes only (the run Migrate database waits for, by name and file); the test, lint and OKF jobs moved unchanged to tests.yml (workflow_dispatch only); the new section and the audit wording were read against both workflow files and migrate-database.yml; the pre-push hook message for unmapped paths now says they get no behavioral tests and names GE_PRE_PUSH_FULL=1 instead of pointing at CI; cli ci-gate and repo-tooling suites and the migration-workflow test green (113). Earlier: PR 484 round 1 (2026-09-23): shard weights now come from pytest collection (parametrized and class tests), partition count corrected to seven, test-suite audit counts corrected; cli ci-gate suite green. Earlier: ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
+  method: "PR 500 round 1 (2026-09-25): the Tests workflow resolves OKF_BASE as the ref's merge base with origin/main instead of falling back to github.sha, so a dispatched run no longer compares HEAD with itself; the section above says so; test_repo_tooling pins it. Earlier: CI trim (2026-09-25): ci.yml now runs one step on main pushes only (the run Migrate database waits for, by name and file); the test, lint and OKF jobs moved unchanged to tests.yml (workflow_dispatch only); the new section and the audit wording were read against both workflow files and migrate-database.yml; the pre-push hook message for unmapped paths now says they get no behavioral tests and names GE_PRE_PUSH_FULL=1 instead of pointing at CI; cli ci-gate and repo-tooling suites and the migration-workflow test green (113). Earlier: PR 484 round 1 (2026-09-23): shard weights now come from pytest collection (parametrized and class tests), partition count corrected to seven, test-suite audit counts corrected; cli ci-gate suite green. Earlier: ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
   status: pass
 ---
 
@@ -104,7 +104,9 @@ Tests, lint and the OKF checks run locally through the pre-push gate
 named `CI`) runs one step on each push to `main` and nothing on pull requests; that
 passing run is what `Migrate database` waits for, by workflow name and file. The
 jobs described below moved unchanged to `.github/workflows/tests.yml` (`Tests`),
-which runs only when dispatched by hand. `cli/tests/test_ci_gate.py` pins both.
+which runs only when dispatched by hand; its OKF freshness and impact steps compare
+against the ref's merge base with `origin/main`, since a dispatch has no PR base.
+`cli/tests/test_ci_gate.py` pins both workflows.
 
 ## CI test audit (2026-09-10)
 

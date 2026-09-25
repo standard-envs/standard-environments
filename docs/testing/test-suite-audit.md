@@ -41,8 +41,8 @@ retry, persistence, cancellation or concurrency guarantee was retired for speed.
 
 The complete matrix has seven Python jobs: three API file shards balanced by
 pytest-collected case count (483), worker, gateway-runtime, core, and remaining
-packages plus orchestrator/CLI. PR CI selects only
-touched owners; main and manual runs select all. A coverage check requires every
+packages plus orchestrator/CLI. The `Tests` workflow runs only when dispatched,
+and a dispatched run selects all of them. A coverage check requires every
 configured Python test file to occur exactly once across the complete matrix.
 Each selected job uses two xdist workers and its own PostgreSQL service;
 xdist isolates the per-worker databases. Vitest and static/contracts jobs run in
@@ -65,7 +65,7 @@ the Python/Vitest suites and static checks. `make test-e2e` and Playwright dispa
 retired. Pre-push selects the entire PR's touched surfaces, unions Python roots
 into one run and keeps lock, pushed-tree, rename and shell-safe-path protections.
 The complete local gate is opt-in via `GE_PRE_PUSH_FULL=1 git push` or `make check`;
-PR CI selects the touched suites too; main and manual CI runs retain full coverage.
+A dispatched `Tests` run covers the complete matrix; nothing runs per PR on Actions.
 Hermetic Python tests ignore implicit
 operator dotenv files; explicit fixture dotenv files and opt-in live gates work.
 
@@ -110,15 +110,17 @@ at the production process-lifecycle boundary rather than removed.
 
 ## PR CI scope and deeper reduction follow-up
 
-PR CI reuses the local path-to-surface classifier and computes changes from the
+Since 2026-09-25 no workflow runs on pull requests, so the PR scoping below is
+retained in `scripts/ci_test_plan.py` but unused. When it ran, PR CI reused the local path-to-surface classifier and computes changes from the
 PR merge base through its head, including both sides of renames and deleted tests.
 It runs each touched Python owner suite (API retains three file shards) and Vitest
 only when web is touched. The tools job narrows to the selected packages instead
 of running all five tools roots. Python-only changes omit Node installation and
 web static checks; web-only changes omit Python static checks. OKF integrity,
-freshness and source-impact checks still run for every PR.
+freshness and source-impact checks ran for every PR.
 
-Main and manual workflow dispatch run the complete matrix. Shared Python config
+A dispatched `Tests` run executes the complete matrix and compares OKF against
+the ref's merge base with `origin/main`. Shared Python config
 selects all Python surfaces; unknown non-documentation paths fall back to the
 complete matrix and record the reason. Metadata-only PRs select no test jobs.
 The aggregate requires planning and lint success and accepts a skipped test job

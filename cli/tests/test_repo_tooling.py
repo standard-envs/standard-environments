@@ -137,10 +137,13 @@ def test_tests_workflow_okf_impact_has_history_and_a_base() -> None:
         lint,
     )
     assert "if: github.event_name == 'pull_request'" not in lint
-    assert "github.event.pull_request.base.sha || github.event.before" in lint
+    # A dispatched run has no PR base or `before`; never compare HEAD with itself.
+    assert "git merge-base origin/main HEAD" in lint
+    assert "github.sha }}" not in lint
     assert "ge-okf freshness okf/ --no-strict --external-root .notes" in lint
     assert '--base "$OKF_BASE" --json --summary-file "$GITHUB_STEP_SUMMARY"' in lint
     assert "ge-okf impact okf/ --policy okf/coverage-policy.json" in lint
+    assert '--base "$OKF_BASE"\n' in lint
     assert "if: always()" in lint
     assert "name: okf-freshness" in lint
     assert "path: ${{ runner.temp }}/okf-freshness.json" in lint
