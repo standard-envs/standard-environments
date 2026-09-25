@@ -286,6 +286,8 @@ async def create_job(
             pending = exc
             environment = GCPBATCH
             environment_kwargs = exc.environment_kwargs
+        if refusal := services.settings.runner.lane_refusal(environment):
+            raise JobSubmissionRefused(refusal)
         job = await submit_task_job(
             session,
             subject,

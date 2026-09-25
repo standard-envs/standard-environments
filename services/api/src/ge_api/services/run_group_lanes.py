@@ -203,6 +203,11 @@ class LaneStatus:
 async def lane_readiness(services: Services, session: AsyncSession) -> list[LaneStatus]:
     """Every registered lane with the reasons it cannot run right now."""
     return [
-        LaneStatus(lane, await lane.readiness(services, session))
+        LaneStatus(
+            lane,
+            [refusal]
+            if (refusal := services.settings.runner.lane_refusal(lane.provider))
+            else await lane.readiness(services, session),
+        )
         for lane in EXECUTION_LANES
     ]

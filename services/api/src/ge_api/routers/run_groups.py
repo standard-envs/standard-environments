@@ -230,6 +230,8 @@ async def _preflight_lane(
     session: AsyncSession, services: Services, run: RunGroupLaunchRequest
 ) -> None:
     """The lane's own readiness, checked once per request."""
+    if refusal := services.settings.runner.lane_refusal(run.sandbox.provider):
+        raise RunGroupRefused(refusal)
     if run.sandbox.provider == RunnerEnvironment.DOCKER.value:
         await require_docker_lane(services)
     if run.sandbox.provider in (

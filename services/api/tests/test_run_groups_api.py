@@ -9901,3 +9901,64 @@ async def test_a_retry_runs_the_frozen_version_after_a_newer_release_lands(
         job.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
         for job in replacements
     )
+
+
+def _allow_only_gcpbatch(api_app) -> None:
+    from ge_core.config import RunnerEnvironment
+
+    services = api_app.state.services
+    runner = services.settings.runner.model_copy(
+        update={"allowed_lanes": frozenset({RunnerEnvironment.GCPBATCH})}
+    )
+    api_app.state.services = replace(
+        services, settings=services.settings.model_copy(update={"runner": runner})
+    )
+
+
+async def test_a_gcpbatch_only_deployment_refuses_a_docker_group_before_it_exists(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    dataset_id, tasks = await _benchmark(session, count=1)
+    _allow_only_gcpbatch(api_app)
+    probed: list[str] = []
+
+    async def daemon() -> None:
+        probed.append("docker")
+
+    monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", daemon)
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="gcpbatch-only"),
+        headers=as_user(USER),
+    )
+    groups = await client.get(
+        "/run-groups", params={"dataset_id": str(dataset_id)}, headers=as_user(USER)
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "this deployment launches trials only on gcpbatch, not docker"
+    )
+    assert probed == []
+    assert groups.json()["items"] == []
+
+
+async def test_lane_readiness_names_the_deployment_allowlist(
+    client, api_app, monkeypatch
+) -> None:
+    _allow_only_gcpbatch(api_app)
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.preflight_reasons",
+        lambda *_args, **_kwargs: [],
+    )
+
+    lanes = _lanes(await client.get("/run-groups/readiness", headers=as_user(USER)))
+
+    assert lanes["docker"]["ready"] is False
+    assert lanes["docker"]["reason"] == (
+        "this deployment launches trials only on gcpbatch, not docker"
+    )
+    assert lanes["awsbatch"]["reason"] == (
+        "this deployment launches trials only on gcpbatch, not awsbatch"
+    )
+    assert "this deployment" not in (lanes["gcpbatch"]["reason"] or "")

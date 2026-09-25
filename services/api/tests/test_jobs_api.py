@@ -7987,3 +7987,56 @@ async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
     assert replay.status_code == 202, replay.text
     assert replay.json()["job_id"] == first.json()["job_id"]
     assert changed.status_code == 409, changed.text
+
+
+@pytest.mark.parametrize(
+    ("allowed", "lane", "accepted"),
+    [
+        (frozenset({"gcpbatch"}), "docker", False),
+        (frozenset({"gcpbatch"}), "gcpbatch", True),
+        (None, "docker", True),
+        (None, "gcpbatch", True),
+    ],
+)
+async def test_the_lane_allowlist_refuses_a_job_on_any_other_lane(
+    client,
+    api_app,
+    session,
+    users,
+    task,
+    tmp_path,
+    monkeypatch,
+    allowed,
+    lane,
+    accepted,
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    services = api_app.state.services
+    runner = services.settings.runner.model_copy(update={"allowed_lanes": allowed})
+    api_app.state.services = replace(
+        services, settings=services.settings.model_copy(update={"runner": runner})
+    )
+    kwargs = {"project_id": "p", "region": "r"} if lane == "gcpbatch" else {}
+
+    async def resolved(*_a, **_k):
+        return lane, kwargs
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        headers=as_user("dev-admin"),
+    )
+
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    if accepted:
+        assert response.status_code == 202, response.text
+        assert after == before + 1
+    else:
+        assert response.status_code == 409
+        assert response.json()["detail"] == (
+            "this deployment launches trials only on gcpbatch, not docker"
+        )
+        assert after == before
