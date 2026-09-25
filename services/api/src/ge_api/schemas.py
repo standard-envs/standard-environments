@@ -833,8 +833,25 @@ class RunGroupSubmitRequest(BaseModel):
     selection: RunGroupAllSelection | RunGroupSubsetSelection
     idempotency_key: str = Field(min_length=1, max_length=200)
     run: RunGroupLaunchRequest
-    #: Links sibling groups launched together to compare harness versions.
-    comparison_id: UUID | None = None
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("idempotency_key must not be blank")
+        return value
+
+
+class RunGroupComparisonSubmitRequest(BaseModel):
+    """Create every sibling group of one harness-version comparison, all or none."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: UUID
+    selection: RunGroupAllSelection | RunGroupSubsetSelection
+    #: Sibling i is stored under `<idempotency_key>:<i>`, so this leaves room.
+    idempotency_key: str = Field(min_length=1, max_length=190)
+    runs: list[RunGroupLaunchRequest] = Field(min_length=2, max_length=20)
 
     @field_validator("idempotency_key")
     @classmethod
@@ -1019,6 +1036,13 @@ class RunGroupRead(BaseModel):
     harbor_aggregates: list[RunGroupHarborAggregateRead]
     #: Null when the group's placement decision has a full fit, or none yet (180).
     quota_paced: RunGroupQuotaPacedRead | None = None
+
+
+class RunGroupComparisonRead(BaseModel):
+    """The sibling groups of one comparison, in request order."""
+
+    comparison_id: UUID
+    groups: list[RunGroupRead]
 
 
 class OperatorRetryReason(StrEnum):

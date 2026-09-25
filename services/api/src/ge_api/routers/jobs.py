@@ -61,10 +61,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
-from ge_api.services.harness_releases import (
-    HarnessVersionRefused,
-    freeze_harness_versions,
-)
+from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.job_logs import (
     LOG_READS,
     JobLogRead,
@@ -260,19 +257,14 @@ async def create_job(
         )
         await credential_preflight([body.credential_id, body.judge_credential_id])
         # Refuse a pick before resolve_sandbox can start an image publish.
-        try:
-            frozen_versions = await freeze_harness_versions(
-                session,
-                harnesses=(
-                    [target.harness for target in body.targets]
-                    if body.targets
-                    else body.agents
-                ),
-                requested=body.harness_versions,
-                enabled=services.settings.harness_versions_enabled,
-            )
-        except HarnessVersionRefused as exc:
-            raise JobSubmissionRefused(str(exc)) from exc
+        frozen_versions = await freeze_launch_versions(
+            session,
+            targets=[target.harness for target in body.targets or ()],
+            agents=body.agents,
+            requested=body.harness_versions,
+            enabled=services.settings.harness_versions_enabled,
+            refusal=JobSubmissionRefused,
+        )
         pending: ImagePublishPending | None = None
         try:
             environment, environment_kwargs = await resolve_sandbox(

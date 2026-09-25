@@ -269,7 +269,15 @@ beforeEach(() => {
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+});
+
+const comparisonOf = (count: number) => ({
+  comparisonId: "c0ffee00-0000-4000-8000-000000000001",
+  groups: Array.from({ length: count }, () => runGroup()),
+});
 
 describe("BenchmarkRunLauncher", () => {
   it("keeps the retained gateway canary launchable outside the live proxy list", async () => {
@@ -610,228 +618,6 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("combobox", { name: "goose model" })).toBeVisible();
   });
 
-  it("reports the sibling groups already running when a later one is refused (Codex, PR 491)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new api.ApiRequestError("'0.9.0' is not a cataloged aider release", 409))
-      .mockResolvedValueOnce(runGroup())
-      .mockResolvedValueOnce(runGroup());
-    const user = userEvent.setup();
-    await renderLauncher();
-
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-
-    expect(
-      await screen.findByText(/Launched 1 of 2 linked run groups/),
-    ).toBeVisible();
-    expect(screen.getByText(/not a cataloged aider release/)).toBeVisible();
-
-    await user.click(screen.getByRole("button", { name: "Retry launch" }));
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
-    const keys = submit.mock.calls.map(([input]) => input.idempotencyKey);
-    expect(keys[2]).toBe(keys[0]);
-    expect(keys[3]).toBe(keys[1]);
-  });
-
-  it("replays a launched sibling after the refused card is corrected (Codex, PR 491 r2)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0", "0.8.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new api.ApiRequestError("'0.9.0' is not a cataloged aider release", 409))
-      .mockResolvedValueOnce(runGroup())
-      .mockResolvedValueOnce(runGroup());
-    const user = userEvent.setup();
-    await renderLauncher();
-
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 1 of 2 linked run groups/);
-
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.8.0",
-    );
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
-    const inputs = submit.mock.calls.map(([input]) => input);
-    expect(inputs[2]?.idempotencyKey).toBe(inputs[0]?.idempotencyKey);
-    expect(inputs[2]?.comparisonId).toBe(inputs[0]?.comparisonId);
-    expect(inputs[3]?.comparisonId).toBe(inputs[0]?.comparisonId);
-    expect(inputs[3]?.idempotencyKey).not.toBe(inputs[1]?.idempotencyKey);
-    expect(inputs[3]?.run.harnessVersions).toEqual({ aider: "0.8.0" });
-  });
-
-  it("keeps the comparison id when a retry collapses to the launched sibling (Codex, PR 491 r3)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new api.ApiRequestError("'0.9.0' is not a cataloged aider release", 409))
-      .mockResolvedValueOnce(runGroup());
-    const user = userEvent.setup();
-    await renderLauncher();
-
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 1 of 2 linked run groups/);
-
-    await user.click(screen.getAllByRole("button", { name: "Remove aider target" })[1]!);
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
-    const inputs = submit.mock.calls.map(([input]) => input);
-    expect(inputs[2]?.idempotencyKey).toBe(inputs[0]?.idempotencyKey);
-    expect(inputs[2]?.comparisonId).toBe(inputs[0]?.comparisonId);
-  });
-
-  it("matches a launched sibling whatever order the subset was ticked in (Codex, PR 491 r4)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1), task(2)],
-      total: 2,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0", "0.8.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new api.ApiRequestError("'0.9.0' is not a cataloged aider release", 409))
-      .mockResolvedValueOnce(runGroup())
-      .mockResolvedValueOnce(runGroup());
-    const user = userEvent.setup();
-    await renderLauncher();
-
-    await screen.findByRole("option", { name: /aider/ });
-    await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
-    await user.click(screen.getByRole("checkbox", { name: /Task 2.*apex-2/ }));
-    await user.click(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ }));
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 1 of 2 linked run groups/);
-
-    await user.click(screen.getByRole("checkbox", { name: /Task 2.*apex-2/ }));
-    await user.click(screen.getByRole("checkbox", { name: /Task 2.*apex-2/ }));
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.8.0",
-    );
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
-    const inputs = submit.mock.calls.map(([input]) => input);
-    expect(inputs[2]?.idempotencyKey).toBe(inputs[0]?.idempotencyKey);
-    expect(inputs[0]?.selection).toEqual({
-      mode: "subset",
-      taskIds: [task(1).id, task(2).id],
-    });
-  });
-
   it("sends a controlled subset sorted, as the server canonicalizes it (Codex, PR 491 r7)", async () => {
     vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
       items: [
@@ -906,335 +692,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
-  it("asks before relaunching running siblings when a launched card changes (CodeRabbit, PR 499)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0", "0.8.0", "0.7.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new api.ApiRequestError("'0.7.0' is not a cataloged aider release", 409))
-      .mockResolvedValue(runGroup());
-    const user = userEvent.setup();
-    await renderLauncher();
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    const versions = () => screen.getAllByRole("combobox", { name: "aider version" });
-    await user.selectOptions(versions()[1]!, "0.9.0");
-    await user.selectOptions(versions()[2]!, "0.7.0");
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 2 of 3 linked run groups/);
-
-    await user.selectOptions(versions()[1]!, "0.8.0");
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-
-    expect(
-      await screen.findByText(/starts a new comparison: all 3 run groups launch again/),
-    ).toBeVisible();
-    expect(submit).toHaveBeenCalledTimes(3);
-
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(6));
-  });
-
-  it("starts a new comparison when a launched sibling is changed (Codex, PR 491 r7)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0", "0.8.0", "0.7.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new api.ApiRequestError("'0.7.0' is not a cataloged aider release", 409))
-      .mockResolvedValue(runGroup());
-    const user = userEvent.setup();
-    await renderLauncher();
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    const versions = () => screen.getAllByRole("combobox", { name: "aider version" });
-    await user.selectOptions(versions()[1]!, "0.9.0");
-    await user.selectOptions(versions()[2]!, "0.7.0");
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 2 of 3 linked run groups/);
-
-    await user.selectOptions(versions()[1]!, "0.8.0");
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-    expect(await screen.findByText(/starts a new comparison/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-
-    await waitFor(() => expect(submit.mock.calls.length).toBeGreaterThanOrEqual(6));
-    const inputs = submit.mock.calls.map(([input]) => input);
-    expect(inputs[3]?.comparisonId).not.toBe(inputs[0]?.comparisonId);
-  });
-
-  it("stops launching siblings once the controlled selection changes (Codex, PR 491 r8)", async () => {
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    let resolveFirst!: (group: RunGroup) => void;
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveFirst = resolve;
-        }),
-      )
-      .mockResolvedValue(runGroup());
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const user = userEvent.setup();
-    const controlled = (selected: number) => (
-      <QueryClientProvider client={client}>
-        <BenchmarkRunLauncher
-          datasetId={DATASET_ID}
-          devUserId="dev-contributor"
-          taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
-          selectedTaskCount={1}
-          totalTaskCount={2}
-        />
-      </QueryClientProvider>
-    );
-    const view = render(controlled(1));
-    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    view.rerender(controlled(2));
-    await act(async () => resolveFirst(runGroup()));
-
-    expect(submit).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops launching siblings once the launcher unmounts (Codex, PR 491 r9)", async () => {
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    let resolveFirst!: (group: RunGroup) => void;
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveFirst = resolve;
-        }),
-      )
-      .mockResolvedValue(runGroup());
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const user = userEvent.setup();
-    const view = render(
-      <QueryClientProvider client={client}>
-        <BenchmarkRunLauncher
-          datasetId={DATASET_ID}
-          devUserId="dev-contributor"
-          taskSelection={{ mode: "subset", taskIds: [task(1).id] }}
-          selectedTaskCount={1}
-          totalTaskCount={2}
-        />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    view.unmount();
-    await act(async () => resolveFirst(runGroup()));
-
-    expect(submit).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops launching siblings when the selection changes and changes back (Codex, PR 491 r10)", async () => {
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    let resolveFirst!: (group: RunGroup) => void;
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveFirst = resolve;
-        }),
-      )
-      .mockResolvedValue(runGroup());
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const user = userEvent.setup();
-    const controlled = (selected: number) => (
-      <QueryClientProvider client={client}>
-        <BenchmarkRunLauncher
-          datasetId={DATASET_ID}
-          devUserId="dev-contributor"
-          taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
-          selectedTaskCount={1}
-          totalTaskCount={2}
-        />
-      </QueryClientProvider>
-    );
-    const view = render(controlled(1));
-    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    view.rerender(controlled(2));
-    view.rerender(controlled(1));
-    await act(async () => resolveFirst(runGroup()));
-
-    expect(submit).toHaveBeenCalledTimes(1);
-  });
-
-  it("starts a new comparison under new keys when a roster refresh changes a launched sibling (Codex, PR 491 r10)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    const roster = (VERSIONS: string[]) => ({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: VERSIONS,
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster")
-      .mockResolvedValueOnce(roster(["0.10.0", "0.9.0", "0.8.0"]))
-      .mockResolvedValue(roster(["0.10.0", "0.8.0"]));
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new api.ApiRequestError("capacity refused", 409))
-      .mockResolvedValue(runGroup());
-    const user = userEvent.setup();
-    const { client } = await renderLauncher();
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    const versions = () => screen.getAllByRole("combobox", { name: "aider version" });
-    await user.selectOptions(versions()[0]!, "0.9.0");
-    await user.selectOptions(versions()[1]!, "0.8.0");
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 1 of 2 linked run groups/);
-
-    await act(async () => client.invalidateQueries());
-    await waitFor(() =>
-      expect(within(versions()[0]!).queryByRole("option", { name: /0\.9\.0/ })).toBeNull(),
-    );
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-    expect(await screen.findByText(/starts a new comparison/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
-    const inputs = submit.mock.calls.map(([input]) => input);
-    expect(inputs[0]?.run.harnessVersions).toEqual({ aider: "0.9.0" });
-    expect(inputs[2]?.run.harnessVersions).toBeUndefined();
-    expect(inputs[2]?.idempotencyKey).not.toBe(inputs[0]?.idempotencyKey);
-    expect(inputs[3]?.idempotencyKey).not.toBe(inputs[1]?.idempotencyKey);
-    expect(inputs[2]?.comparisonId).not.toBe(inputs[0]?.comparisonId);
-  });
-
-  it("refreshes the run lists after a partial sibling launch (Codex, PR 491 r11)", async () => {
+  it("launches a harness version A/B as one comparison request (PR 499)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -1256,101 +714,10 @@ describe("BenchmarkRunLauncher", () => {
       limit: 100,
       offset: 0,
     });
-    vi.spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new api.ApiRequestError("capacity refused", 409));
-    const user = userEvent.setup();
-    const view = await renderLauncher();
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
-      "0.9.0",
-    );
-    const invalidate = vi.spyOn(view.client, "invalidateQueries");
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 1 of 2 linked run groups/);
-
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["runs"] });
-  });
-
-  it("starts a new comparison when a sibling with a lost response is changed (Codex, PR 491 r8)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0", "0.8.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValue(runGroup());
-    const user = userEvent.setup();
-    await renderLauncher();
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(harness, "aider");
-    const versions = () => screen.getAllByRole("combobox", { name: "aider version" });
-    await user.selectOptions(versions()[1]!, "0.9.0");
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 1 of 2 linked run groups/);
-
-    await user.selectOptions(versions()[1]!, "0.8.0");
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-    expect(await screen.findByText(/starts a new comparison/)).toBeVisible();
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
-    const inputs = submit.mock.calls.map(([input]) => input);
-    expect(inputs[3]?.run.harnessVersions).toEqual({ aider: "0.8.0" });
-    expect(inputs[3]?.comparisonId).not.toBe(inputs[0]?.comparisonId);
-  });
-
-  it("sends no comparison id after the only sibling tried is refused and the form shrinks (PR 491 r8)", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockRejectedValueOnce(new api.ApiRequestError("'0.10.0' is not a cataloged aider release", 409))
-      .mockResolvedValue(runGroup());
+    const compare = vi
+      .spyOn(runGroupsApi, "submitComparison")
+      .mockResolvedValue(comparisonOf(2));
+    const single = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();
     await renderLauncher();
     await screen.findByRole("option", { name: /aider/ });
@@ -1361,66 +728,159 @@ describe("BenchmarkRunLauncher", () => {
       screen.getAllByRole("combobox", { name: "aider version" })[1]!,
       "0.9.0",
     );
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/not a cataloged aider release/);
-
-    await user.click(screen.getAllByRole("button", { name: "Remove aider target" })[1]!);
-    await user.click(screen.getByRole("button", { name: /launch/i }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
-    expect(submit.mock.calls[1]?.[0].comparisonId).toBeUndefined();
-  });
-
-  it("launches a harness version A/B as linked sibling run groups", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [
-        {
-          ...rosterEntry(),
-          harnessVersions: {
-            versions: ["0.10.0", "0.9.0"],
-            newestVersion: "0.10.0",
-            syncedAt: "2026-09-23T20:00:00Z",
-          },
-        },
-      ],
-      total: 1,
-      limit: 100,
-      offset: 0,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValueOnce(runGroup())
-      .mockResolvedValueOnce(runGroup());
-    const user = userEvent.setup();
-    await renderLauncher();
-
-    await screen.findByRole("option", { name: /aider/ });
-    const harness = screen.getByRole("combobox", { name: "Harness" });
-    await user.selectOptions(harness, "aider");
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "aider version" }),
-      "0.9.0",
-    );
-    await user.selectOptions(harness, "aider");
     expect(screen.getAllByRole("combobox", { name: "aider version" })).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
-    const [first, second] = submit.mock.calls.map(([input]) => input);
-    expect(first?.comparisonId).toBeTruthy();
-    expect(second?.comparisonId).toBe(first?.comparisonId);
-    expect(first?.idempotencyKey).not.toBe(second?.idempotencyKey);
-    expect(first?.run.harnessVersions).toEqual({ aider: "0.9.0" });
-    expect(second?.run).not.toHaveProperty("harnessVersions");
+    await waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
+    expect(single).not.toHaveBeenCalled();
+    const [input] = compare.mock.calls[0]!;
+    expect(input.runs).toHaveLength(2);
+    expect(input.runs[0]).not.toHaveProperty("harnessVersions");
+    expect(input.runs[1]?.harnessVersions).toEqual({ aider: "0.9.0" });
     expect(
       await screen.findByText(/Launched 2 linked run groups/),
     ).toBeVisible();
+  });
+
+  it("launches nothing and shows the refusal when a compared version is refused (PR 499)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(runGroupsApi, "submitComparison").mockRejectedValue(
+      new api.ApiRequestError("compared version 2: '0.9.0' is not a cataloged aider release", 409),
+    );
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(
+      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
+      "0.9.0",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    expect(await screen.findByText(/compared version 2/)).toBeVisible();
+    expect(screen.queryByText(/Launched/)).not.toBeInTheDocument();
+  });
+
+  it("picks up a launch whose response was lost, even after a reload (PR 499)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const compare = vi
+      .spyOn(runGroupsApi, "submitComparison")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    const first = await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(
+      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
+      "0.9.0",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await screen.findByText(/Failed to fetch/);
+    first.unmount();
+
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    const reloaded = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(reloaded, "aider");
+    await user.selectOptions(reloaded, "aider");
+    await user.selectOptions(
+      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
+      "0.9.0",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
+    const [lost, retried] = compare.mock.calls.map(([input]) => input);
+    expect(retried?.idempotencyKey).toBe(lost?.idempotencyKey);
+  });
+
+  it("runs an identical launch again once the first one was accepted (PR 499)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const compare = vi
+      .spyOn(runGroupsApi, "submitComparison")
+      .mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(
+      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
+      "0.9.0",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await screen.findByText(/Launched 2 linked run groups/);
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
+    const [once, again] = compare.mock.calls.map(([input]) => input);
+    expect(again?.idempotencyKey).not.toBe(once?.idempotencyKey);
   });
 
   it.each([["GCP Batch", "gcpbatch"], ["AWS Batch", "awsbatch"]] as const)("requires an explicit ready lane and retains %s", async (label, provider) => {
@@ -1720,6 +1180,75 @@ describe("BenchmarkRunLauncher", () => {
     });
   });
 
+  it("says the concurrency cap is shared across compared versions (PR 499)", async () => {
+    const subscriptionCredentialId = "9f6c1a2e-2b5a-4c3f-8e7d-6b1a2c3d4e5f";
+    const subscriptionRoster: AgentRosterEntry = {
+      ...rosterEntry(),
+      name: "claude-code",
+      harnessVersions: {
+        versions: ["2.1.280", "2.1.279"],
+        newestVersion: "2.1.280",
+        syncedAt: "2026-09-23T20:00:00Z",
+      },
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: subscriptionCredentialId,
+      satisfyingCredentialSource: "byo_oauth",
+      credentialChoices: [
+        {
+          credentialId: subscriptionCredentialId,
+          kind: "oauth_subscription",
+          source: "byo_oauth",
+          label: "claude subscription",
+          preferred: true,
+          modelCatalog: rosterEntry().modelCatalog,
+          defaultMaxConcurrency: 2,
+        },
+      ],
+    };
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry(), subscriptionRoster],
+      total: 2,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      runCredential(),
+      judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+      judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+      {
+        id: subscriptionCredentialId,
+        provider: "anthropic",
+        kind: "oauth_subscription",
+        label: "claude subscription",
+        fingerprint: `sha256:${subscriptionCredentialId}`,
+        hint: "auth.json",
+        credentialSource: "byo_oauth",
+        health: "valid",
+        usable: true,
+        isDefault: false,
+        createdAt: "2026-08-31T12:00:00Z",
+      },
+    ]);
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "claude-code");
+    expect(screen.queryByText(/shared across the/)).not.toBeInTheDocument();
+    await user.selectOptions(harness, "claude-code");
+
+    expect(
+      await screen.findByText(/shared across the 2 compared versions/),
+    ).toBeVisible();
+  });
   it("offers the max-concurrency control when only the judge rides a subscription (433 review)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

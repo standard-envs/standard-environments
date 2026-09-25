@@ -30,7 +30,9 @@ import {
 } from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
+  submitComparison,
   submitRunGroup,
+  type RunGroup,
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
 import {
@@ -47,6 +49,35 @@ export const MAX_SUBSET_TASKS = 500;
 type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
 type RunLane = string;
+
+interface PendingLaunch {
+  readonly key: string;
+  readonly fingerprint: string;
+}
+
+/** The launch still waiting on a response, per viewer and dataset; storage may be off. */
+function readPendingLaunch(slot: string): PendingLaunch | null {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(slot) ?? "null");
+    return stored &&
+      typeof stored === "object" &&
+      typeof (stored as PendingLaunch).key === "string" &&
+      typeof (stored as PendingLaunch).fingerprint === "string"
+      ? (stored as PendingLaunch)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
+  try {
+    if (pending) window.localStorage.setItem(slot, JSON.stringify(pending));
+    else window.localStorage.removeItem(slot);
+  } catch {
+    // Without storage a reload cannot pick the launch up; the in-page key still can.
+  }
+}
 
 export function BenchmarkRunLauncher({
   datasetId,
@@ -145,14 +176,6 @@ function BenchmarkRunLauncherIntent({
   const [launched, setLaunched] = useState<string | null>(null);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   const idempotencyKey = useRef<string | null>(null);
-  const comparisonKey = useRef<string | null>(null);
-  // The form a user already confirmed relaunching every sibling for.
-  const confirmedRestart = useRef<string | null>(null);
-  // Siblings a partial launch created, by exact request: a corrected retry replays them.
-  const launchedSiblings = useRef<{
-    comparisonId: string;
-    keys: Map<string, string>;
-  } | null>(null);
   const laneReadiness = useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
@@ -186,6 +209,8 @@ function BenchmarkRunLauncherIntent({
   // Undefined until GET /credentials has answered; cached rows survive a
   // later refetch error (see useRunSetupController).
   const credentialSnapshot = judge.vaultCredentials;
+  // A comparison's caps are its total; the server splits them across versions.
+  const comparedVersions = siblingRunGroups(targets).length;
   const refusal =
     siblingDuplicateRefusal(roster, targets) ??
     (targets.length === 0 ? [targets] : siblingRunGroups(targets))
@@ -288,7 +313,6 @@ function BenchmarkRunLauncherIntent({
     }
     previousControlledSelectionKey.current = controlledSelectionKey;
     idempotencyKey.current = null;
-    comparisonKey.current = null;
     setIsSubmitting(false);
     setError(null);
     setLaunched(null);
@@ -311,7 +335,6 @@ function BenchmarkRunLauncherIntent({
 
   function changeIntent(change: () => void) {
     idempotencyKey.current = null;
-    comparisonKey.current = null;
     setError(null);
     setLaunched(null);
     setLaunchNotice(null);
@@ -405,92 +428,55 @@ function BenchmarkRunLauncherIntent({
     const requests = configuredGroups.map((configured, index) =>
       runFor(configured!, groups[index] ?? []),
     );
-    const signatures = requests.map((run) => JSON.stringify({ selection, run }));
-    const prior = launchedSiblings.current;
-    // Resume only while every launched sibling is still on the form, unchanged.
-    const resumes =
-      prior !== null && [...prior.keys.keys()].every((sig) => signatures.includes(sig));
-    const restart = JSON.stringify(signatures);
-    if (prior !== null && !resumes && confirmedRestart.current !== restart) {
-      confirmedRestart.current = restart;
-      setError(
-        `A launched card changed, so this starts a new comparison: all ${groups.length} run groups launch again, and the ${prior.keys.size} already launched keep running. Launch again to confirm.`,
-      );
-      return;
-    }
-    confirmedRestart.current = null;
-    if (!resumes) {
-      // A remembered launch that cannot resume, even after a roster refresh, gets new keys.
-      if (prior !== null) {
-        idempotencyKey.current = null;
-        comparisonKey.current = null;
-      }
-      launchedSiblings.current = null;
-    }
-    const key = (idempotencyKey.current ??= crypto.randomUUID());
-    // Stable across a re-click like the key: it is part of each group's intent.
-    const comparisonId = resumes
-      ? prior.comparisonId
-      : groups.length > 1
-        ? (comparisonKey.current ??= crypto.randomUUID())
-        : undefined;
+    const fingerprint = JSON.stringify({ selection, requests });
+    const pendingSlot = `ge.pending-launch:${devUserId}:${datasetId}`;
+    // A launch whose response was lost, even across a reload, replays under its key.
+    const pending = readPendingLaunch(pendingSlot);
+    const key =
+      pending?.fingerprint === fingerprint
+        ? pending.key
+        : (idempotencyKey.current ??= crypto.randomUUID());
+    idempotencyKey.current = key;
+    writePendingLaunch(pendingSlot, { key, fingerprint });
     setIsSubmitting(true);
     setError(null);
-    const created: Awaited<ReturnType<typeof submitRunGroup>>[] = [];
+    let created: readonly RunGroup[] = [];
     try {
-      for (const [index, run] of requests.entries()) {
-        if (launchGeneration.current !== generation) return;
-        const signature = signatures[index]!;
-        const siblingKey =
-          launchedSiblings.current?.keys.get(signature) ??
-          (groups.length > 1 ? `${key}:${index}` : key);
-        // Kept before the POST: a lost response may still have launched the sibling.
-        if (comparisonId) {
-          launchedSiblings.current ??= { comparisonId, keys: new Map() };
-          launchedSiblings.current.keys.set(signature, siblingKey);
-        }
-        try {
-          created.push(
-            await submitRunGroup({
-              datasetId,
-              selection,
-              idempotencyKey: siblingKey,
-              ...(comparisonId ? { comparisonId } : {}),
-              run,
-            }),
-          );
-        } catch (cause) {
-          // Only an API refusal proves the sibling was never launched.
-          if (cause instanceof ApiRequestError && cause.status < 500) {
-            launchedSiblings.current?.keys.delete(signature);
-            if (launchedSiblings.current?.keys.size === 0) launchedSiblings.current = null;
-          }
-          throw cause;
-        }
-      }
-      const group = created[0]!;
+      created =
+        requests.length > 1
+          ? (
+              await submitComparison({
+                datasetId,
+                selection,
+                idempotencyKey: key,
+                runs: requests,
+              })
+            ).groups
+          : [
+              await submitRunGroup({
+                datasetId,
+                selection,
+                idempotencyKey: key,
+                run: requests[0]!,
+              }),
+            ];
+      writePendingLaunch(pendingSlot, null);
       if (launchGeneration.current !== generation) return;
       idempotencyKey.current = null;
-      comparisonKey.current = null;
-      launchedSiblings.current = null;
-      setLaunched(group.groupId);
+      setLaunched(created[0]!.groupId);
       setLaunchNotice(
         created.length > 1
           ? `Launched ${created.length} linked run groups to compare harness versions.`
           : null,
       );
     } catch (cause) {
+      // Only an API refusal proves nothing launched; otherwise the key waits for a retry.
+      if (cause instanceof ApiRequestError && cause.status < 500) {
+        writePendingLaunch(pendingSlot, null);
+      }
       if (launchGeneration.current !== generation) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
-      // Siblings already launched keep running; the kept keys make a retry replay them.
-      if (created[0]) {
-        setLaunched(created[0].groupId);
-        setLaunchNotice(
-          `Launched ${created.length} of ${groups.length} linked run groups; a retry launches only the rest.`,
-        );
-      }
     } finally {
-      // Groups already created appear in the run lists whether or not a later sibling failed.
       if (created.length > 0) {
         void Promise.all([
           queryClient.invalidateQueries({
@@ -718,6 +704,9 @@ function BenchmarkRunLauncherIntent({
             />
             {parallelismRefusal ? <span role="alert">{parallelismRefusal}</span> : null}
             <span>Leave blank for all executions. A lower limit runs them in waves.</span>
+            {comparedVersions > 1 ? (
+              <span>{`The limit is shared across the ${comparedVersions} compared versions.`}</span>
+            ) : null}
           </label>
         ) : null}
         {hasSubscriptionTarget ? (
@@ -746,6 +735,9 @@ function BenchmarkRunLauncherIntent({
               A subscription credential shares one account&apos;s rate limit across
               every concurrent trial; cap it to avoid self-inflicted 429s.
             </span>
+            {comparedVersions > 1 ? (
+              <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
+            ) : null}
           </label>
         ) : null}
         <div

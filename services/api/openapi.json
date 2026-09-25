@@ -9438,6 +9438,74 @@
         "title": "RunGroupComparisonFingerprintRead",
         "type": "object"
       },
+      "RunGroupComparisonRead": {
+        "description": "The sibling groups of one comparison, in request order.",
+        "properties": {
+          "comparison_id": {
+            "format": "uuid",
+            "title": "Comparison Id",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupRead"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "comparison_id",
+          "groups"
+        ],
+        "title": "RunGroupComparisonRead",
+        "type": "object"
+      },
+      "RunGroupComparisonSubmitRequest": {
+        "additionalProperties": false,
+        "description": "Create every sibling group of one harness-version comparison, all or none.",
+        "properties": {
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 190,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupLaunchRequest"
+            },
+            "maxItems": 20,
+            "minItems": 2,
+            "title": "Runs",
+            "type": "array"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupAllSelection"
+              },
+              {
+                "$ref": "#/components/schemas/RunGroupSubsetSelection"
+              }
+            ],
+            "title": "Selection"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "selection",
+          "idempotency_key",
+          "runs"
+        ],
+        "title": "RunGroupComparisonSubmitRequest",
+        "type": "object"
+      },
       "RunGroupHarborAggregateRead": {
         "description": "One child eval aggregate retained verbatim from Harbor JobStats.",
         "properties": {
@@ -10324,18 +10392,6 @@
         "additionalProperties": false,
         "description": "Create one immutable benchmark selection and its child jobs.",
         "properties": {
-          "comparison_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Comparison Id"
-          },
           "dataset_id": {
             "format": "uuid",
             "title": "Dataset Id",
@@ -19286,6 +19342,48 @@
           }
         },
         "summary": "Submit one immutable benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/comparisons": {
+      "post": {
+        "description": "Create every compared version in this request's one transaction, or none.",
+        "operationId": "createRunGroupComparison",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunGroupComparisonSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupComparisonRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit sibling run groups that compare harness versions, all or none",
         "tags": [
           "run-groups"
         ]

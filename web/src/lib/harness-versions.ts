@@ -15,14 +15,15 @@ export function siblingRunGroups(
   return groups;
 }
 
-/** A card's pick while the roster still lists it; a vanished pick means newest. */
+/** A card's pick while the roster can version its harness; the API checks the
+ *  catalog, so a pick older than the roster's window is still sent. */
 function livePick(
   roster: readonly AgentRosterEntry[],
   target: RunTargetSelection,
 ): string | undefined {
   const entry = roster.find((candidate) => candidate.name === target.harness);
   const pick = target.harnessVersion;
-  return pick && entry?.harnessVersions?.versions.includes(pick) ? pick : undefined;
+  return pick && entry?.harnessVersions?.versions.length ? pick : undefined;
 }
 
 /** The release a card runs: its pick, else the newest the launch freezes. */

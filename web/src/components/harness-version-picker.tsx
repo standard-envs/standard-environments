@@ -39,6 +39,9 @@ export function HarnessVersionPicker({
               {version}
             </option>
           ))}
+          {value && !versions.versions.includes(value) ? (
+            <option value={value}>{`${value} (older than the list)`}</option>
+          ) : null}
         </select>
       ) : (
         <span className="font-mono text-[11px] text-muted">

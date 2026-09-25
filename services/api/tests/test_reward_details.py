@@ -678,10 +678,11 @@ async def test_a_pin_from_another_clis_config_is_not_checked(
     assert body["agent_version_check"] is None
 
 
-async def test_a_pin_harbor_did_not_echo_gets_no_verdict(
+async def test_a_pin_harbor_did_not_echo_is_unverified_not_blank(
     client, session, users, tmp_path
 ) -> None:
-    """Codex, PR 492: the stored agent_version must be the pin the verdict used."""
+    """Codex, PR 492: no match or mismatch against a pin Harbor did not echo; code
+    review, PR 499: a blank verdict reads as unpinned, so it is unverified."""
     body = await _ingest_pinned(
         client,
         session,
@@ -693,7 +694,7 @@ async def test_a_pin_harbor_did_not_echo_gets_no_verdict(
     )
 
     assert body["agent_version"] == "2.1.270"
-    assert body["agent_version_check"] is None
+    assert body["agent_version_check"] == "unverified"
 
 
 def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:

@@ -12,6 +12,7 @@ import {
   fetchRunGroupRetryState,
   fetchRunGroups,
   retryRunGroupFailures,
+  submitComparison,
   submitRunGroup,
 } from "./run-groups-client";
 import { apiUrl } from "./test-support";
@@ -598,7 +599,7 @@ it("sends launch options as agent_options on a run group launch (layer 3)", asyn
   });
 });
 
-it("sends harness version picks and the sibling comparison id", async () => {
+it("sends harness version picks, and a comparison as one request (PR 499)", async () => {
   const response = {
     group_id: GROUP_ID,
     dataset_id: DATASET_ID,
@@ -636,12 +637,18 @@ it("sends harness version picks and the sibling comparison id", async () => {
     cost_usd: null,
     harbor_aggregates: [],
   };
+  const comparisonId = "9f7c1e2a-0000-4000-8000-000000000001";
   const fetchMock = vi.fn().mockImplementation(
-    async () =>
-      new Response(JSON.stringify(response), {
-        status: 202,
-        headers: { "content-type": "application/json" },
-      }),
+    async (url: string) =>
+      new Response(
+        JSON.stringify(
+          url.endsWith("/comparisons")
+            ? // Wire shape of RunGroupComparisonRead (routers/run_groups.py).
+              { comparison_id: comparisonId, groups: [response, response] }
+            : response,
+        ),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
   );
   vi.stubGlobal("fetch", fetchMock);
   const base = {
@@ -653,18 +660,31 @@ it("sends harness version picks and the sibling comparison id", async () => {
   await submitRunGroup({
     ...base,
     idempotencyKey: "version-pick",
-    comparisonId: "9f7c1e2a-0000-4000-8000-000000000001",
     run: { ...base.run, harnessVersions: { codex: "0.155.0" } },
   });
   await submitRunGroup({ ...base, idempotencyKey: "no-pick", run: { ...base.run, harnessVersions: {} } });
+  const compared = await submitComparison({
+    datasetId: DATASET_ID,
+    selection: base.selection,
+    idempotencyKey: "compare",
+    runs: [base.run, { ...base.run, harnessVersions: { codex: "0.155.0" } }],
+  });
 
-  const [picked, unpicked] = fetchMock.mock.calls.map(([, init]) =>
+  const [picked, unpicked, comparison] = fetchMock.mock.calls.map(([, init]) =>
     JSON.parse((init as RequestInit).body as string),
   );
-  expect(picked.comparison_id).toBe("9f7c1e2a-0000-4000-8000-000000000001");
+  expect(picked).not.toHaveProperty("comparison_id");
   expect(picked.run.harness_versions).toEqual({ codex: "0.155.0" });
-  expect(unpicked).not.toHaveProperty("comparison_id");
   expect(unpicked.run).not.toHaveProperty("harness_versions");
+  expect(fetchMock.mock.calls[2]?.[0]).toBe(apiUrl("/run-groups/comparisons"));
+  expect(comparison).toEqual({
+    dataset_id: DATASET_ID,
+    selection: { mode: "all" },
+    idempotency_key: "compare",
+    runs: [unpicked.run, picked.run],
+  });
+  expect(compared.comparisonId).toBe(comparisonId);
+  expect(compared.groups).toHaveLength(2);
 });
 
 it("reads the server's execution-lane registry with readiness", async () => {

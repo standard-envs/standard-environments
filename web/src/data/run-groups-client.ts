@@ -466,8 +466,6 @@ export interface SubmitRunGroupInput {
     | { readonly mode: "all" }
     | { readonly mode: "subset"; readonly taskIds: readonly string[] };
   readonly idempotencyKey: string;
-  /** Shared by sibling groups launched together to compare harness versions. */
-  readonly comparisonId?: string;
   readonly run: {
     readonly agents?: readonly string[];
     /** Harness -> picked CLI release; a harness left out takes the newest. */
@@ -752,6 +750,94 @@ export async function fetchRunGroupRetryState(
   };
 }
 
+/** One launch's `run` body, as both the single-group and comparison routes take it. */
+function runBody(run: SubmitRunGroupInput["run"]) {
+  return {
+    ...(run.agents ? { agents: run.agents } : {}),
+    ...(run.harnessVersions &&
+    Object.keys(run.harnessVersions).length > 0
+      ? { harness_versions: run.harnessVersions }
+      : {}),
+    ...(run.models ? { models: run.models } : {}),
+    ...(run.agentOptions && Object.keys(run.agentOptions).length > 0
+      ? { agent_options: run.agentOptions }
+      : {}),
+    ...(run.targets
+      ? {
+          targets: run.targets.map((target) => ({
+            harness: target.harness,
+            provider_model_id: target.providerModelId,
+          })),
+        }
+      : {}),
+    ...(run.gateway ? { gateway: run.gateway } : {}),
+    n_attempts: run.nAttempts,
+    ...(run.parallelism !== undefined ? { parallelism: run.parallelism } : {}),
+    ...(run.maxConcurrency !== undefined
+      ? { max_concurrency: run.maxConcurrency }
+      : {}),
+    automatic_retry: {
+      max_retries: run.automaticRetryMaxRetries ?? 1,
+    },
+    ...(run.credentialId
+      ? { credential_id: run.credentialId }
+      : {}),
+    ...(run.judgeCredentialId
+      ? { judge_credential_id: run.judgeCredentialId }
+      : {}),
+    ...(run.env ? { env: run.env } : {}),
+    sandbox: sandboxBody(run.sandbox, run.sandboxDiskGb),
+  };
+}
+
+function selectionBody(selection: SubmitRunGroupInput["selection"]) {
+  return selection.mode === "all"
+    ? { mode: "all" }
+    : { mode: "subset", task_ids: selection.taskIds };
+}
+
+export interface SubmitComparisonInput {
+  readonly datasetId: string;
+  readonly selection: SubmitRunGroupInput["selection"];
+  readonly idempotencyKey: string;
+  /** One launch per compared version; the server creates all of them or none. */
+  readonly runs: readonly SubmitRunGroupInput["run"][];
+}
+
+export interface RunGroupComparison {
+  readonly comparisonId: string;
+  readonly groups: readonly RunGroup[];
+}
+
+const comparisonWireSchema = z.object({
+  comparison_id: z.string().uuid(),
+  groups: z.array(groupWireSchema).min(1),
+});
+
+export async function submitComparison(
+  input: SubmitComparisonInput,
+): Promise<RunGroupComparison> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/comparisons`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      dataset_id: input.datasetId,
+      selection: selectionBody(input.selection),
+      idempotency_key: input.idempotencyKey,
+      runs: input.runs.map(runBody),
+    }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
+    );
+  }
+  const wire = comparisonWireSchema.parse(payload);
+  return { comparisonId: wire.comparison_id, groups: wire.groups.map(fromWire) };
+}
+
 export async function submitRunGroup(
   input: SubmitRunGroupInput,
 ): Promise<RunGroup> {
@@ -760,48 +846,9 @@ export async function submitRunGroup(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       dataset_id: input.datasetId,
-      selection:
-        input.selection.mode === "all"
-          ? { mode: "all" }
-          : { mode: "subset", task_ids: input.selection.taskIds },
+      selection: selectionBody(input.selection),
       idempotency_key: input.idempotencyKey,
-      ...(input.comparisonId ? { comparison_id: input.comparisonId } : {}),
-      run: {
-        ...(input.run.agents ? { agents: input.run.agents } : {}),
-        ...(input.run.harnessVersions &&
-        Object.keys(input.run.harnessVersions).length > 0
-          ? { harness_versions: input.run.harnessVersions }
-          : {}),
-        ...(input.run.models ? { models: input.run.models } : {}),
-        ...(input.run.agentOptions && Object.keys(input.run.agentOptions).length > 0
-          ? { agent_options: input.run.agentOptions }
-          : {}),
-        ...(input.run.targets
-          ? {
-              targets: input.run.targets.map((target) => ({
-                harness: target.harness,
-                provider_model_id: target.providerModelId,
-              })),
-            }
-          : {}),
-        ...(input.run.gateway ? { gateway: input.run.gateway } : {}),
-        n_attempts: input.run.nAttempts,
-        ...(input.run.parallelism !== undefined ? { parallelism: input.run.parallelism } : {}),
-        ...(input.run.maxConcurrency !== undefined
-          ? { max_concurrency: input.run.maxConcurrency }
-          : {}),
-        automatic_retry: {
-          max_retries: input.run.automaticRetryMaxRetries ?? 1,
-        },
-        ...(input.run.credentialId
-          ? { credential_id: input.run.credentialId }
-          : {}),
-        ...(input.run.judgeCredentialId
-          ? { judge_credential_id: input.run.judgeCredentialId }
-          : {}),
-        ...(input.run.env ? { env: input.run.env } : {}),
-        sandbox: sandboxBody(input.run.sandbox, input.run.sandboxDiskGb),
-      },
+      run: runBody(input.run),
     }),
   });
   const payload: unknown = await response.json().catch(() => null);

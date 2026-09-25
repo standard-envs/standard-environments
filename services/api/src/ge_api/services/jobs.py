@@ -112,7 +112,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
@@ -2125,11 +2125,8 @@ def _frozen_harness_versions(config: Mapping[str, Any]) -> dict[str, str]:
     """Harness -> release pinned in a stored job config's ``agents[].kwargs``."""
     frozen: dict[str, str] = {}
     for entry in config.get("agents") or []:
-        release = harness_release(str(entry.get("name")))
-        pinned = (
-            (entry.get("kwargs") or {}).get(release.version_kwarg) if release else None
-        )
-        if isinstance(pinned, str):
+        pinned = pinned_version(str(entry.get("name")), entry.get("kwargs"))
+        if pinned is not None:
             frozen[entry["name"]] = pinned
     return frozen
 

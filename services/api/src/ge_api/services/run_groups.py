@@ -85,7 +85,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
-from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.launch_options import provider_row_for_harness, spelled_scalar
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
@@ -213,8 +213,6 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("max_concurrency", None)  # 429: an unset cap keeps older digests
     if not body.run.harness_versions:
         run.pop("harness_versions", None)  # an unpicked version keeps older digests
-    if body.comparison_id is None:
-        intent.pop("comparison_id", None)
     options = dict(run.get("agent_options") or {})
     targets = body.run.targets or []
     harness = (
@@ -396,7 +394,13 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         kwargs = dict(entry.get("kwargs") or {})
         release = harness_release(entry["name"])
         if release is not None and release.version_kwarg in kwargs:
-            versions[entry["name"]] = str(kwargs.pop(release.version_kwarg))
+            pinned = pinned_version(entry["name"], kwargs)
+            if pinned is None:
+                raise RunGroupRefused(
+                    "child job carries an inadmissible harness version"
+                )
+            versions[entry["name"]] = pinned
+            kwargs.pop(release.version_kwarg)
         kwargs_by_entry.add(tuple(sorted((str(k), str(v)) for k, v in kwargs.items())))
     if len(kwargs_by_entry) != 1:
         raise RunGroupRefused("child job agents carry different kwargs")
@@ -514,6 +518,7 @@ async def finalize_run_group(
     jobs: list[JobSubmission],
     *,
     job_slots: list[tuple[int, int]] | None = None,
+    comparison_id: UUID | None = None,
 ) -> RunGroup:
     """Persist one group only after every child agrees on resolved identity."""
     if prepared.replayed or prepared.publication is None:
@@ -681,7 +686,7 @@ async def finalize_run_group(
         n_attempts=snapshot.n_attempts,
         parallelism=body.run.parallelism,
         max_concurrency=body.run.max_concurrency,
-        comparison_id=body.comparison_id,
+        comparison_id=comparison_id,
         selected_task_count=len(prepared.tasks),
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),

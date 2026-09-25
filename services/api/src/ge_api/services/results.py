@@ -116,6 +116,7 @@ from ge_core.harbor.evidence import (
     strip_reserved_fields,
 )
 from ge_core.harbor.harness_releases import (
+    VersionCheck,
     check_reported_version,
     harness_release,
     pinned_version,
@@ -1626,10 +1627,15 @@ async def ingest_trial_result(
         else None,
     )
     # The stored agent_version must be the pin the verdict used; Harbor echoes it.
+    # A pin it did not echo cannot be checked, but stays flagged: null means unpinned.
     agent_version_check = (
-        check_reported_version(harness, pinned=pinned, reported=reported_agent_version)
+        None
+        if pinned is None
+        else check_reported_version(
+            harness, pinned=pinned, reported=reported_agent_version
+        )
         if pinned == agent_info.get("version")
-        else None
+        else VersionCheck.UNVERIFIED
     )
     existing_source = await session.scalar(
         sa.select(Trial.credential_source)

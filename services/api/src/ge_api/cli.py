@@ -174,10 +174,7 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     read_import_attempts,
 )
-from ge_api.services.harness_releases import (
-    HarnessVersionRefused,
-    freeze_harness_versions,
-)
+from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
@@ -3959,15 +3956,14 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 bundle_root=settings.bundle_root,
                 session=session,
             )
-            try:
-                harness_versions = await freeze_harness_versions(
-                    session,
-                    harnesses=[target.harness for target in targets] or agents,
-                    requested={},
-                    enabled=settings.harness_versions_enabled,
-                )
-            except HarnessVersionRefused as exc:
-                raise JobSubmissionRefused(str(exc)) from exc
+            harness_versions = await freeze_launch_versions(
+                session,
+                targets=[target.harness for target in targets],
+                agents=agents,
+                requested={},
+                enabled=settings.harness_versions_enabled,
+                refusal=JobSubmissionRefused,
+            )
             job = await submit_task_job(
                 session,
                 task,

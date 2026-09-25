@@ -238,3 +238,25 @@ async def freeze_harness_versions(
             )
         frozen[harness] = pick
     return frozen
+
+
+async def freeze_launch_versions(
+    session: AsyncSession,
+    *,
+    targets: Sequence[str],
+    agents: Sequence[str],
+    requested: Mapping[str, str],
+    enabled: bool,
+    refusal: type[Exception],
+) -> dict[str, str]:
+    """Freeze one launch's harnesses (its targets, else its agents), refusing as the
+    caller's own error so each route keeps its status mapping."""
+    try:
+        return await freeze_harness_versions(
+            session,
+            harnesses=list(targets) or list(agents),
+            requested=requested,
+            enabled=enabled,
+        )
+    except HarnessVersionRefused as exc:
+        raise refusal(str(exc)) from exc

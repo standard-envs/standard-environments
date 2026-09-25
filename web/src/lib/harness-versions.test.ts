@@ -95,11 +95,18 @@ describe("harnessVersionsFor", () => {
     expect(harnessVersionsFor(roster, [target("codex")])).toEqual({});
   });
 
-  it("drops a pick the roster no longer lists (Codex, PR 491 r4)", () => {
-    const stale = target("codex", { harnessVersion: "0.140.0" });
-    expect(harnessVersionsFor(roster, [stale])).toEqual({});
+  it("drops a pick the roster cannot version at all (Codex, PR 491 r4)", () => {
     expect(harnessVersionsFor([claude], [target("codex", { harnessVersion: "0.155.0" })])).toEqual({});
-    expect(resolvedHarnessVersion(roster, stale)).toBe("0.156.1");
+    const unversioned = { name: "codex" } as unknown as AgentRosterEntry;
+    const pick = target("codex", { harnessVersion: "0.155.0" });
+    expect(harnessVersionsFor([unversioned], [pick])).toEqual({});
+    expect(resolvedHarnessVersion([unversioned], pick)).toBeUndefined();
+  });
+
+  it("keeps a pick that aged out of the roster window (code review, PR 499)", () => {
+    const aged = target("codex", { harnessVersion: "0.140.0" });
+    expect(harnessVersionsFor(roster, [aged])).toEqual({ codex: "0.140.0" });
+    expect(resolvedHarnessVersion(roster, aged)).toBe("0.140.0");
   });
 });
 

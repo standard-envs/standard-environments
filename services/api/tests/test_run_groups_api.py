@@ -1061,9 +1061,8 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     del pre_pr_intent["run"]["model_effort"]
     # Layer 2 of the launch-options stack added `agent_options`; same rule.
     del pre_pr_intent["run"]["agent_options"]
-    # Harness versions added `harness_versions` and `comparison_id`; same rule.
+    # Harness versions added `harness_versions`; same rule.
     del pre_pr_intent["run"]["harness_versions"]
-    del pre_pr_intent["comparison_id"]
     if body.run.parallelism is None:
         pre_pr_intent["run"].pop("parallelism", None)
     pre_pr_intent["run"].pop("max_concurrency")  # 429: absent pre-429
@@ -1104,7 +1103,6 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     legacy_intent["run"].pop("model_effort")
     legacy_intent["run"].pop("agent_options")
     legacy_intent["run"].pop("harness_versions")
-    legacy_intent.pop("comparison_id")
     legacy_intent["run"]["sandbox"].pop("disk_gb")  # 415: absent pre-415
     legacy_intent["selection"]["task_ids"] = sorted(
         legacy_intent["selection"]["task_ids"]
@@ -9034,38 +9032,267 @@ async def test_while_versions_are_off_a_launch_is_unpinned(
     assert "not enabled" in picked.text
 
 
-async def test_sibling_groups_share_a_comparison_id(
+def _comparison(request, key: str, *runs: dict) -> dict:
+    """A comparison body built from the single-group fixture's shared fields."""
+    first = request(key)
+    return {
+        "dataset_id": first["dataset_id"],
+        "selection": first["selection"],
+        "idempotency_key": key,
+        "runs": [request(key, run=run)["run"] for run in runs],
+    }
+
+
+async def _group_count(session) -> int:
+    return await session.scalar(sa.select(sa.func.count(RunGroup.group_id))) or 0
+
+
+async def test_a_comparison_creates_every_sibling_under_one_comparison_id(
     client, session, users, fake_catalogs
 ) -> None:
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=True
     )
-    comparison_id = str(uuid4())
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    groups = created.json()["groups"]
+    assert len(groups) == 2
+    assert {group["comparison_id"] for group in groups} == {
+        created.json()["comparison_id"]
+    }
+    assert [group["targets"][0]["harness_version"] for group in groups] == [
+        "0.156.1",
+        "0.154.0",
+    ]
+
+
+async def test_a_refused_sibling_launches_no_group_at_all(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-refused",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.153.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "compared version 2" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+    assert (await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))) == 0
+
+
+async def test_a_replayed_comparison_returns_the_same_groups(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    body = _comparison(
+        request,
+        "compare-replay",
+        {"harness_versions": {"codex": "0.156.1"}},
+        {"harness_versions": {"codex": "0.154.0"}},
+    )
 
     first = await client.post(
+        "/run-groups/comparisons", json=body, headers=as_user(USER)
+    )
+    again = await client.post(
+        "/run-groups/comparisons", json=body, headers=as_user(USER)
+    )
+
+    assert again.status_code == 202, again.text
+    assert again.json()["comparison_id"] == first.json()["comparison_id"]
+    assert [group["group_id"] for group in again.json()["groups"]] == [
+        group["group_id"] for group in first.json()["groups"]
+    ]
+    assert await _group_count(session) == 2
+
+
+async def test_a_comparison_whose_keys_were_partly_used_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    single = await client.post(
         "/run-groups",
         json=request(
-            "sibling-a",
-            comparison_id=comparison_id,
-            run={"harness_versions": {"codex": "0.156.1"}},
+            "compare-partial:0", run={"harness_versions": {"codex": "0.156.1"}}
         ),
         headers=as_user(USER),
     )
-    second = await client.post(
-        "/run-groups",
-        json=request(
-            "sibling-b",
-            comparison_id=comparison_id,
-            run={"harness_versions": {"codex": "0.154.0"}},
+    assert single.status_code == 202, single.text
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-partial",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
         ),
         headers=as_user(USER),
     )
 
-    assert first.status_code == 202, first.text
-    assert second.status_code == 202, second.text
-    assert first.json()["comparison_id"] == comparison_id
-    assert second.json()["comparison_id"] == comparison_id
-    assert first.json()["group_id"] != second.json()["group_id"]
+    assert refused.status_code == 409, refused.text
+    assert "another run intent" in refused.json()["detail"]
+    assert await _group_count(session) == 1
+
+
+async def test_two_identical_compared_versions_are_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        # A "Newest" card and an explicit pick of the newest release are one run.
+        json=_comparison(
+            request, "compare-same", {}, {"harness_versions": {"codex": "0.156.1"}}
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "identical" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+
+
+async def test_compared_versions_must_share_one_lane(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-lanes",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {
+                "harness_versions": {"codex": "0.154.0"},
+                "sandbox": {"provider": "gcpbatch"},
+            },
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "one lane" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+
+
+async def test_the_concurrency_cap_is_the_comparison_total(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-cap",
+            {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 5},
+            {"harness_versions": {"codex": "0.154.0"}, "max_concurrency": 5},
+            {"harness_versions": {"codex": "0.155.0"}, "max_concurrency": 5},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert [group["max_concurrency"] for group in created.json()["groups"]] == [
+        1,
+        1,
+        1,
+    ]
+
+
+async def test_newest_is_resolved_once_for_the_whole_comparison(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+    from ge_api.services import harness_releases
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    real_newest = harness_releases.newest_release
+    calls = 0
+
+    async def newest_moves(session, harness):
+        # A sync landing mid-request would move "newest" between siblings.
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            return await session.scalar(
+                sa.select(HarnessReleaseRow).where(
+                    HarnessReleaseRow.harness == harness,
+                    HarnessReleaseRow.version == "0.155.0",
+                )
+            )
+        return await real_newest(session, harness)
+
+    monkeypatch.setattr(harness_releases, "newest_release", newest_moves)
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-newest-once",
+            {"n_attempts": 1},
+            {"n_attempts": 2},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert [
+        group["targets"][0]["harness_version"] for group in created.json()["groups"]
+    ] == ["0.156.1", "0.156.1"]
+
+
+async def test_the_single_group_request_no_longer_takes_a_comparison_id(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups",
+        json=request("single-comparison", comparison_id=str(uuid4())),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert await _group_count(session) == 0
 
 
 async def test_a_retry_runs_the_frozen_version_after_a_newer_release_lands(
