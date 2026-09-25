@@ -400,6 +400,9 @@ function EditCredentialForm({
           className="w-full resize-y rounded-[var(--radius)] border border-border bg-elev px-2 py-1.5 font-mono text-[11.5px] text-text outline-none focus:border-accent"
           value={secret}
           onChange={(e) => {
+            // Typing supersedes a file still being read.
+            readGeneration.current += 1;
+            setReading(false);
             setSecret(e.target.value);
             setSourceFile(null);
           }}

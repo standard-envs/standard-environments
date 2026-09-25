@@ -705,7 +705,11 @@ class DirectOpenRouterGateway(ModelGateway):
                 except (TypeError, ValueError):
                     delay = 0
             if generation == self._generation:  # a cleared flight leaves no deadline
-                self._retry_at[key] = self._clock() + timedelta(
+                now = self._clock()
+                # Every edited key is a new cache key; drop the lapsed deadlines.
+                for lapsed in [k for k, at in self._retry_at.items() if at <= now]:
+                    del self._retry_at[lapsed]
+                self._retry_at[key] = now + timedelta(
                     seconds=min(30.0, max(0.0, delay))
                 )
             raise _Failure(CatalogUnavailableReason.PROVIDER_RATE_LIMITED)

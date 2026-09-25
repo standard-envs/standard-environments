@@ -1013,6 +1013,36 @@ describe("editing a credential", () => {
     expect(update).toHaveBeenCalledWith("cred", { secret: right });
   });
 
+  it("keeps a pasted secret over a file read that finishes after it", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    let finishFile: (text: string) => void = () => {};
+    const file = new File(["x"], "auth.json", { type: "application/json" });
+    file.text = () => new Promise<string>((done) => (finishFile = done));
+    await user.upload(screen.getByLabelText("replacement file"), file);
+    const pasted = '{"tokens":{"access_token":"the-pasted-bundle"}}';
+    await user.click(screen.getByLabelText("replacement secret"));
+    await user.paste(pasted);
+    await act(async () => finishFile('{"tokens":{"access_token":"stale-file"}}'));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { secret: pasted });
+  });
+
   it("closes without a request when nothing changed", async () => {
     const user = userEvent.setup();
     const update = vi.fn(async () => {});
