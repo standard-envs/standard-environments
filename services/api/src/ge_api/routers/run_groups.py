@@ -598,14 +598,19 @@ async def create_run_group_comparison(
         )
         enabled = services.settings.harness_versions_enabled
         # "Newest" resolves once, so a sync mid-request cannot split the siblings.
+        # Both launch forms, since a version may name targets and another agents.
+        every_harness = [
+            harness
+            for sibling in siblings
+            for harness in (
+                [target.harness for target in sibling.run.targets or ()]
+                + list(sibling.run.agents)
+            )
+        ]
         newest = await freeze_launch_versions(
             session,
-            targets=[
-                target.harness
-                for sibling in siblings
-                for target in sibling.run.targets or ()
-            ],
-            agents=[agent for sibling in siblings for agent in sibling.run.agents],
+            targets=list(dict.fromkeys(every_harness)),
+            agents=[],
             requested={},
             enabled=enabled,
             refusal=RunGroupRefused,
@@ -664,6 +669,9 @@ async def create_run_group_comparison(
                 )
             ]
         )
+        # A later refusal can leave a publish this starts running: it is the dataset's
+        # own image workflow (admins, GCP Batch only), joined by any retry and at most
+        # one per request, exactly as on the single-group route, so it is not cancelled.
         resolved = await _resolve_sandboxes(
             session=session,
             principal=principal,

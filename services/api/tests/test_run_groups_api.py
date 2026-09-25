@@ -9378,6 +9378,59 @@ async def test_newest_is_resolved_once_for_the_whole_comparison(
     assert calls == 1
 
 
+async def test_newest_resolves_once_across_target_and_agent_form_versions(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Codex, PR 499: an agents-only harness beside an exact-target version still
+    resolves newest once for the whole comparison."""
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+    from ge_api.services import harness_releases
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    now = datetime.now(UTC)
+    session.add(
+        HarnessReleaseRow(
+            harness="claude-code",
+            version="2.1.280",
+            published_at=now,
+            source="npm",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    await session.flush()
+    real_newest = harness_releases.newest_release
+    looked_up: list[str] = []
+
+    async def counted(session, harness):
+        looked_up.append(harness)
+        return await real_newest(session, harness)
+
+    monkeypatch.setattr(harness_releases, "newest_release", counted)
+    exact = {
+        "agents": [],
+        "models": None,
+        "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}],
+    }
+    both = {"agents": ["claude-code", "codex"]}
+
+    await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-mixed-forms",
+            exact | {"harness_versions": {"codex": "0.154.0"}},
+            both | {"harness_versions": {"codex": "0.155.0"}},
+            both | {"harness_versions": {"codex": "0.156.1"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert looked_up.count("claude-code") == 1
+
+
 async def test_a_comparison_reads_its_groups_in_one_batch(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
