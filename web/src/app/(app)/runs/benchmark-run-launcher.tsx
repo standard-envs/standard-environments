@@ -163,9 +163,8 @@ function BenchmarkRunLauncherIntent({
       )
     : null;
   const previousControlledSelectionKey = useRef(controlledSelectionKey);
-  const currentControlledSelectionKey = useRef(controlledSelectionKey);
-  // The benchmark page unmounts the launcher when its selection empties mid-launch.
-  const mounted = useRef(true);
+  // Bumped on every selection change and on unmount (the page unmounts an emptied selection).
+  const launchGeneration = useRef(0);
   const page = tasks.data;
   const rows = page?.items ?? [];
   const totalTasks = controlled
@@ -274,16 +273,12 @@ function BenchmarkRunLauncherIntent({
   const previousTaskOffset = page ? Math.max(0, page.offset - page.limit) : 0;
   const nextTaskOffset = page ? page.offset + page.limit : 0;
 
-  useLayoutEffect(() => {
-    currentControlledSelectionKey.current = controlledSelectionKey;
-  }, [controlledSelectionKey]);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  useLayoutEffect(
+    () => () => {
+      launchGeneration.current += 1;
+    },
+    [controlledSelectionKey],
+  );
 
   useEffect(() => {
     if (previousControlledSelectionKey.current === controlledSelectionKey) {
@@ -355,8 +350,7 @@ function BenchmarkRunLauncherIntent({
     );
     if (configuredGroups.some((configured) => !configured)) return;
     if (selectedCount === 0 || refusal) return;
-    const submissionSelectionKey = controlledSelectionKey;
-    const key = (idempotencyKey.current ??= crypto.randomUUID());
+    const generation = launchGeneration.current;
     const runFor = (
       configured: NonNullable<(typeof configuredGroups)[number]>,
       group: readonly RunTargetSelection[],
@@ -414,7 +408,15 @@ function BenchmarkRunLauncherIntent({
     // Resume only while every launched sibling is still on the form, unchanged.
     const resumes =
       prior !== null && [...prior.keys.keys()].every((sig) => signatures.includes(sig));
-    if (!resumes) launchedSiblings.current = null;
+    if (!resumes) {
+      // A remembered launch that cannot resume, even after a roster refresh, gets new keys.
+      if (prior !== null) {
+        idempotencyKey.current = null;
+        comparisonKey.current = null;
+      }
+      launchedSiblings.current = null;
+    }
+    const key = (idempotencyKey.current ??= crypto.randomUUID());
     // Stable across a re-click like the key: it is part of each group's intent.
     const comparisonId = resumes
       ? prior.comparisonId
@@ -426,12 +428,7 @@ function BenchmarkRunLauncherIntent({
     const created: Awaited<ReturnType<typeof submitRunGroup>>[] = [];
     try {
       for (const [index, run] of requests.entries()) {
-        if (
-          !mounted.current ||
-          currentControlledSelectionKey.current !== submissionSelectionKey
-        ) {
-          return;
-        }
+        if (launchGeneration.current !== generation) return;
         const signature = signatures[index]!;
         const siblingKey =
           launchedSiblings.current?.keys.get(signature) ??
@@ -461,7 +458,7 @@ function BenchmarkRunLauncherIntent({
         }
       }
       const group = created[0]!;
-      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
+      if (launchGeneration.current !== generation) return;
       idempotencyKey.current = null;
       comparisonKey.current = null;
       launchedSiblings.current = null;
@@ -481,7 +478,7 @@ function BenchmarkRunLauncherIntent({
       ])
         .catch(() => undefined);
     } catch (cause) {
-      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
+      if (launchGeneration.current !== generation) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
       // Siblings already launched keep running; the kept keys make a retry replay them.
       if (created[0]) {
@@ -491,7 +488,7 @@ function BenchmarkRunLauncherIntent({
         );
       }
     } finally {
-      if (currentControlledSelectionKey.current === submissionSelectionKey) {
+      if (launchGeneration.current === generation) {
         setIsSubmitting(false);
       }
     }

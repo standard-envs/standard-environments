@@ -1064,6 +1064,119 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  it("stops launching siblings when the selection changes and changes back (Codex, PR 491 r10)", async () => {
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: ["0.10.0", "0.9.0"],
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    let resolveFirst!: (group: RunGroup) => void;
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockResolvedValue(runGroup());
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const user = userEvent.setup();
+    const controlled = (selected: number) => (
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          datasetId={DATASET_ID}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
+          selectedTaskCount={1}
+          totalTaskCount={2}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(controlled(1));
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(
+      screen.getAllByRole("combobox", { name: "aider version" })[1]!,
+      "0.9.0",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    view.rerender(controlled(2));
+    view.rerender(controlled(1));
+    await act(async () => resolveFirst(runGroup()));
+
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a new comparison under new keys when a roster refresh changes a launched sibling (Codex, PR 491 r10)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    const roster = (VERSIONS: string[]) => ({
+      items: [
+        {
+          ...rosterEntry(),
+          harnessVersions: {
+            versions: VERSIONS,
+            newestVersion: "0.10.0",
+            syncedAt: "2026-09-23T20:00:00Z",
+          },
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster")
+      .mockResolvedValueOnce(roster(["0.10.0", "0.9.0", "0.8.0"]))
+      .mockResolvedValue(roster(["0.10.0", "0.8.0"]));
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValueOnce(runGroup())
+      .mockRejectedValueOnce(new api.ApiRequestError("capacity refused", 409))
+      .mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    const { client } = await renderLauncher();
+    await screen.findByRole("option", { name: /aider/ });
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    await user.selectOptions(harness, "aider");
+    await user.selectOptions(harness, "aider");
+    const versions = () => screen.getAllByRole("combobox", { name: "aider version" });
+    await user.selectOptions(versions()[0]!, "0.9.0");
+    await user.selectOptions(versions()[1]!, "0.8.0");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await screen.findByText(/Launched 1 of 2 linked run groups/);
+
+    await act(async () => client.invalidateQueries());
+    await waitFor(() =>
+      expect(within(versions()[0]!).queryByRole("option", { name: /0\.9\.0/ })).toBeNull(),
+    );
+    await user.click(screen.getByRole("button", { name: /launch/i }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
+    const inputs = submit.mock.calls.map(([input]) => input);
+    expect(inputs[0]?.run.harnessVersions).toEqual({ aider: "0.9.0" });
+    expect(inputs[2]?.run.harnessVersions).toBeUndefined();
+    expect(inputs[2]?.idempotencyKey).not.toBe(inputs[0]?.idempotencyKey);
+    expect(inputs[3]?.idempotencyKey).not.toBe(inputs[1]?.idempotencyKey);
+    expect(inputs[2]?.comparisonId).not.toBe(inputs[0]?.comparisonId);
+  });
+
   it("starts a new comparison when a sibling with a lost response is changed (Codex, PR 491 r8)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
