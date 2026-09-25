@@ -851,7 +851,8 @@ class RunGroupComparisonSubmitRequest(BaseModel):
     selection: RunGroupAllSelection | RunGroupSubsetSelection
     #: Sibling i is stored under `<idempotency_key>:<i>`, so this leaves room.
     idempotency_key: str = Field(min_length=1, max_length=190)
-    runs: list[RunGroupLaunchRequest] = Field(min_length=2, max_length=20)
+    #: Every version fans out inside one held transaction, so the count stays small.
+    runs: list[RunGroupLaunchRequest] = Field(min_length=2, max_length=4)
 
     @field_validator("idempotency_key")
     @classmethod

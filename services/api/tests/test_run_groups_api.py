@@ -48,7 +48,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.deps import get_session
-from ge_api.schemas import RunGroupSubmitRequest
+from ge_api.schemas import RunGroupComparisonSubmitRequest, RunGroupSubmitRequest
 from ge_api.services import run_group_lanes as _run_group_lanes
 from ge_api.services import run_groups as run_groups_service
 from ge_api.services.jobs import JobSubmissionRefused
@@ -9181,6 +9181,32 @@ async def test_two_identical_compared_versions_are_refused(
     assert await _group_count(session) == 0
 
 
+async def test_a_comparison_must_change_a_harness_release(
+    client, session, users, fake_catalogs
+) -> None:
+    """Code review 64bb60d71: one release under two settings is not a version A/B."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-same-release",
+            {"harness_versions": {"codex": "0.156.1"}, "n_attempts": 1},
+            {"harness_versions": {"codex": "0.156.1"}, "n_attempts": 2},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "compared version 2 runs the same harness releases as an earlier one"
+    )
+    assert await _group_count(session) == 0
+
+
 async def test_compared_versions_must_share_one_lane(
     client, session, users, fake_catalogs
 ) -> None:
@@ -9263,6 +9289,50 @@ async def test_the_concurrency_cap_is_the_comparison_total(
     ]
 
 
+@pytest.mark.parametrize("field", ["max_concurrency", "parallelism"])
+async def test_a_cap_below_the_version_count_is_refused_not_multiplied(
+    client, session, users, fake_catalogs, field
+) -> None:
+    """Code review 64bb60d71: a total of 1 over 2 versions would run 2 at once."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    # Parallelism is a batch-lane setting; the refusal comes before any lane check.
+    lane = {"sandbox": {"provider": "awsbatch"}} if field == "parallelism" else {}
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            f"compare-low-{field}",
+            {"harness_versions": {"codex": "0.156.1"}, field: 1} | lane,
+            {"harness_versions": {"codex": "0.154.0"}, field: 1} | lane,
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        f"a {field} of 1 cannot be shared across 2 compared versions; "
+        "raise it or compare fewer versions"
+    )
+    assert await _group_count(session) == 0
+
+
+def test_a_comparison_holds_at_most_four_versions_in_its_one_transaction() -> None:
+    """Code review 64bb60d71: every version's fan-out shares one held transaction."""
+    body = {
+        "dataset_id": str(uuid4()),
+        "selection": {"mode": "all"},
+        "idempotency_key": "compare-many",
+    }
+    run = {"agents": ["codex"], "sandbox": {"provider": "docker"}}
+
+    assert len(RunGroupComparisonSubmitRequest(**body, runs=[run] * 4).runs) == 4
+    with pytest.raises(ValueError, match="at most 4 items"):
+        RunGroupComparisonSubmitRequest(**body, runs=[run] * 5)
+
+
 async def test_newest_is_resolved_once_for_the_whole_comparison(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
@@ -9295,8 +9365,8 @@ async def test_newest_is_resolved_once_for_the_whole_comparison(
         json=_comparison(
             request,
             "compare-newest-once",
-            {"n_attempts": 1},
-            {"n_attempts": 2},
+            {"harness_versions": {"codex": "0.154.0"}},
+            {},
         ),
         headers=as_user(USER),
     )
@@ -9304,7 +9374,8 @@ async def test_newest_is_resolved_once_for_the_whole_comparison(
     assert created.status_code == 202, created.text
     assert [
         group["targets"][0]["harness_version"] for group in created.json()["groups"]
-    ] == ["0.156.1", "0.156.1"]
+    ] == ["0.154.0", "0.156.1"]
+    assert calls == 1
 
 
 async def test_a_comparison_reads_its_groups_in_one_batch(
@@ -9336,6 +9407,48 @@ async def test_a_comparison_reads_its_groups_in_one_batch(
 
     assert created.status_code == 202, created.text
     assert batches == [2]
+
+
+async def test_reading_several_groups_costs_the_same_statements_as_one(
+    client, session, users, fake_catalogs
+) -> None:
+    """Code review 64bb60d71: a cold batched read does not grow with the group count."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-cold-read",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    ids = [UUID(group["group_id"]) for group in created.json()["groups"]]
+    principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    statements: list[str] = []
+
+    def count(_conn, _cursor, statement, *_args) -> None:
+        statements.append(statement)
+
+    engine = session.bind.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", count)
+    try:
+        session.expunge_all()
+        one = await run_groups_service.read_run_groups(session, ids[:1], principal)
+        single = len(statements)
+        statements.clear()
+        session.expunge_all()
+        both = await run_groups_service.read_run_groups(session, ids, principal)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", count)
+
+    assert [group.group_id for group in one] == ids[:1]
+    assert [group.group_id for group in both] == ids
+    assert len(statements) == single
 
 
 async def test_a_comparison_preflights_a_shared_credential_once(

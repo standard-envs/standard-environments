@@ -883,13 +883,21 @@ async def read_run_groups(
     session: AsyncSession, group_ids: list[UUID], principal: Principal
 ) -> list[RunGroupRead]:
     """Several groups in one batched read, in the order asked."""
-    groups = [await session.get(RunGroup, group_id) for group_id in group_ids]
-    for group_id, group in zip(group_ids, groups, strict=True):
+    found = {
+        group.group_id: group
+        for group in await session.scalars(
+            sa.select(RunGroup).where(RunGroup.group_id.in_(group_ids))
+        )
+    }
+    groups = []
+    for group_id in group_ids:
+        group = found.get(group_id)
         if group is None or not (
             principal.is_admin or group.submitted_by == principal.user_id
         ):
             raise RunGroupNotFound(f"no run group {group_id}")
-    return await _run_group_reads(session, tuple(g for g in groups if g is not None))
+        groups.append(group)
+    return await _run_group_reads(session, tuple(groups))
 
 
 async def read_run_group_cohort(

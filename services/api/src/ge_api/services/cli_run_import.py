@@ -60,6 +60,7 @@ from ge_api.services.trial_artifacts import (
     resolve_retained_output_lease,
 )
 from ge_core.bundle import digest_from_bundle_path
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
@@ -830,6 +831,22 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
             projected["agent_result"] = metrics
     projected["verifier_result"] = {"rewards": numeric_rewards(payload)}
     projected["exception_info"] = None
+    config = payload.get("config")
+    agent_config = config.get("agent") if isinstance(config, dict) else None
+    name = agent_config.get("name") if isinstance(agent_config, dict) else None
+    release = (
+        harness_release(name) if isinstance(name, str) and role != "analysis" else None
+    )
+    pinned = (
+        pinned_version(release.harness, agent_config.get("kwargs"))
+        if release is not None and isinstance(agent_config, dict)
+        else None
+    )
+    if release is not None and pinned is not None:
+        # Only the admitted pin, so the stored verdict matches the launch.
+        projected["config"] = {
+            "agent": {"name": name, "kwargs": {release.version_kwarg: pinned}}
+        }
     evidence = replace(
         candidate.evidence,
         reward_details={},

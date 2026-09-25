@@ -840,6 +840,53 @@ describe("BenchmarkRunLauncher", () => {
     expect(retried?.idempotencyKey).toBe(lost?.idempotencyKey);
   });
 
+  it("decides a launch's key under a Web Lock named for its pending slot (code review 64bb60d71)", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
+    // Another tab holds the slot's lock, so this tab must not read, mint or send yet.
+    const held: { name: string; release: () => Promise<unknown> }[] = [];
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: (name: string, callback: () => Promise<unknown>) =>
+          new Promise((resolve) => {
+            held.push({ name, release: () => callback().then(resolve) });
+          }),
+      },
+    });
+    try {
+      const user = userEvent.setup();
+      await renderLauncher();
+      await screen.findByRole("option", { name: /aider/ });
+      await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+      await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+      expect(held.map((lock) => lock.name)).toEqual([
+        expect.stringMatching(/^ge\.pending-launch:dev-contributor:/),
+      ]);
+      expect(submit).not.toHaveBeenCalled();
+      expect(Object.keys(window.localStorage)).toEqual([]);
+
+      await act(async () => {
+        await held[0]!.release();
+      });
+      expect(submit).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(navigator, "locks");
+    }
+  });
+
   it("keeps a lost launch's key while another launch comes and goes (code review, PR 499)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -1589,6 +1636,55 @@ describe("BenchmarkRunLauncher", () => {
     await act(async () => rejectSecond(new Error("old selection failed")));
     expect(screen.queryByRole("status", { name: "" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps Launch disabled while a launch from an earlier selection is in flight", async () => {
+    // Code review 64bb60d71: a selection change re-armed Launch mid-flight.
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1), task(2)],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    let resolveFirst!: (group: RunGroup) => void;
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const user = userEvent.setup();
+    const controlled = (selected: number) => (
+      <QueryClientProvider client={client}>
+        <BenchmarkRunLauncher
+          datasetId={DATASET_ID}
+          devUserId="dev-contributor"
+          taskSelection={{ mode: "subset", taskIds: [task(selected).id] }}
+          selectedTaskCount={1}
+          totalTaskCount={2}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(controlled(1));
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    view.rerender(controlled(2));
+
+    expect(screen.getByRole("button", { name: "Launching…" })).toBeDisabled();
+    await act(async () => resolveFirst(runGroup({ selectedTaskCount: 1 })));
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 
   it("keeps judge selection unresolved while its catalog is loading", async () => {

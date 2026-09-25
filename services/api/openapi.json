@@ -9480,7 +9480,7 @@
             "items": {
               "$ref": "#/components/schemas/RunGroupLaunchRequest"
             },
-            "maxItems": 20,
+            "maxItems": 4,
             "minItems": 2,
             "title": "Runs",
             "type": "array"
@@ -19349,7 +19349,7 @@
     },
     "/run-groups/comparisons": {
       "post": {
-        "description": "Create every compared version in this request's one transaction, or none.",
+        "description": "Create every compared version in this request's one transaction, or none.\nEvery check that can refuse runs for every version before anything leaves it.",
         "operationId": "createRunGroupComparison",
         "requestBody": {
           "content": {

@@ -1864,6 +1864,46 @@ async def test_typed_call_drift_refuses_before_any_storage_write(
 
 
 @pytest.mark.parametrize(
+    ("role", "expected"),
+    (
+        ("analysis", None),
+        (
+            "real_agent",
+            {"agent": {"name": "claude-code", "kwargs": {"version": "2.1.280"}}},
+        ),
+    ),
+)
+def test_a_numeric_projection_keeps_only_a_real_agents_admitted_pin(
+    role: str, expected: dict | None
+) -> None:
+    """Code review 64bb60d71: without the pin the verdict read as unpinned."""
+    candidate = _TrialCandidate(
+        result={
+            "id": str(uuid4()),
+            "agent_info": {"name": "claude-code"},
+            # Harbor's result.json config.agent, with a kwarg the projection must drop.
+            "config": {
+                "agent": {
+                    "name": "claude-code",
+                    "model_name": "anthropic/claude-sonnet-4-6",
+                    "kwargs": {"version": "2.1.280", "api_key": "sk-ant-secret"},
+                }
+            },
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        evidence=_TrialEvidence(reported_agent_version="2.1.280"),
+    )
+
+    projected = cli_run_import._projection_candidate(
+        candidate,
+        "numeric-grading-v1",
+        role,  # type: ignore[arg-type]
+    )
+
+    assert projected.result.get("config") == expected
+
+
+@pytest.mark.parametrize(
     ("role", "expected"), (("analysis", None), ("real_agent", "2.1.280"))
 )
 def test_a_numeric_projection_withholds_an_analysis_trials_version_report(

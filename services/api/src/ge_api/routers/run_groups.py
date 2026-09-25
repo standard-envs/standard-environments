@@ -521,11 +521,17 @@ def _comparison_siblings(
     count = len(body.runs)
     siblings = []
     for index, run in enumerate(body.runs):
-        split = {
-            field: max(1, value // count)
-            for field in ("parallelism", "max_concurrency")
-            if (value := getattr(run, field)) is not None
-        }
+        split = {}
+        for field in ("parallelism", "max_concurrency"):
+            if (value := getattr(run, field)) is None:
+                continue
+            # Every version runs at least one at a time, so a smaller total cannot hold.
+            if value < count:
+                raise RunGroupRefused(
+                    f"a {field} of {value} cannot be shared across {count} "
+                    "compared versions; raise it or compare fewer versions"
+                )
+            split[field] = value // count
         siblings.append(
             RunGroupSubmitRequest(
                 dataset_id=body.dataset_id,
@@ -627,6 +633,11 @@ async def create_run_group_comparison(
                     f"compared version {index} is identical to an earlier one"
                 )
             identities.add(identity)
+            if versions in frozen:
+                raise RunGroupRefused(
+                    f"compared version {index} runs the same harness releases "
+                    "as an earlier one"
+                )
             frozen.append(versions)
         await _preflight_lane(session, services, siblings[0].run)
         # One preflight for the request: a credential shared by versions is probed once.

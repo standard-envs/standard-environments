@@ -1093,7 +1093,7 @@ describe("useVault", () => {
     await waitFor(() =>
       expect(mounted.result.current.resources.credentialOptions).toEqual([]),
     );
-    expect(mounted.result.current.isLoading).toBe(false);
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
     expect(mounted.result.current.error).toBeNull();
   });
 
@@ -1776,7 +1776,10 @@ describe("useWorkspace with a live trial", () => {
     expect(
       JSON.stringify(mounted.result.current.resources.transcript),
     ).not.toContain("working");
-    expect(fetchTranscript).not.toHaveBeenCalled();
+    // The recorded row is looked up only under the ingested id the terminal event named.
+    expect(fetchTranscript.mock.calls.map(([id]) => id)).toEqual([
+      "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+    ]);
     expect(fetchGrade).not.toHaveBeenCalled();
     expect(mounted.result.current.resources.grade).toBeUndefined();
   });
@@ -1821,6 +1824,58 @@ describe("useWorkspace with a live trial", () => {
         reportedAgentVersion: "2.1.279",
         agentVersionCheck: "mismatch",
       }),
+    );
+  });
+
+  it("shows the recorded version once a live reference's trial is ingested (code review 64bb60d71)", async () => {
+    const reference = "0f5d7f5e-2d2b-4a8e-9d7c-6c1f4b3a2e10:or_clarify_032__Ab3dE";
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    let ingest!: () => void;
+    const fetchTranscript = vi.spyOn(api, "fetchTranscript").mockReturnValue(
+      new Promise((resolve) => {
+        ingest = () =>
+          resolve({
+            ...fixtures.transcript,
+            trialId,
+            agentVersion: "2.1.280",
+            reportedAgentVersion: "2.1.280",
+            agentVersionCheck: "match",
+          });
+      }),
+    );
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "complete",
+        data: {
+          state: "complete",
+          trial_id: trialId,
+          trajectory: {
+            schema_version: "ATIF-v1.7",
+            agent: { name: "claude-code", model_name: "claude-sonnet-5" },
+            steps: [{ step_id: 1, source: "agent", message: "streamed-final" }],
+          },
+        },
+      });
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useWorkspace(fixtures.TASK_ID, reference, intents, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(fetchTranscript).toHaveBeenCalled());
+    // The finished stream stays on screen while the recorded row loads.
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+    await act(async () => ingest());
+    await waitFor(() =>
+      expect(mounted.result.current.resources.transcript).toMatchObject({
+        agentVersion: "2.1.280",
+        agentVersionCheck: "match",
+      }),
+    );
+    expect(fetchTranscript).toHaveBeenCalledWith(trialId, "dev-contributor");
+    expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain(
+      "streamed-final",
     );
   });
 

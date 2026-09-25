@@ -322,7 +322,6 @@ function BenchmarkRunLauncherIntent({
     }
     previousControlledSelectionKey.current = controlledSelectionKey;
     idempotencyKey.current = null;
-    setIsSubmitting(false);
     setError(null);
     setLaunched(null);
     setLaunchNotice(null);
@@ -441,17 +440,25 @@ function BenchmarkRunLauncherIntent({
     // One slot per exact request, so another launch or tab never touches this one.
     const pendingSlot = `ge.pending-launch:${devUserId}:${datasetId}:${fingerprintHash(fingerprint)}`;
     // A launch whose response was lost, even across a reload, replays under its key.
-    const pending = readPendingLaunch(pendingSlot);
-    const key =
-      pending?.fingerprint === fingerprint
-        ? pending.key
-        : (idempotencyKey.current ??= crypto.randomUUID());
-    idempotencyKey.current = key;
-    writePendingLaunch(pendingSlot, { key, fingerprint });
+    const decideKey = () => {
+      const pending = readPendingLaunch(pendingSlot);
+      const decided =
+        pending?.fingerprint === fingerprint
+          ? pending.key
+          : (idempotencyKey.current ??= crypto.randomUUID());
+      idempotencyKey.current = decided;
+      writePendingLaunch(pendingSlot, { key: decided, fingerprint });
+      return decided;
+    };
     setIsSubmitting(true);
     setError(null);
     let created: readonly RunGroup[] = [];
     try {
+      // Another tab deciding the same request waits here, then reuses this key.
+      const key =
+        typeof navigator !== "undefined" && navigator.locks
+          ? await navigator.locks.request(pendingSlot, async () => decideKey())
+          : decideKey();
       created =
         requests.length > 1
           ? (
@@ -496,9 +503,8 @@ function BenchmarkRunLauncherIntent({
         ])
           .catch(() => undefined);
       }
-      if (launchGeneration.current === generation) {
-        setIsSubmitting(false);
-      }
+      // Launch stays disabled until the request settles, even after a selection change.
+      setIsSubmitting(false);
     }
   }
 
