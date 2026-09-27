@@ -8,12 +8,13 @@ covers:
   - "okf/coverage-policy.json"
   - ".github/workflows/ci.yml"
 tags: [okf, documentation, integrity]
-timestamp: "2026-09-23T12:46:55Z"
+timestamp: "2026-09-27T17:49:23Z"
 status: stable
 verified:
-  by: "process:okf-integrity-tests"
-  at: "2026-09-23T12:46:55Z"
-  method: "PR 484 round 1 (2026-09-23): shard weights now come from pytest collection (parametrized and class tests), partition count corrected to seven, test-suite audit counts corrected; cli ci-gate suite green. Earlier: ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
+  by: "ci-review-gate"
+  at: "2026-09-27T17:49:23Z"
+  details: "PR 501 Devin shell round: CODE_SUFFIXES adds .js, .mjs, .cjs and .sh, so an unmapped script selects the full gate like unmapped Python; re-read against run_touched_tests.py. Earlier: PR 501 Codex round 5: _suites_naming derives owner suites for Makefile, .githooks, .github, scripts, okf and images paths from test files that name them; unmapped paths elsewhere keep the full-coverage fallback. Re-read against run_touched_tests.py and ci_test_plan.py. Earlier: PR 501 Devin web round: production_gate adds contracts to web-only pushes, since okf/coverage-policy.json requires notes for web files; test-only pushes stay without it because impact excludes tests. Re-read against run_touched_tests.py and the coverage policy. Earlier: PR 501 CodeRabbit/Devin round: make contracts runs ge-okf freshness --no-strict against origin/main and guards the LiteLLM Terraform commands on infra/litellm/gcp existing, since the shared hook runs this recipe on older trees; re-read against the Makefile and the paused lint job. Earlier: PR 501 Codex round 4: review_receipt.py also requires the reviewed head to descend from the merge base; run_touched_tests.py adds the suites whose tests name a changed scripts/ file and runs the shared hook Makefile contracts when the pushed tree Makefile differs; re-read against both scripts. Earlier: PR 501 Devin round: make contracts runs the LiteLLM GCP terraform init and test the paused lint job ran; the CI audit no longer credits main pushes with complete runs; re-read against the ci.yml lint job and the Makefile. Earlier: PR 501 Codex round 3: run_touched_tests.py maps infra/ to packages/ge-core/tests and cli/tests, the suites that read infra files (run bucket, LiteLLM proxy, dependency policy); re-read against those tests. Earlier: PR 501 one-pass review (principal, 2026-09-27: repeated Opus reviews exhausted usage limits): the hook passes .review to review_receipt.py, which accepts any completed Opus 5.5 receipt whose head is an ancestor of the pushed SHA (git merge-base --is-ancestor) and not the merge base, against the push merge base; verdict, severity and findings checks removed. Re-read against the hook, review_receipt.py and CLAUDE.md Git rules 6-7; cli repo-tooling and ci-gate tests green; the branch's real receipts pass."
+  method: "PR 501 one-pass review: receipt paragraph rewritten. Earlier: PR 501 Codex round 2: receipt paragraph extended with severity, beside-hook classifier and OKF-note routing. Earlier: PR 501 Codex round: receipt paragraph extended. Earlier: Tests paused: ci.yml drops pull_request, gates plan and full-tests on workflow_dispatch, and adds a merged job on push to main so migrate-database.yml's workflow_run still sees CI succeed (its infra trust policy accepts only workflow_dispatch and workflow_run). .githooks/pre-push refuses a branch's first push unless scripts/review_receipt.py accepts its .review receipt (successful final result on claude-opus-5-5, scope.head_sha is the pushed commit, verdict not Not ready, no non-pre-existing P0-P2). Re-read against ci.yml, migrate-database.yml, infra/control-plane/dev/github_migrations.tf, the hook and scripts/review_receipt.py; cli repo-tooling and ci-gate tests 121 passed. Earlier: tests-paused: one paragraph at the top of the CI test audit section. Earlier: PR 484 round 1 (2026-09-23): shard weights now come from pytest collection (parametrized and class tests), partition count corrected to seven, test-suite audit counts corrected; cli ci-gate suite green. Earlier: ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
   status: pass
 ---
 
@@ -98,9 +99,31 @@ that public documentation or a hosted service rollout is complete.
 
 ## CI test audit (2026-09-10)
 
-PR CI runs only touched owner suites using the complete PR diff; shared Python
-config selects all Python suites, while unmapped source paths select everything.
-Main and manual CI retain seven complete, disjoint Python partitions and Vitest.
+Paused (2026-09-25): to save Actions minutes, `ci.yml` has no `pull_request`
+trigger and its test jobs (`plan`, the suites, `lint`, `full-tests`) run only on
+`workflow_dispatch`. A push to `main` runs only `merged`, so CI still concludes
+success for the `workflow_run` that `migrate-database.yml` follows. The local
+pre-push gate is the test record meanwhile. It also refuses a branch's first
+push unless some `.review/*.json` passes `scripts/review_receipt.py`: the last
+result event succeeded on Opus 5.5, and its report names a full commit SHA that the
+push contains and that is ahead of the merge base with `origin/main`, reviewed
+against that merge base. The review runs once per branch, and its findings are fixed after it
+without another pass, so neither the verdict nor the findings gate the push
+(CLAUDE.md Git rule 6). Tags are not checked. The hook runs the checker and
+`run_touched_tests.py` from its own `scripts/`, since `core.hooksPath` shares it
+across worktrees. OKF validation and the impact policy moved into `make contracts`,
+which every application gate runs, web-only pushes included since the coverage
+policy governs web files; a push touching only `okf/*.md` notes runs
+`make contracts` alone, `infra/` runs the ge-core and cli suites that read those files,
+a tooling, workflow, `scripts/` or `images/` file also runs every suite whose tests
+name it (by path, pathlib parts, a root file's quoted name, or a script's stem), a pushed tree whose
+Makefile differs from the shared hook's also runs that Makefile's `contracts`, and unmapped code files (Python, TypeScript, JavaScript, shell) select the full gate. What follows
+describes CI as it runs on dispatch.
+
+Before the pause, PR CI ran only touched owner suites using the complete PR diff;
+shared Python config selected all Python suites, and unmapped source paths selected
+everything. Manual CI runs seven complete, disjoint Python partitions and Vitest
+(main pushes also did before the pause).
 The API suite is three of them (483): each shard job first runs `pytest --collect-only
 -q` under the same marker filter, and `scripts/ci_test_paths.py` weighs each test file
 by the cases pytest collected (parametrized and class tests counted as they run, with
@@ -124,12 +147,14 @@ Playwright and its launch/build tooling are retired. `make check-full` aliases
 validation, merge-base freshness and impact policy remain in the static job.
 See `docs/testing/test-suite-audit.md` for the disposition inventory, measured
 validation and hosted acceptance evidence. Local pre-push checks use the complete
-PR diff and run the union of touched surfaces. Complete main/manual CI owns
-downstream compatibility.
+PR diff and run the union of touched surfaces. While tests are paused, downstream
+compatibility rests on that gate and on dispatching the complete manual CI.
 The full local contracts/check gate remains opt-in with `GE_PRE_PUSH_FULL=1`.
 
 The static CI job also pins Terraform 1.16.0 and runs the mocked LiteLLM GCP
-module tests after a backend-free initialization. Those tests enforce the
+module tests after a backend-free initialization; with tests paused, `make contracts`
+runs the same two commands when the tree has that module, plus the merge-base
+freshness comparison. Those tests enforce the
 CheaperInference catalog scheduler's OAuth identity, Cloud Run invoker grant,
 runtime service account, exact secret set, and secret-access grant principals;
 they do not read credentials or mutate live infrastructure.
