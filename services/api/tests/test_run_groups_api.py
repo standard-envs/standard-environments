@@ -10002,3 +10002,49 @@ async def test_an_operator_retry_of_a_docker_group_is_refused_off_the_allowed_la
     assert response.json()["detail"] == (
         "this deployment launches trials only on gcpbatch, not docker"
     )
+
+
+async def test_a_dev_cannot_retry_a_group_another_user_launched_when_hosted(
+    client, api_app, session, users
+) -> None:
+    """Review residual risk: replacements run on the submitter's credentials, so a
+    dev retrying someone else's group would spend their keys."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-cross-user"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "bundle_unavailable"
+    source.failure_retryable = True
+    await session.flush()
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"environment_name": "dev-hosted"}
+        ),
+    )
+
+    response = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-cross-user-dev",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 4,
+            "spend_ceiling_usd": "1.00",
+        },
+        headers=as_user("dev-dev"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "only the owner retries a run group someone else launched"
+    )

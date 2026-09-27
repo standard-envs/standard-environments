@@ -1433,6 +1433,12 @@ async def retry_run_group_failures(
         raise RunGroupNotFound(f"no run group {group_id}")
     if not may_spend_platform and await group_spends_platform(session, group_id):
         raise RunGroupRefused(PLATFORM_SPEND_REFUSAL)
+    # Replacements run on the submitter's credentials; outside `local` only the
+    # owner may spend someone else's.
+    if not may_spend_platform and group.submitted_by != principal.user_id:
+        raise RunGroupRefused(
+            "only the owner retries a run group someone else launched"
+        )
     lanes = await session.scalars(
         sa.select(JobSubmission.environment)
         .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T19:34:20.928550+00:00",
+    "extracted_at": "2026-09-27T19:36:11.330053+00:00",
     "root_path": ".",
     "node_count": 412,
     "edge_count": 977,
@@ -415,13 +415,13 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-25T22:00:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e35305690e995a8804c501e82c29f7df098c9c288fa5ba0a5e834caa9780b946",
-        "word_count": 5025,
+        "sha256": "088470d592c9bf503043c9c639157c5b78e1df7d34eac946b658fe977d2d8be3",
+        "word_count": 5052,
         "verified_count": 1
       }
     },
