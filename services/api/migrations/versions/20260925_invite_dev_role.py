@@ -1,5 +1,5 @@
 """Invite friends: a `dev` role the owner grants, with admin reach and no owner rights.
-Revision ID: 470a1b2c3d4e. Revises: 63a252230ed3."""
+Revision ID: 470a1b2c3d4e. Revises: 466a1b2c3d4e."""
 
 from __future__ import annotations
 
