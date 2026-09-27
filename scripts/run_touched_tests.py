@@ -234,6 +234,8 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             if path.startswith("okf/"):
                 python_roots.append("packages/ge-okf/tests")
         elif path.startswith("infra/"):
+            # These are the suites that read infra files; infra/litellm/*.py has no
+            # suite of its own, so the full gate adds nothing and `lint` covers it.
             python_roots.extend(("packages/ge-core/tests", "cli/tests"))
         elif root := python_surface(path):
             python_roots.append(root)
