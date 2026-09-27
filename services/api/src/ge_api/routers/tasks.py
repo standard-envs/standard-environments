@@ -615,6 +615,9 @@ async def create_gate_run(
             else settings.gate_quality_estimated_usd
         )
 
+    lane = services.settings.runner.environment.value
+    if refusal := services.settings.runner.lane_refusal(lane):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     try:
         job = await enqueue_gate_run(
             session,

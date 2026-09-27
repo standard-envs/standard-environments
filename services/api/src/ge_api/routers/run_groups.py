@@ -56,6 +56,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_group_lanes import (
     lane_for,
     lane_readiness,
@@ -229,6 +230,8 @@ async def _preflight_lane(
     session: AsyncSession, services: Services, run: RunGroupLaunchRequest
 ) -> None:
     """The lane's own readiness, checked once per request."""
+    if refusal := services.settings.runner.lane_refusal(run.sandbox.provider):
+        raise RunGroupRefused(refusal)
     if run.sandbox.provider == RunnerEnvironment.DOCKER.value:
         await require_docker_lane(services)
     if run.sandbox.provider in (
@@ -398,6 +401,7 @@ async def _fan_out_group(
                     model_catalogs=settings.credential_model_catalogs,
                     n_attempts=launch.n_attempts,
                     submitted_by=principal.user_id,
+                    may_spend_platform=may_spend_platform(principal, services.settings),
                     # One logical per-task estimate, shared by its physical slots.
                     estimated_usd=(
                         launch.estimated_usd / slots_per_task
@@ -853,6 +857,8 @@ async def retry_run_group_route(
                 now=datetime.now(UTC),
                 gateway_route_lifecycle=services.gateway_route_lifecycle,
                 image_liveness=image_liveness,
+                may_spend_platform=may_spend_platform(principal, services.settings),
+                lane_refusal=services.settings.runner.lane_refusal,
             )
             if not result.replayed and result.replacement_job_ids:
                 # The same gate as a first submit: a rerun is new spend (Codex, PR 441).

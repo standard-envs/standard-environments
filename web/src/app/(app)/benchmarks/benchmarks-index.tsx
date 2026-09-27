@@ -217,7 +217,7 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
   );
 }
 
-function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
+export function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   return (
     <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
       <p className="mb-3 text-faint">

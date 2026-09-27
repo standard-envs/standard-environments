@@ -1407,7 +1407,8 @@
           "credential_conflict",
           "gate_run_refused",
           "platform_revalidation_unavailable",
-          "required_app_credentials_unsupported"
+          "required_app_credentials_unsupported",
+          "lane_refused"
         ],
         "type": "string"
       },
@@ -4296,6 +4297,38 @@
         "title": "DecisionCreate",
         "type": "object"
       },
+      "DeletionSyncRead": {
+        "description": "The WorkOS deletion reconcile's last run; stale after three missed intervals.",
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "interval_seconds": {
+            "title": "Interval Seconds",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checked_at",
+          "interval_seconds",
+          "stale"
+        ],
+        "title": "DeletionSyncRead",
+        "type": "object"
+      },
       "DiscriminationEvidenceRead": {
         "properties": {
           "member_id": {
@@ -7014,6 +7047,64 @@
         "title": "ImageOrigin",
         "type": "string"
       },
+      "InvitationCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "InvitationCreate",
+        "type": "object"
+      },
+      "InvitationRead": {
+        "description": "A WorkOS invitation as People shows it; the invite link stays with WorkOS.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "accepted",
+              "expired",
+              "revoked"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "state",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "InvitationRead",
+        "type": "object"
+      },
       "JobEnvSelectorVariant": {
         "anyOf": [
           {
@@ -8666,6 +8757,99 @@
         "title": "Page[TrialRead]",
         "type": "object"
       },
+      "PeopleRead": {
+        "properties": {
+          "deletion_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeletionSyncRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/PersonRead"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people",
+          "deletion_sync"
+        ],
+        "title": "PeopleRead",
+        "type": "object"
+      },
+      "PersonRead": {
+        "description": "One GE account as People lists it.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "email",
+          "role",
+          "is_active",
+          "created_at"
+        ],
+        "title": "PersonRead",
+        "type": "object"
+      },
+      "PersonRoleUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "PersonRoleUpdate",
+        "type": "object"
+      },
       "Principal": {
         "description": "The authenticated caller.\n\nThis is the only identity object application code sees. It carries no\nprovider detail -- a route that branches on how the user authenticated is\na route that will need rewriting when the provider changes.",
         "properties": {
@@ -9062,10 +9246,11 @@
         "type": "string"
       },
       "Role": {
-        "description": "The three identities of SPEC 6.2.\n\nrl-studio had 7 role types across 3 scopes plus arbitrary subroles, driving\n9 parallel page trees. Everything finer-grained than these three is a\nCapability instead.",
+        "description": "The SPEC 6.2 identities, plus `dev`: a friend the owner lets operate GE.\n\nrl-studio had 7 role types across 3 scopes plus arbitrary subroles, driving\n9 parallel page trees. Everything finer-grained than these is a Capability\ninstead.",
         "enum": [
           "contributor",
           "lab",
+          "dev",
           "admin"
         ],
         "title": "Role",
@@ -15293,6 +15478,257 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/people": {
+      "get": {
+        "operationId": "readPeople",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read People",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/people/invitations": {
+      "get": {
+        "operationId": "readInvitations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InvitationRead"
+                  },
+                  "title": "Response Readinvitations",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "WorkOS refused the request; the detail is its message"
+          },
+          "503": {
+            "description": "WorkOS is unreachable, unconfigured or rejected GE's key"
+          }
+        },
+        "summary": "Read Invitations",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "sendInvitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "WorkOS refused the request; the detail is its message"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "WorkOS is unreachable, unconfigured or rejected GE's key"
+          }
+        },
+        "summary": "Send Invitation",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/people/invitations/{invitation_id}/resend": {
+      "post": {
+        "operationId": "resendInvitation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "title": "Invitation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "WorkOS refused the request; the detail is its message"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "WorkOS is unreachable, unconfigured or rejected GE's key"
+          }
+        },
+        "summary": "Resend Invitation",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/people/invitations/{invitation_id}/revoke": {
+      "post": {
+        "operationId": "revokeInvitation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "title": "Invitation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "WorkOS refused the request; the detail is its message"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "WorkOS is unreachable, unconfigured or rejected GE's key"
+          }
+        },
+        "summary": "Revoke Invitation",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/people/{user_id}/role": {
+      "put": {
+        "operationId": "updatePersonRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonRoleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No account has that id"
+          },
+          "409": {
+            "description": "The account cannot take that role; the detail says why"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Person Role",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/runs/purge": {
       "post": {
         "operationId": "runPurgeRoute",

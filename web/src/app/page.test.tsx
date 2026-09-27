@@ -1,0 +1,25 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn() }));
+vi.mock("next/navigation", () => ({ redirect: vi.fn((url: string) => { throw new Error(`redirect:${url}`); }) }));
+import { withAuth } from "@workos-inc/authkit-nextjs";
+import Home from "./page";
+
+afterEach(() => { vi.unstubAllEnvs(); });
+
+it("sends a visitor to the benchmarks", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
+  await expect(Home()).rejects.toThrow("redirect:/benchmarks");
+});
+
+it("sends a signed-in user to their tasks", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" } } as never);
+  await expect(Home()).rejects.toThrow("redirect:/tasks");
+});
+
+it("keeps the local stack on tasks", async () => {
+  await expect(Home()).rejects.toThrow("redirect:/tasks");
+});

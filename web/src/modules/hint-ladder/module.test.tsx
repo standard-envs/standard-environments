@@ -13,7 +13,7 @@ const CODEX = codexSample as unknown as RealTrialRecord;
 const CLAUDE = claudeCodeSample as unknown as RealTrialRecord;
 const TASK = CODEX.taskName as string;
 
-const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false };
+const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false, isOwner: false };
 
 const REAL_PAIR: TaskTrials = {
   taskName: TASK,

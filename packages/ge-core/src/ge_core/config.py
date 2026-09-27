@@ -202,6 +202,16 @@ class RunnerSettings(BaseModel):
     work_dir: Path | None = None
     n_concurrent_trials: int | None = None  # None leaves Harbor's default alone
     startup_timeout_seconds: int = 30
+    #: The lanes this deployment launches trials on; None is every lane. The
+    #: hosted VM sets `["gcpbatch"]` so no trial runs on the VM itself.
+    allowed_lanes: frozenset[RunnerEnvironment] | None = None
+
+    def lane_refusal(self, provider: str) -> str | None:
+        """Why this deployment will not launch on `provider`, or None."""
+        if self.allowed_lanes is None or provider in self.allowed_lanes:
+            return None
+        allowed = ", ".join(sorted(self.allowed_lanes))
+        return f"this deployment launches trials only on {allowed}, not {provider}"
 
 
 class QueueSettings(BaseModel):
@@ -714,11 +724,16 @@ class Settings(BaseSettings):
                 "AWS Batch must be selected per job, not as the worker default"
             )
         if (
-            self.environment_name.casefold() != "local"
+            not self.is_local_environment
             and self.identity.backend is IdentityBackend.DEV_HEADER
         ):
             raise ValueError("dev_header identity is local-only")
         return self
+
+    @property
+    def is_local_environment(self) -> bool:
+        """The laptop stack, where every identity is a dev fixture of the owner's."""
+        return self.environment_name.casefold() == "local"
 
     @property
     def secrets_root(self) -> Path:

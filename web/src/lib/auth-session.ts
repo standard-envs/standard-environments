@@ -5,24 +5,31 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import type { Identity } from "@/contracts";
-import { authConfiguration, safeReturnPath } from "@/lib/auth-config";
+import { ROLES, type Identity } from "@/contracts";
+import { authConfiguration, safeReturnPath, signInHref } from "@/lib/auth-config";
 
 const principalSchema = z.object({
   user_id: z.string().min(1),
-  role: z.enum(["contributor", "lab", "admin"]),
+  role: z.enum(ROLES),
   capabilities: z.array(z.string()),
   display_name: z.string().nullable(),
 });
 
-function toSignIn(returnTo: string): never {
-  redirect(`/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
+/** The page the proxy says was requested, made safe to return to after sign-in. */
+export async function requestedPath(): Promise<string> {
+  return safeReturnPath((await headers()).get("x-ge-return-to"));
 }
 
 export async function authenticatedIdentity(): Promise<Identity> {
-  const returnTo = safeReturnPath((await headers()).get("x-ge-return-to"));
+  const identity = await optionalIdentity();
+  if (identity === null) redirect(signInHref(await requestedPath()));
+  return identity;
+}
+
+/** The verified account, or null for a visitor; never redirects to sign-in. */
+export async function optionalIdentity(): Promise<Identity | null> {
   const session = await withAuth();
-  if (!session.user || !session.accessToken) toSignIn(returnTo);
+  if (!session.user || !session.accessToken) return null;
   const response = await fetch(`${authConfiguration().upstream}/identity/current`, {
     headers: { Authorization: `Bearer ${session.accessToken}` },
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),

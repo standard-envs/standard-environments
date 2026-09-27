@@ -335,6 +335,22 @@ async def test_set_role_to_contributor_leaves_an_existing_row_unchanged(
         assert contributor.accepted_task_count == 3
 
 
+async def test_set_role_to_dev_promotes_and_provisions_a_contributor_row(
+    isolated_engine, monkeypatch, capsys
+):
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "friend", Role.LAB)
+
+    args = api_cli.build_parser().parse_args(["users", "set-role", "friend", "dev"])
+    rc = await api_cli._run_users_set_role(args)
+
+    assert rc == 0
+    async with sessions() as session:
+        assert (await session.get(User, "friend")).role is Role.DEV
+        assert await session.get(Contributor, "friend") is not None
+    assert "lab -> dev" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("bad_value", ["0", "-1", "999999"])
 def test_expires_in_days_rejects_out_of_range_values(bad_value: str, capsys) -> None:
     with pytest.raises(SystemExit) as excinfo:

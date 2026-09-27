@@ -1,0 +1,7 @@
+{
+  "status": 400,
+  "body": {
+    "message": "Invite is not pending.",
+    "code": "invite_not_pending"
+  }
+}

@@ -13,7 +13,7 @@ import { verifierPanelConfigSchema, type VerifierPanelConfig } from "./manifest"
 const CODEX = codexSample as unknown as RealTrialRecord;
 const CLAUDE = claudeCodeSample as unknown as RealTrialRecord;
 
-const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false };
+const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false, isOwner: false };
 
 function artifactsOf(record: RealTrialRecord): VerifierArtifacts {
   return {

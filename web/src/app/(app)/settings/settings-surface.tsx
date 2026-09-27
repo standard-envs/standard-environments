@@ -26,9 +26,11 @@ import { cn } from "@/lib/utils";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
+import { People } from "./people";
 import { SpendLimit } from "./spend-limit";
 import {
   SETTINGS_SECTIONS,
+  sectionVisibleTo,
   settingsSectionHref,
   type SettingsSection,
 } from "./settings-sections";
@@ -40,12 +42,13 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   "spend-limit": () => <SpendLimit />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,
+  people: () => <People />,
 };
 
 export function SettingsSurface({ section }: { section: SettingsSection }) {
   const { identity, capabilities } = useIdentity();
   const current = SETTINGS_SECTIONS.find((each) => each.id === section)!;
-  const allowed = !current.adminOnly || capabilities.isAdmin;
+  const allowed = sectionVisibleTo(current.audience, capabilities);
 
   return (
     <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-hidden">
@@ -69,8 +72,8 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
         aria-label="Settings sections"
         className="flex gap-1 border-b border-border bg-panel/75 px-4 py-2 backdrop-blur"
       >
-        {SETTINGS_SECTIONS.filter(
-          (each) => !each.adminOnly || capabilities.isAdmin,
+        {SETTINGS_SECTIONS.filter((each) =>
+          sectionVisibleTo(each.audience, capabilities),
         ).map((each) => (
           <Link
             key={each.id}

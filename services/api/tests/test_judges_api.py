@@ -212,6 +212,35 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
     assert [model["slug"] for model in source["models"]] == ["glm-5.3-flash"]
 
 
+async def test_a_platform_billed_judge_is_the_owners_when_identities_are_real(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    import dataclasses
+
+    class _PlatformCatalog:
+        async def platform_models(self, provider):
+            raise AssertionError("a non-owner's picker never lists the owner's rows")
+
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        litellm_proxy=_PlatformCatalog(),
+        settings=api_app.state.services.settings.model_copy(
+            update={"environment_name": "dev-hosted"}
+        ),
+    )
+
+    response = await client.get("/judges/models", headers=as_user(users["dev"]))
+
+    assert response.status_code == 200, response.text
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["models"] == []
+    assert "owner" in source["disabled_reason"]
+
+
 async def test_judge_picker_makes_no_cheaperinference_account_request(
     client: httpx.AsyncClient,
     api_app,

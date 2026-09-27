@@ -45,6 +45,12 @@ export const PRESETS: Record<Role, Identity> = {
     role: "lab",
     canReview: false,
   },
+  dev: {
+    userId: "dev-dev",
+    displayName: "Dev Friend",
+    role: "dev",
+    canReview: false,
+  },
   admin: {
     userId: "dev-admin",
     displayName: "Dev Admin",

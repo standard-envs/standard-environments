@@ -21,7 +21,7 @@ const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 const CAPS: ModuleCapabilities = {
   canWrite: false,
   canReview: false,
-  isAdmin: false,
+  isAdmin: false, isOwner: false,
 };
 const BASE_TRANSCRIPT: Transcript = {
   trialId: TRIAL,

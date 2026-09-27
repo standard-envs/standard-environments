@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatasetSummary } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as runsApi from "@/data/runs-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+import { IdentityProvider, VISITOR } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 
 import BenchmarksPage from "./page";
@@ -435,5 +437,38 @@ describe("BenchmarksPage", () => {
     expect(
       await screen.findByText("No published benchmarks are visible."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("BenchmarksPage for a visitor", () => {
+  it("shows the leaderboard without run activity or member reads", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
+      total: 0, limit: 20, offset: 0, taskCount: 480,
+      nearestIncompleteRound: null, items: [],
+    });
+    const runs = vi.spyOn(runsApi, "fetchRuns");
+    const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage");
+    const active = vi.spyOn(runsApi, "fetchActiveRuns");
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch");
+    const groups = vi.spyOn(runGroupsApi, "fetchRunGroups");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+
+    render(
+      <QueryClientProvider client={client}>
+        <IdentityProvider initialIdentity={VISITOR}>
+          <BenchmarksPage />
+        </IdentityProvider>
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+
+    expect(await screen.findByRole("region", { name: "Completed benchmark rounds" })).toBeInTheDocument();
+    expect(runs).not.toHaveBeenCalled();
+    expect(corpus).not.toHaveBeenCalled();
+    expect(active).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+    expect(groups).not.toHaveBeenCalled();
   });
 });

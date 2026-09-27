@@ -1,0 +1,163 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { apiUrl } from "@/data/test-support";
+
+import { People } from "./people";
+
+function response(payload: unknown, status = 200): Response {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
+}
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+// `PeopleRead` as routers/people.py serializes it.
+function peopleBody(deletionSync: unknown = null) {
+  return {
+    people: [
+      { user_id: "user_owner", display_name: "Owner", email: "owner@example.com", role: "admin", is_active: true, created_at: minutesAgo(9000) },
+      { user_id: "user_amy", display_name: "Amy", email: "amy@example.com", role: "contributor", is_active: true, created_at: minutesAgo(120) },
+      { user_id: "user_ben", display_name: "Ben", email: "ben@example.com", role: "dev", is_active: true, created_at: minutesAgo(60) },
+      { user_id: "user_lab", display_name: "Lab", email: null, role: "lab", is_active: true, created_at: minutesAgo(30) },
+    ],
+    deletion_sync: deletionSync,
+  };
+}
+
+// `InvitationRead`: the recorded WorkOS Staging invitation (tests/fixtures/workos_invitations/send.json) as the API returns it.
+const PENDING = {
+  id: "invitation_01TESTINVITATION0000000000",
+  email: "friend@example.com",
+  state: "pending",
+  expires_at: "2026-10-04T18:56:47.973Z",
+  created_at: "2026-09-27T18:56:47.937Z",
+};
+
+type Route = (init?: RequestInit) => Response;
+
+/** Answers by method and path under the People API; anything else fails the test. */
+function serve(routes: Record<string, Route>) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.slice(apiUrl("/admin/people").length) || "/";
+    const route = routes[`${init?.method ?? "GET"} ${path}`];
+    if (!route) throw new Error(`unexpected ${init?.method ?? "GET"} ${path}`);
+    return route(init);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const base = (overrides: Record<string, Route> = {}): Record<string, Route> => ({
+  "GET /": () => response(peopleBody()),
+  "GET /invitations": () => response([]),
+  ...overrides,
+});
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(<QueryClientProvider client={client}><People /></QueryClientProvider>);
+}
+
+const row = (name: string) => screen.getByRole("cell", { name: new RegExp(name) }).closest("tr")!;
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("People", () => {
+  it("offers Dev only between contributor and dev; the owner and lab rows have no toggle", async () => {
+    serve(base());
+    mount();
+
+    await screen.findByText("Amy");
+    expect(within(row("Amy")).getByRole("button", { name: "Make dev" })).toBeInTheDocument();
+    expect(within(row("Ben")).getByRole("button", { name: "Remove dev" })).toBeInTheDocument();
+    expect(within(row("Owner")).queryByRole("button")).toBeNull();
+    expect(within(row("Owner")).getByText("owner")).toBeInTheDocument();
+    expect(within(row("Lab")).queryByRole("button")).toBeNull();
+  });
+
+  it("grants dev through the role route and reloads the list", async () => {
+    let reads = 0;
+    const fetchMock = serve(base({
+      "GET /": () => { reads += 1; return response(peopleBody()); },
+      "PUT /user_amy/role": () => response({ ...peopleBody().people[1], role: "dev" }),
+    }));
+    mount();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Make dev" }));
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(put[0]).toBe(apiUrl("/admin/people/user_amy/role"));
+    expect(put[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ role: "dev" }) });
+    await vi.waitFor(() => expect(reads).toBe(2));
+  });
+
+  it("shows the server's refusal", async () => {
+    serve(base({
+      "PUT /user_amy/role": () => response({ detail: "'user_amy' has a deleted identity and cannot be granted a role" }, 409),
+    }));
+    mount();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Make dev" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("has a deleted identity");
+  });
+
+  it("sends an invitation by email and lists it as pending", async () => {
+    let invited = false;
+    const fetchMock = serve(base({
+      "GET /invitations": () => response(invited ? [PENDING] : []),
+      "POST /invitations": () => { invited = true; return response(PENDING, 201); },
+    }));
+    mount();
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByRole("textbox", { name: "Email" }), "friend@example.com");
+    await user.click(screen.getByRole("button", { name: "Invite" }));
+
+    const post = fetchMock.mock.calls.find(([url, init]) => init?.method === "POST" && url.endsWith("/invitations"))!;
+    expect(post[1]?.body).toBe(JSON.stringify({ email: "friend@example.com" }));
+    expect(await screen.findByText("Invitation sent to friend@example.com.")).toBeInTheDocument();
+    const pending = await screen.findByRole("list", { name: "Pending invitations" });
+    expect(within(pending).getByText("friend@example.com")).toBeInTheDocument();
+  });
+
+  it.each(["resend", "revoke"] as const)("%ss a pending invitation through its route", async (action) => {
+    const fetchMock = serve(base({
+      "GET /invitations": () => response([PENDING]),
+      [`POST /invitations/${PENDING.id}/${action}`]: () => response({ ...PENDING, state: action === "revoke" ? "revoked" : "pending" }),
+    }));
+    mount();
+
+    const label = action === "revoke" ? "Revoke" : "Resend";
+    await userEvent.setup().click(await screen.findByRole("button", { name: label }));
+
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => url === apiUrl(`/admin/people/invitations/${PENDING.id}/${action}`))).toBe(true),
+    );
+  });
+
+  it("shows WorkOS's refusal of an invitation", async () => {
+    serve(base({ "POST /invitations": () => response({ detail: "Email must be a valid email address." }, 400) }));
+    mount();
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByRole("textbox", { name: "Email" }), "a@b.c");
+    await user.click(screen.getByRole("button", { name: "Invite" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Email must be a valid email address.");
+  });
+
+  it.each([
+    [null, "No WorkOS application is configured"],
+    [{ checked_at: minutesAgo(4), interval_seconds: 300, stale: false }, "last synced 4m ago; the sync runs every 5 minutes"],
+    [{ checked_at: minutesAgo(40), interval_seconds: 300, stale: true }, "last ran 40m ago, more than three runs late"],
+    [{ checked_at: null, interval_seconds: 300, stale: true }, "has never run"],
+  ])("reports the deletion sync: %j", async (sync, text) => {
+    serve(base({ "GET /": () => response(peopleBody(sync)) }));
+    mount();
+
+    expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+  });
+});

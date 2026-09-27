@@ -723,3 +723,42 @@ async def test_start_run_requires_passing_admission_independent_of_blockers(
 
     assert caught.value.reasons == [expected]
     assert workflow.starts == []
+
+
+async def test_only_the_owner_starts_a_pipeline_when_identities_are_real(
+    client, api_app, session, users
+) -> None:
+    """Second review P1: classification spends the owner's taxonomy key."""
+    from dataclasses import replace
+
+    from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
+
+    await replace_catalog_snapshot(
+        session,
+        _snapshot(
+            _admitted_entry("example/ready", manifest="ready/tasks/dataset.toml")
+        ),
+    )
+    row = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert row is not None
+    workflow = RecordingWorkflowClient()
+    api_app.state.dataset_workflow_client = workflow
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"environment_name": "dev-hosted"}
+        ),
+    )
+
+    dev = await client.post(
+        f"/dataset-pipelines/{row.definition_id}/runs",
+        headers={"X-Dev-User": users["dev"]},
+    )
+    owner = await client.post(
+        f"/dataset-pipelines/{row.definition_id}/runs",
+        headers={"X-Dev-User": users["admin"]},
+    )
+
+    assert (dev.status_code, dev.json()["detail"]) == (403, PLATFORM_SPEND_REFUSAL)
+    assert owner.status_code == 202, owner.text
+    assert len(workflow.starts) == 1

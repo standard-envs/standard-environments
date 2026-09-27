@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptRetryRequest,
     RunGroupAttemptSlot,
+    RunGroupJob,
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
     RunGroupTask,
@@ -51,6 +52,10 @@ from ge_api.services.jobs import (
     pending_publish_hold,
     sandbox_preflight_hold,
     user_spend_cap_usd,
+)
+from ge_api.services.platform_spend import (
+    PLATFORM_SPEND_REFUSAL,
+    group_spends_platform,
 )
 from ge_api.services.run_groups import (
     RunGroupNotFound,
@@ -1384,6 +1389,8 @@ async def retry_run_group_failures(
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
+    may_spend_platform: bool = True,
+    lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> OperatorRetryResult:
     """Replace selected failed current slots under fresh operator authority.
 
@@ -1426,6 +1433,23 @@ async def retry_run_group_failures(
     )
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
+    if not may_spend_platform and await group_spends_platform(session, group_id):
+        raise RunGroupRefused(PLATFORM_SPEND_REFUSAL)
+    # Replacements run on the submitter's credentials; outside `local` only the
+    # owner may spend someone else's.
+    if not may_spend_platform and group.submitted_by != principal.user_id:
+        raise RunGroupRefused(
+            "only the owner retries a run group someone else launched"
+        )
+    lanes = await session.scalars(
+        sa.select(JobSubmission.environment)
+        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+        .where(RunGroupJob.group_id == group_id)
+        .distinct()
+    )
+    for lane in sorted(lanes):
+        if refusal := lane_refusal(lane):
+            raise RunGroupRefused(refusal)
     existing = await session.scalar(
         sa.select(RunGroupOperatorRetryRequest).where(
             RunGroupOperatorRetryRequest.submitted_by == principal.user_id,

@@ -40,6 +40,7 @@ DEFAULT_FIXTURES: tuple[Principal, ...] = (
         display_name="Dev Reviewer",
     ),
     Principal(user_id="dev-lab", role=Role.LAB, display_name="Dev Lab"),
+    Principal(user_id="dev-dev", role=Role.DEV, display_name="Dev Friend"),
     Principal(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"),
 )
 

@@ -10,7 +10,7 @@ tags:
   - nextjs
   - workbench
   - sse-streaming
-timestamp: "2026-09-22T23:45:00Z"
+timestamp: "2026-09-27T19:30:00Z"
 status: stable
 sources:
   - ".notes/planning/131-authoring-ui-spec.md"
@@ -19,9 +19,9 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
-  by: "codex"
-  at: "2026-09-22T23:45:00Z"
-  method: "Controlled taxonomy (2026-09-22): task routes now apply the same bounded canonical taxonomy projection used by dataset reads; task visibility and bundle file inspection behavior remain unchanged. Re-read routers/tasks.py and task_reads.py; focused API reads and the full 1,799-test web suite pass. Earlier: Ticket 450 (2026-09-22, controller): the stream-contract bullet now names the `reset` event (448) and the relay-only `restart` field ticket 450 adds to `LiveStepBatch`, marking a dead retry's boundary object; the console's own `step`/`reset` handling is unchanged; re-read against hooks.ts and live_trajectory.py. Earlier: ticket 445 second half: the stream-contract and Logs-tab bullets now say the batch lanes' steps and log tail are read from the lane's bucket, not pulled by the worker; the events the console receives are unchanged; re-read against routers/trials.py relay_events. Earlier: 414 layer 4: transcript viewer rebuilt from the approved prototype (one row per tool call with wrench, brain, person, document and speech marks; results inline; sticky turn headers with the live dot; follow-and-jump; steps merged and sorted by step_id; lane/phase/tier strip; attempt-failure and terminal-error strip; streaming job logs); browser-side codex/grok projectors deleted; the tail stamps arrival time on steps; web type-check, eslint, vitest 1636 green; ge-core tail, publisher and VM suites green; then as before: Published task file preview verified with focused API visibility/content tests, the complete 1,381-test Vitest suite, TypeScript, and ESLint. The index collects every manifest page; each click reads one bounded, digest-verified UTF-8 layer blob. No cloud deployment claimed."
+  by: "controller"
+  at: "2026-09-27T19:30:00Z"
+  method: "Invite friends (2026-09-25): read against routers/tasks.py, routers/authoring.py and authoring_schemas.py; the three lane tests in test_credentials, test_draft_gate_api and test_app_selection_mutation fail before and pass after. Earlier: Controlled taxonomy (2026-09-22): task routes now apply the same bounded canonical taxonomy projection used by dataset reads; task visibility and bundle file inspection behavior remain unchanged. Re-read routers/tasks.py and task_reads.py; focused API reads and the full 1,799-test web suite pass. Earlier: Ticket 450 (2026-09-22, controller): the stream-contract bullet now names the `reset` event (448) and the relay-only `restart` field ticket 450 adds to `LiveStepBatch`, marking a dead retry's boundary object; the console's own `step`/`reset` handling is unchanged; re-read against hooks.ts and live_trajectory.py. Earlier: ticket 445 second half: the stream-contract and Logs-tab bullets now say the batch lanes' steps and log tail are read from the lane's bucket, not pulled by the worker; the events the console receives are unchanged; re-read against routers/trials.py relay_events. Earlier: 414 layer 4: transcript viewer rebuilt from the approved prototype (one row per tool call with wrench, brain, person, document and speech marks; results inline; sticky turn headers with the live dot; follow-and-jump; steps merged and sorted by step_id; lane/phase/tier strip; attempt-failure and terminal-error strip; streaming job logs); browser-side codex/grok projectors deleted; the tail stamps arrival time on steps; web type-check, eslint, vitest 1636 green; ge-core tail, publisher and VM suites green; then as before: Published task file preview verified with focused API visibility/content tests, the complete 1,381-test Vitest suite, TypeScript, and ESLint. The index collects every manifest page; each click reads one bounded, digest-verified UTF-8 layer blob. No cloud deployment claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -104,3 +104,7 @@ against its immutable layer manifest, and reads only that file's content-address
 GCS object. The API caps previews at 2 MiB, verifies size and SHA-256, and accepts
 UTF-8 text only; directories, binary files, missing blobs, and corrupt content
 return explicit failures. No bucket listing or bundle materialization participates.
+
+## Gates on a lane-restricted deployment (2026-09-27)
+
+On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM allows only gcpbatch), `POST /tasks/{id}/gate` and `POST /drafts/{id}/gate` answer 409 with the allowlist reason (`lane_refused` for drafts), and a draft app selection that needs a new image build answers 409 `lane_refused`, instead of queuing docker jobs no worker there claims.

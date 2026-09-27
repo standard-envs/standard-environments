@@ -698,4 +698,25 @@ describe("fork comparison client", () => {
       remedy: "Review saved credentials in Settings, then retry.",
     });
   });
+
+  it("names the deployment's lane refusal instead of asking for a retry", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            code: "lane_refused",
+            detail: "this deployment launches trials only on gcpbatch, not docker",
+          },
+          409,
+        ),
+      ),
+    );
+
+    await expect(runForkGate(DRAFT_ID, REVISION_ID, 0.5)).rejects.toMatchObject({
+      name: "ComparisonGateRunError",
+      code: "lane_refused",
+      remedy: "This deployment cannot run gates. Run it where a Docker worker serves them.",
+    });
+  });
 });

@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { ROLES } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
-import { visibleNav } from "@/lib/nav";
+import { navHref, visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 const PALETTE_EVENT = "ge:palette";
@@ -38,9 +39,9 @@ export function CommandPalette() {
       id: `go:${item.href}`,
       label: `Go to ${item.label}`,
       icon: "→",
-      run: () => router.push(item.href),
+      run: () => router.push(navHref(identity, item.href)),
     }));
-    const roles: Command[] = (["contributor", "lab", "admin"] as const)
+    const roles: Command[] = ROLES
       .filter((role) => role !== identity.role)
       .map((role) => ({
         id: `role:${role}`,

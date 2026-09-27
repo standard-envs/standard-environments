@@ -17,6 +17,7 @@ from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import list_credentials
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
 from ge_api.services.model_catalogs import credential_scope, surface_catalogs
+from ge_api.services.platform_spend import may_spend_platform
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.models.model_providers import (
     AccessMode,
@@ -105,6 +106,24 @@ async def _platform_judge_catalog(
     )
 
 
+OWNERS_JUDGE_REASON = "This judge is billed to the platform key, which is the owner's."
+
+
+def _owners_judge_catalog(provider: ModelProvider) -> ModelCatalog:
+    """A platform-billed judge a non-owner may not spend on: listed, never fetched."""
+    return ModelCatalog(
+        provider=provider.credential_provider,
+        credential_id=None,
+        endpoint="platform-gateway",
+        freshness=CatalogFreshness.UNAVAILABLE,
+        models=(),
+        observed_at=None,
+        fresh_until=None,
+        stale_until=None,
+        provider_total=0,
+    )
+
+
 @router.get(
     "/models",
     response_model=JudgeCatalogRead,
@@ -135,6 +154,11 @@ async def judge_model_catalogs(
         for provider in catalogs.providers_for(ModelSurface.JUDGE)
         if judge_billed_by_platform_gateway(provider)
     )
+    owners_judges = (
+        frozenset(provider.id for provider in platform_judges)
+        if not may_spend_platform(principal, services.settings)
+        else frozenset()
+    )
     served, _ = await surface_catalogs(
         session,
         catalogs,
@@ -148,7 +172,11 @@ async def judge_model_catalogs(
         session, user_id=principal.user_id, judge_only=True
     )
     for provider in platform_judges:
-        served[provider.id] = await _platform_judge_catalog(provider, services)
+        served[provider.id] = (
+            _owners_judge_catalog(provider)
+            if provider.id in owners_judges
+            else await _platform_judge_catalog(provider, services)
+        )
     sources = []
     for provider in catalogs.providers_for(ModelSurface.JUDGE):
         catalog = served[provider.id]
@@ -187,7 +215,11 @@ async def judge_model_catalogs(
                     if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
                     else None
                 ),
-                disabled_reason=provider.disabled_reason,
+                disabled_reason=(
+                    OWNERS_JUDGE_REASON
+                    if provider.id in owners_judges
+                    else provider.disabled_reason
+                ),
             )
         )
     return JudgeCatalogRead(sources=sources)

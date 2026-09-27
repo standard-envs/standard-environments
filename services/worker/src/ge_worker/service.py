@@ -905,12 +905,14 @@ class JobService:
     # -- run -------------------------------------------------------------
 
     def _served_environments(self) -> list[str]:
-        """Lanes this worker claims: its default plus every registered runner."""
+        """Lanes this worker claims: its default plus every registered runner,
+        less any the deployment's lane allowlist leaves out."""
         served = [self._local_environment()]
         served.extend(
             name for name in self._remote_environments() if name not in served
         )
-        return served
+        runner = self._services.settings.runner
+        return [name for name in served if runner.lane_refusal(name) is None]
 
     def _local_environment(self) -> str:
         return self._services.settings.runner.environment.value
@@ -3938,6 +3940,12 @@ class JobService:
     @property
     def heartbeat_seconds(self) -> float:
         return self._settings.activity_heartbeat_seconds
+
+    @property
+    def allowed_lanes(self) -> frozenset[str] | None:
+        """The deployment's lane allowlist; None allows every lane."""
+        lanes = self._services.settings.runner.allowed_lanes
+        return None if lanes is None else frozenset(lane.value for lane in lanes)
 
     # -- one job's steps, each run by its JobWorkflow as an activity ----------
 

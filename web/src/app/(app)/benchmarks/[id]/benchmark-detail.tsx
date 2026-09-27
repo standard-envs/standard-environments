@@ -26,6 +26,7 @@ import type { TaskRunBatchPage } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
+import { BenchmarkLeaderboard } from "../benchmarks-index";
 import { CompletedRunsTable } from "../completed-runs-table";
 
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
@@ -62,6 +63,8 @@ export function BenchmarkDetail({
   initialView?: View;
   initialGroupId?: string;
 }) {
+  const { identity } = useIdentity();
+  if (identity.visitor) return <VisitorBenchmarkDetail datasetId={datasetId} />;
   return (
     <BenchmarkDetailForDataset
       key={`${datasetId}:${initialView}:${initialGroupId ?? ""}`}
@@ -71,6 +74,26 @@ export function BenchmarkDetail({
       initialView={initialView}
       initialGroupId={initialGroupId}
     />
+  );
+}
+
+/** A visitor sees the benchmark and its completed-round leaderboard; no tasks. */
+function VisitorBenchmarkDetail({ datasetId }: { datasetId: string }) {
+  const dataset = useDataset(datasetId, "");
+  return (
+    <div className="h-full overflow-y-auto">
+      <WorkspaceHeader
+        eyebrow={
+          <Link href="/benchmarks" className="hover:text-text">
+            benchmark / detail
+          </Link>
+        }
+        title={dataset.data ? qualifiedSlug(dataset.data) : datasetId}
+        description={dataset.data?.description ?? "Benchmark leaderboard and completed runs."}
+        meta={dataset.data?.version ? <Chip>v{dataset.data.version}</Chip> : null}
+      />
+      <BenchmarkLeaderboard datasetId={datasetId} />
+    </div>
   );
 }
 

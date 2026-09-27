@@ -22,7 +22,7 @@ import type { TranscriptViewerConfig } from "./manifest";
  * toggle. See the ticket's Review section.
  */
 
-const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true };
+const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true, isOwner: true };
 
 function config(overrides: Partial<TranscriptViewerConfig> = {}): TranscriptViewerConfig {
   return transcriptViewerConfigSchema.parse(overrides);

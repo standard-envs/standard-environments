@@ -59,6 +59,7 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
     submit_task_job,
 )
+from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     record_shipped,
@@ -66,7 +67,7 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.settings import ApiSettings, get_api_settings
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import allow_only_lanes, as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
@@ -925,6 +926,94 @@ async def test_platform_gateway_freezes_the_resolved_channel_and_still_refuses_u
     assert refused.json()["detail"] == (
         "aider transport is awaiting a retained LiteLLM smoke run"
     )
+
+
+def _hosted(api_app) -> None:
+    """Outside `local` every identity is real, so the platform key is the owner's."""
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"environment_name": "dev-hosted"}
+        ),
+    )
+
+
+def _platform_gateway_app(api_app, tmp_path: Path) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="terminus-2")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _hosted(api_app)
+
+
+_PLATFORM_RUN = {
+    "targets": [
+        {"harness": "terminus-2", "provider_model_id": "deepseek/deepseek-chat"}
+    ],
+    "gateway": "litellm",
+}
+
+
+@pytest.mark.parametrize("user", ["dev-dev", "dev-contributor"])
+async def test_only_the_owner_spends_the_platform_key_when_identities_are_real(
+    client, api_app, session, task, tmp_path, user
+) -> None:
+    _platform_gateway_app(api_app, tmp_path)
+
+    refused = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), **_PLATFORM_RUN},
+        headers=as_user(user),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "your own provider credential" in refused.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobGatewayRoute))
+        == 0
+    )
+
+
+async def test_the_owner_spends_the_platform_key_when_identities_are_real(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _platform_gateway_app(api_app, tmp_path)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), **_PLATFORM_RUN},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None and route.funding_route == "platform"
+
+
+async def test_a_non_owner_launches_on_their_own_key_when_identities_are_real(
+    client, api_app, session, task, tmp_path
+) -> None:
+    credential = await _with_deepseek_byok(api_app, session, tmp_path)
+    _hosted(api_app)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "deepseek/deepseek-flash"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None and route.funding_route == "byo_api_key"
 
 
 async def test_platform_route_keeps_openrouters_deepseek_namespace(
@@ -7877,3 +7966,171 @@ async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
     assert replay.status_code == 202, replay.text
     assert replay.json()["job_id"] == first.json()["job_id"]
     assert changed.status_code == 409, changed.text
+
+
+@pytest.mark.parametrize(
+    ("allowed", "lane", "accepted"),
+    [
+        (frozenset({"gcpbatch"}), "docker", False),
+        (frozenset({"gcpbatch"}), "gcpbatch", True),
+        (None, "docker", True),
+        (None, "gcpbatch", True),
+    ],
+)
+async def test_the_lane_allowlist_refuses_a_job_on_any_other_lane(
+    client,
+    api_app,
+    session,
+    users,
+    task,
+    tmp_path,
+    monkeypatch,
+    allowed,
+    lane,
+    accepted,
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    services = api_app.state.services
+    runner = services.settings.runner.model_copy(update={"allowed_lanes": allowed})
+    api_app.state.services = replace(
+        services, settings=services.settings.model_copy(update={"runner": runner})
+    )
+    kwargs = {"project_id": "p", "region": "r"} if lane == "gcpbatch" else {}
+
+    async def resolved(*_a, **_k):
+        return lane, kwargs
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        headers=as_user("dev-admin"),
+    )
+
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    if accepted:
+        assert response.status_code == 202, response.text
+        assert after == before + 1
+    else:
+        assert response.status_code == 409
+        assert response.json()["detail"] == (
+            "this deployment launches trials only on gcpbatch, not docker"
+        )
+        assert after == before
+
+
+async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review of the invite-friends branch (P1): the judge switch minted a
+    platform-funded route with no owner check, bypassing the picker's gate."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="hosted-judge-switch"
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _hosted(api_app)
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
+
+
+async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Review P1, second path: an agent retry clones the source's platform route."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None and source.gateway_route is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    _hosted(api_app)
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 409, retried.text
+    assert retried.json()["detail"] == PLATFORM_SPEND_REFUSAL
+
+
+async def test_a_regrade_of_a_docker_trial_is_refused_off_the_allowed_lanes(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review P2: retries cloned the source's lane past the hosted allowlist."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="lane-regrade"
+    )
+    assert source.environment == "docker"
+    allow_only_lanes(api_app, "gcpbatch")
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "this deployment launches trials only on gcpbatch, not docker"
+    )
+
+
+async def test_an_agent_retry_of_a_docker_job_is_refused_off_the_allowed_lanes(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None and source.environment == "docker"
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    allow_only_lanes(api_app, "gcpbatch")
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 409, retried.text
+    assert retried.json()["detail"] == (
+        "this deployment launches trials only on gcpbatch, not docker"
+    )
