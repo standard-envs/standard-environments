@@ -195,8 +195,11 @@ account details, routing endpoints, or secrets. The community leaderboard's
 public projection removes those funding-route categories; incomplete retained
 evidence is reported as unresolved rather than guessed. The leaderboard is
 strictly read-only. It neither submits replacement work nor changes retry lineage;
-it groups only completed public trials whose configuration and full
-publication-task coverage can be proven.
+it groups only completed public trials whose configuration can be proven. A
+ranked round still requires full publication-task coverage. The same response
+reports the comparable incomplete round with the greatest task coverage and the
+task ids and names it lacks, leaving the contributor to launch those tasks
+through the existing submission flow.
 
 ## Launch options (2026-09-14, layer 2)
 

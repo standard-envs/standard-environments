@@ -251,8 +251,11 @@ are a dated development-database snapshot, not fixed acceptance totals.
 
 Each benchmark card can open a read-only community leaderboard for that exact
 publication. The endpoint keeps the publication's pinned task set and visibility
-rules: only public, complete snapshots spanning every required task are shown,
-and opening the table does not create a run, alter membership, or publish data.
+rules: only public, complete rounds spanning every required task are ranked,
+and each score is the mean of one primary score per task. The response also
+identifies the incomplete comparable round with the greatest task coverage and
+lists its missing task ids and names. Opening the table or a missing-task link
+does not create a run, alter membership, or publish data.
 Rows are separated by the persisted evaluation-configuration identity, including
 reasoning effort and judge selectors, so catalog metadata is not used to guess
 whether two historical evaluations are comparable. Snapshot sequencing is also
@@ -268,7 +271,9 @@ fields from that persisted identity.
 Attempt totals include both agent-job retries and grader regrades, while imported
 evidence remains classified as imported after a regrade replaces its root trial.
 The inline table pages through the endpoint's complete-round total so rows after
-the first bounded response remain reachable from the benchmark card.
+the first bounded response remain reachable from the benchmark card. Its
+incomplete-round section links each missing task to the existing task page so a
+contributor can launch only the work needed to complete that configuration.
 
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. The response groups
