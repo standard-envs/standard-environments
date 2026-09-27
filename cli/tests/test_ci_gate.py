@@ -339,3 +339,13 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
     with pytest.raises(subprocess.CalledProcessError):
         main()
     assert not output.exists()
+
+
+def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
+    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
+    recipe = recipe.partition("\n\n")[0]
+
+    assert "terraform -chdir=infra/litellm/gcp init -backend=false -input=false" in (
+        recipe
+    )
+    assert "terraform -chdir=infra/litellm/gcp test -no-color" in recipe
