@@ -753,11 +753,12 @@ def test_pre_push_runs_the_suites_that_read_infrastructure(tmp_path: Path, path:
 
 
 def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
+    """Web files carry OKF coverage too, so a web-only push runs `contracts`."""
     calls, _output = _hook_make_calls_for_change(
         tmp_path, "web/src/screen.tsx", capture_all=True
     )
     assert calls == [
-        "make <lint-web>",
+        "make <contracts> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
         "pnpm <--dir> <web> <exec> <vitest> <run>",
     ]

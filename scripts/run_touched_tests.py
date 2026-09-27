@@ -191,14 +191,15 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
 
 def production_gate(paths: list[str]) -> tuple[str, str]:
     # OKF notes need only `make contracts`, which runs ge-okf validate and impact.
-    notes = "contracts " if any(_is_okf_note(path) for path in paths) else ""
+    notes = any(_is_okf_note(path) for path in paths)
     production = [
         path for path in paths if test_kind(path) is None and not _is_okf_note(path)
     ]
     if not production:
         return ("contracts", "OKF checks") if notes else ("", "touched tests")
     if all(path.startswith("web/") for path in production):
-        return f"{notes}lint-web", "web static checks"
+        # The OKF coverage policy governs web files too.
+        return "contracts lint-web", "web static checks"
     if all(
         python_surface(path) is not None
         or path in {"pyproject.toml", "uv.lock", "conftest.py"}
