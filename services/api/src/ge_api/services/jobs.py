@@ -35,7 +35,7 @@ import json
 import logging
 import math
 import shutil
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -112,6 +112,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
@@ -2134,6 +2135,16 @@ def _fanout_config(
     return normalized
 
 
+def _frozen_harness_versions(config: Mapping[str, Any]) -> dict[str, str]:
+    """Harness -> release pinned in a stored job config's ``agents[].kwargs``."""
+    frozen: dict[str, str] = {}
+    for entry in config.get("agents") or []:
+        pinned = pinned_version(str(entry.get("name")), entry.get("kwargs"))
+        if pinned is not None:
+            frozen[entry["name"]] = pinned
+    return frozen
+
+
 def _incompatible_active_fields(
     active: JobSubmission,
     *,
@@ -2296,6 +2307,7 @@ def task_job_config(
     n_attempts: int = 1,
     gateway_channel: GatewayChannel | None = None,
     agent_kwargs: Mapping[str, Any] | None = None,
+    harness_versions: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -2351,6 +2363,12 @@ def task_job_config(
         # the admitted route (agent model effort, 2026-09-14).
         for entry in entries:
             entry["kwargs"] = dict(agent_kwargs)
+    for entry in entries:
+        version = (harness_versions or {}).get(entry["name"])
+        release = harness_release(entry["name"])
+        if version is not None and release is not None:
+            # Harbor's installer reads the pinned CLI release from its own kwarg.
+            entry.setdefault("kwargs", {})[release.version_kwarg] = version
     config: dict[str, Any] = {
         "n_attempts": n_attempts,
         "agents": entries,
@@ -2396,6 +2414,8 @@ async def submit_task_job(
     agent_options: Mapping[str, Any] | None = None,
     image_publish_workflow_id: str | None = None,
     sandbox_preflight_pending: bool = False,
+    harness_versions: Mapping[str, str] | None = None,
+    picked_harnesses: Collection[str] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -2821,6 +2841,16 @@ async def submit_task_job(
             estimated_tokens_per_trial=estimated_tokens_per_trial,
             trial_count=trial_count,
         )
+    if active is not None and picked_harnesses is not None:
+        # A replay's unpicked default is the release its active job froze.
+        harness_versions = {
+            **_frozen_harness_versions(active.harbor_job_config),
+            **{
+                h: v
+                for h, v in (harness_versions or {}).items()
+                if h in picked_harnesses
+            },
+        }
     config = task_job_config(
         bundle_root,
         task,
@@ -2830,6 +2860,7 @@ async def submit_task_job(
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
         agent_kwargs=agent_kwargs,
+        harness_versions=harness_versions,
     )
     if active is not None:
         incompatible = _incompatible_active_fields(

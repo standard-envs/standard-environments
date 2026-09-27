@@ -55,6 +55,7 @@ from ge_api.services.jobs import (
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
+    can_read_run_group,
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -275,9 +276,7 @@ async def read_run_group_attempt_execution_history(
     if slot is None:
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
     group = await session.get(RunGroup, slot.group_id)
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
     current = await session.get(RunGroupAttemptCurrentExecution, slot_id)
     if current is None:
@@ -315,9 +314,7 @@ async def list_run_group_attempt_execution_history(
     cursor: LineageCursor | None,
 ) -> tuple[tuple[GroupAttemptExecutionRead, ...], int, LineageCursor | None]:
     group = await session.get(RunGroup, group_id)
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
 
     total = int(
@@ -478,9 +475,7 @@ async def read_run_group_operator_retry_state(
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id)
     )
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
 
     current_join = sa.and_(
@@ -584,9 +579,7 @@ async def recover_run_group_results(
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     sources = list(
         await session.scalars(
@@ -1137,9 +1130,7 @@ async def _create_run_group_attempt_replacement(
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == slot.group_id).with_for_update()
     )
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
     if operator_request_id is None and (
         group.retry_max_retries != max_retries
@@ -1433,9 +1424,7 @@ async def retry_run_group_failures(
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
-    if group is None or not (
-        principal.is_admin or group.submitted_by == principal.user_id
-    ):
+    if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     existing = await session.scalar(
         sa.select(RunGroupOperatorRetryRequest).where(

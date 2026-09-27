@@ -4139,3 +4139,92 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
     ]
     assert by_kind["api_key"]["model_catalog"]["choices"] == []
     assert by_kind["api_key"]["model_catalog"]["reason"] == "credential_unusable"
+
+
+async def _catalog_releases(session: AsyncSession, harness: str, rows) -> None:
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    now = datetime.now(UTC)
+    for version, days_old, withdrawn in rows:
+        session.add(
+            HarnessReleaseRow(
+                harness=harness,
+                version=version,
+                published_at=now - timedelta(days=days_old),
+                source="npm",
+                first_seen_at=now,
+                last_seen_at=now,
+                withdrawn_at=now if withdrawn else None,
+            )
+        )
+    await session.flush()
+
+
+def _enable_harness_versions(api_app, *, window: int) -> None:
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True, "harness_version_window": window}
+        ),
+    )
+
+
+async def _roster_items(client: httpx.AsyncClient, user_id: str) -> dict[str, dict]:
+    response = await client.get("/agents", headers=as_user(user_id))
+    assert response.status_code == 200, response.text
+    return {row["name"]: row for row in response.json()["items"]}
+
+
+async def test_the_roster_lists_the_newest_live_releases_in_the_window(
+    client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
+) -> None:
+    await _catalog_releases(
+        session,
+        "claude-code",
+        [("2.1.280", 1, True), ("2.1.279", 2, False), ("2.1.278", 3, False)]
+        + [("2.1.270", 10, False)],
+    )
+    _enable_harness_versions(api_app, window=2)
+
+    items = await _roster_items(client, users["contributor"])
+
+    versions = items["claude-code"]["harness_versions"]
+    # The withdrawn newest is skipped by the list and by the frozen default alike.
+    assert versions["versions"] == ["2.1.279", "2.1.278"]
+    assert versions["newest_version"] == "2.1.279"
+    assert versions["synced_at"] is not None
+
+
+async def test_a_harness_without_a_release_row_offers_no_versions(
+    client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
+) -> None:
+    _enable_harness_versions(api_app, window=20)
+
+    items = await _roster_items(client, users["contributor"])
+
+    assert items["antigravity-cli"]["harness_versions"] is None
+
+
+async def test_a_release_row_with_no_catalog_rows_has_an_empty_list(
+    client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
+) -> None:
+    _enable_harness_versions(api_app, window=20)
+
+    items = await _roster_items(client, users["contributor"])
+
+    assert items["gemini-cli"]["harness_versions"] == {
+        "versions": [],
+        "newest_version": None,
+        "synced_at": None,
+    }
+
+
+async def test_versions_stay_hidden_while_the_feature_is_off(
+    client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
+) -> None:
+    await _catalog_releases(session, "codex", [("0.156.1", 1, False)])
+
+    items = await _roster_items(client, users["contributor"])
+
+    assert all(row["harness_versions"] is None for row in items.values())

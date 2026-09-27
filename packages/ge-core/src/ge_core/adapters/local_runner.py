@@ -59,6 +59,7 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
@@ -263,6 +264,23 @@ def _route_identity(entries: Any) -> Any:
         else entry
         for entry in entries
     ]
+
+
+def _admit_harness_version(harness: str, kwargs: dict[str, Any]) -> dict[str, str]:
+    """Take the pinned CLI release out of ``kwargs`` once it passes the harness's
+    release shape; installers splice it into shell unquoted."""
+    release = harness_release(harness)
+    if release is None:
+        if "version" in kwargs:
+            raise UnsafeModelRoute(f"{harness} cannot pin a version")
+        return {}
+    if release.version_kwarg not in kwargs:
+        return {}
+    version = pinned_version(harness, kwargs)
+    rejected = kwargs.pop(release.version_kwarg)
+    if version is None:
+        raise UnsafeModelRoute(f"{harness} version {rejected!r} is not a release")
+    return {release.version_kwarg: version}
 
 
 def _flat_scalar_mapping(value: Any) -> bool:
@@ -496,6 +514,7 @@ class LocalHarborRunner:
             if not _flat_scalar_mapping(agent.get("kwargs")):
                 raise UnsafeModelRoute("Harbor agent kwargs must be flat scalars")
             if agent.get("kwargs"):
+                version = _admit_harness_version(agent["name"], agent["kwargs"])
                 # Only options the pinned agent declares and the policy admits
                 # reach Harbor (launch options, 2026-09-14).
                 try:
@@ -504,6 +523,7 @@ class LocalHarborRunner:
                     )
                 except LaunchOptionRefused as exc:
                     raise UnsafeModelRoute(str(exc)) from exc
+                agent["kwargs"].update(version)
             if ":" in agent["name"] or agent.get("import_path") is not None:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
             binding = custom_agent_binding(agent["name"])

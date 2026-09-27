@@ -44,14 +44,19 @@ class _Sessionmaker:
 
 
 class _NonClosingSession:
-    def __init__(self, session) -> None:
+    # The stream and the test share one session, so each takes it in turns.
+    def __init__(self, session, turn: asyncio.Lock | None = None) -> None:
         self._session = session
+        self._turn = turn
 
     async def __aenter__(self):
+        if self._turn is not None:
+            await self._turn.acquire()
         return self._session
 
     async def __aexit__(self, *_exc) -> None:
-        return None
+        if self._turn is not None:
+            self._turn.release()
 
 
 async def _wait_for(path: Path) -> None:
@@ -186,7 +191,8 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
     # (`stream_sessionmaker`); a second, uncommitted one can never see this
     # test's writes, so it is wired to the fixture session, as in
     # `test_trial_stream.py`'s `client` fixture.
-    api_app.state.sessionmaker = lambda: _NonClosingSession(session)
+    session_turn = asyncio.Lock()
+    api_app.state.sessionmaker = lambda: _NonClosingSession(session, session_turn)
     worker = JobService(
         _Sessionmaker(session),
         services,
@@ -233,14 +239,24 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         from ge_api.deps import get_session
 
         class _NoCloseSession:
+            # The route's authorization lookup is a turn too; its close() ends it.
+            held = True
+
             def __getattr__(self, name):
                 return getattr(session, name)
 
             async def close(self) -> None:
-                return None
+                if self.held:
+                    self.held = False
+                    session_turn.release()
 
         async def stream_session():
-            yield _NoCloseSession()
+            await session_turn.acquire()
+            request_session = _NoCloseSession()
+            try:
+                yield request_session
+            finally:
+                await request_session.close()
 
         api_app.dependency_overrides[get_session] = stream_session
         stream_request = asyncio.create_task(
@@ -257,7 +273,8 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
 
         release.write_text("finish")
         await _wait_for(runner.job_dir(job_id) / "exit_code")
-        terminal = await worker.poll(session, job)
+        async with session_turn:
+            terminal = await worker.poll(session, job)
         assert terminal.status is RunStatus.SUCCEEDED
         assert provider_probes == process_only_sessions
         # The open stream now closes from the database on the shared session

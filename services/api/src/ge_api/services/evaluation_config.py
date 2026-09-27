@@ -10,6 +10,7 @@ from pathlib import PurePath
 from typing import Any
 from uuid import UUID
 
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.launch_options import (
     admit_launch_options,
     provider_row_for_harness,
@@ -389,6 +390,7 @@ def _safe_options(
     config: Mapping[str, Any],
     credential_source: CredentialSource,
     uses_gateway_route: bool,
+    harness_version: str,
 ) -> tuple[dict[str, object], dict[str, object]] | None:
     if any(
         not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
@@ -487,6 +489,13 @@ def _safe_options(
         )
         if candidate_kwargs is None:
             return None
+        release = harness_release(harness)
+        if release is not None and release.version_kwarg in candidate_kwargs:
+            # A pin is identity only when Harbor echoed it as agent_info.version.
+            pinned = pinned_version(harness, candidate_kwargs)
+            candidate_kwargs.pop(release.version_kwarg)
+            if pinned is None or pinned != harness_version:
+                return None
         admitted = {option.name for option in user_facing_launch_options(harness)}
         if any(name not in admitted for name in candidate_kwargs):
             return None
@@ -657,7 +666,9 @@ def evaluation_config(
     if identity is None:
         return None
     model_provider, model_name = identity
-    safe_options = _safe_options(harness, config, credential_source, uses_gateway_route)
+    safe_options = _safe_options(
+        harness, config, credential_source, uses_gateway_route, harness_version
+    )
     if safe_options is None:
         return None
     options, environment_identity = safe_options

@@ -4153,6 +4153,50 @@ def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
         engine.dispose()
 
 
+def test_harness_version_checks_are_named_and_added_without_a_blocking_scan(
+    migrated_database: str,
+) -> None:
+    """Code review, PR 499: the new checks follow the ck_ naming convention and are
+    added NOT VALID then validated, so `trials` is never locked for a full scan."""
+    import io
+
+    names = (
+        "ck_run_group_targets_harness_version_bounded",
+        "ck_trials_reported_agent_version_bounded",
+        "ck_trials_agent_version_check",
+    )
+    buffer = io.StringIO()
+    config = _alembic_config(migrated_database)
+    config.output_buffer = buffer
+    command.upgrade(config, "63a252230ed3:465a1b2c3d4e", sql=True)
+    sql = buffer.getvalue()
+    lines = sql.splitlines()
+    for name in names:
+        added = next(i for i, line in enumerate(lines) if f"CONSTRAINT {name} " in line)
+        assert "NOT VALID" in lines[added]
+        validated_at = next(
+            i for i, line in enumerate(lines) if f"VALIDATE CONSTRAINT {name}" in line
+        )
+        # Code review 08ce6138a: the add's exclusive lock must be committed away first.
+        assert any(line.strip() == "COMMIT;" for line in lines[added:validated_at]), (
+            name
+        )
+
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    with engine.connect() as connection:
+        validated = dict(
+            connection.execute(
+                sa.text(
+                    "SELECT conname, convalidated FROM pg_constraint "
+                    "WHERE conname = ANY(:names)"
+                ),
+                {"names": list(names)},
+            ).all()
+        )
+    engine.dispose()
+    assert validated == dict.fromkeys(names, True)
+
+
 def test_temporal_job_execution_migration_backfills_from_row_shape(
     migrated_database: str,
 ) -> None:
@@ -4182,7 +4226,7 @@ def test_temporal_job_execution_migration_backfills_from_row_shape(
         "preflight_at": None,
     }
     try:
-        command.downgrade(config, "63a252230ed3")
+        command.downgrade(config, "465a1b2c3d4e")
         with engine.begin() as connection:
             connection.execute(insert, {**base, "job_id": corpus, "status": "running"})
             connection.execute(
@@ -4321,7 +4365,7 @@ def test_temporal_job_execution_downgrade_restores_the_image_publish_hold(
                     ),
                     {"job_id": draft_held, "rev": revision_id, "digest": harbor_digest},
                 )
-            command.downgrade(config, "63a252230ed3")
+            command.downgrade(config, "465a1b2c3d4e")
 
             with engine.connect() as connection:
                 rows = {
@@ -4365,7 +4409,7 @@ def test_temporal_job_execution_downgrade_refuses_a_hold_it_cannot_rebuild(
                 {"job_id": orphan},
             )
         with pytest.raises(RuntimeError, match="image publish"):
-            command.downgrade(config, "63a252230ed3")
+            command.downgrade(config, "465a1b2c3d4e")
     finally:
         command.upgrade(config, "head")
         with engine.begin() as connection:
@@ -4410,7 +4454,7 @@ def test_temporal_job_execution_downgrade_returns_admitted_reservations_to_lease
                     "owner": None,
                 },
             )
-        command.downgrade(config, "63a252230ed3")
+        command.downgrade(config, "465a1b2c3d4e")
 
         with engine.connect() as connection:
             leases = {

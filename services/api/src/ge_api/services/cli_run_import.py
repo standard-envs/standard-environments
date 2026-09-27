@@ -60,6 +60,7 @@ from ge_api.services.trial_artifacts import (
     resolve_retained_output_lease,
 )
 from ge_core.bundle import digest_from_bundle_path
+from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
@@ -831,6 +832,26 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
             projected["agent_result"] = metrics
     projected["verifier_result"] = {"rewards": numeric_rewards(payload)}
     projected["exception_info"] = None
+    config = payload.get("config")
+    agent_config = config.get("agent") if isinstance(config, dict) else None
+    name = agent.get("name")
+    # As ingest reads it: a config.agent with no name is the trial's own CLI.
+    own = isinstance(agent_config, dict) and agent_config.get("name") in (None, name)
+    release = (
+        harness_release(name)
+        if own and isinstance(name, str) and role != "analysis"
+        else None
+    )
+    pinned = (
+        pinned_version(release.harness, agent_config.get("kwargs"))
+        if release is not None and isinstance(agent_config, dict)
+        else None
+    )
+    if release is not None and pinned is not None:
+        # Only the admitted pin, so the stored verdict matches the launch.
+        projected["config"] = {
+            "agent": {"name": name, "kwargs": {release.version_kwarg: pinned}}
+        }
     evidence = replace(
         candidate.evidence,
         reward_details={},
@@ -841,6 +862,9 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
         resolved_model_name=None
         if role == "analysis"
         else candidate.evidence.resolved_model_name,
+        reported_agent_version=None
+        if role == "analysis"
+        else candidate.evidence.reported_agent_version,
         agent_final_message=None
         if role == "analysis"
         else candidate.evidence.agent_final_message,

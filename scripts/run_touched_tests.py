@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import subprocess
@@ -23,6 +24,8 @@ WEB_SOURCE_TEST_SUFFIXES = (
     ".test.tsx",
 )
 ZERO_SHA = "0" * 40
+CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
+SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 
 
 def test_kind(path: str) -> str | None:
@@ -136,8 +139,12 @@ def _diff_paths(base: str, head: str) -> list[str]:
     return paths
 
 
+def _is_okf_note(path: str) -> bool:
+    return path.startswith("okf/") and path.endswith(".md")
+
+
 def _is_metadata(path: str) -> bool:
-    return (
+    return not _is_okf_note(path) and (
         path in {".gitignore", ".gitattributes"}
         or path.endswith(".md")
         or path.startswith("docs/")
@@ -184,11 +191,16 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
 
 
 def production_gate(paths: list[str]) -> tuple[str, str]:
-    production = [path for path in paths if test_kind(path) is None]
+    # OKF notes need only `make contracts`, which runs ge-okf validate and impact.
+    notes = any(_is_okf_note(path) for path in paths)
+    production = [
+        path for path in paths if test_kind(path) is None and not _is_okf_note(path)
+    ]
     if not production:
-        return "", "touched tests"
+        return ("contracts", "OKF checks") if notes else ("", "touched tests")
     if all(path.startswith("web/") for path in production):
-        return "lint-web", "web static checks"
+        # The OKF coverage policy governs web files too.
+        return "contracts lint-web", "web static checks"
     if all(
         python_surface(path) is not None
         or path in {"pyproject.toml", "uv.lock", "conftest.py"}
@@ -207,23 +219,65 @@ def python_surface(path: str) -> str | None:
     return None
 
 
+@functools.cache
+def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
+    roots = [Path(tree, "cli/tests"), *sorted(Path(tree).glob("*/*/tests"))]
+    return tuple(
+        (str(root.relative_to(tree)), test.read_text(errors="ignore"))
+        for root in roots
+        if root.relative_to(tree).parts[0] in {"cli", "packages", "services"}
+        for test in sorted(root.rglob("*.py"))
+    )
+
+
+def _suites_naming(path: str) -> list[str]:
+    # A test names a file by its path, its pathlib parts, a root file's quoted
+    # name, or (for a script) its stem.
+    parts = Path(path).parts
+    names = {path, " / ".join(f'"{part}"' for part in parts)}
+    if len(parts) == 1:
+        names.add(f'"{path}"')
+    if path.startswith("scripts/"):
+        names.add(Path(path).stem)
+    found = [
+        root
+        for root, text in _suite_texts(str(Path.cwd()))
+        if any(name in text for name in names)
+    ]
+    return list(dict.fromkeys(found))
+
+
+def _run_shared_contracts() -> None:
+    # An older pushed tree's Makefile lacks checks the shared hook's Makefile runs.
+    local = Path("Makefile")
+    if SHARED_MAKEFILE.is_file() and (
+        not local.is_file() or local.read_bytes() != SHARED_MAKEFILE.read_bytes()
+    ):
+        run(["make", "-f", str(SHARED_MAKEFILE), "contracts"])
+
+
 def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     python_roots: list[str] = []
     web = False
     unknown: list[str] = []
     for path in paths:
-        if test_kind(path) is not None:
+        if test_kind(path) is not None or _is_okf_note(path):
             continue
         if path in {"pyproject.toml", "uv.lock", "conftest.py"}:
             python_roots.extend(("packages", "services", "cli"))
         elif path.startswith("web/"):
             web = True
         elif path == "Makefile" or path.startswith(
-            (".githooks/", ".github/", "scripts/", "okf/")
+            (".githooks/", ".github/", "scripts/", "okf/", "images/")
         ):
             python_roots.append("cli/tests")
             if path.startswith("okf/"):
                 python_roots.append("packages/ge-okf/tests")
+            python_roots.extend(_suites_naming(path))
+        elif path.startswith("infra/"):
+            # These are the suites that read infra files; infra/litellm/*.py has no
+            # suite of its own, so the full gate adds nothing and `lint` covers it.
+            python_roots.extend(("packages/ge-core/tests", "cli/tests"))
         elif root := python_surface(path):
             python_roots.append(root)
         else:
@@ -350,24 +404,29 @@ def execute(
 
 
 def execute_gate(paths: list[str], *, full: bool = False) -> None:
+    _, _, unknown = touched_surfaces(paths)
+    unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
+    if unmapped_code and not full:
+        # Actions runs no tests now, so code outside every surface gets the full gate.
+        print(f"pre-push: unmapped code {unmapped_code!r}; running the full gate")
+        full = True
     if full:
         print(
             "pre-push: running the optional full gate (make contracts check)",
             flush=True,
         )
         run(["make", "contracts", "check"])
+        _run_shared_contracts()
         return
     targets, label = production_gate(paths)
     if targets:
         print(f"pre-push: running {label} (make {targets})", flush=True)
         run(["make", *targets.split()])
+        if "contracts" in targets.split():
+            _run_shared_contracts()
     roots, web, unknown = touched_surfaces(paths)
     if unknown:
-        print(
-            "pre-push: unmapped paths; complete behavioral coverage runs in CI: "
-            + repr(unknown),
-            flush=True,
-        )
+        print(f"pre-push: no test surface for {unknown!r}", flush=True)
     if roots or web:
         surfaces = ", ".join(roots + (["web"] if web else []))
         print(
