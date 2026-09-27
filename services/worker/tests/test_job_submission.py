@@ -1380,6 +1380,78 @@ async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
     assert job.status is RunStatus.CANCELLED
 
 
+async def test_a_gateway_key_replaced_after_admission_refuses_the_launch(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The route's price and model were certified for the admitted key; an edit
+    that swaps the key before launch must not run on that evidence."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-replaced-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="CheaperInference",
+        secret="ci-admitted-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="ci-replaced-test",
+    )
+    admitted_ref = credential.secret_ref
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        lease_token=uuid4(),
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=alias,
+            max_budget_usd=1.0,
+            secret_ref=lifecycle.secret_ref(job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            credential_secret_ref=admitted_ref,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-4.1-nano",
+            deployment_alias=alias,
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+    session.add(job)
+    await session.flush()
+    await replace_credential_secret(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret="ci-replacement-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
+        salt="ci-replaced-test",
+    )
+
+    with pytest.raises(CredentialUnusable, match="replaced after this run"):
+        await service._gateway_runtime(session, job)
+    assert lifecycle.prepared == []
+
+
 async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
     session, users, bundle_storage, tmp_path
 ) -> None:

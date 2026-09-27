@@ -1599,6 +1599,7 @@ async def resolve_gateway_api_key(
     *,
     credential_id: UUID,
     user_id: str,
+    admitted_secret_ref: str | None = None,
     now: datetime | None = None,
 ) -> SecretStr:
     """Resolve a gateway-only key (CheaperInference, DeepSeek, 460) for LiteLLM
@@ -1606,6 +1607,10 @@ async def resolve_gateway_api_key(
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
     )
+    if admitted_secret_ref is not None and credential.secret_ref != admitted_secret_ref:
+        raise CredentialUnusable(
+            "the gateway key was replaced after this run was admitted; resubmit it"
+        )
     moment = now or datetime.now(UTC)
     health = credential_health(credential, now=moment)
     if (

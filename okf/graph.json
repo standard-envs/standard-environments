@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T15:48:45.809593+00:00",
+    "extracted_at": "2026-09-27T17:12:44.428828+00:00",
     "root_path": ".",
     "node_count": 396,
     "edge_count": 939,
@@ -273,12 +273,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-23T23:00:00Z",
+      "timestamp": "2026-09-27T17:12:32Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bee4362e10991540bbe872d0e6444efdacafad7104ef1dd9ee30cde1bee443d4",
+        "sha256": "907024df4fcd0bf3a6bb09001555e23786d2c0c4eae6d52f1b2664f73c6abf04",
         "word_count": 884,
         "verified_count": 1
       }
@@ -299,13 +299,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-24T14:05:00Z",
+      "timestamp": "2026-09-27T17:12:32Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bfc34d338fdd3898fed7019dfdb9e3d2273e86531cce423334e424f02600b941",
-        "word_count": 1091,
+        "sha256": "fa46193ca7245d46d6f9d65646bfd548e74e5df3be83a3f1c37a662a5bea0e58",
+        "word_count": 1119,
         "verified_count": 1
       }
     },
@@ -724,13 +724,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-25T15:40:00Z",
+      "timestamp": "2026-09-27T17:11:40Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e885ec262cc9a9768b2ee49406cab55ca697126fda32c127c6d83ddfd94dfffa",
-        "word_count": 3285,
+        "sha256": "f6426e25c416e19cd99bcff90934e0a2f857a4dcea68b818486c49d8fc09b38a",
+        "word_count": 3336,
         "verified_count": 1
       }
     },
@@ -10568,7 +10568,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 150,
+        "line_number": 152,
         "raw_target": "../architectures/run-submission.md"
       }
     },
@@ -13528,7 +13528,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 390,
+        "line_number": 395,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13542,7 +13542,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 390,
+        "line_number": 395,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -13556,7 +13556,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 429,
+        "line_number": 434,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

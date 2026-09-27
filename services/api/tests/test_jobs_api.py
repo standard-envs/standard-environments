@@ -5651,6 +5651,53 @@ async def test_cheaperinference_active_replay_refreshes_an_expired_price_snapsho
     )
 
 
+async def test_cheaperinference_replay_after_a_key_edit_readmits_the_new_key(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The route records the key it was admitted on; a replay after an in-place
+    edit must not reuse that key's price and model evidence for the new one."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    catalog_calls: list[object] = []
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        catalog_calls=catalog_calls,
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {
+                "harness": "goose",
+                "provider_model_id": "cheaperinference/gpt-4.1-nano",
+            }
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    route = await session.get(JobGatewayRoute, UUID(first.json()["job_id"]))
+    assert route is not None
+    assert route.credential_secret_ref == credential.secret_ref
+    await replace_credential_secret(
+        session,
+        api_app.state.services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret="ci-replacement-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
+        salt="jobs-api-cheaperinference",
+    )
+    await session.flush()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 202, replay.text
+    assert len(catalog_calls) == 2
+
+
 async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(
     client, api_app, session, task, tmp_path
 ) -> None:

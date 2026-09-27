@@ -675,6 +675,7 @@ class JobService:
                     self._services.secrets,
                     credential_id=row.credential_id,
                     user_id=job.submitted_by,
+                    admitted_secret_ref=row.credential_secret_ref,
                 )
             activated = await lifecycle.prepare(
                 GatewayRouteRequest(

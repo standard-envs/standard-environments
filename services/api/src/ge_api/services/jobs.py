@@ -296,6 +296,7 @@ class PlatformGatewayIntent:
             secret_ref=self.lifecycle.secret_ref(job_id),
             funding_route=("byo_api_key" if self.credential_id else "platform"),
             credential_id=self.credential_id,
+            credential_secret_ref=self.credential_secret_ref,
             provider=self.provider,
             upstream_model=self.upstream_model,
             deployment_alias=self.deployment_alias,
@@ -578,6 +579,7 @@ async def _litellm_byok_intent(
         and replay_route.gateway_id == lifecycle.gateway_id
         and replay_route.provider is credential.provider
         and replay_route.credential_id == credential.credential_id
+        and replay_route.credential_secret_ref == credential.secret_ref
         and replay_route.upstream_model == upstream_model
         and replay_route.deployment_alias == replay_route.model
         and replay_route.protocol == proof.protocol.value
