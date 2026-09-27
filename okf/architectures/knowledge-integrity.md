@@ -8,12 +8,12 @@ covers:
   - "okf/coverage-policy.json"
   - ".github/workflows/ci.yml"
 tags: [okf, documentation, integrity]
-timestamp: "2026-09-27T13:51:32Z"
+timestamp: "2026-09-27T15:45:12Z"
 status: stable
 verified:
   by: "ci-review-gate"
-  at: "2026-09-27T13:51:32Z"
-  details: "PR 501 Devin round: make contracts runs the LiteLLM GCP terraform init and test the paused lint job ran; the CI audit no longer credits main pushes with complete runs; re-read against the ci.yml lint job and the Makefile. Earlier: PR 501 Codex round 3: run_touched_tests.py maps infra/ to packages/ge-core/tests and cli/tests, the suites that read infra files (run bucket, LiteLLM proxy, dependency policy); re-read against those tests. Earlier: PR 501 one-pass review (principal, 2026-09-27: repeated Opus reviews exhausted usage limits): the hook passes .review to review_receipt.py, which accepts any completed Opus 5.5 receipt whose head is an ancestor of the pushed SHA (git merge-base --is-ancestor) and not the merge base, against the push merge base; verdict, severity and findings checks removed. Re-read against the hook, review_receipt.py and CLAUDE.md Git rules 6-7; cli repo-tooling and ci-gate tests green; the branch's real receipts pass."
+  at: "2026-09-27T15:45:12Z"
+  details: "PR 501 Codex round 4: review_receipt.py also requires the reviewed head to descend from the merge base; run_touched_tests.py adds the suites whose tests name a changed scripts/ file and runs the shared hook Makefile contracts when the pushed tree Makefile differs; re-read against both scripts. Earlier: PR 501 Devin round: make contracts runs the LiteLLM GCP terraform init and test the paused lint job ran; the CI audit no longer credits main pushes with complete runs; re-read against the ci.yml lint job and the Makefile. Earlier: PR 501 Codex round 3: run_touched_tests.py maps infra/ to packages/ge-core/tests and cli/tests, the suites that read infra files (run bucket, LiteLLM proxy, dependency policy); re-read against those tests. Earlier: PR 501 one-pass review (principal, 2026-09-27: repeated Opus reviews exhausted usage limits): the hook passes .review to review_receipt.py, which accepts any completed Opus 5.5 receipt whose head is an ancestor of the pushed SHA (git merge-base --is-ancestor) and not the merge base, against the push merge base; verdict, severity and findings checks removed. Re-read against the hook, review_receipt.py and CLAUDE.md Git rules 6-7; cli repo-tooling and ci-gate tests green; the branch's real receipts pass."
   method: "PR 501 one-pass review: receipt paragraph rewritten. Earlier: PR 501 Codex round 2: receipt paragraph extended with severity, beside-hook classifier and OKF-note routing. Earlier: PR 501 Codex round: receipt paragraph extended. Earlier: Tests paused: ci.yml drops pull_request, gates plan and full-tests on workflow_dispatch, and adds a merged job on push to main so migrate-database.yml's workflow_run still sees CI succeed (its infra trust policy accepts only workflow_dispatch and workflow_run). .githooks/pre-push refuses a branch's first push unless scripts/review_receipt.py accepts its .review receipt (successful final result on claude-opus-5-5, scope.head_sha is the pushed commit, verdict not Not ready, no non-pre-existing P0-P2). Re-read against ci.yml, migrate-database.yml, infra/control-plane/dev/github_migrations.tf, the hook and scripts/review_receipt.py; cli repo-tooling and ci-gate tests 121 passed. Earlier: tests-paused: one paragraph at the top of the CI test audit section. Earlier: PR 484 round 1 (2026-09-23): shard weights now come from pytest collection (parametrized and class tests), partition count corrected to seven, test-suite audit counts corrected; cli ci-gate suite green. Earlier: ticket 483 (2026-09-23): the API suite is split into three shards balanced by test count (ci_test_paths.py, ci_test_plan.py api-3 row and derived shard_count, ci.yml reads the count from the matrix); CI test audit paragraph updated; cli ci-gate suite green. Earlier: source inspection, focused policy checks, and mocked Terraform tests"
   status: pass
 ---
@@ -106,14 +106,16 @@ success for the `workflow_run` that `migrate-database.yml` follows. The local
 pre-push gate is the test record meanwhile. It also refuses a branch's first
 push unless some `.review/*.json` passes `scripts/review_receipt.py`: the last
 result event succeeded on Opus 5.5, and its report names a full commit SHA that the
-push contains, other than the merge base, reviewed against that merge base with
-`origin/main`. The review runs once per branch, and its findings are fixed after it
+push contains and that is ahead of the merge base with `origin/main`, reviewed
+against that merge base. The review runs once per branch, and its findings are fixed after it
 without another pass, so neither the verdict nor the findings gate the push
 (CLAUDE.md Git rule 6). Tags are not checked. The hook runs the checker and
 `run_touched_tests.py` from its own `scripts/`, since `core.hooksPath` shares it
 across worktrees. OKF validation and the impact policy moved into `make contracts`,
 which every application gate runs; a push touching only `okf/*.md` notes runs
-`make contracts` alone, `infra/` runs the ge-core and cli suites that read those files, and unmapped code files select the full gate. What follows
+`make contracts` alone, `infra/` runs the ge-core and cli suites that read those files,
+a `scripts/` file also runs every suite whose tests name it, a pushed tree whose
+Makefile differs from the shared hook's also runs that Makefile's `contracts`, and unmapped code files select the full gate. What follows
 describes CI as it runs on dispatch.
 
 Before the pause, PR CI ran only touched owner suites using the complete PR diff;

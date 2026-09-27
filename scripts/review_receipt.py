@@ -59,9 +59,11 @@ def refusal(review_dir: Path, sha: str, base: str) -> str | None:
     reasons = []
     for receipt in receipts:
         head, why = reviewed_head(receipt, base)
-        if head is not None and _contains(sha, head):
+        if head is not None and _contains(sha, head) and _contains(head, base):
             return None
-        reasons.append(f"{receipt.name}: {why or f'{head} is not in this push'}")
+        if head is not None and not why:
+            why = f"{head} is not in this push or is not ahead of the merge base"
+        reasons.append(f"{receipt.name}: {why}")
     return "no review receipt covers this push (" + "; ".join(reasons) + ")"
 
 

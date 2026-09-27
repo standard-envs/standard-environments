@@ -24,6 +24,7 @@ WEB_SOURCE_TEST_SUFFIXES = (
 )
 ZERO_SHA = "0" * 40
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx"})
+SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 
 
 def test_kind(path: str) -> str | None:
@@ -216,6 +217,25 @@ def python_surface(path: str) -> str | None:
     return None
 
 
+def _suites_naming(stem: str) -> list[str]:
+    roots = [Path("cli/tests"), *sorted(Path().glob("*/*/tests"))]
+    return [
+        str(root)
+        for root in roots
+        if root.parts[0] in {"cli", "packages", "services"}
+        and any(stem in test.read_text(errors="ignore") for test in root.rglob("*.py"))
+    ]
+
+
+def _run_shared_contracts() -> None:
+    # An older pushed tree's Makefile lacks checks the shared hook's Makefile runs.
+    local = Path("Makefile")
+    if SHARED_MAKEFILE.is_file() and (
+        not local.is_file() or local.read_bytes() != SHARED_MAKEFILE.read_bytes()
+    ):
+        run(["make", "-f", str(SHARED_MAKEFILE), "contracts"])
+
+
 def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     python_roots: list[str] = []
     web = False
@@ -233,6 +253,8 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.append("cli/tests")
             if path.startswith("okf/"):
                 python_roots.append("packages/ge-okf/tests")
+            if path.startswith("scripts/"):
+                python_roots.extend(_suites_naming(Path(path).stem))
         elif path.startswith("infra/"):
             # These are the suites that read infra files; infra/litellm/*.py has no
             # suite of its own, so the full gate adds nothing and `lint` covers it.
@@ -375,11 +397,14 @@ def execute_gate(paths: list[str], *, full: bool = False) -> None:
             flush=True,
         )
         run(["make", "contracts", "check"])
+        _run_shared_contracts()
         return
     targets, label = production_gate(paths)
     if targets:
         print(f"pre-push: running {label} (make {targets})", flush=True)
         run(["make", *targets.split()])
+        if "contracts" in targets.split():
+            _run_shared_contracts()
     roots, web, unknown = touched_surfaces(paths)
     if unknown:
         print(f"pre-push: no test surface for {unknown!r}", flush=True)

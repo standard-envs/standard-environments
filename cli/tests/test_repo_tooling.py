@@ -246,6 +246,7 @@ def _hook_make_calls_for_change(
     review_receipt: Callable[[str, str], str] | None = _review_receipt,
     remote_ref: str = "refs/heads/topic",
     fix_after_review: bool = False,
+    base_file_text: dict[str, str] | None = None,
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -270,9 +271,11 @@ def _hook_make_calls_for_change(
         changed_file.parent.mkdir(parents=True, exist_ok=True)
         if relative_path not in append_paths:
             changed_file.write_text("VALUE = 1\n", encoding="utf-8")
-    for changed_file in (repo / path for path in extra_base_paths):
+    for path in extra_base_paths:
+        changed_file = repo / path
         changed_file.parent.mkdir(parents=True, exist_ok=True)
-        changed_file.write_text("VALUE = 1\n", encoding="utf-8")
+        text = (base_file_text or {}).get(path, "VALUE = 1\n")
+        changed_file.write_text(text, encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True)
     base = subprocess.check_output(
@@ -1164,6 +1167,106 @@ def test_pre_push_validates_okf_notes_without_the_test_suites(
     assert calls[0] == first_call
     assert "no application test surface" not in output
     assert not any("ge-okf/tests" in call or "cli/tests" in call for call in calls)
+
+
+def test_pre_push_runs_the_suites_that_name_a_changed_script(tmp_path: Path):
+    """A root script's behavioural tests live in its owner's suite, not cli/tests."""
+    parity = "services/worker/tests/test_verifier_parity.py"
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "scripts/build_verifier_image.py",
+        capture_all=True,
+        extra_base_paths=(parity,),
+        base_file_text={
+            parity: 'SCRIPT = ROOT / "scripts" / "build_verifier_image.py"\n'
+        },
+    )
+
+    assert "<cli/tests> <services/worker/tests>" in calls[-1]
+    assert "<packages/ge-core/tests>" not in calls[-1]
+
+
+def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
+    tmp_path: Path,
+):
+    """A branch cut before contracts gained the OKF checks still gets them from
+    the Makefile beside the shared hook."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    (tooling / "scripts").mkdir()
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    for script in ("run_touched_tests.py", "review_receipt.py"):
+        shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
+    (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "Makefile").write_text("contracts:\n\tuv lock --check\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=repo, check=True)
+    base = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+    subprocess.run(
+        ["git", "update-ref", "refs/remotes/origin/main", base], cwd=repo, check=True
+    )
+    (repo / "okf").mkdir()
+    (repo / "okf" / "note.md").write_text("# Note\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "note"], cwd=repo, check=True)
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "commands.log"
+    (bin_dir / "make").write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    (bin_dir / "make").chmod(0o755)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/old {head} refs/heads/old {base}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ
+        | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().splitlines() == [
+        "contracts",
+        f"-f {tooling / 'Makefile'} contracts",
+    ]
+
+
+def test_review_receipt_refuses_a_review_behind_the_merge_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale review of a commit main already had, then a rebase onto main,
+    covers none of the branch diff even though the push contains it."""
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    shas = []
+    for name in ("stale", "main", "branch"):
+        (tmp_path / name).write_text(name)
+        subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+        subprocess.run([*git, "commit", "-qm", name], cwd=tmp_path, check=True)
+        shas.append(
+            subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
+            ).strip()
+        )
+    stale, main, pushed = shas
+    review = tmp_path / ".review"
+    review.mkdir()
+    (review / "stale.json").write_text(_review_receipt(stale, main))
+    monkeypatch.chdir(tmp_path)
+
+    refused = _load_review_receipt().refusal(review, pushed, main)
+
+    assert refused is not None and "is not ahead of the merge base" in refused
 
 
 def _load_review_receipt():
