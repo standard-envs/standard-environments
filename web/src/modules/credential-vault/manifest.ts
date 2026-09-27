@@ -18,6 +18,9 @@ export const credentialVaultConfigSchema = z.object({
    *  wants. New controls default to the existing behaviour. */
   allowAdd: z.boolean().default(true),
   allowRevoke: z.boolean().default(true),
+  /** In-place rename and secret replacement. Off unless a layout asks for it,
+   *  like every control added after the panel shipped. */
+  allowEdit: z.boolean().default(false),
   /**
    * Narrows what the add form offers, so a deployment that has verified only
    * some providers' terms can offer only those without a code change (SPEC
@@ -46,6 +49,7 @@ export const credentialVaultManifest = defineModule({
     "credentials.add",
     "credentials.revoke",
     "credentials.setDefault",
+    "credentials.update",
   ],
   load: () => import("./module"),
 });

@@ -204,7 +204,12 @@ export const settingsLayout: LayoutConfig = {
         {
           instanceId: "settings-credentials",
           moduleId: "credential-vault",
-          config: { showTierNotice: true, allowAdd: true, allowRevoke: true },
+          config: {
+            showTierNotice: true,
+            allowAdd: true,
+            allowRevoke: true,
+            allowEdit: true,
+          },
         },
         {
           instanceId: "settings-endpoints",

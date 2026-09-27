@@ -4226,7 +4226,7 @@ def test_temporal_job_execution_migration_backfills_from_row_shape(
         "preflight_at": None,
     }
     try:
-        command.downgrade(config, "465a1b2c3d4e")
+        command.downgrade(config, "466a1b2c3d4e")
         with engine.begin() as connection:
             connection.execute(insert, {**base, "job_id": corpus, "status": "running"})
             connection.execute(
@@ -4365,7 +4365,7 @@ def test_temporal_job_execution_downgrade_restores_the_image_publish_hold(
                     ),
                     {"job_id": draft_held, "rev": revision_id, "digest": harbor_digest},
                 )
-            command.downgrade(config, "465a1b2c3d4e")
+            command.downgrade(config, "466a1b2c3d4e")
 
             with engine.connect() as connection:
                 rows = {
@@ -4409,7 +4409,7 @@ def test_temporal_job_execution_downgrade_refuses_a_hold_it_cannot_rebuild(
                 {"job_id": orphan},
             )
         with pytest.raises(RuntimeError, match="image publish"):
-            command.downgrade(config, "465a1b2c3d4e")
+            command.downgrade(config, "466a1b2c3d4e")
     finally:
         command.upgrade(config, "head")
         with engine.begin() as connection:
@@ -4454,7 +4454,7 @@ def test_temporal_job_execution_downgrade_returns_admitted_reservations_to_lease
                     "owner": None,
                 },
             )
-        command.downgrade(config, "465a1b2c3d4e")
+        command.downgrade(config, "466a1b2c3d4e")
 
         with engine.connect() as connection:
             leases = {

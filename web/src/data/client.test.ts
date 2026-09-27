@@ -2694,6 +2694,78 @@ describe("credentials", () => {
     );
   });
 
+  it("edits a credential in place with only the fields given", async () => {
+    const secret = "sk-or-v1-a-replacement-not-a-real-secret";
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(credentialWire({ label: "rotated" })), {
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const credential = await client.updateCredential(
+      "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      { label: "rotated", secret },
+    );
+
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      apiUrl("/settings/credentials/d13b3791-bba3-4ba8-a328-ad21f0696510"),
+    );
+    expect(init).toMatchObject({
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+    });
+    expect(JSON.parse(init.body as string)).toEqual({ label: "rotated", secret });
+    expect(credential.label).toBe("rotated");
+    expect(JSON.stringify(credential)).not.toContain(secret);
+  });
+
+  it("sends a label-only edit without a secret key", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify(credentialWire()), { status: 200 }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    await client.updateCredential("d13b3791-bba3-4ba8-a328-ad21f0696510", {
+      label: "renamed",
+    });
+
+    const [, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ label: "renamed" });
+  });
+
+  it("surfaces the server's refusal of an edit verbatim", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ detail: "CheaperInference rejected this API key" }),
+          { status: 422 },
+        ),
+      ),
+    );
+
+    await expect(
+      client.updateCredential("d13b3791-bba3-4ba8-a328-ad21f0696510", {
+        secret: "ci-key-the-provider-rejects",
+      }),
+    ).rejects.toThrow("CheaperInference rejected this API key");
+  });
+
+  it("refuses a short replacement secret before any request", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(
+      client.updateCredential("d13b3791-bba3-4ba8-a328-ad21f0696510", {
+        secret: "1",
+      }),
+    ).rejects.toThrow(/artifact scrubber/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("exposes no function that could return a secret", async () => {
     const names = Object.keys(await freshClient()).filter((name) =>
       /credential/i.test(name),
@@ -2716,6 +2788,7 @@ describe("credentials", () => {
       "fetchCredentials",
       "revokeCredential",
       "setDefaultCredential",
+      "updateCredential",
     ]);
   });
 });

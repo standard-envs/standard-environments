@@ -339,7 +339,7 @@ Cutover is one stop-and-adopt with no period where both engines run.
    ```
 
 Rollback:
-1. Stop the new worker; `alembic downgrade 465a1b2c3d4e`.
+1. Stop the new worker; `alembic downgrade 466a1b2c3d4e`.
 2. `temporal workflow terminate --query "ExecutionStatus='Running'"` and pause
    every Schedule (`temporal schedule toggle --pause`).
 3. Start the old worker. The downgrade already returned reservations that were

@@ -4,8 +4,9 @@ credential reach the live platform catalog through the one fetch path."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -298,3 +299,47 @@ def test_every_catalog_bounds_prices_with_the_one_port_quantizer() -> None:
     assert bound_price(quoted) == expected
     assert _rate(str(quoted)) == expected
     assert _per_token(str(quoted * 1_000_000)) == expected
+
+
+class _Always429Transport(_RecordingTransport):
+    async def get(self, url, **kwargs):
+        self.calls.append({"url": url, **kwargs})
+        return HttpResponse(status_code=429, headers={"retry-after": "30"}, body=b"")
+
+
+async def test_expired_retry_deadlines_do_not_pile_up_across_rotations() -> None:
+    """Each edited key is a new cache key; a 429 on each must not leave a
+    deadline behind forever once its window has passed."""
+    now = [datetime(2026, 9, 8, 12, tzinfo=UTC)]
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        transport=_Always429Transport(b""),
+        resolver=_Resolver(),
+        base_url="https://openrouter.example/api/v1",
+        clock=lambda: now[0],
+    )
+    credential = _credential()
+    for rotation in range(5):
+        rotated = dataclasses.replace(
+            credential, secret_ref=f"vault/rotation-{rotation}"
+        )
+        await gateway.list_models(rotated, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+        now[0] += timedelta(seconds=60)
+
+    assert len(gateway._retry_at) == 1
+
+
+async def test_a_replaced_secret_misses_the_credentials_cached_catalog() -> None:
+    """Editing a credential's key keeps its id; the cache must follow the ref."""
+    transport = _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes())
+    store = _SecretStore()
+    gateway = _gateway(transport, secret_store=store)
+    old = _credential()
+    new = dataclasses.replace(old, secret_ref="vault/replaced")
+
+    await gateway.list_models(old, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await gateway.list_models(new, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await gateway.list_models(new, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert len(transport.calls) == 2
+    assert store.gets == ["vault/ref", "vault/replaced"]

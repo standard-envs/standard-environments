@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -104,6 +104,7 @@ function renderVault(
   const add = actions["credentials.add"] ?? vi.fn(async () => {});
   const revoke = actions["credentials.revoke"] ?? vi.fn(async () => {});
   const setDefault = actions["credentials.setDefault"] ?? vi.fn(async () => {});
+  const update = actions["credentials.update"] ?? vi.fn(async () => {});
   const result = render(
     <CredentialVault
       instanceId="cv"
@@ -113,11 +114,12 @@ function renderVault(
         "credentials.add": add,
         "credentials.revoke": revoke,
         "credentials.setDefault": setDefault,
+        "credentials.update": update,
       }}
       capabilities={CAPS}
     />,
   );
-  return { ...result, add, revoke, setDefault };
+  return { ...result, add, revoke, setDefault, update };
 }
 
 describe("what the vault shows", () => {
@@ -297,6 +299,19 @@ describe("adding a credential", () => {
       label: "Anthropic",
       secret: "sk-ant-oat01-abcdefgh",
     });
+  });
+
+  it("caps a new credential's label at the server's 120 characters", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    renderVault([], {}, { "credentials.add": add });
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+    await user.type(screen.getByPlaceholderText("work subscription"), "y".repeat(130));
+    await user.type(screen.getByLabelText("credential secret"), "sk-ant-oat01-abcdefgh");
+    await user.click(screen.getByRole("button", { name: /Store credential/ }));
+
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ label: "y".repeat(120) }));
   });
 
   it("defaults the kind to OAuth, which is the primary path (R24)", async () => {
@@ -698,6 +713,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.add": vi.fn(async () => {}),
         "credentials.revoke": vi.fn(async () => {}),
         "credentials.setDefault": vi.fn(async () => {}),
+        "credentials.update": vi.fn(async () => {}),
       },
       capabilities: CAPS,
     };
@@ -752,6 +768,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.add": add,
         "credentials.revoke": vi.fn(async () => {}),
         "credentials.setDefault": vi.fn(async () => {}),
+        "credentials.update": vi.fn(async () => {}),
       },
       capabilities: CAPS,
     };
@@ -809,5 +826,356 @@ describe("a roster that arrives after the form is open", () => {
     await user.selectOptions(screen.getByLabelText("provider"), "openrouter");
 
     expect(screen.getByLabelText("kind")).toHaveValue("api_key");
+  });
+});
+
+describe("editing a credential", () => {
+  it("offers no Edit until a host turns it on", () => {
+    renderVault([credential()]);
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  });
+
+  it("offers Edit on live rows and never on a revoked one", async () => {
+    const user = userEvent.setup();
+    renderVault(
+      [
+        credential({ id: "live", label: "live key" }),
+        credential({
+          id: "dead",
+          label: "old key",
+          health: "revoked",
+          usable: false,
+          revokedAt: "2026-08-01T12:00:00Z",
+        }),
+      ],
+      { allowEdit: true },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Show revoked (1)" }));
+
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
+  });
+
+  it("prefills the label and sends only a changed label", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault([credential({ label: "a key" })], { allowEdit: true }, {
+      "credentials.update": update,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const label = screen.getByLabelText("credential label");
+    expect(label).toHaveValue("a key");
+    await user.clear(label);
+    await user.type(label, "work router");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { label: "work router" });
+    expect(screen.queryByLabelText("credential label")).not.toBeInTheDocument();
+  });
+
+  it("leaves an untouched label alone on a secret-only edit", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    const secret = "sk-or-v1-a-replacement-not-a-real-one";
+    renderVault([credential({ label: " padded by the API " })], { allowEdit: true }, {
+      "credentials.update": update,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("replacement secret"), secret);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { secret });
+  });
+
+  it("caps the label at the server's 120 characters", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault([credential({ label: "a key" })], { allowEdit: true }, {
+      "credentials.update": update,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const label = screen.getByLabelText("credential label");
+    await user.clear(label);
+    await user.type(label, "x".repeat(130));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { label: "x".repeat(120) });
+  });
+
+  it("sends a pasted replacement and holds it nowhere once sent", async () => {
+    const user = userEvent.setup();
+    const secret = "sk-or-v1-a-replacement-not-a-real-one";
+    let resolve: () => void = () => {};
+    const update = vi.fn(
+      () => new Promise<void>((done) => {
+        resolve = done;
+      }),
+    );
+    renderVault([credential()], { allowEdit: true }, { "credentials.update": update });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("replacement secret"), secret);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { secret });
+    // Cleared before the request resolves, as the add form does.
+    expect(screen.getByLabelText("replacement secret")).toHaveValue("");
+    resolve();
+  });
+
+  it("reads a fresh auth.json into the replacement for a file-based subscription", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+          health: "expiring_soon",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const contents = '{"tokens":{"access_token":"a-fresh-codex-token"}}';
+    await user.upload(
+      screen.getByLabelText("replacement file"),
+      new File([contents], "auth.json", { type: "application/json" }),
+    );
+    expect(await screen.findByText("auth.json loaded")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { secret: contents });
+  });
+
+  it("holds Save until a selected replacement file has been read", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const file = new File(["{}"], "auth.json", { type: "application/json" });
+    file.text = () => new Promise<string>(() => {});
+    await user.upload(screen.getByLabelText("replacement file"), file);
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("keeps the latest selected file when an earlier read finishes last", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    let finishWrong: (text: string) => void = () => {};
+    const wrong = new File(["x"], "wrong.json", { type: "application/json" });
+    wrong.text = () => new Promise<string>((done) => (finishWrong = done));
+    const right = '{"tokens":{"access_token":"the-file-meant-to-be-sent"}}';
+    await user.upload(screen.getByLabelText("replacement file"), wrong);
+    await user.upload(
+      screen.getByLabelText("replacement file"),
+      new File([right], "auth.json", { type: "application/json" }),
+    );
+    expect(await screen.findByText("auth.json loaded")).toBeInTheDocument();
+    await act(async () => finishWrong('{"tokens":{"access_token":"stale-read"}}'));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { secret: right });
+  });
+
+  it("drops a loaded file when the next selected file cannot be read", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const first = '{"tokens":{"access_token":"the-file-replaced-by-the-next"}}';
+    await user.upload(
+      screen.getByLabelText("replacement file"),
+      new File([first], "old.json", { type: "application/json" }),
+    );
+    expect(await screen.findByText("old.json loaded")).toBeInTheDocument();
+    const broken = new File(["x"], "new.json", { type: "application/json" });
+    broken.text = () => Promise.reject(new Error("unreadable"));
+    await user.upload(screen.getByLabelText("replacement file"), broken);
+    expect(await screen.findByText("Could not read new.json.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalledWith("cred", { secret: first });
+  });
+
+  it("keeps a pasted secret over a file read that finishes after it", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    let finishFile: (text: string) => void = () => {};
+    const file = new File(["x"], "auth.json", { type: "application/json" });
+    file.text = () => new Promise<string>((done) => (finishFile = done));
+    await user.upload(screen.getByLabelText("replacement file"), file);
+    const pasted = '{"tokens":{"access_token":"the-pasted-bundle"}}';
+    await user.click(screen.getByLabelText("replacement secret"));
+    await user.paste(pasted);
+    await act(async () => finishFile('{"tokens":{"access_token":"stale-file"}}'));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).toHaveBeenCalledWith("cred", { secret: pasted });
+  });
+
+  it("keeps the row's Close disabled until a save settles", async () => {
+    const user = userEvent.setup();
+    let refuse: (error: Error) => void = () => {};
+    const update = vi.fn(
+      () => new Promise<void>((_, fail) => (refuse = fail)),
+    );
+    renderVault([credential({ label: "a key" })], { allowEdit: true }, {
+      "credentials.update": update,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const label = screen.getByLabelText("credential label");
+    await user.clear(label);
+    await user.type(label, "renamed");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+    await act(async () => refuse(new Error("the server refused it")));
+    expect(screen.getByText("the server refused it")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+  });
+
+  it("reports an empty selected file instead of closing as if saved", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault(
+      [
+        credential({
+          provider: "openai",
+          kind: "oauth_subscription",
+          credentialSource: "byo_oauth",
+          hint: "auth.json",
+        }),
+      ],
+      { allowEdit: true },
+      { "credentials.update": update },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.upload(
+      screen.getByLabelText("replacement file"),
+      new File([""], "auth.json", { type: "application/json" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(screen.getByText("auth.json is empty.")).toBeInTheDocument();
+    expect(screen.getByLabelText("replacement file")).toBeInTheDocument();
+  });
+
+  it("closes without a request when nothing changed", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault([credential()], { allowEdit: true }, { "credentials.update": update });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("credential label")).not.toBeInTheDocument();
+  });
+
+  it("keeps the form open with the server's refusal, the typed secret redacted", async () => {
+    const user = userEvent.setup();
+    const secret = "sk-or-v1-canary-replacement";
+    const update = vi.fn(async () => {
+      throw new Error(`OpenRouter rejected ${secret}`);
+    });
+    renderVault([credential()], { allowEdit: true }, { "credentials.update": update });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("replacement secret"), secret);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("OpenRouter rejected [redacted]");
+    expect(alert.textContent).not.toContain(secret);
+    expect(screen.getByLabelText("credential label")).toBeInTheDocument();
+  });
+
+  it("refuses a short replacement before it travels", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault([credential()], { allowEdit: true }, { "credentials.update": update });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("replacement secret"), "1");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `${MIN_CREDENTIAL_LENGTH} characters`,
+    );
+  });
+
+  it("shows the provider and kind without letting them change", async () => {
+    const user = userEvent.setup();
+    renderVault([credential()], { allowEdit: true });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 });

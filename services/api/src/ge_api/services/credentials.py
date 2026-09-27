@@ -124,6 +124,7 @@ __all__ = [
     "register_credential",
     "validate_credential_material",
     "rename_credential",
+    "replace_credential_secret",
     "set_default_credential",
     "resolve_for_run",
     "revoke_credential",
@@ -200,17 +201,20 @@ async def reject_duplicate_credential(
     provider: CredentialProvider,
     secret: str,
     salt: str,
+    excluding: UUID | None = None,
 ) -> str:
-    """Return the fingerprint, refusing an already-active identical secret."""
+    """Return the fingerprint, refusing an already-active identical secret held
+    by any row but `excluding` (the credential being edited)."""
     printed = fingerprint(secret, salt=salt)
-    existing = await session.scalar(
-        sa.select(UserCredential).where(
-            UserCredential.user_id == user_id,
-            UserCredential.provider == provider,
-            UserCredential.fingerprint == printed,
-            UserCredential.revoked_at.is_(None),
-        )
+    query = sa.select(UserCredential).where(
+        UserCredential.user_id == user_id,
+        UserCredential.provider == provider,
+        UserCredential.fingerprint == printed,
+        UserCredential.revoked_at.is_(None),
     )
+    if excluding is not None:
+        query = query.where(UserCredential.credential_id != excluding)
+    existing = await session.scalar(query)
     if existing is not None:
         raise CredentialConflict(
             f"this {provider.value} credential is already registered as "
@@ -522,6 +526,11 @@ async def _stored_token_expiry(
         blob = await store.get(credential.secret_ref)
     except SecretNotFound:
         return None
+    return _token_expiry(blob)
+
+
+def _token_expiry(blob: str) -> datetime | None:
+    """The access token's expiry inside a Codex auth.json, or None."""
     try:
         tokens = json.loads(blob).get("tokens")
     except (ValueError, AttributeError):
@@ -1136,6 +1145,28 @@ async def resolve_job_credentials(
     return resolved_by_role
 
 
+def _reject_inadmissible_secret(
+    provider: CredentialProvider, kind: CredentialKind, secret: str
+) -> None:
+    """The material checks registration and replacement share, before any lock."""
+    # First, because this refusal protects the artifacts of every future run
+    # rather than this user's account. Raises `CredentialTooShort`.
+    require_credential_shape(secret)
+
+    # Then the one provider whose wrong credential fails *silently*. Every
+    # other mismatch surfaces as an auth error from the provider; `agy` falls
+    # through to interactive browser sign-in and waits out the trial timeout
+    # with nothing in the failure pointing at the credential. Registration is
+    # where a person is present to read the reason.
+    # A pair whose path was measured absent can only ever fail, so it is
+    # refused here rather than stored to report `unsupported` forever. Merely
+    # unresearched pairs are untouched -- SPEC 5.3c stores those deliberately.
+    reject_kind_without_a_path(provider, kind)
+
+    if provider is CredentialProvider.ANTIGRAVITY:
+        reject_wrong_antigravity_token(secret)
+
+
 async def register_credential(
     session: AsyncSession,
     store: SecretStore,
@@ -1169,23 +1200,7 @@ async def register_credential(
     raises `CredentialLimitExceeded`.
     """
     label = label or provider_display_name(provider)
-
-    # First, because this refusal protects the artifacts of every future run
-    # rather than this user's account. Raises `CredentialTooShort`.
-    require_credential_shape(secret)
-
-    # Then the one provider whose wrong credential fails *silently*. Every
-    # other mismatch surfaces as an auth error from the provider; `agy` falls
-    # through to interactive browser sign-in and waits out the trial timeout
-    # with nothing in the failure pointing at the credential. Registration is
-    # where a person is present to read the reason.
-    # A pair whose path was measured absent can only ever fail, so it is
-    # refused here rather than stored to report `unsupported` forever. Merely
-    # unresearched pairs are untouched -- SPEC 5.3c stores those deliberately.
-    reject_kind_without_a_path(provider, kind)
-
-    if provider is CredentialProvider.ANTIGRAVITY:
-        reject_wrong_antigravity_token(secret)
+    _reject_inadmissible_secret(provider, kind, secret)
 
     await lock_secret_registry(session)
     printed = await reject_duplicate_credential(
@@ -1291,20 +1306,81 @@ async def rename_credential(
     user_id: str,
     label: str,
 ) -> UserCredential:
-    """Change this credential's display name. Name only, never material.
-
-    Ownership is the same check as every other operation here -- `user_id`
-    equality, admin not implied, see `CredentialForbidden`'s docstring. There
-    is nothing else to touch: `label` is the one column a caller ever has
-    reason to edit after registration, since the secret itself is one-way by
-    design (`register` -> `revoke`, never `update`).
-    """
+    """Change this credential's display name; material changes go through
+    `replace_credential_secret`. Owner only, admin not implied."""
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
     credential.label = label
     await session.flush()
     return credential
+
+
+async def replace_credential_secret(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    secret: str,
+    salt: str,
+) -> tuple[UserCredential, str | None]:
+    """Swap this credential's material in place behind registration's checks.
+
+    Returns the replaced ref, for the caller to delete once this commits."""
+    # Ownership before locks, then the refresh publish's own lock order.
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    # As revoke does: a submission under this lock admits the old key or the new.
+    await lock_credential_admission_scope(session, credential_id=credential_id)
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"ge:credential-refresh:{credential_id}"},
+    )
+    # Registry before row cannot deadlock a launch: the worker commits its
+    # last_used_at row lock after building the spec, before its redaction capture
+    # takes this registry lock, so no launch waits here while holding the row.
+    await lock_secret_registry(session)
+    credential = await _read_credential_for_update(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    await session.refresh(credential)
+    if credential.revoked_at is not None:
+        # A conflict, so a revoke racing the edit answers the router's own 409.
+        raise CredentialConflict(unusable_reason(credential, CredentialHealth.REVOKED))
+    _reject_inadmissible_secret(credential.provider, credential.kind, secret)
+    printed = await reject_duplicate_credential(
+        session,
+        user_id=user_id,
+        provider=credential.provider,
+        secret=secret,
+        salt=salt,
+        excluding=credential_id,
+    )
+    # Still a no-op after a platform refresh moved the blob: the original upload's
+    # refresh token was rotated away (oauth_refresh.py), so writing it back would
+    # swap a live login for a spent one.
+    if printed == credential.fingerprint:
+        return credential, None
+
+    replaced = credential.secret_ref
+    ref = await store.put(secret)
+    credential.secret_ref = ref
+    credential.fingerprint = printed
+    credential.hint = hint(secret)
+    credential.expires_at = (
+        _token_expiry(secret)
+        if (credential.provider, credential.kind) in REFRESHABLE
+        else None
+    )
+    try:
+        await session.flush()
+    except BaseException:
+        # Same guard as `register_credential`: no material without its row.
+        await store.delete(ref)
+        raise
+    return credential, replaced
 
 
 async def set_default_credential(
@@ -1447,6 +1523,9 @@ def unusable_reason(credential: UserCredential, health: CredentialHealth) -> str
     return f"credential {credential.label!r} is not usable ({health.value})"
 
 
+_REPLACEMENT_FOLLOWS = 3
+
+
 async def resolve_for_run(
     session: AsyncSession,
     store: SecretStore,
@@ -1481,13 +1560,30 @@ async def resolve_for_run(
     if health not in RUNNABLE_HEALTH:
         raise CredentialUnusable(unusable_reason(credential, health))
 
-    try:
+    secret: str | None = None
+    # A readable blob is the key this launch read the row for; an edit committing
+    # after that read is ordered after the launch, as a re-check could be too.
+    with contextlib.suppress(SecretNotFound):
         secret = await store.get(credential.secret_ref)
-    except SecretNotFound as exc:
+    # An edit deletes the blob it replaced once it commits; follow the row until
+    # its ref holds still, gating each replacement as a later launch would.
+    for _ in range(_REPLACEMENT_FOLLOWS):
+        if secret is not None:
+            break
+        read_ref = credential.secret_ref
+        await session.refresh(credential)
+        if credential.secret_ref == read_ref:
+            break
+        health = credential_health(credential, now=moment)
+        if health not in RUNNABLE_HEALTH:
+            raise CredentialUnusable(unusable_reason(credential, health))
+        with contextlib.suppress(SecretNotFound):
+            secret = await store.get(credential.secret_ref)
+    if secret is None:
         raise CredentialUnusable(
             f"credential {credential.label!r} has no material behind its "
             "reference; re-register it"
-        ) from exc
+        )
 
     try:
         material = env_for(credential.provider, credential.kind, secret)
@@ -1505,6 +1601,7 @@ async def resolve_gateway_api_key(
     *,
     credential_id: UUID,
     user_id: str,
+    admitted_secret_ref: str | None = None,
     now: datetime | None = None,
 ) -> SecretStr:
     """Resolve a gateway-only key (CheaperInference, DeepSeek, 460) for LiteLLM
@@ -1512,6 +1609,10 @@ async def resolve_gateway_api_key(
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
     )
+    if admitted_secret_ref is not None and credential.secret_ref != admitted_secret_ref:
+        raise CredentialUnusable(
+            "the gateway key was replaced after this run was admitted; resubmit it"
+        )
     moment = now or datetime.now(UTC)
     health = credential_health(credential, now=moment)
     if (

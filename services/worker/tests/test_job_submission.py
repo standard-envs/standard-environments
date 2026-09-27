@@ -81,7 +81,7 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import claim, drive
+from ge_worker.testing import claim, drive, run_id_for
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
@@ -1520,6 +1520,77 @@ async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
     assert len(lifecycle.released) == 1
     assert runner.submissions == []
     assert job.status is RunStatus.CANCELLED
+
+
+async def test_a_gateway_key_replaced_after_admission_refuses_the_launch(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The route's price and model were certified for the admitted key; an edit
+    that swaps the key before launch must not run on that evidence."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-replaced-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="CheaperInference",
+        secret="ci-admitted-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="ci-replaced-test",
+    )
+    admitted_ref = credential.secret_ref
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        workflow_run_id=run_id_for(job_id),
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=alias,
+            max_budget_usd=1.0,
+            secret_ref=lifecycle.secret_ref(job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            credential_secret_ref=admitted_ref,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-4.1-nano",
+            deployment_alias=alias,
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+    session.add(job)
+    await session.flush()
+    await replace_credential_secret(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret="ci-replacement-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
+        salt="ci-replaced-test",
+    )
+
+    with pytest.raises(CredentialUnusable, match="replaced after this run"):
+        await service._gateway_runtime(session, job)
+    assert lifecycle.prepared == []
 
 
 async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
@@ -5566,3 +5637,220 @@ async def test_inherited_context_revocation_survives_deleted_source_evidence(
         await load_job_log_redaction_materials(
             session, service._services.secrets, target.job_id
         )
+
+
+async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An in-place credential edit swaps the blob mid-run; the worker must still
+    mask the key the run was launched with, which the job's capture recorded."""
+    from ge_api.db.tables import JobCredential
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "replace-scrub-data",
+        storage=bundle_storage,
+    )
+    # Shapeless on purpose: a vendor-prefixed key is masked by shape anyway.
+    injected = "Inj3ctdKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    replacement = "R3plac3Kq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="rotated mid-run",
+        secret=injected,
+        salt="replace-scrub-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        job.job_id,
+        [injected],
+        credential_ids=(credential.credential_id,),
+    )
+
+    await replace_credential_secret(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret=replacement,
+        salt="replace-scrub-test",
+    )
+    _, terminal_scrub, _ = await service._credential_provenance(session, job)
+    preview_scrub = await service._live_preview_scrubber(session, job)
+
+    assert preview_scrub is not None
+    for scrub in (terminal_scrub, preview_scrub):
+        masked = scrub(f"agent printed {injected} then {replacement}")
+        assert injected not in masked
+        assert replacement not in masked
+
+
+async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_ingest(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """After an in-place edit the capture is the only copy of the launch key; if it
+    cannot be read, the preview is skipped and terminal ingest fails closed."""
+    from ge_api.db.tables import JobCredential, JobLogRedactionContext
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUnavailable,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "unreadable-capture-data",
+        storage=bundle_storage,
+    )
+    injected = "Unr3adKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="edited with a lost capture",
+        secret=injected,
+        salt="unreadable-capture-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        job.job_id,
+        [injected],
+        credential_ids=(credential.credential_id,),
+    )
+    capture_ref = await session.scalar(
+        sa.select(JobLogRedactionContext.secret_ref).where(
+            JobLogRedactionContext.job_id == job.job_id
+        )
+    )
+    assert capture_ref is not None
+    await service._services.secrets.delete(capture_ref)
+    await replace_credential_secret(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret="R3plac3dKq8Wm2pZx7Vb4Tn8rLp9Hy",
+        salt="unreadable-capture-test",
+    )
+
+    with pytest.raises(JobLogRedactionUnavailable):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        )
+    assert await service._live_preview_scrubber(session, job) is None
+    # Terminal ingest raises into its retry path rather than scrub for the new key.
+    with pytest.raises(JobLogRedactionUnavailable):
+        await service._credential_provenance(session, job)
+
+
+async def test_an_uncertified_capture_skips_the_live_preview(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Revoking erases the launch capture; a preview is best-effort, so it is
+    skipped rather than published through a scrubber missing those values."""
+    from ge_api.db.tables import JobCredential
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "uncertified-capture-data",
+        storage=bundle_storage,
+    )
+    injected = "Unc3rtKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="revoked mid-run",
+        secret=injected,
+        salt="uncertified-capture-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        job.job_id,
+        [injected],
+        credential_ids=(credential.credential_id,),
+    )
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_materials,
+    )
+
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        )
+    assert await service._live_preview_scrubber(session, job) is None
+    # The terminal path keeps its pre-capture behaviour: the uncertified capture
+    # adds nothing, and the scrubber still builds from what the vault holds.
+    _, terminal_scrub, _ = await service._credential_provenance(session, job)
+    assert "[redacted" in terminal_scrub("key sk-ant-api03-" + "Zq7Wm2p" * 8)
