@@ -825,19 +825,26 @@ export function useWorkspace(
     },
     enabled: Boolean(taskId),
   });
+  const liveTranscript = useLiveTranscript(trialId, devUserId);
+  // A live reference has no recorded row until its terminal event names the ingested trial.
+  const recordedTrialId = liveReference ? liveTranscript.recordedTrialId : trialId;
   const transcript = useQuery({
-    queryKey: queryKeys.transcript(trialId ?? "", devUserId),
+    queryKey: queryKeys.transcript(recordedTrialId ?? "", devUserId),
     queryFn: async () => {
-      const recorded = await api.fetchTranscript(trialId as string, devUserId);
+      const recorded = await api.fetchTranscript(recordedTrialId as string, devUserId);
       // `fetchTranscript` returns authoritative run metadata with an empty
       // timeline: the trials API promotes rewards, never ATIF steps. The
       // recorded trajectory does exist — sealed in the trial directory — so an
       // ingested trial shows its trajectory whether or not it ever graded,
       // which is the principal's round-2 requirement verbatim.
-      if (recorded.steps.length > 0 || !devUserId || !api.isApiTrialId(trialId as string)) {
+      if (
+        recorded.steps.length > 0 ||
+        !devUserId ||
+        !api.isApiTrialId(recordedTrialId as string)
+      ) {
         return recorded;
       }
-      const source = await fetchRecordedTrajectory(trialId as string);
+      const source = await fetchRecordedTrajectory(recordedTrialId as string);
       if (source === null) return recorded;
       if (source.kind === "truncated") return truncatedTranscript(recorded, source);
       const projected = transcriptFromAtif(
@@ -855,9 +862,8 @@ export function useWorkspace(
         ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}),
       };
     },
-    enabled: Boolean(trialId) && !liveReference,
+    enabled: Boolean(recordedTrialId),
   });
-  const liveTranscript = useLiveTranscript(trialId, devUserId);
   const grade = useQuery({
     queryKey: queryKeys.grade(trialId ?? "", devUserId),
     queryFn: () => api.fetchGrade(trialId as string, devUserId),
@@ -993,7 +999,8 @@ export function useWorkspace(
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
         trials: trials.data,
         transcript: withTranscriptContext(
-          liveTranscript.transcript ?? transcript.data,
+          withRecordedVersion(liveTranscript.transcript, transcript.data) ??
+            transcript.data,
           context,
         ),
         grade: grade.data,
@@ -1091,7 +1098,10 @@ export function useWorkspace(
 
   /* Only the task load is page-fatal (with identity: the preview-workspace
      query); every other resource renders its own absence. */
-  const gatingQueries = queries.filter((q) => q !== trials);
+  const gatingQueries = queries.filter(
+    // A live reference's stream gates loading; its recorded lookup only adds versions.
+    (q) => q !== trials && !(liveReference && q === transcript),
+  );
   return {
     /* Runs column is auxiliary for loading too — a slow fetch must not
        block first paint (Devin, PR 101). */
@@ -1122,6 +1132,8 @@ interface LiveTranscriptResult {
   readonly transcript?: Transcript;
   readonly error: Error | null;
   readonly isPending: boolean;
+  /** The ingested trial a terminal event named, where the recorded row lives. */
+  readonly recordedTrialId?: string;
 }
 
 interface LiveTranscriptSnapshot extends LiveTranscriptResult {
@@ -1130,6 +1142,20 @@ interface LiveTranscriptSnapshot extends LiveTranscriptResult {
 
 const LIVE_STEP_PREVIEW_BYTES = 16 * 1024;
 const livePreviewEncoder = new TextEncoder();
+
+/** A streamed transcript carries no version fields; keep the recorded ones. */
+function withRecordedVersion(
+  live: Transcript | undefined,
+  recorded: Transcript | undefined,
+): Transcript | undefined {
+  if (!live || !recorded) return live;
+  return {
+    ...live,
+    agentVersion: recorded.agentVersion,
+    reportedAgentVersion: recorded.reportedAgentVersion,
+    agentVersionCheck: recorded.agentVersionCheck,
+  };
+}
 
 /** Keep streaming mechanics in the host; modules still receive Transcript. */
 export function useLiveTranscript(
@@ -1155,10 +1181,13 @@ export function useLiveTranscript(
     let latest: Transcript | undefined;
     let retry = 0;
     let previewTimer: ReturnType<typeof setTimeout> | undefined;
+    let recordedTrialId: string | undefined;
 
     const publish = (transcript: Transcript) => {
       latest = transcript;
-      if (active) setSnapshot({ key, transcript, error: null, isPending: false });
+      if (active) {
+        setSnapshot({ key, transcript, error: null, isPending: false, recordedTrialId });
+      }
     };
     const publishPreview = () => {
       previewTimer = undefined;
@@ -1210,6 +1239,8 @@ export function useLiveTranscript(
       terminal = true;
       retry = 0;
       if (previewTimer !== undefined) clearTimeout(previewTimer);
+      const ingested = "trial_id" in event.data ? event.data.trial_id : undefined;
+      if (ingested && !isLiveTrialReference(ingested)) recordedTrialId = ingested;
       if (
         (event.type === "complete" ||
           event.type === "failed" ||

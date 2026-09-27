@@ -168,6 +168,16 @@ class Trial(Base):
             name="cost_measurement_source_shape",
         ),
         sa.CheckConstraint(
+            "reported_agent_version IS NULL "
+            "OR length(reported_agent_version) BETWEEN 1 AND 64",
+            name="reported_agent_version_bounded",
+        ),
+        sa.CheckConstraint(
+            "agent_version_check IS NULL "
+            "OR agent_version_check IN ('match', 'mismatch', 'unverified')",
+            name="agent_version_check",
+        ),
+        sa.CheckConstraint(
             "(evaluation_config IS NULL) = (evaluation_config_digest IS NULL)",
             name="evaluation_config_complete",
         ),
@@ -228,6 +238,10 @@ class Trial(Base):
     #: The CLI's own `agent.model_name` from `trajectory.json` -- the model it
     #: actually ran, distinct from `model_name`'s requested alias (191).
     resolved_model_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: The CLI's own version from `trajectory.json`; null where it only echoes a pin.
+    reported_agent_version: Mapped[str | None] = mapped_column(sa.Text)
+    #: `VersionCheck` of a pinned release against that report; null when unpinned.
+    agent_version_check: Mapped[str | None] = mapped_column(sa.Text)
     #: Public-safe evaluated settings used to decide whether community trials
     #: are comparable. Null means the retained evidence could not prove them.
     evaluation_config: Mapped[dict[str, Any] | None] = mapped_column(

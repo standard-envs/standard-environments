@@ -4033,3 +4033,169 @@ describe("AgentSelector maxTargets (ticket 421)", () => {
     expect(screen.getByRole("combobox", { name: "Harness" })).toBeInTheDocument();
   });
 });
+
+describe("harness versions", () => {
+  const versions = {
+    versions: ["2.1.280", "2.1.279", "2.1.270"],
+    newestVersion: "2.1.280",
+    syncedAt: "2026-09-23T20:00:00Z",
+  };
+  const pickable = { ...openRouterAgent("claude-code"), harnessVersions: versions };
+  const fixed = openRouterAgent("antigravity-cli");
+  const card = { harness: "claude-code", providerModelId: "vendor/paid" };
+  const renderSelector = (
+    agents: readonly AgentRosterEntry[],
+    targets: readonly RunTargetSelection[],
+    onTargetsChange = vi.fn(),
+  ) =>
+    render(
+      <AgentSelector
+        agents={agents}
+        targets={targets}
+        onTargetsChange={onTargetsChange}
+        pickHarnessVersions
+      />,
+    );
+
+  it("shows no picker and no second card where picks are not forwarded (Codex, PR 491)", () => {
+    render(<AgentSelector agents={[pickable]} targets={[card]} onTargetsChange={vi.fn()} />);
+    expect(screen.queryByRole("combobox", { name: /version/ })).toBeNull();
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("keeps one card while the release list is empty (Codex, PR 491)", () => {
+    renderSelector(
+      [{ ...pickable, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
+      [card],
+    );
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("stops offering cards at the four versions a comparison holds (code review 834a36f00)", () => {
+    const many = {
+      ...pickable,
+      harnessVersions: {
+        ...versions,
+        versions: ["2.1.280", "2.1.279", "2.1.278", "2.1.277", "2.1.276"],
+      },
+    };
+    const four = ["2.1.280", "2.1.279", "2.1.278", "2.1.277"].map((harnessVersion) => ({
+      ...card,
+      harnessVersion,
+    }));
+    renderSelector([many], four);
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("counts a kept pick that aged out of the window as a release to compare (Codex, PR 499)", () => {
+    const windowOfOne = { ...pickable, harnessVersions: { ...versions, versions: ["2.1.280"] } };
+    renderSelector([windowOfOne], [{ ...card, harnessVersion: "2.1.279" }]);
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /^claude-code/,
+      }),
+    ).toBeEnabled();
+  });
+
+  it("offers another card only while an unused release remains (Codex, PR 491 r3)", () => {
+    const one = { ...pickable, harnessVersions: { ...versions, versions: ["2.1.280"] } };
+    const { unmount } = renderSelector([one], [card]);
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+    unmount();
+
+    const two = { ...pickable, harnessVersions: { ...versions, versions: ["2.1.280", "2.1.279"] } };
+    renderSelector([two], [card, { ...card, harnessVersion: "2.1.279" }]);
+    expect(
+      within(screen.getByRole("combobox", { name: "Harness" })).getByRole("option", {
+        name: /claude-code — already selected/,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("leaves the surviving card on its own release after a removal (Codex, PR 491)", async () => {
+    const onTargetsChange = vi.fn();
+    renderSelector([pickable], [{ ...card, harnessVersion: "2.1.270" }, card], onTargetsChange);
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Remove claude-code target" })[0]!,
+    );
+    expect(onTargetsChange).toHaveBeenLastCalledWith([card]);
+  });
+
+
+  it("offers the harness's releases, newest first, with the frozen default", () => {
+    renderSelector([pickable], [card]);
+    const select = screen.getByRole("combobox", { name: "claude-code version" });
+    const options = within(select).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual([
+      "Newest (2.1.280, frozen at launch)",
+      "2.1.280",
+      "2.1.279",
+      "2.1.270",
+    ]);
+    expect(screen.getByText(/releases as of/)).toBeVisible();
+  });
+
+  it("puts a picked release on its card and clears it back to newest", async () => {
+    const onTargetsChange = vi.fn();
+    renderSelector([pickable], [card], onTargetsChange);
+    const select = screen.getByRole("combobox", { name: "claude-code version" });
+
+    await userEvent.selectOptions(select, "2.1.270");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { ...card, harnessVersion: "2.1.270" },
+    ]);
+  });
+
+  it("shows no picker for a harness whose installer ignores the version", () => {
+    renderSelector([fixed], [{ harness: "antigravity-cli", providerModelId: "vendor/paid" }]);
+    expect(screen.queryByRole("combobox", { name: /version/ })).toBeNull();
+  });
+
+  it("says the list is unavailable when the catalog has no releases yet", () => {
+    renderSelector(
+      [{ ...pickable, harnessVersions: { versions: [], newestVersion: null, syncedAt: null } }],
+      [card],
+    );
+    expect(screen.getByText(/Release list unavailable/)).toBeVisible();
+  });
+
+  it("adds a second card of a pickable harness for an A/B", async () => {
+    const onTargetsChange = vi.fn();
+    renderSelector([pickable, fixed], [{ ...card, harnessVersion: "2.1.279" }], onTargetsChange);
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    expect(
+      within(harness).getByRole("option", { name: "claude-code" }),
+    ).not.toBeDisabled();
+
+    await userEvent.selectOptions(harness, "claude-code");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { ...card, harnessVersion: "2.1.279" },
+      card,
+    ]);
+  });
+
+  it("keeps a harness that cannot pick a version to one card", () => {
+    renderSelector([fixed], [{ harness: "antigravity-cli", providerModelId: "vendor/paid" }]);
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    expect(
+      within(harness).getByRole("option", { name: /antigravity-cli — already selected/ }),
+    ).toBeDisabled();
+  });
+});

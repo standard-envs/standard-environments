@@ -115,6 +115,12 @@ from ge_core.harbor.evidence import (
     reconcile_completed_runs,
     strip_reserved_fields,
 )
+from ge_core.harbor.harness_releases import (
+    VersionCheck,
+    check_reported_version,
+    harness_release,
+    pinned_version,
+)
 from ge_core.harbor.reward_details import (
     CriterionResult,
     InvalidRewardDetails,
@@ -252,6 +258,9 @@ class _TrialEvidence:
     atif_final_metrics: Mapping[str, Any] | None = None
     #: The CLI's own resolved model name from `trajectory.json` (191).
     resolved_model_name: str | None = None
+    #: The trajectory's ``agent.name`` and ``agent.version``, unvalidated.
+    reported_agent_name: str | None = None
+    reported_agent_version: str | None = None
     #: Last trajectory step text, bounded; detail for a failed attempt (166).
     agent_final_message: str | None = None
     #: Typed ATIF agent steps that prove a subscription CLI called its model.
@@ -464,6 +473,7 @@ def _read_trial_results(
         reward_details = None
         atif_final_metrics = None
         resolved_model_name = None
+        reported_agent = None
         agent_final_message = None
         agent_model_calls = None
         agent_model_calls_digest = None
@@ -483,7 +493,14 @@ def _read_trial_results(
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
-            resolved_model_name = collect_resolved_model_name(result_path.parent)
+            trajectory_agent = _trajectory_agent(result_path.parent)
+            resolved_model_name = _resolved_model_name(trajectory_agent)
+            # A batch grader trial's trajectory is not the agent CLI's own.
+            reported_agent = _reported_agent(
+                _trajectory_agent(agent_trial)
+                if agent_trial is not None
+                else trajectory_agent
+            )
             agent_final_message = collect_agent_final_message(result_path.parent)
             model_call_trial = (
                 agent_phase_trial_dir(result_path.parent)
@@ -509,6 +526,14 @@ def _read_trial_results(
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
                     resolved_model_name=resolved_model_name,
+                    reported_agent_name=reported_agent[0] if reported_agent else None,
+                    # No digest binding: the trial's own trajectory, which a CLI
+                    # import reaches only past the admin boundary that matched its
+                    # job, trial and task digest; it feeds an informational verdict,
+                    # never grading, spend or access.
+                    reported_agent_version=reported_agent[1]
+                    if reported_agent
+                    else None,
                     agent_final_message=agent_final_message,
                     agent_model_calls=agent_model_calls,
                     agent_model_calls_digest=agent_model_calls_digest,
@@ -606,20 +631,34 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
     return value
 
 
-def collect_resolved_model_name(trial_dir: Path) -> str | None:
-    """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
-    model it actually ran, distinct from the requested alias in `ModelInfo`."""
+def _trajectory_agent(trial_dir: Path) -> Mapping[str, Any] | None:
     path = trial_dir / "agent" / "trajectory.json"
     try:
         if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
             return None
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
     if not isinstance(document, Mapping):
         return None
     agent = document.get("agent")
-    if not isinstance(agent, Mapping):
+    return agent if isinstance(agent, Mapping) else None
+
+
+def _reported_agent(agent: Mapping[str, Any] | None) -> tuple[str, str] | None:
+    """The trajectory's ``(agent.name, agent.version)``; ingest binds the name."""
+    if agent is None:
+        return None
+    name, version = agent.get("name"), agent.get("version")
+    if not isinstance(name, str) or not isinstance(version, str) or len(version) > 64:
+        return None
+    return name, version
+
+
+def _resolved_model_name(agent: Mapping[str, Any] | None) -> str | None:
+    """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
+    model it actually ran, distinct from the requested alias in `ModelInfo`."""
+    if agent is None:
         return None
     name = agent.get("model_name")
     if not isinstance(name, str) or not _RESOLVED_MODEL_NAME.fullmatch(name):
@@ -1567,6 +1606,41 @@ async def ingest_trial_result(
     resolved_model_name = _canonical_model_name or _credential_free(
         evidence.resolved_model_name, scrub
     )
+    agent_name = agent_info.get("name") or "unknown"
+    agent_config = scrubbed_trial.get("config")
+    agent_config = (
+        agent_config.get("agent") if isinstance(agent_config, Mapping) else None
+    )
+    harness = agent_name if isinstance(agent_name, str) else ""
+    release = harness_release(harness)
+    reported_agent_version = _credential_free(evidence.reported_agent_version, scrub)
+    if not (
+        release is not None
+        and release.self_reports_version
+        and evidence.reported_agent_name == harness
+        and reported_agent_version is not None
+        and release.admits(reported_agent_version)
+    ):
+        reported_agent_version = None
+    # Only this CLI's own config entry can pin it.
+    pinned = pinned_version(
+        harness,
+        agent_config.get("kwargs")
+        if isinstance(agent_config, Mapping)
+        and agent_config.get("name") in (None, harness)
+        else None,
+    )
+    # The stored agent_version must be the pin the verdict used; Harbor echoes it.
+    # A pin it did not echo cannot be checked, but stays flagged: null means unpinned.
+    agent_version_check = (
+        None
+        if pinned is None
+        else check_reported_version(
+            harness, pinned=pinned, reported=reported_agent_version
+        )
+        if pinned == agent_info.get("version")
+        else VersionCheck.UNVERIFIED
+    )
     existing_source = await session.scalar(
         sa.select(Trial.credential_source)
         .where(Trial.trial_id == trial_id)
@@ -1602,12 +1676,14 @@ async def ingest_trial_result(
         "task_digest": task_digest,
         "dataset_source": scrubbed_trial.get("source"),
         "agent_id": agent_id,
-        "agent_name": agent_info.get("name") or "unknown",
+        "agent_name": agent_name,
         "agent_version": agent_info.get("version"),
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
         "resolved_model_name": resolved_model_name,
+        "reported_agent_version": reported_agent_version,
+        "agent_version_check": agent_version_check,
         "evaluation_config": evaluated[0] if evaluated is not None else None,
         "evaluation_config_digest": evaluated[1] if evaluated is not None else None,
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),

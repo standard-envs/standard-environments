@@ -43,6 +43,12 @@ import {
   type CredentialModelListing,
 } from "@/data/client";
 import { StudioLoadForm } from "@/components/studio-load-form";
+import { HarnessVersionPicker } from "@/components/harness-version-picker";
+import {
+  carryHarnessVersions,
+  MAX_COMPARED_VERSIONS,
+  withHarnessVersion,
+} from "@/lib/harness-versions";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
@@ -171,6 +177,7 @@ function harnessReason(
   targets: readonly RunTargetSelection[],
   agents: readonly AgentRosterEntry[],
   credentials?: readonly Credential[],
+  pickHarnessVersions = false,
 ): string | undefined {
   if (agent.name === "nop" || agent.name === "oracle") {
     // Gate probes run through the task's gate button, never as a chosen
@@ -178,8 +185,18 @@ function harnessReason(
     return "gate probe — use Run gate on the task";
   }
   if (agent.state !== "available") return agent.reason;
-  if (targets.some((target) => target.harness === agent.name)) {
-    return "already selected";
+  const own = targets.filter((target) => target.harness === agent.name);
+  const cards = own.length;
+  if (cards > 0) {
+    // Another card of a pickable harness is a version A/B while a release is unused;
+    // a kept pick that aged out of the roster window still counts as a release.
+    const listed = agent.harnessVersions?.versions ?? [];
+    const releases = listed.length
+      ? new Set([...listed, ...own.flatMap((target) => target.harnessVersion ?? [])]).size
+      : 0;
+    return pickHarnessVersions && cards < Math.min(releases, MAX_COMPARED_VERSIONS)
+      ? undefined
+      : "already selected";
   }
   const credentialId = targets[0]?.credentialId;
   // Same rule as runTargetRefusal: only a proven ordered route can join.
@@ -654,7 +671,7 @@ function credentialRouteLabel(credential: Credential): string {
 export function AgentSelector({
   agents,
   targets,
-  onTargetsChange,
+  onTargetsChange: emitTargets,
   isLoading = false,
   devUserId,
   credentials,
@@ -667,6 +684,7 @@ export function AgentSelector({
   onLoadStudioProgress,
   onStudioLoadSettled,
   onStudioLoadActive,
+  pickHarnessVersions = false,
 }: {
   agents: readonly AgentRosterEntry[];
   targets: readonly RunTargetSelection[];
@@ -702,7 +720,12 @@ export function AgentSelector({
   onStudioLoadSettled?: (endpointId: string) => Promise<void> | void;
   /** Mirrors a Studio form's in-flight load per alias, for the launch gate. */
   onStudioLoadActive?: (gatewayAlias: string, active: boolean) => void;
+  /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
+  pickHarnessVersions?: boolean;
 }) {
+  // Route and model controls rebuild targets; each card keeps its version pick.
+  const onTargetsChange = (next: readonly RunTargetSelection[]) =>
+    emitTargets(carryHarnessVersions(targets, next));
   const [pendingHarness, setPendingHarness] = useState("");
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
@@ -818,14 +841,21 @@ export function AgentSelector({
     () =>
       agents.map((agent) => ({
         agent,
-        reason: harnessReason(agent, peers, agents, credentials),
+        reason: harnessReason(agent, peers, agents, credentials, pickHarnessVersions),
       })),
-    [agents, peers, credentials],
+    [agents, peers, credentials, pickHarnessVersions],
   );
 
   function addHarness(name: string) {
     const agent = agents.find((candidate) => candidate.name === name);
-    if (!agent || harnessReason(agent, peers, agents, credentials)) {
+    if (!agent || harnessReason(agent, peers, agents, credentials, pickHarnessVersions)) {
+      setPendingHarness("");
+      return;
+    }
+    const sibling = peers.find((target) => target.harness === name);
+    if (sibling && pickHarnessVersions && agent.harnessVersions) {
+      // Same route and model, a second release to pick.
+      emitTargets([...peers, withHarnessVersion(sibling, undefined)]);
       setPendingHarness("");
       return;
     }
@@ -1177,6 +1207,21 @@ export function AgentSelector({
               <span className="font-mono text-[11px] text-muted">
                 {target.harness}
               </span>
+              {pickHarnessVersions && agent.harnessVersions ? (
+                <HarnessVersionPicker
+                  harness={target.harness}
+                  index={index}
+                  versions={agent.harnessVersions}
+                  value={target.harnessVersion}
+                  onChange={(version) =>
+                    emitTargets(
+                      targets.map((item, itemIndex) =>
+                        itemIndex === index ? withHarnessVersion(item, version) : item,
+                      ),
+                    )
+                  }
+                />
+              ) : null}
               <div data-launch-step="credential" className="grid min-w-0 gap-1">
                 <span className="font-mono text-[10.5px] text-faint">
                   Credential / route

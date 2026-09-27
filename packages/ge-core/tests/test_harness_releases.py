@@ -14,7 +14,10 @@ from ge_core.harbor.harness_releases import (
     HARNESS_RELEASES,
     HarnessRelease,
     ReleaseSource,
+    VersionCheck,
+    check_reported_version,
     harness_release,
+    pinned_version,
 )
 
 #: Pinned installers whose ``install()`` never reads the requested version.
@@ -122,3 +125,37 @@ def test_the_npm_shape_refuses_anything_but_a_stable_release(value: str) -> None
 def test_a_malformed_row_is_refused(overrides: dict[str, object], reason: str) -> None:
     with pytest.raises(ValueError, match=reason):
         _row(**overrides)
+
+
+def test_the_pin_is_read_from_the_rows_kwarg_only() -> None:
+    assert pinned_version("claude-code", {"version": "2.1.280"}) == "2.1.280"
+    assert pinned_version("claude-code", {"max_turns": 12}) is None
+    assert pinned_version("claude-code", "not-a-mapping") is None
+    assert pinned_version("claude-code", {"version": 2}) is None
+    assert pinned_version("aider", {"version": "1.0.0"}) is None
+
+
+@pytest.mark.parametrize("selector", ["latest", "2.1.280-beta.1", "2.1.280; id"])
+def test_a_selector_the_row_does_not_admit_is_not_a_pin(selector: str) -> None:
+    """Codex, PR 492: an npm tag or prerelease is not an exact release pin."""
+    assert pinned_version("claude-code", {"version": selector}) is None
+
+
+@pytest.mark.parametrize(
+    ("harness", "pinned", "reported", "expected"),
+    (
+        ("claude-code", "2.1.280", "2.1.280", VersionCheck.MATCH),
+        ("claude-code", "2.1.280", "2.1.279", VersionCheck.MISMATCH),
+        ("codex", "0.156.1", "0.157.0", VersionCheck.MISMATCH),
+        ("claude-code", "2.1.280", None, VersionCheck.UNVERIFIED),
+        ("claude-code", "2.1.280", "unknown", VersionCheck.UNVERIFIED),
+        ("gemini-cli", "0.40.0", "0.40.0", VersionCheck.UNVERIFIED),
+        ("gemini-cli", "0.40.0", "0.39.0", VersionCheck.UNVERIFIED),
+        ("claude-code", None, "2.1.279", None),
+        ("aider", "1.0.0", "1.0.1", None),
+    ),
+)
+def test_a_pinned_release_is_checked_only_against_a_real_self_report(
+    harness: str, pinned: str | None, reported: str | None, expected: object
+) -> None:
+    assert check_reported_version(harness, pinned=pinned, reported=reported) == expected
