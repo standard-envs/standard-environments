@@ -14,7 +14,12 @@ import {
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
-import type { CredentialModelListing } from "@/data/client";
+import {
+  harnessVersionsFor,
+  siblingDuplicateRefusal,
+  siblingRunGroups,
+} from "@/lib/harness-versions";
+import { ApiRequestError, type CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useCorpusTasks, useVault } from "@/data/hooks";
 import {
   credentialListingRefusal,
@@ -25,7 +30,9 @@ import {
 } from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
+  submitComparison,
   submitRunGroup,
+  type RunGroup,
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
 import {
@@ -42,6 +49,50 @@ export const MAX_SUBSET_TASKS = 500;
 type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
 type RunLane = string;
+
+interface PendingLaunch {
+  readonly key: string;
+  readonly fingerprint: string;
+  readonly savedAt: number;
+}
+
+/** A reload after a lost response picks the launch up; a later launch is a new one. */
+const PENDING_LAUNCH_TTL_MS = 15 * 60 * 1000;
+
+/** FNV-1a over the request fingerprint: a short, stable storage-slot suffix. */
+function fingerprintHash(fingerprint: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < fingerprint.length; index += 1) {
+    hash = Math.imul(hash ^ fingerprint.charCodeAt(index), 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+/** The launch still waiting on a response for one exact request; storage may be off. */
+function readPendingLaunch(slot: string): PendingLaunch | null {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(slot) ?? "null");
+    return stored &&
+      typeof stored === "object" &&
+      typeof (stored as PendingLaunch).key === "string" &&
+      typeof (stored as PendingLaunch).fingerprint === "string" &&
+      typeof (stored as PendingLaunch).savedAt === "number" &&
+      Date.now() - (stored as PendingLaunch).savedAt < PENDING_LAUNCH_TTL_MS
+      ? (stored as PendingLaunch)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
+  try {
+    if (pending) window.localStorage.setItem(slot, JSON.stringify(pending));
+    else window.localStorage.removeItem(slot);
+  } catch {
+    // Without storage a reload cannot pick the launch up; the in-page key still can.
+  }
+}
 
 export function BenchmarkRunLauncher({
   datasetId,
@@ -138,7 +189,9 @@ function BenchmarkRunLauncherIntent({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [launched, setLaunched] = useState<string | null>(null);
-  const idempotencyKey = useRef<string | null>(null);
+  const [launchNotice, setLaunchNotice] = useState<string | null>(null);
+  // The key of the last unsettled launch, reused only for that exact request.
+  const idempotencyKey = useRef<{ key: string; fingerprint: string } | null>(null);
   const laneReadiness = useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
@@ -151,7 +204,9 @@ function BenchmarkRunLauncherIntent({
       )
     : null;
   const previousControlledSelectionKey = useRef(controlledSelectionKey);
-  const currentControlledSelectionKey = useRef(controlledSelectionKey);
+  // A response lands only while mounted and on the selection it was launched for.
+  const mounted = useRef(true);
+  const currentSelectionKey = useRef(controlledSelectionKey);
   const page = tasks.data;
   const rows = page?.items ?? [];
   const totalTasks = controlled
@@ -171,13 +226,15 @@ function BenchmarkRunLauncherIntent({
   // Undefined until GET /credentials has answered; cached rows survive a
   // later refetch error (see useRunSetupController).
   const credentialSnapshot = judge.vaultCredentials;
+  // A comparison's caps are its total; the server splits them across versions.
+  const comparedVersions = siblingRunGroups(targets).length;
   const refusal =
-    resolveRunTargetRefusal(
-      roster,
-      targets,
-      confirmedDelisted,
-      credentialSnapshot,
-    ) ??
+    siblingDuplicateRefusal(roster, targets) ??
+    (targets.length === 0 ? [targets] : siblingRunGroups(targets))
+      .map((group) =>
+        resolveRunTargetRefusal(roster, group, confirmedDelisted, credentialSnapshot),
+      )
+      .find(Boolean) ??
     // Raw (possibly-undefined) resource, not the `[]` fallback below: the
     // gate must distinguish "still loading" from "resolved, none registered".
     credentialListingRefusal(roster, targets, credentialListings) ??
@@ -261,8 +318,15 @@ function BenchmarkRunLauncherIntent({
   const nextTaskOffset = page ? page.offset + page.limit : 0;
 
   useLayoutEffect(() => {
-    currentControlledSelectionKey.current = controlledSelectionKey;
+    currentSelectionKey.current = controlledSelectionKey;
   }, [controlledSelectionKey]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (previousControlledSelectionKey.current === controlledSelectionKey) {
@@ -270,9 +334,9 @@ function BenchmarkRunLauncherIntent({
     }
     previousControlledSelectionKey.current = controlledSelectionKey;
     idempotencyKey.current = null;
-    setIsSubmitting(false);
     setError(null);
     setLaunched(null);
+    setLaunchNotice(null);
   }, [controlledSelectionKey]);
 
   // 429: pre-fill from the registry default until the user edits the field; a
@@ -293,6 +357,7 @@ function BenchmarkRunLauncherIntent({
     idempotencyKey.current = null;
     setError(null);
     setLaunched(null);
+    setLaunchNotice(null);
     change();
   }
 
@@ -314,9 +379,11 @@ function BenchmarkRunLauncherIntent({
 
   async function launch() {
     if (!runLane || laneRefusal || parallelismRefusal || maxConcurrencyRefusal) return;
-    const configured = configuredRunRequest({
+    const groups = siblingRunGroups(targets);
+    const configuredGroups = groups.map((group) =>
+      configuredRunRequest({
       roster,
-      selectedTargets: targets,
+      selectedTargets: group,
       judgeSources: judge.judgeSources,
       judgeBackend: judge.judgeBackend,
       judgeModel: judge.judgeModel,
@@ -324,11 +391,16 @@ function BenchmarkRunLauncherIntent({
       judgeCredentialId: judge.judgeCredentialId,
       judgeCatalogRefusal: judge.judgeCatalogRefusal,
       sandboxProvider: runLane,
-    });
-    if (!configured || selectedCount === 0 || refusal) return;
-    const submissionSelectionKey = controlledSelectionKey;
-    const key = (idempotencyKey.current ??= crypto.randomUUID());
-    const run: SubmitRunGroupInput["run"] = {
+      }),
+    );
+    if (configuredGroups.some((configured) => !configured)) return;
+    if (selectedCount === 0 || refusal) return;
+    const launchedFor = controlledSelectionKey;
+    const stale = () => !mounted.current || currentSelectionKey.current !== launchedFor;
+    const runFor = (
+      configured: NonNullable<(typeof configuredGroups)[number]>,
+      group: readonly RunTargetSelection[],
+    ): SubmitRunGroupInput["run"] => ({
       ...(typeof configured.selection === "string"
         ? {
             agents: [configured.selection],
@@ -358,39 +430,96 @@ function BenchmarkRunLauncherIntent({
       ...(hasSubscriptionTarget && maxConcurrency
         ? { maxConcurrency: Number(maxConcurrency) }
         : {}),
+      ...(Object.keys(harnessVersionsFor(roster, group)).length > 0
+        ? { harnessVersions: harnessVersionsFor(roster, group) }
+        : {}),
       automaticRetryMaxRetries: automaticRetries,
       sandbox: runLane,
+    });
+    const chosen =
+      taskSelection ??
+      (selectionMode === "all"
+        ? ({ mode: "all" } as const)
+        : { mode: "subset" as const, taskIds: [...selectedIds] });
+    // Sorted like the server's canonical intent, so a re-ticked subset matches.
+    const selection =
+      chosen.mode === "subset"
+        ? { mode: "subset" as const, taskIds: [...chosen.taskIds].sort() }
+        : chosen;
+    const requests = configuredGroups.map((configured, index) =>
+      runFor(configured!, groups[index] ?? []),
+    );
+    const fingerprint = JSON.stringify({ selection, requests });
+    // One slot per exact request, so another launch or tab never touches this one.
+    const pendingSlot = `ge.pending-launch:${devUserId}:${datasetId}:${fingerprintHash(fingerprint)}`;
+    // A launch whose response was lost, even across a reload, replays under its key.
+    const decideKey = () => {
+      const pending = readPendingLaunch(pendingSlot);
+      const inPage =
+        idempotencyKey.current?.fingerprint === fingerprint
+          ? idempotencyKey.current.key
+          : null;
+      const decided =
+        pending?.fingerprint === fingerprint ? pending.key : (inPage ?? crypto.randomUUID());
+      idempotencyKey.current = { key: decided, fingerprint };
+      writePendingLaunch(pendingSlot, { key: decided, fingerprint, savedAt: Date.now() });
+      return decided;
     };
     setIsSubmitting(true);
     setError(null);
+    let created: readonly RunGroup[] = [];
     try {
-      const group = await submitRunGroup({
-        datasetId,
-        selection:
-          taskSelection ??
-          (selectionMode === "all"
-            ? { mode: "all" }
-            : { mode: "subset", taskIds: [...selectedIds] }),
-        idempotencyKey: key,
-        run,
-      });
-      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
+      // Another tab deciding the same request waits here, then reuses this key.
+      const key =
+        typeof navigator !== "undefined" && navigator.locks
+          ? await navigator.locks.request(pendingSlot, async () => decideKey())
+          : decideKey();
+      created =
+        requests.length > 1
+          ? (
+              await submitComparison({
+                datasetId,
+                selection,
+                idempotencyKey: key,
+                runs: requests,
+              })
+            ).groups
+          : [
+              await submitRunGroup({
+                datasetId,
+                selection,
+                idempotencyKey: key,
+                run: requests[0]!,
+              }),
+            ];
+      writePendingLaunch(pendingSlot, null);
+      if (stale()) return;
       idempotencyKey.current = null;
-      setLaunched(group.groupId);
-      void Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, datasetId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["runs"] }),
-      ])
-        .catch(() => undefined);
+      setLaunched(created[0]!.groupId);
+      setLaunchNotice(
+        created.length > 1
+          ? `Launched ${created.length} linked run groups to compare harness versions.`
+          : null,
+      );
     } catch (cause) {
-      if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
+      // Only an API refusal proves nothing launched; otherwise the key waits for a retry.
+      if (cause instanceof ApiRequestError && cause.status < 500) {
+        writePendingLaunch(pendingSlot, null);
+      }
+      if (stale()) return;
       setError(cause instanceof Error ? cause.message : "Run group launch failed");
     } finally {
-      if (currentControlledSelectionKey.current === submissionSelectionKey) {
-        setIsSubmitting(false);
+      if (created.length > 0) {
+        void Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ["run-groups", devUserId, datasetId],
+          }),
+          queryClient.invalidateQueries({ queryKey: ["runs"] }),
+        ])
+          .catch(() => undefined);
       }
+      // Launch stays disabled until the request settles, even after a selection change.
+      setIsSubmitting(false);
     }
   }
 
@@ -531,6 +660,7 @@ function BenchmarkRunLauncherIntent({
           onStudioLoadSettled={vault.actions["endpoints.refresh"]}
           onStudioLoadActive={onStudioLoadActive}
           onCredentialListingsChange={setCredentialListings}
+          pickHarnessVersions
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls
@@ -605,6 +735,9 @@ function BenchmarkRunLauncherIntent({
             />
             {parallelismRefusal ? <span role="alert">{parallelismRefusal}</span> : null}
             <span>Leave blank for all executions. A lower limit runs them in waves.</span>
+            {comparedVersions > 1 ? (
+              <span>{`The limit is shared across the ${comparedVersions} compared versions.`}</span>
+            ) : null}
           </label>
         ) : null}
         {hasSubscriptionTarget ? (
@@ -633,6 +766,9 @@ function BenchmarkRunLauncherIntent({
               A subscription credential shares one account&apos;s rate limit across
               every concurrent trial; cap it to avoid self-inflicted 429s.
             </span>
+            {comparedVersions > 1 ? (
+              <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
+            ) : null}
           </label>
         ) : null}
         <div
@@ -756,7 +892,7 @@ function BenchmarkRunLauncherIntent({
       ) : null}
       {launched ? (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ok">
-          <span>{`Run group ${launched} launched.`}</span>
+          <span>{launchNotice ?? `Run group ${launched} launched.`}</span>
           <Link
             href={`/benchmarks/${datasetId}?view=runs&group=${launched}`}
             className="underline"

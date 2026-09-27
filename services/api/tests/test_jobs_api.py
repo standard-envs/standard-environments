@@ -7683,3 +7683,130 @@ async def test_a_cheaperinference_regrade_refusal_names_its_own_provider(
     assert "cannot be combined with a judge credential" in refused.text
     assert "cheaperinference" in refused.text
     assert "self-hosted" not in refused.text
+
+
+async def test_a_single_job_freezes_the_newest_harness_release(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    from dataclasses import replace as _replace
+
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    now = datetime.now(UTC)
+    for version, days_old in (("0.156.1", 1), ("0.155.0", 6)):
+        session.add(
+            HarnessReleaseRow(
+                harness="codex",
+                version=version,
+                published_at=now - timedelta(days=days_old),
+                source="npm",
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+        )
+    await session.flush()
+    services = api_app.state.services
+    api_app.state.services = _replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+
+    newest = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["codex"]},
+        headers=as_user("dev-contributor"),
+    )
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "harness_versions": {"codex": "9.9.9"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert newest.status_code == 202, newest.text
+    job = await session.get(JobSubmission, newest.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
+    assert refused.status_code == 409, refused.text
+    assert "not a cataloged codex release" in refused.text
+
+
+async def test_a_refused_version_pick_never_resolves_the_sandbox(
+    client, session, users, task, monkeypatch
+) -> None:
+    """Codex, PR 490: a request that must be refused starts no image publish."""
+    calls: list[object] = []
+
+    async def resolve(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("resolve_sandbox ran before the pick was refused")
+
+    monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolve)
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "harness_versions": {"codex": "0.156.1"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "not enabled" in refused.text
+    assert calls == []
+
+
+async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
+    client, api_app, session, users, task
+) -> None:
+    """Codex, PR 490: an omitted pick replays the active job's release."""
+    from dataclasses import replace as _replace
+
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    now = datetime.now(UTC)
+
+    def release(version: str, days_old: int) -> HarnessReleaseRow:
+        return HarnessReleaseRow(
+            harness="codex",
+            version=version,
+            published_at=now - timedelta(days=days_old),
+            source="npm",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+
+    session.add(release("0.156.1", 1))
+    await session.flush()
+    services = api_app.state.services
+    api_app.state.services = _replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+    request = {"task_id": str(task.task_id), "agents": ["codex"]}
+
+    first = await client.post("/jobs", json=request, headers=as_user("dev-contributor"))
+    session.add(release("0.157.0", 0))
+    await session.flush()
+    replay = await client.post(
+        "/jobs", json=request, headers=as_user("dev-contributor")
+    )
+    changed = await client.post(
+        "/jobs",
+        json={**request, "harness_versions": {"codex": "0.157.0"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert first.status_code == 202, first.text
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]
+    assert changed.status_code == 409, changed.text

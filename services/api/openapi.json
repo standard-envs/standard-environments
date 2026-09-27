@@ -734,6 +734,16 @@
               }
             ]
           },
+          "harness_versions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessVersionsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "launch_options": {
             "items": {
               "$ref": "#/components/schemas/LaunchOptionRead"
@@ -6679,6 +6689,43 @@
         "title": "HarnessRoutingRead",
         "type": "object"
       },
+      "HarnessVersionsRead": {
+        "description": "The releases a harness card may pick, newest first; `newest_version` is the\none a launch with no pick freezes.",
+        "properties": {
+          "newest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Version"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "title": "HarnessVersionsRead",
+        "type": "object"
+      },
       "HealthRead": {
         "properties": {
           "database": {
@@ -7368,6 +7415,20 @@
               }
             ],
             "title": "Gateway"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Harness Versions",
+            "type": "object"
           },
           "judge_credential_id": {
             "anyOf": [
@@ -9377,6 +9438,74 @@
         "title": "RunGroupComparisonFingerprintRead",
         "type": "object"
       },
+      "RunGroupComparisonRead": {
+        "description": "The sibling groups of one comparison, in request order.",
+        "properties": {
+          "comparison_id": {
+            "format": "uuid",
+            "title": "Comparison Id",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupRead"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "comparison_id",
+          "groups"
+        ],
+        "title": "RunGroupComparisonRead",
+        "type": "object"
+      },
+      "RunGroupComparisonSubmitRequest": {
+        "additionalProperties": false,
+        "description": "Create every sibling group of one harness-version comparison, all or none.",
+        "properties": {
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 190,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupLaunchRequest"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "title": "Runs",
+            "type": "array"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupAllSelection"
+              },
+              {
+                "$ref": "#/components/schemas/RunGroupSubsetSelection"
+              }
+            ],
+            "title": "Selection"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "selection",
+          "idempotency_key",
+          "runs"
+        ],
+        "title": "RunGroupComparisonSubmitRequest",
+        "type": "object"
+      },
       "RunGroupHarborAggregateRead": {
         "description": "One child eval aggregate retained verbatim from Harbor JobStats.",
         "properties": {
@@ -9563,6 +9692,20 @@
               }
             ],
             "title": "Gateway"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Harness Versions",
+            "type": "object"
           },
           "judge_credential_id": {
             "anyOf": [
@@ -10043,6 +10186,18 @@
               }
             ]
           },
+          "comparison_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison Id"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -10313,6 +10468,17 @@
           "harness": {
             "title": "Harness",
             "type": "string"
+          },
+          "harness_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Version"
           },
           "judge": {
             "anyOf": [
@@ -13460,6 +13626,16 @@
             ],
             "title": "Agent Version"
           },
+          "agent_version_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "artifacts_digest": {
             "anyOf": [
               {
@@ -13704,6 +13880,17 @@
             "default": false,
             "title": "Redacted",
             "type": "boolean"
+          },
+          "reported_agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Agent Version"
           },
           "resolved_model_name": {
             "anyOf": [
@@ -14060,6 +14247,16 @@
             ],
             "title": "Agent Version"
           },
+          "agent_version_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "artifacts_digest": {
             "anyOf": [
               {
@@ -14276,6 +14473,17 @@
             "default": false,
             "title": "Redacted",
             "type": "boolean"
+          },
+          "reported_agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported Agent Version"
           },
           "resolved_model_name": {
             "anyOf": [
@@ -14978,6 +15186,15 @@
         ],
         "title": "ValidityGateRungRead",
         "type": "object"
+      },
+      "VersionCheck": {
+        "enum": [
+          "match",
+          "mismatch",
+          "unverified"
+        ],
+        "title": "VersionCheck",
+        "type": "string"
       },
       "VisibilityUpdate": {
         "description": "Move a task along D17's ladder.\n\nTyped as the full `TaskVisibility` rather than a restricted subset so the\nthree curation-only values produce a *reasoned* 403 -- \"that value records\nan accepted review, not a preference\" -- instead of an enum validation\nerror listing three values with no explanation of why they are missing.",
@@ -19128,6 +19345,48 @@
           }
         },
         "summary": "Submit one immutable benchmark run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/comparisons": {
+      "post": {
+        "description": "Create every compared version in this request's one transaction, or none.\nEvery check that can refuse runs for every version before anything leaves it.",
+        "operationId": "createRunGroupComparison",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunGroupComparisonSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupComparisonRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit sibling run groups that compare harness versions, all or none",
         "tags": [
           "run-groups"
         ]

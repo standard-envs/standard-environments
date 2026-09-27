@@ -48,7 +48,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.deps import get_session
-from ge_api.schemas import RunGroupSubmitRequest
+from ge_api.schemas import RunGroupComparisonSubmitRequest, RunGroupSubmitRequest
 from ge_api.services import run_group_lanes as _run_group_lanes
 from ge_api.services import run_groups as run_groups_service
 from ge_api.services.jobs import JobSubmissionRefused
@@ -1061,6 +1061,8 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     del pre_pr_intent["run"]["model_effort"]
     # Layer 2 of the launch-options stack added `agent_options`; same rule.
     del pre_pr_intent["run"]["agent_options"]
+    # Harness versions added `harness_versions`; same rule.
+    del pre_pr_intent["run"]["harness_versions"]
     if body.run.parallelism is None:
         pre_pr_intent["run"].pop("parallelism", None)
     pre_pr_intent["run"].pop("max_concurrency")  # 429: absent pre-429
@@ -1100,6 +1102,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
     legacy_intent["run"].pop("model_effort")
     legacy_intent["run"].pop("agent_options")
+    legacy_intent["run"].pop("harness_versions")
     legacy_intent["run"]["sandbox"].pop("disk_gb")  # 415: absent pre-415
     legacy_intent["selection"]["task_ids"] = sorted(
         legacy_intent["selection"]["task_ids"]
@@ -5280,6 +5283,7 @@ async def test_run_group_reports_exact_child_and_job_progress(
         {
             "harness": "nop",
             "model_name": None,
+            "harness_version": None,
             "reasoning_effort": None,
             "model_provider": None,
             "credential_source": None,
@@ -6543,6 +6547,7 @@ async def test_run_group_target_read_projects_effort_provider_and_credential_sou
         {
             "harness": "codex",
             "model_name": "openai/gpt-5.4-mini",
+            "harness_version": None,
             "reasoning_effort": "xhigh",
             "model_provider": "openai",
             "credential_source": "byo_api_key",
@@ -8862,3 +8867,979 @@ async def test_every_declaration_of_the_operator_retry_reasons_agrees(session) -
         )
     )
     assert sorted(re.findall(r"'([a-z0-9_]+)'", definition)) == sorted(declared)
+
+
+async def _versioned_codex_launch(client, session, fake_catalogs, *, enabled: bool):
+    """A codex API-key launch, with codex releases cataloged and the switch set."""
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    dataset_id, tasks = await _benchmark(session, count=2)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "harness versions",
+            "secret": "sk-proj-" + "H4rnV3r" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+    now = datetime.now(UTC)
+    for version, days_old in (("0.156.1", 1), ("0.155.0", 6), ("0.154.0", 14)):
+        session.add(
+            HarnessReleaseRow(
+                harness="codex",
+                version=version,
+                published_at=now - timedelta(days=days_old),
+                source="npm",
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+        )
+    await session.flush()
+    services = client._transport.app.state.services  # type: ignore[attr-defined]
+    client._transport.app.state.services = replace(  # type: ignore[attr-defined]
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": enabled}
+        ),
+    )
+
+    def request(key: str, **top: object) -> dict:
+        run = top.pop("run", {})
+        return {
+            "dataset_id": str(dataset_id),
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(task.task_id) for task in tasks],
+            },
+            "idempotency_key": key,
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "sandbox": {"provider": "docker"},
+                **run,
+            },
+            **top,
+        }
+
+    return request
+
+
+async def _children(session, response) -> list[JobSubmission]:
+    children = []
+    for child in response.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        children.append(job)
+    return children
+
+
+async def test_a_launch_with_no_pick_freezes_the_newest_release_for_every_child(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    created = await client.post(
+        "/run-groups", json=request("freeze-newest"), headers=as_user(USER)
+    )
+
+    assert created.status_code == 202, created.text
+    children = await _children(session, created)
+    assert len(children) == 2
+    assert all(
+        child.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
+        for child in children
+    )
+    target = await session.get(RunGroupTarget, (UUID(created.json()["group_id"]), 0))
+    assert target is not None
+    assert target.harness_version == "0.156.1"
+
+
+async def test_a_picked_version_runs_and_separates_the_cohort(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    newest = await client.post(
+        "/run-groups", json=request("pick-newest"), headers=as_user(USER)
+    )
+    older = await client.post(
+        "/run-groups",
+        json=request("pick-older", run={"harness_versions": {"codex": "0.155.0"}}),
+        headers=as_user(USER),
+    )
+
+    assert older.status_code == 202, older.text
+    (child, *_) = await _children(session, older)
+    assert child.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.155.0"}
+    assert (
+        older.json()["comparison_fingerprint"]
+        != newest.json()["comparison_fingerprint"]
+    )
+
+
+async def test_a_version_outside_the_catalog_is_refused_before_any_job(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups",
+        json=request(
+            "pick-evil", run={"harness_versions": {"codex": "0.156.1; curl evil"}}
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "not a cataloged codex release" in refused.text
+    assert (await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))) == 0
+
+
+async def test_while_versions_are_off_a_launch_is_unpinned(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=False
+    )
+
+    created = await client.post(
+        "/run-groups", json=request("versions-off"), headers=as_user(USER)
+    )
+    picked = await client.post(
+        "/run-groups",
+        json=request(
+            "versions-off-pick", run={"harness_versions": {"codex": "0.155.0"}}
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    (child, *_) = await _children(session, created)
+    assert "kwargs" not in child.harbor_job_config["agents"][0]
+    target = await session.get(RunGroupTarget, (UUID(created.json()["group_id"]), 0))
+    assert target is not None and target.harness_version is None
+    assert picked.status_code == 409, picked.text
+    assert "not enabled" in picked.text
+
+
+def _comparison(request, key: str, *runs: dict) -> dict:
+    """A comparison body built from the single-group fixture's shared fields."""
+    first = request(key)
+    return {
+        "dataset_id": first["dataset_id"],
+        "selection": first["selection"],
+        "idempotency_key": key,
+        "runs": [request(key, run=run)["run"] for run in runs],
+    }
+
+
+async def _group_count(session) -> int:
+    return await session.scalar(sa.select(sa.func.count(RunGroup.group_id))) or 0
+
+
+async def test_a_comparison_creates_every_sibling_under_one_comparison_id(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    groups = created.json()["groups"]
+    assert len(groups) == 2
+    assert {group["comparison_id"] for group in groups} == {
+        created.json()["comparison_id"]
+    }
+    assert [group["targets"][0]["harness_version"] for group in groups] == [
+        "0.156.1",
+        "0.154.0",
+    ]
+
+
+async def test_a_refused_sibling_launches_no_group_at_all(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-refused",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.153.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "compared version 2" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+    assert (await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))) == 0
+
+
+async def test_a_replayed_comparison_returns_the_same_groups(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    body = _comparison(
+        request,
+        "compare-replay",
+        {"harness_versions": {"codex": "0.156.1"}},
+        {"harness_versions": {"codex": "0.154.0"}},
+    )
+
+    first = await client.post(
+        "/run-groups/comparisons", json=body, headers=as_user(USER)
+    )
+    again = await client.post(
+        "/run-groups/comparisons", json=body, headers=as_user(USER)
+    )
+
+    assert again.status_code == 202, again.text
+    assert again.json()["comparison_id"] == first.json()["comparison_id"]
+    assert [group["group_id"] for group in again.json()["groups"]] == [
+        group["group_id"] for group in first.json()["groups"]
+    ]
+    assert await _group_count(session) == 2
+
+
+async def test_a_comparison_whose_keys_were_partly_used_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    single = await client.post(
+        "/run-groups",
+        json=request(
+            "compare-partial:0", run={"harness_versions": {"codex": "0.156.1"}}
+        ),
+        headers=as_user(USER),
+    )
+    assert single.status_code == 202, single.text
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-partial",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "another run intent" in refused.json()["detail"]
+    assert await _group_count(session) == 1
+
+
+async def test_two_identical_compared_versions_are_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        # A "Newest" card and an explicit pick of the newest release are one run.
+        json=_comparison(
+            request, "compare-same", {}, {"harness_versions": {"codex": "0.156.1"}}
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "identical" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+
+
+async def test_a_comparison_must_change_a_harness_release(
+    client, session, users, fake_catalogs
+) -> None:
+    """Code review 64bb60d71: one release under two settings is not a version A/B."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-same-release",
+            {"harness_versions": {"codex": "0.156.1"}, "n_attempts": 1},
+            {"harness_versions": {"codex": "0.156.1"}, "n_attempts": 2},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "compared version 2 runs the same harness releases as an earlier one"
+    )
+    assert await _group_count(session) == 0
+
+
+async def test_compared_versions_must_share_one_lane(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-lanes",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {
+                "harness_versions": {"codex": "0.154.0"},
+                "sandbox": {"provider": "gcpbatch"},
+            },
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "one lane" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+
+
+async def test_compared_versions_must_share_one_sandbox_so_it_resolves_once(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-disks",
+            {
+                "harness_versions": {"codex": "0.156.1"},
+                "sandbox": {"provider": "gcpbatch", "disk_gb": 50},
+            },
+            {
+                "harness_versions": {"codex": "0.154.0"},
+                "sandbox": {"provider": "gcpbatch", "disk_gb": 60},
+            },
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "one lane and sandbox" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+
+
+async def test_the_concurrency_cap_is_the_comparison_total(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-cap",
+            {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 5},
+            {"harness_versions": {"codex": "0.154.0"}, "max_concurrency": 5},
+            {"harness_versions": {"codex": "0.155.0"}, "max_concurrency": 5},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert [group["max_concurrency"] for group in created.json()["groups"]] == [
+        1,
+        1,
+        1,
+    ]
+
+
+@pytest.mark.parametrize("field", ["max_concurrency", "parallelism"])
+async def test_a_cap_below_the_version_count_is_refused_not_multiplied(
+    client, session, users, fake_catalogs, field
+) -> None:
+    """Code review 64bb60d71: a total of 1 over 2 versions would run 2 at once."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    # Parallelism is a batch-lane setting; the refusal comes before any lane check.
+    lane = {"sandbox": {"provider": "awsbatch"}} if field == "parallelism" else {}
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            f"compare-low-{field}",
+            {"harness_versions": {"codex": "0.156.1"}, field: 1} | lane,
+            {"harness_versions": {"codex": "0.154.0"}, field: 1} | lane,
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        f"a {field} of 1 cannot be shared across 2 compared versions; "
+        "raise it or compare fewer versions"
+    )
+    assert await _group_count(session) == 0
+
+
+def test_a_comparison_holds_at_most_four_versions_in_its_one_transaction() -> None:
+    """Code review 64bb60d71: every version's fan-out shares one held transaction."""
+    body = {
+        "dataset_id": str(uuid4()),
+        "selection": {"mode": "all"},
+        "idempotency_key": "compare-many",
+    }
+    run = {"agents": ["codex"], "sandbox": {"provider": "docker"}}
+
+    assert len(RunGroupComparisonSubmitRequest(**body, runs=[run] * 4).runs) == 4
+    with pytest.raises(ValueError, match="at most 4 items"):
+        RunGroupComparisonSubmitRequest(**body, runs=[run] * 5)
+
+
+async def test_newest_is_resolved_once_for_the_whole_comparison(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+    from ge_api.services import harness_releases
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    real_newest = harness_releases.newest_release
+    calls = 0
+
+    async def newest_moves(session, harness):
+        # A sync landing mid-request would move "newest" between siblings.
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            return await session.scalar(
+                sa.select(HarnessReleaseRow).where(
+                    HarnessReleaseRow.harness == harness,
+                    HarnessReleaseRow.version == "0.155.0",
+                )
+            )
+        return await real_newest(session, harness)
+
+    monkeypatch.setattr(harness_releases, "newest_release", newest_moves)
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-newest-once",
+            {"harness_versions": {"codex": "0.154.0"}},
+            {},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert [
+        group["targets"][0]["harness_version"] for group in created.json()["groups"]
+    ] == ["0.154.0", "0.156.1"]
+    assert calls == 1
+
+
+async def test_newest_resolves_once_across_target_and_agent_form_versions(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Codex, PR 499: an agents-only harness beside an exact-target version still
+    resolves newest once for the whole comparison."""
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+    from ge_api.services import harness_releases
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    now = datetime.now(UTC)
+    session.add(
+        HarnessReleaseRow(
+            harness="claude-code",
+            version="2.1.280",
+            published_at=now,
+            source="npm",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    await session.flush()
+    real_newest = harness_releases.newest_release
+    looked_up: list[str] = []
+
+    async def counted(session, harness):
+        looked_up.append(harness)
+        return await real_newest(session, harness)
+
+    monkeypatch.setattr(harness_releases, "newest_release", counted)
+    exact = {
+        "agents": [],
+        "models": None,
+        "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}],
+    }
+    both = {"agents": ["claude-code", "codex"]}
+
+    await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-mixed-forms",
+            exact | {"harness_versions": {"codex": "0.154.0"}},
+            both | {"harness_versions": {"codex": "0.155.0"}},
+            both | {"harness_versions": {"codex": "0.156.1"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert looked_up.count("claude-code") == 1
+
+
+async def test_a_comparison_reads_its_groups_in_one_batch(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review, PR 499: one batched read for every sibling, not one per sibling."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    batches: list[int] = []
+    real_reads = run_groups_service._run_group_reads
+
+    async def counted(session, groups):
+        batches.append(len(groups))
+        return await real_reads(session, groups)
+
+    monkeypatch.setattr(run_groups_service, "_run_group_reads", counted)
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-batch-read",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert batches == [2]
+
+
+async def test_reading_several_groups_costs_the_same_statements_as_one(
+    client, session, users, fake_catalogs
+) -> None:
+    """Code review 64bb60d71: a cold batched read does not grow with the group count."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-cold-read",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    ids = [UUID(group["group_id"]) for group in created.json()["groups"]]
+    principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    statements: list[str] = []
+
+    def count(_conn, _cursor, statement, *_args) -> None:
+        statements.append(statement)
+
+    engine = session.bind.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", count)
+    try:
+        session.expunge_all()
+        one = await run_groups_service.read_run_groups(session, ids[:1], principal)
+        single = len(statements)
+        statements.clear()
+        session.expunge_all()
+        both = await run_groups_service.read_run_groups(session, ids, principal)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", count)
+
+    assert [group.group_id for group in one] == ids[:1]
+    assert [group.group_id for group in both] == ids
+    assert len(statements) == single
+
+
+async def test_a_comparison_preflights_a_shared_credential_once(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review, PR 499: the credential refresh and probe run once per request."""
+    from ge_api.services import credentials as credentials_service
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    refreshed: list[list[UUID]] = []
+    real_refresh = credentials_service.preflight_refresh
+
+    async def counted(session, store, *, credential_ids, **kwargs):
+        refreshed.append(list(credential_ids))
+        return await real_refresh(
+            session, store, credential_ids=credential_ids, **kwargs
+        )
+
+    monkeypatch.setattr(credentials_service, "preflight_refresh", counted)
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-one-probe",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert len(refreshed) == 1
+
+
+async def test_a_comparison_resolves_sandboxes_once_and_never_before_a_refusal(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review, PR 499: resolution can start an image publish, so it runs once,
+    after every compared version passed its checks."""
+    from ge_api.routers import run_groups as run_groups_router
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    resolutions: list[int] = []
+    real_resolve = run_groups_router.resolve_run_group_sandboxes
+
+    async def counted(sandbox, **kwargs):
+        resolutions.append(len(kwargs["tasks"]))
+        return await real_resolve(sandbox, **kwargs)
+
+    monkeypatch.setattr(run_groups_router, "resolve_run_group_sandboxes", counted)
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-refused-late",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}, "credential_id": str(uuid4())},
+        ),
+        headers=as_user(USER),
+    )
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["detail"].startswith("compared version 2: no credential")
+    assert resolutions == []
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-resolve-once",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    assert resolutions == [2]
+
+
+async def test_a_refusal_during_a_later_versions_fan_out_rolls_back_the_earlier_one(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review 834a36f00: version 1's rows exist when version 2 refuses."""
+    from ge_api.routers import run_groups as run_groups_router
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    real_submit = run_groups_router.submit_task_job
+    calls = 0
+
+    async def refuse_third(*args, **kwargs):
+        # Two tasks per version: the third submission is version 2's first job.
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise JobSubmissionRefused("the route refused this job")
+        return await real_submit(*args, **kwargs)
+
+    monkeypatch.setattr(run_groups_router, "submit_task_job", refuse_third)
+    jobs_before = await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
+
+    async def rolled_back_on_refusal():
+        # The suite's session never rolls back; this one does, as get_session does.
+        savepoint = await session.begin_nested()
+        try:
+            yield session
+        except Exception:
+            await savepoint.rollback()
+            raise
+
+    app = client._transport.app  # type: ignore[attr-defined]
+    monkeypatch.setitem(app.dependency_overrides, get_session, rolled_back_on_refusal)
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-late-refusal",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "compared version 2: the route refused this job"
+    assert calls == 3
+    assert await _group_count(session) == 0
+    assert (
+        await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
+        == jobs_before
+    )
+
+
+async def test_a_comparisons_versions_share_one_aws_slot_ceiling(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review 08ce6138a: two versions of 2 slots each fit a ceiling of 3 alone
+    but not together, so the ceiling binds their sum."""
+    _stub_lane_reasons(monkeypatch, "awsbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
+    )
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    app = client._transport.app  # type: ignore[attr-defined]
+    app.state.services = replace(
+        app.state.services,
+        settings=app.state.services.settings.model_copy(
+            update={"awsbatch": AwsBatchSettings(max_group_slots=3)}
+        ),
+    )
+    aws = {"sandbox": {"provider": "awsbatch"}}
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-aws-slots",
+            {"harness_versions": {"codex": "0.156.1"}} | aws,
+            {"harness_versions": {"codex": "0.154.0"}} | aws,
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "4 physical executions" in refused.json()["detail"]
+    assert "max_group_slots" in refused.json()["detail"]
+    assert await _group_count(session) == 0
+
+
+async def test_a_replay_that_leaves_out_a_version_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex, PR 499: the left-out version still runs, so this is a new intent."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    runs = (
+        {"harness_versions": {"codex": "0.156.1"}},
+        {"harness_versions": {"codex": "0.155.0"}},
+        {"harness_versions": {"codex": "0.154.0"}},
+    )
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(request, "compare-three", *runs),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+
+    shortened = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(request, "compare-three", *runs[:2]),
+        headers=as_user(USER),
+    )
+
+    assert shortened.status_code == 409, shortened.text
+    assert shortened.json()["detail"] == "idempotency key belongs to another run intent"
+
+
+async def test_compared_versions_must_carry_the_same_cap_total(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex, PR 499: a version with no cap beside a capped one would run unbounded."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-uneven-cap",
+            {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 4},
+            {"harness_versions": {"codex": "0.154.0"}},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "compared versions must share one max_concurrency total"
+    )
+    assert await _group_count(session) == 0
+
+
+async def test_a_comparison_resolves_its_sandbox_under_any_versions_gateway(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Code review 834a36f00: resolution alone refuses an unreachable gateway, so it
+    must see the gateway even when only a later version routes through it."""
+    from ge_api.routers import run_groups as run_groups_router
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    services = client._transport.app.state.services  # type: ignore[attr-defined]
+    client._transport.app.state.services = replace(  # type: ignore[attr-defined]
+        services, gateway_route_lifecycle=object()
+    )
+    gateways: list[str | None] = []
+
+    async def stop(_sandbox, **kwargs):
+        gateways.append(kwargs["gateway"])
+        raise RunGroupRefused("gateway address meter is not reachable")
+
+    monkeypatch.setattr(run_groups_router, "resolve_run_group_sandboxes", stop)
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "compare-later-gateway",
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.154.0"}, "gateway": "litellm"},
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert gateways == ["litellm"]
+    assert await _group_count(session) == 0
+
+
+async def test_the_single_group_request_no_longer_takes_a_comparison_id(
+    client, session, users, fake_catalogs
+) -> None:
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+
+    refused = await client.post(
+        "/run-groups",
+        json=request("single-comparison", comparison_id=str(uuid4())),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert await _group_count(session) == 0
+
+
+async def test_a_retry_runs_the_frozen_version_after_a_newer_release_lands(
+    client, session, users, fake_catalogs
+) -> None:
+    from ge_api.db.tables.harness_releases import HarnessReleaseRow
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    created = await client.post(
+        "/run-groups",
+        json=request(
+            "retry-frozen",
+            run={"automatic_retry": {"max_retries": 1, "spend_ceiling_usd": "5.00"}},
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    (source, *_) = await _children(session, created)
+    session.add(
+        HarnessReleaseRow(
+            harness="codex",
+            version="0.157.0",
+            published_at=datetime.now(UTC),
+            source="npm",
+            first_seen_at=datetime.now(UTC),
+            last_seen_at=datetime.now(UTC),
+        )
+    )
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "bundle_unavailable"
+    source.failure_retryable = True
+    await session.flush()
+
+    scheduled = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert scheduled.created >= 1
+    replacements = list(
+        await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.task_id == source.task_id,
+                JobSubmission.job_id != source.job_id,
+            )
+        )
+    )
+    assert replacements
+    assert all(
+        job.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
+        for job in replacements
+    )

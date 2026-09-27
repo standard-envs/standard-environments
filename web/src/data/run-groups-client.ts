@@ -3,6 +3,7 @@ import type { CredentialSource, JudgeSelectors, LaunchOptions } from "@/contract
 
 import { runStatusSchema, type RunStatus } from "./runs-client";
 import {
+  ApiRequestError,
   credentialSourceWireSchema,
   judgeSelectorsWireSchema,
   requestErrorDetail,
@@ -94,6 +95,7 @@ const groupWireSchema = z.object({
   comparison_fingerprint: z
     .object({ version: z.string().min(1), digest: z.string().min(1) })
     .nullable(),
+  comparison_id: z.string().uuid().nullable().optional().default(null),
   selected_task_count: z.number().int().positive(),
   total_task_count: z.number().int().positive().nullable(),
   target_count: z.number().int().positive(),
@@ -107,6 +109,7 @@ const groupWireSchema = z.object({
   targets: z.array(
     z.object({
       harness: z.string(),
+      harness_version: z.string().nullable().optional().default(null),
       model_name: z.string().nullable(),
       reasoning_effort: z.string().nullable().default(null),
       model_provider: z.string().nullable().default(null),
@@ -303,6 +306,8 @@ export interface RunGroup {
     readonly version: string;
     readonly digest: string;
   } | null;
+  /** Shared by the sibling groups one harness-version comparison created. */
+  readonly comparisonId: string | null;
   readonly selectedTaskCount: number;
   readonly totalTaskCount: number | null;
   readonly targetCount: number;
@@ -317,6 +322,8 @@ export interface RunGroup {
   readonly maxConcurrency?: number | null;
   readonly targets: readonly {
     readonly harness: string;
+    /** The CLI release frozen at launch; null for an unpinned target. */
+    readonly harnessVersion?: string | null;
     readonly modelName: string | null;
     /** Harbor's agent kwarg for this target's effort option (430). */
     readonly reasoningEffort: string | null;
@@ -464,6 +471,8 @@ export interface SubmitRunGroupInput {
   readonly idempotencyKey: string;
   readonly run: {
     readonly agents?: readonly string[];
+    /** Harness -> picked CLI release; a harness left out takes the newest. */
+    readonly harnessVersions?: Readonly<Record<string, string>>;
     readonly models?: readonly string[];
     /** Launch options for the single native agent, applied to every child job. */
     readonly agentOptions?: LaunchOptions;
@@ -496,6 +505,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     datasetManifestDigest: wire.dataset_manifest_digest,
     taskSetDigest: wire.task_set_digest,
     comparisonFingerprint: wire.comparison_fingerprint,
+    comparisonId: wire.comparison_id,
     selectedTaskCount: wire.selected_task_count,
     totalTaskCount: wire.total_task_count,
     targetCount: wire.target_count,
@@ -508,6 +518,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     maxConcurrency: wire.max_concurrency,
     targets: wire.targets.map((target) => ({
       harness: target.harness,
+      harnessVersion: target.harness_version,
       modelName: target.model_name,
       reasoningEffort: target.reasoning_effort,
       modelProvider: target.model_provider,
@@ -743,6 +754,94 @@ export async function fetchRunGroupRetryState(
   };
 }
 
+/** One launch's `run` body, as both the single-group and comparison routes take it. */
+function runBody(run: SubmitRunGroupInput["run"]) {
+  return {
+    ...(run.agents ? { agents: run.agents } : {}),
+    ...(run.harnessVersions &&
+    Object.keys(run.harnessVersions).length > 0
+      ? { harness_versions: run.harnessVersions }
+      : {}),
+    ...(run.models ? { models: run.models } : {}),
+    ...(run.agentOptions && Object.keys(run.agentOptions).length > 0
+      ? { agent_options: run.agentOptions }
+      : {}),
+    ...(run.targets
+      ? {
+          targets: run.targets.map((target) => ({
+            harness: target.harness,
+            provider_model_id: target.providerModelId,
+          })),
+        }
+      : {}),
+    ...(run.gateway ? { gateway: run.gateway } : {}),
+    n_attempts: run.nAttempts,
+    ...(run.parallelism !== undefined ? { parallelism: run.parallelism } : {}),
+    ...(run.maxConcurrency !== undefined
+      ? { max_concurrency: run.maxConcurrency }
+      : {}),
+    automatic_retry: {
+      max_retries: run.automaticRetryMaxRetries ?? 1,
+    },
+    ...(run.credentialId
+      ? { credential_id: run.credentialId }
+      : {}),
+    ...(run.judgeCredentialId
+      ? { judge_credential_id: run.judgeCredentialId }
+      : {}),
+    ...(run.env ? { env: run.env } : {}),
+    sandbox: sandboxBody(run.sandbox, run.sandboxDiskGb),
+  };
+}
+
+function selectionBody(selection: SubmitRunGroupInput["selection"]) {
+  return selection.mode === "all"
+    ? { mode: "all" }
+    : { mode: "subset", task_ids: selection.taskIds };
+}
+
+export interface SubmitComparisonInput {
+  readonly datasetId: string;
+  readonly selection: SubmitRunGroupInput["selection"];
+  readonly idempotencyKey: string;
+  /** One launch per compared version; the server creates all of them or none. */
+  readonly runs: readonly SubmitRunGroupInput["run"][];
+}
+
+export interface RunGroupComparison {
+  readonly comparisonId: string;
+  readonly groups: readonly RunGroup[];
+}
+
+const comparisonWireSchema = z.object({
+  comparison_id: z.string().uuid(),
+  groups: z.array(groupWireSchema).min(1),
+});
+
+export async function submitComparison(
+  input: SubmitComparisonInput,
+): Promise<RunGroupComparison> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/comparisons`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      dataset_id: input.datasetId,
+      selection: selectionBody(input.selection),
+      idempotency_key: input.idempotencyKey,
+      runs: input.runs.map(runBody),
+    }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
+    );
+  }
+  const wire = comparisonWireSchema.parse(payload);
+  return { comparisonId: wire.comparison_id, groups: wire.groups.map(fromWire) };
+}
+
 export async function submitRunGroup(
   input: SubmitRunGroupInput,
 ): Promise<RunGroup> {
@@ -751,48 +850,17 @@ export async function submitRunGroup(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       dataset_id: input.datasetId,
-      selection:
-        input.selection.mode === "all"
-          ? { mode: "all" }
-          : { mode: "subset", task_ids: input.selection.taskIds },
+      selection: selectionBody(input.selection),
       idempotency_key: input.idempotencyKey,
-      run: {
-        ...(input.run.agents ? { agents: input.run.agents } : {}),
-        ...(input.run.models ? { models: input.run.models } : {}),
-        ...(input.run.agentOptions && Object.keys(input.run.agentOptions).length > 0
-          ? { agent_options: input.run.agentOptions }
-          : {}),
-        ...(input.run.targets
-          ? {
-              targets: input.run.targets.map((target) => ({
-                harness: target.harness,
-                provider_model_id: target.providerModelId,
-              })),
-            }
-          : {}),
-        ...(input.run.gateway ? { gateway: input.run.gateway } : {}),
-        n_attempts: input.run.nAttempts,
-        ...(input.run.parallelism !== undefined ? { parallelism: input.run.parallelism } : {}),
-        ...(input.run.maxConcurrency !== undefined
-          ? { max_concurrency: input.run.maxConcurrency }
-          : {}),
-        automatic_retry: {
-          max_retries: input.run.automaticRetryMaxRetries ?? 1,
-        },
-        ...(input.run.credentialId
-          ? { credential_id: input.run.credentialId }
-          : {}),
-        ...(input.run.judgeCredentialId
-          ? { judge_credential_id: input.run.judgeCredentialId }
-          : {}),
-        ...(input.run.env ? { env: input.run.env } : {}),
-        sandbox: sandboxBody(input.run.sandbox, input.run.sandboxDiskGb),
-      },
+      run: runBody(input.run),
     }),
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
+    );
   }
   return fromWire(groupWireSchema.parse(payload));
 }

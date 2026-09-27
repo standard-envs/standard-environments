@@ -12,6 +12,7 @@ import {
   fetchRunGroupRetryState,
   fetchRunGroups,
   retryRunGroupFailures,
+  submitComparison,
   submitRunGroup,
 } from "./run-groups-client";
 import { apiUrl } from "./test-support";
@@ -261,6 +262,69 @@ it("reads one benchmark run-group page through the principal boundary", async ()
     children: [{ taskId: TASK_ID, jobId: JOB_ID, currentJobId: null, status: "running" }],
     progress: { runningCount: 1, terminalCount: 0 },
   });
+});
+
+it("reads a target's frozen harness version, null for an unpinned target", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              group_id: GROUP_ID,
+              dataset_id: DATASET_ID,
+              dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+              task_set_digest: `sha256:${"b".repeat(64)}`,
+              comparison_fingerprint: null,
+              selected_task_count: 1,
+              total_task_count: 1,
+              target_count: 2,
+              n_attempts: 1,
+              planned_trial_count: 2,
+              submitted_by: "dev-contributor",
+              created_at: "2026-08-31T15:00:00Z",
+              environment: "gcpbatch",
+              targets: [
+                { harness: "claude-code", model_name: "anthropic/claude-sonnet-5", harness_version: "2.1.280" },
+                { harness: "aider", model_name: "openrouter/acme/model", harness_version: null },
+              ],
+              children: [],
+              progress: {
+                queued_count: 0,
+                running_count: 0,
+                terminal_count: 0,
+                succeeded_count: 0,
+                failed_count: 0,
+                cancelled_count: 0,
+              },
+              attempts: {
+                complete_count: 0,
+                scored_count: 0,
+                void_count: 0,
+                unscored_count: 0,
+                total_count: 2,
+              },
+              elapsed_seconds: null,
+              cost_usd: null,
+              harbor_aggregates: [],
+            },
+          ],
+          total: 1,
+          limit: 25,
+          offset: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ),
+  );
+
+  const page = await fetchRunGroups(DATASET_ID, { limit: 25 });
+
+  expect(page.items[0]?.targets).toMatchObject([
+    { harness: "claude-code", harnessVersion: "2.1.280" },
+    { harness: "aider", harnessVersion: null },
+  ]);
 });
 
 it("rejects a run-group response that omits the server fingerprint field", async () => {
@@ -533,6 +597,128 @@ it("sends launch options as agent_options on a run group launch (layer 3)", asyn
     automatic_retry: { max_retries: 1 },
     sandbox: { provider: "docker" },
   });
+});
+
+/** Wire shape of RunGroupRead (services/api/src/ge_api/schemas.py). */
+function groupWire(extra: Record<string, unknown> = {}) {
+  return {
+      group_id: GROUP_ID,
+      dataset_id: DATASET_ID,
+      dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+      task_set_digest: `sha256:${"b".repeat(64)}`,
+      comparison_fingerprint: null,
+      selected_task_count: 1,
+      total_task_count: 1,
+      target_count: 1,
+      n_attempts: 1,
+      planned_trial_count: 1,
+      submitted_by: "dev-contributor",
+      created_at: "2026-09-23T12:00:00Z",
+      environment: "docker",
+      targets: [
+        { harness: "codex", model_name: "openai/gpt-6", harness_version: "0.155.0" },
+      ],
+      children: [],
+      progress: {
+        queued_count: 1,
+        running_count: 0,
+        terminal_count: 0,
+        succeeded_count: 0,
+        failed_count: 0,
+        cancelled_count: 0,
+      },
+      attempts: {
+        complete_count: 0,
+        scored_count: 0,
+        void_count: 0,
+        unscored_count: 0,
+        total_count: 1,
+      },
+      elapsed_seconds: null,
+      cost_usd: null,
+      harbor_aggregates: [],
+  
+    ...extra,
+  };
+}
+
+async function readBack(extra: Record<string, unknown>) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(groupWire(extra)), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      }),
+    ),
+  );
+  return submitRunGroup({
+    datasetId: DATASET_ID,
+    selection: { mode: "all" },
+    idempotencyKey: "read-back",
+    run: { agents: ["codex"], nAttempts: 1, sandbox: "docker" },
+  });
+}
+
+it("sends harness version picks, and a comparison as one request (PR 499)", async () => {
+  const response = groupWire();
+  const comparisonId = "9f7c1e2a-0000-4000-8000-000000000001";
+  const fetchMock = vi.fn().mockImplementation(
+    async (url: string) =>
+      new Response(
+        JSON.stringify(
+          url.endsWith("/comparisons")
+            ? // Wire shape of RunGroupComparisonRead (routers/run_groups.py).
+              { comparison_id: comparisonId, groups: [response, response] }
+            : response,
+        ),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const base = {
+    datasetId: DATASET_ID,
+    selection: { mode: "all" } as const,
+    run: { agents: ["codex"], models: ["openai/gpt-6"], nAttempts: 1, sandbox: "docker" as const },
+  };
+
+  await submitRunGroup({
+    ...base,
+    idempotencyKey: "version-pick",
+    run: { ...base.run, harnessVersions: { codex: "0.155.0" } },
+  });
+  await submitRunGroup({ ...base, idempotencyKey: "no-pick", run: { ...base.run, harnessVersions: {} } });
+  const compared = await submitComparison({
+    datasetId: DATASET_ID,
+    selection: base.selection,
+    idempotencyKey: "compare",
+    runs: [base.run, { ...base.run, harnessVersions: { codex: "0.155.0" } }],
+  });
+
+  const [picked, unpicked, comparison] = fetchMock.mock.calls.map(([, init]) =>
+    JSON.parse((init as RequestInit).body as string),
+  );
+  expect(picked).not.toHaveProperty("comparison_id");
+  expect(picked.run.harness_versions).toEqual({ codex: "0.155.0" });
+  expect(unpicked.run).not.toHaveProperty("harness_versions");
+  expect(fetchMock.mock.calls[2]?.[0]).toBe(apiUrl("/run-groups/comparisons"));
+  expect(comparison).toEqual({
+    dataset_id: DATASET_ID,
+    selection: { mode: "all" },
+    idempotency_key: "compare",
+    runs: [unpicked.run, picked.run],
+  });
+  expect(compared.comparisonId).toBe(comparisonId);
+  expect(compared.groups).toHaveLength(2);
+});
+
+it("keeps a group's comparison id when reading it back (code review, PR 499)", async () => {
+  const comparisonId = "9f7c1e2a-0000-4000-8000-000000000002";
+  const linked = await readBack({ comparison_id: comparisonId });
+  const unlinked = await readBack({ comparison_id: null });
+
+  expect(linked.comparisonId).toBe(comparisonId);
+  expect(unlinked.comparisonId).toBeNull();
 });
 
 it("reads the server's execution-lane registry with readiness", async () => {

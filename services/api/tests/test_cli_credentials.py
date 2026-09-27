@@ -158,6 +158,61 @@ async def test_job_submit_uses_the_configured_estimate_inputs(
     assert captured["model_catalogs"] == api_settings.credential_model_catalogs
 
 
+async def test_job_submit_freezes_harness_versions_like_the_api(
+    monkeypatch, capsys
+) -> None:
+    """Codex, PR 490: a CLI launch must not drift with the installer's newest."""
+    task_id = uuid4()
+    captured: dict[str, object] = {}
+    frozen_calls: list[dict[str, object]] = []
+
+    class Session:
+        async def get(self, model, identity):
+            return SimpleNamespace(
+                task_id=task_id,
+                qualified_name="acme/widget",
+                version="1",
+                digest="sha256:" + "a" * 64,
+                archive_digest=None,
+            )
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield Session()
+
+    async def fake_submit(session, task, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(job_id=uuid4(), estimated_usd=2.5, env=[])
+
+    async def fake_freeze(session, **kwargs):
+        frozen_calls.append(kwargs)
+        return {"codex": "0.156.1"}
+
+    monkeypatch.setattr(api_cli, "session_scope", fake_scope)
+    monkeypatch.setattr(
+        api_cli,
+        "_ensure_user",
+        lambda session, user: _async_value(SimpleNamespace(user_id=user)),
+    )
+    monkeypatch.setattr(api_cli, "submit_task_job", fake_submit)
+    monkeypatch.setattr(api_cli, "freeze_launch_versions", fake_freeze)
+
+    args = build_parser().parse_args(["job-submit", str(task_id), "--agent", "codex"])
+    assert await api_cli._run_job_submit(args) == 0
+    capsys.readouterr()
+
+    assert frozen_calls == [
+        {
+            "targets": [],
+            "agents": ["codex"],
+            "requested": {},
+            "enabled": api_cli.get_settings().harness_versions_enabled,
+            "refusal": api_cli.JobSubmissionRefused,
+        }
+    ]
+    assert captured["harness_versions"] == {"codex": "0.156.1"}
+
+
 async def _async_value(value):
     return value
 

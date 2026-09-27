@@ -640,6 +640,10 @@ class Settings(BaseSettings):
     #: it hides discovery, refuses new custody/admission and prevents new route
     #: activation while existing route cleanup remains available.
     cheaperinference_byok_enabled: bool = False
+    #: Hidden until switched on: the harness version picker and launch-time freeze.
+    harness_versions_enabled: bool = False
+    #: How many of a harness's newest live releases the picker lists.
+    harness_version_window: int = Field(default=20, ge=1, le=100)
     #: Ticket 424 follow-up: caps unrevoked credentials per user at
     #: registration (0 refuses every registration; negative is a config error).
     max_credentials_per_user: int = Field(

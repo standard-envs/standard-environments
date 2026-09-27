@@ -31,6 +31,7 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    StringConstraints,
     computed_field,
     field_serializer,
     field_validator,
@@ -48,6 +49,7 @@ from ge_api.retry_spend import (
 )
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -543,6 +545,12 @@ class GateRunRead(BaseModel):
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
+HarnessVersionPicks = dict[
+    Annotated[str, StringConstraints(min_length=1, max_length=200)],
+    Annotated[str, StringConstraints(min_length=1, max_length=64)],
+]
+
+
 class ModelTargetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -646,6 +654,8 @@ class JobSubmitRequest(BaseModel):
     )
     #: Alias for `agent_options[<effort kwarg>]`, kept one release for callers.
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
+    #: Harness -> picked CLI release; a pickable harness left out takes the newest.
+    harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     #: Explicit platform route. Omitted preserves direct/BYO selection.
     gateway: Literal["litellm"] | None = None
@@ -782,6 +792,8 @@ class RunGroupLaunchRequest(BaseModel):
     #: CLI's own rate limiter (429); lane-agnostic, unlike `parallelism`
     #: above (AWS-only explicit waves).
     max_concurrency: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    #: Harness -> picked CLI release; a pickable harness left out takes the newest.
+    harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
@@ -822,6 +834,26 @@ class RunGroupSubmitRequest(BaseModel):
     selection: RunGroupAllSelection | RunGroupSubsetSelection
     idempotency_key: str = Field(min_length=1, max_length=200)
     run: RunGroupLaunchRequest
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("idempotency_key must not be blank")
+        return value
+
+
+class RunGroupComparisonSubmitRequest(BaseModel):
+    """Create every sibling group of one harness-version comparison, all or none."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: UUID
+    selection: RunGroupAllSelection | RunGroupSubsetSelection
+    #: Sibling i is stored under `<idempotency_key>:<i>`, so this leaves room.
+    idempotency_key: str = Field(min_length=1, max_length=190)
+    #: Every version fans out inside one held transaction, so the count stays small.
+    runs: list[RunGroupLaunchRequest] = Field(min_length=2, max_length=4)
 
     @field_validator("idempotency_key")
     @classmethod
@@ -904,6 +936,8 @@ class JudgeSelectorsRead(BaseModel):
 class RunGroupTargetRead(BaseModel):
     harness: str
     model_name: str | None
+    #: The harness CLI release frozen at launch; None when it ran unpinned.
+    harness_version: str | None = None
     #: Harbor's `agents[].kwargs` value for this target's effort kwarg, read
     #: from a representative child job's persisted `harbor_job_config` (430).
     reasoning_effort: str | None = None
@@ -984,6 +1018,7 @@ class RunGroupRead(BaseModel):
     dataset_manifest_digest: str
     task_set_digest: str
     comparison_fingerprint: RunGroupComparisonFingerprintRead | None
+    comparison_id: UUID | None = None
     selected_task_count: int
     total_task_count: int | None
     target_count: int
@@ -1003,6 +1038,13 @@ class RunGroupRead(BaseModel):
     harbor_aggregates: list[RunGroupHarborAggregateRead]
     #: Null when the group's placement decision has a full fit, or none yet (180).
     quota_paced: RunGroupQuotaPacedRead | None = None
+
+
+class RunGroupComparisonRead(BaseModel):
+    """The sibling groups of one comparison, in request order."""
+
+    comparison_id: UUID
+    groups: list[RunGroupRead]
 
 
 class OperatorRetryReason(StrEnum):
@@ -1644,6 +1686,10 @@ class TrialRead(ORMModel):
     #: The CLI's own resolved model, e.g. `claude-sonnet-5` for a requested
     #: `anthropic/sonnet` alias; `None` when the trajectory did not carry one.
     resolved_model_name: str | None = None
+    #: The CLI's own version report; null where the trajectory only echoes a pin.
+    reported_agent_version: str | None = None
+    #: A pinned release checked against that report; null when unpinned.
+    agent_version_check: VersionCheck | None = None
     credential_source: CredentialSource
     #: The trial's own job env selectors (430); `None` when the job carried no
     #: `REWARDKIT_JUDGE` -- an ungraded or programmatically-verified trial.
@@ -2403,6 +2449,15 @@ class LaunchOptionRead(BaseModel):
     catalog_field: str | None = None
 
 
+class HarnessVersionsRead(BaseModel):
+    """The releases a harness card may pick, newest first; `newest_version` is the
+    one a launch with no pick freezes."""
+
+    versions: list[str] = Field(default_factory=list)
+    newest_version: str | None = None
+    synced_at: datetime | None = None
+
+
 class AgentRosterRead(BaseModel):
     """One native agent resolved against the caller's credential metadata."""
 
@@ -2431,6 +2486,8 @@ class AgentRosterRead(BaseModel):
     #: the platform gateway; None when unproven or none are connected.
     self_hosted_models: AgentModelCatalogRead | None = None
     model_routes: list[AgentModelRouteRead] = Field(default_factory=list)
+    #: None while the feature is off or the harness's installer ignores a version.
+    harness_versions: HarnessVersionsRead | None = None
 
 
 class AgentModelRouteRead(BaseModel):

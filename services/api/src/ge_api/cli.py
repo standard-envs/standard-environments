@@ -174,6 +174,7 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     read_import_attempts,
 )
+from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
@@ -3955,6 +3956,14 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 bundle_root=settings.bundle_root,
                 session=session,
             )
+            harness_versions = await freeze_launch_versions(
+                session,
+                targets=[target.harness for target in targets],
+                agents=agents,
+                requested={},
+                enabled=settings.harness_versions_enabled,
+                refusal=JobSubmissionRefused,
+            )
             job = await submit_task_job(
                 session,
                 task,
@@ -3987,6 +3996,8 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 blended_usd_per_million_tokens=(
                     api_settings.job_blended_usd_per_million_tokens
                 ),
+                harness_versions=harness_versions,
+                picked_harnesses=frozenset(),
             )
         except (
             ValueError,

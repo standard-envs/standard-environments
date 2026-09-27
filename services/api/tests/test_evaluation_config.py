@@ -671,6 +671,31 @@ def test_harness_version_and_judge_change_compatibility() -> None:
     assert len({original[1], changed_version[1], changed_judge[1]}) == 3
 
 
+def pinned_payload(*, pinned: object = "1.2.3", observed: str = "1.2.3") -> dict:
+    trial = payload(version=observed)
+    trial["config"]["agent"]["kwargs"]["version"] = pinned
+    return trial
+
+
+def test_a_pinned_release_stays_comparable_under_its_version() -> None:
+    projected = resolved_config(pinned_payload())
+
+    assert projected is not None
+    assert projected[0]["harness_version"] == "1.2.3"
+    assert "version" not in projected[0]["agent_options"]
+    assert projected[1] == resolved_config(payload())[1]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("pinned", "observed"),
+    (("1.2.4", "1.2.3"), ("1.2.3; id", "1.2.3; id"), (123, "123")),
+)
+def test_a_pin_harbor_did_not_echo_or_cannot_admit_is_unresolved(
+    pinned: object, observed: str
+) -> None:
+    assert resolved_config(pinned_payload(pinned=pinned, observed=observed)) is None
+
+
 def test_unapproved_historical_judge_values_are_never_projected() -> None:
     projected = resolved_config(
         payload(),
