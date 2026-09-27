@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 _API = "https://api.workos.com/user_management/invitations"
 _MAX_BODY = 1_000_000
@@ -47,9 +47,7 @@ class WorkOSInvitations:
         self._transport = transport
 
     async def send(self, email: str) -> Invitation:
-        return Invitation.model_validate(
-            await self._request("POST", _API, json={"email": email})
-        )
+        return _invitation(await self._request("POST", _API, json={"email": email}))
 
     async def pending(self) -> list[Invitation]:
         document = await self._request("GET", _API, params={"limit": "100"})
@@ -58,16 +56,16 @@ class WorkOSInvitations:
             raise InvitationsUnavailable(
                 "WorkOS returned an unreadable invitation list"
             )
-        invitations = [Invitation.model_validate(row) for row in rows]
+        invitations = [_invitation(row) for row in rows]
         return [each for each in invitations if each.state == "pending"]
 
     async def resend(self, invitation_id: str) -> Invitation:
-        return Invitation.model_validate(
+        return _invitation(
             await self._request("POST", f"{_API}/{_path_id(invitation_id)}/resend")
         )
 
     async def revoke(self, invitation_id: str) -> Invitation:
-        return Invitation.model_validate(
+        return _invitation(
             await self._request("POST", f"{_API}/{_path_id(invitation_id)}/revoke")
         )
 
@@ -109,6 +107,15 @@ class WorkOSInvitations:
         if response.status_code >= 400:
             raise InvitationRefused(_refusal(document, response.status_code))
         return document
+
+
+def _invitation(document: object) -> Invitation:
+    try:
+        return Invitation.model_validate(document)
+    except ValidationError as exc:
+        raise InvitationsUnavailable(
+            "WorkOS returned an unreadable invitation"
+        ) from exc
 
 
 def _path_id(invitation_id: str) -> str:

@@ -376,3 +376,26 @@ async def test_invitations_without_a_workos_key_are_503(api_app, client, users) 
         response.json()["detail"]
         == "WorkOS invitations are not configured on this deployment"
     )
+
+
+async def test_a_workos_body_of_the_wrong_shape_is_503_not_500(
+    api_app, client, users
+) -> None:
+    """Review testing gap: a 2xx body that is not an invitation raised a bare 500."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json={"object": "invitation"})
+
+    api_app.state.workos_invitations = WorkOSInvitations(
+        _KEY, transport=httpx.MockTransport(handle)
+    )
+    response = await client.post(
+        "/admin/people/invitations",
+        json={"email": "friend@example.com"},
+        headers=as_user(OWNER),
+    )
+
+    assert (response.status_code, response.json()["detail"]) == (
+        503,
+        "WorkOS returned an unreadable invitation",
+    )
