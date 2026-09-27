@@ -2587,6 +2587,63 @@ async def test_orphan_reconcile_pages_through_every_owned_row(
     assert set(rows) == {None}
 
 
+async def test_a_launch_that_lost_its_row_and_then_failed_leaves_the_row_alone(
+    session, users, worker_settings
+) -> None:
+    """Devin, PR 503: a terminated chain's late launch failure must not nack or
+    fail the row its replacement now owns."""
+
+    class RebindThenFail(FakeRunner):
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            await _another_chain_takes(session, spec.job_id)
+            raise RuntimeError("provider refused the submit")
+
+    service = make_service(session, RebindThenFail(), worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job_id, run_id = await _admitted_reservation(service, session)
+
+    with pytest.raises(store.StaleRun):
+        await service.launch(job_id, run_id)
+    # One shared test session: the rollback drops the takeover and the refused
+    # nack alike, so a nack that committed would be the only thing left.
+    await session.rollback()
+
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert job is not None
+    assert job.status is RunStatus.RUNNING
+    assert job.last_error is None
+
+
+async def test_a_poll_that_lost_its_row_writes_nothing_to_it(
+    session, users, worker_settings
+) -> None:
+    """Devin, PR 503: a slow status call returning after a takeover must not
+    commit its terminal result onto the replacement's row."""
+    runner = FakeRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None
+    stale = job.workflow_run_id
+    assert stale is not None
+    await session.commit()
+
+    async def status_then_lose(handle: RunHandle) -> RunHandle:
+        await _another_chain_takes(session, handle.job_id)
+        return handle.model_copy(update={"status": RunStatus.SUCCEEDED})
+
+    runner.status = status_then_lose  # type: ignore[method-assign]
+
+    with pytest.raises(store.StaleRun):
+        await service.poll_once(job.job_id, stale)
+    # As above: a terminal write that committed would survive this rollback.
+    await session.rollback()
+
+    await session.refresh(job)
+    assert job.terminal_status is None
+    assert job.status is RunStatus.RUNNING
+
+
 async def test_a_launch_holds_no_row_lock_across_submit(
     session, users, worker_settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2594,18 +2651,22 @@ async def test_a_launch_holds_no_row_lock_across_submit(
     API cancel committed while a large bundle starts is never blocked by it."""
     statements: list[str] = []
     connection = await session.connection()
+    sync = connection.sync_connection
     sa.event.listen(
-        connection.sync_connection,
+        sync,
         "before_cursor_execute",
         lambda _c, _cur, statement, *_: statements.append(statement),
     )
+    for end in ("commit", "rollback", "release_savepoint", "rollback_savepoint"):
+        sa.event.listen(sync, end, lambda *_: statements.append("-- end --"))
     locked_during_submit: list[str] = []
 
     class Runner(FakeRunner):
         async def submit(self, spec: JobSpec) -> RunHandle:
-            locked_during_submit.extend(
-                s for s in statements[mark[0] :] if "FOR UPDATE" in s
-            )
+            open_txn = statements[mark[0] :]
+            if "-- end --" in open_txn:
+                open_txn = open_txn[len(open_txn) - open_txn[::-1].index("-- end --") :]
+            locked_during_submit.extend(s for s in open_txn if "FOR UPDATE" in s)
             return await super().submit(spec)
 
     runner = Runner()

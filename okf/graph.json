@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T18:49:00.375164+00:00",
+    "extracted_at": "2026-09-27T19:00:49.448479+00:00",
     "root_path": ".",
     "node_count": 399,
     "edge_count": 949,
@@ -872,8 +872,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7ee5cc85636be355b21276aeb3677f3beb56ac050f3801df34c05807e739058a",
-        "word_count": 819,
+        "sha256": "b3a92afcb3a443a75cc63f774b5e1dee60f9d90f4635ce664ad64632dd3588d0",
+        "word_count": 851,
         "verified_count": 1
       }
     },
@@ -14884,7 +14884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the server runbook",
-        "line_number": 136,
+        "line_number": 139,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -14898,7 +14898,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane hosting",
-        "line_number": 136,
+        "line_number": 139,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -14912,7 +14912,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 151,
+        "line_number": 154,
         "raw_target": "run-submission.md"
       }
     },
@@ -14926,7 +14926,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 151,
+        "line_number": 154,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -14940,7 +14940,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 151,
+        "line_number": 154,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },

@@ -63,10 +63,12 @@ a terminated workflow is recovered from the row.
 A workflow chain owns its row once `job_bind` writes the chain's
 `first_execution_run_id` into `workflow_run_id` (stable across
 continue-as-new). Every step re-reads the row and does nothing once another chain
-owns it, and `job_state` reports DONE to a chain that lost its row. A launch
-checks again right before `runner.submit`, and under a row lock before it
-records the handle; a chain that lost the row there leaves the runtime to the
-new owner's launch recovery. The dispatcher
+owns it, and `job_state` reports DONE to a chain that lost its row. Every step's
+session is fenced too: a commit that wrote anything re-locks the row first and
+raises `StaleRun` when another chain owns it, so a terminated chain's late
+activity can neither nack nor terminalize its replacement's row. A launch also
+checks right before `runner.submit` and leaves a runtime it started after losing
+the row to the new owner's launch recovery. The dispatcher
 starts workflows only for `orchestration='temporal'` rows with no owner
 (`ix_job_submissions_needs_workflow`), with `USE_EXISTING` so a repeated start is
 a no-op. Rows ingest records as already run (`cli_run_import`, `ingest`) are
@@ -76,7 +78,8 @@ a no-op. Rows ingest records as already run (`cli_run_import`, `ingest`) are
 
 `admit` is the old tick's count-and-claim under `pg_advisory_xact_lock(0x474521)`:
 local lanes against `max_running_jobs`, and every `uses_vm` lane in
-`ge_core.lanes` against one `max_concurrent_vms` ceiling (default 100) minus
+`ge_core.lanes` against one `max_concurrent_vms` ceiling (default 100), counted
+across every job kind, minus
 quota-waiting rows, with Studio lanes and run-group concurrency allocated
 jointly and AWS groups acquiring capacity per group. Only a row whose workflow
 marked it waiting (`wait_reason` capacity) is admissible. The dispatcher then

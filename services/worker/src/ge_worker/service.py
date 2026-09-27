@@ -33,7 +33,7 @@ import inspect
 import logging
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -43,6 +43,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.tables import (
@@ -2227,17 +2228,8 @@ class JobService:
     async def _recover_uncommitted_local_handle(
         self, session: AsyncSession, job: JobSubmission
     ) -> bool:
-        """Recover a runner handle written before the database commit.
-
-        LocalRunner durably writes ``handle.json`` before returning from
-        ``submit``. A worker crash can therefore lose the subsequent database
-        update while Harbor keeps running or completes. Only launch recovery
-        calls this, for a reservation whose launch this run did not just make.
-
-        ``True`` means the row was handled and must not be requeued. A
-        malformed or identity-mismatched durable handle is left for a later
-        pass too: uncertainty is never permission to launch again.
-        """
+        """Adopt the ``handle.json`` a crash left uncommitted (launch recovery only);
+        True means handled, not requeued; an unreadable handle is never relaunched."""
         if job.external_ref is not None:
             return False
         durable, invalid = self._read_valid_durable_handle(job)
@@ -3083,6 +3075,52 @@ class JobService:
                 type(exc).__name__,
             )
 
+    @contextlib.asynccontextmanager
+    async def _owned_session(
+        self, job_id: UUID, run_id: str
+    ) -> AsyncIterator[AsyncSession]:
+        """A step's session whose every commit that wrote re-locks the row and
+        raises `StaleRun` once another chain owns it, so no stale write lands."""
+        async with self._sessionmaker() as session:
+            sync = session.sync_session
+            wrote = False
+
+            def note_flush(*_: object) -> None:
+                nonlocal wrote
+                wrote = True
+
+            def note_dml(state: ORMExecuteState) -> None:
+                nonlocal wrote
+                wrote = wrote or not state.is_select
+
+            def fence(_: Session) -> None:
+                nonlocal wrote
+                if not wrote:
+                    return
+                owner = sync.execute(
+                    sa.select(JobSubmission.workflow_run_id)
+                    .where(JobSubmission.job_id == job_id)
+                    .with_for_update()
+                ).scalar_one_or_none()
+                wrote = False
+                if owner != run_id:
+                    raise store.StaleRun(
+                        f"job {job_id} is not owned by workflow run {run_id}"
+                    )
+
+            hooks = (
+                ("after_flush", note_flush),
+                ("do_orm_execute", note_dml),
+                ("before_commit", fence),
+            )
+            for name, hook in hooks:
+                sa.event.listen(sync, name, hook)
+            try:
+                yield session
+            finally:
+                for name, hook in hooks:
+                    sa.event.remove(sync, name, hook)
+
     async def _relock_owned(
         self, session: AsyncSession, job_id: UUID, run_id: str | None
     ) -> JobSubmission | None:
@@ -3921,7 +3959,7 @@ class JobService:
 
     async def mark_waiting(self, job_id: UUID, run_id: str) -> None:
         """A PENDING row with nothing left to prepare now waits for capacity."""
-        async with self._sessionmaker() as session:
+        async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             if (
                 row is not None
@@ -3934,7 +3972,7 @@ class JobService:
     async def prepare(self, job_id: UUID, run_id: str) -> float | None:
         """One look at a PENDING row's hold: seconds until the next look, or None
         once it waits no longer."""
-        async with self._sessionmaker() as session:
+        async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             delay = None
             if (
@@ -3951,7 +3989,7 @@ class JobService:
 
     async def launch(self, job_id: UUID, run_id: str) -> None:
         """Submit the reservation this run was just admitted for."""
-        async with self._sessionmaker() as session:
+        async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             launchable = (
                 row is not None
@@ -3970,7 +4008,7 @@ class JobService:
     async def recover_launch(self, job_id: UUID, run_id: str) -> None:
         """A reservation this run did not just launch: adopt its handle, wait
         while its runtime may be live, fail it when spent, or requeue it."""
-        async with self._sessionmaker() as session:
+        async with self._owned_session(job_id, run_id) as session:
             job = await self._relock_owned(session, job_id, run_id)
             if (
                 job is None
@@ -4011,7 +4049,7 @@ class JobService:
 
     async def poll_once(self, job_id: UUID, run_id: str) -> bool:
         """One status look at a launched runtime; True while it is still running."""
-        async with self._sessionmaker() as session:
+        async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if (
                 row is None
@@ -4049,7 +4087,7 @@ class JobService:
 
     async def terminalize(self, job_id: UUID, run_id: str) -> None:
         """Collect, ingest and gate a row Harbor already finished."""
-        async with self._sessionmaker() as session:
+        async with self._owned_session(job_id, run_id) as session:
             terminal = await self._relock_owned(session, job_id, run_id)
             if (
                 terminal is None
@@ -4072,7 +4110,7 @@ class JobService:
 
     async def cancel(self, job_id: UUID, run_id: str) -> None:
         """Prove shutdown, destroy credentials, and terminalize a request."""
-        async with self._sessionmaker() as session:
+        async with self._owned_session(job_id, run_id) as session:
             job = await self._relock_owned(session, job_id, run_id)
             if (
                 job is None
@@ -4094,7 +4132,7 @@ class JobService:
     async def finish(self, job_id: UUID, run_id: str) -> None:
         """After a terminal status: release a route the terminal path could not,
         and evaluate this row's automatic run-group retry."""
-        async with self._sessionmaker() as session:
+        async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if row is None or row.workflow_run_id != run_id:
                 return
@@ -4237,15 +4275,14 @@ class JobService:
                     if runner_ready
                     else [k for k in claim_kinds if k == IMAGE_BUILD_KIND]
                 )
-                # One ceiling over every lane whose running job holds a VM.
+                # One ceiling over every lane whose running job holds a VM, whatever
+                # its kind: a VM another kind holds is still one of the deployment's.
                 vm_lanes = sorted(VM_LANES)
-                running_vms = await store.running_count(
-                    session, kinds=self._settings.kinds, environments=vm_lanes
-                )
+                running_vms = await store.running_count(session, environments=vm_lanes)
                 # fr39K: a no-job quota wait holds no VM, so one contributor's
                 # paced group cannot starve the shared ceiling.
                 running_vms -= await store.quota_waiting_count(
-                    session, kinds=self._settings.kinds, environments=vm_lanes
+                    session, environments=vm_lanes
                 )
                 cap_vms = max(0, self._settings.max_concurrent_vms - running_vms)
                 cap_remote = cap_vms if remote else 0

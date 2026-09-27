@@ -73,6 +73,9 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
             if isinstance(exc, WorkerFailFast):
                 fail_fast_causes.append(exc)
                 fail_fast.set()
+            # Shape-scrubbed on purpose: the same failure's `last_error` (store.nack)
+            # keeps the raw text, so operator-only history is the stricter record; a
+            # registered-secret scrub needs the job's material, which this lacks.
             message = scrub(f"{kind}: {exc}")
             logger.warning("activity %s failed: %s", fn.__name__, message)
             raise ApplicationError(

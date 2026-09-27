@@ -283,3 +283,42 @@ async def test_a_zero_reconcile_interval_never_sweeps_the_estate(
     await service.reconcile_remote_lanes()
 
     assert remote.sweeps == 0
+
+
+async def test_the_vm_ceiling_counts_vms_every_kind_holds(session, users) -> None:
+    """Devin, PR 503: `max_concurrent_vms` is deployment-wide, so a VM another
+    kind holds counts against it even for a dispatcher serving other kinds."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
+    from ge_worker.settings import WorkerSettings
+    from ge_worker.testing import make_admissible
+
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        WorkerSettings(kinds=["harbor_run"], max_concurrent_vms=1),
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    other_kind = await _enqueue(session, "gcpbatch")
+    other_kind.kind = "validity_gate"
+    other_kind.status = RunStatus.RUNNING
+    # `GcpBatchHandle.model_dump_json()`, as `GcpBatchRunner.submit` records it.
+    other_kind.external_ref = GcpBatchHandle(
+        job_id=other_kind.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        phase=BatchPhase.AGENT,
+        agent=PhaseRecord(job_name="ge-x-agent", state="RUNNING"),
+    ).model_dump_json()
+    waiting = await _enqueue(session, "gcpbatch")
+    await make_admissible(session)
+    await session.commit()
+
+    assert await service.admit() == []
+    await session.refresh(waiting)
+    assert waiting.status is RunStatus.PENDING
