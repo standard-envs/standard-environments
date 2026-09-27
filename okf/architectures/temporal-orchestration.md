@@ -20,7 +20,7 @@ sources:
 verified:
   by: "claude/temporal-job-execution"
   at: "2026-09-25T20:00:00Z"
-  method: "Rewritten against the branch code: ge_worker/workflows/{job_workflow,dispatcher,housekeeping,payloads}.py, activities.py, phases.py, schedules.py, main.py, ge_core/lanes.py, ge_api/db/session.py wake hook, and infra/temporal. Worker suite 849 passed on a fresh ge_test_temporal; live proof against the hosted server on a disposable ge-dev-pg copy recorded in the PR."
+  method: "PR 503 Devin round (2026-09-27): an AWS launch waits up to 10 s for its group's journaled intent (service.py _await_admission_intent, test_an_aws_launch_waits_for_its_groups_acquisition_intent red then green); worker suite 880 passed. Earlier: Rewritten against the branch code: ge_worker/workflows/{job_workflow,dispatcher,housekeeping,payloads}.py, activities.py, phases.py, schedules.py, main.py, ge_core/lanes.py, ge_api/db/session.py wake hook, and infra/temporal. Worker suite 849 passed on a fresh ge_test_temporal; live proof against the hosted server on a disposable ge-dev-pg copy recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -81,7 +81,8 @@ local lanes against `max_running_jobs`, and every `uses_vm` lane in
 `ge_core.lanes` against one `max_concurrent_vms` ceiling (default 100), counted
 across every job kind, minus
 quota-waiting rows, with Studio lanes and run-group concurrency allocated
-jointly and AWS groups acquiring capacity per group. Only a row whose workflow
+jointly and AWS groups acquiring capacity per group; an AWS launch waits up to
+10 s for its group's journaled intent before acquiring alone. Only a row whose workflow
 marked it waiting (`wait_reason` capacity) is admissible. The dispatcher then
 signals `wake` to each admitted job. A workflow launches only a reservation it
 just saw admitted; `job_launch` has one attempt, and any other RUNNING row

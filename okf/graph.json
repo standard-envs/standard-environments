@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T19:00:49.448479+00:00",
+    "extracted_at": "2026-09-27T19:15:03.977361+00:00",
     "root_path": ".",
     "node_count": 399,
     "edge_count": 949,
@@ -872,8 +872,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b3a92afcb3a443a75cc63f774b5e1dee60f9d90f4635ce664ad64632dd3588d0",
-        "word_count": 851,
+        "sha256": "d2a93cfcd7b38fc40ac622883cadcc41188d762356e989672bba80168fbffbb3",
+        "word_count": 867,
         "verified_count": 1
       }
     },
@@ -1731,8 +1731,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2b2154fb5ed25b192f38cfac32a109f2baf5bd0eae39b53fe3f8b90d4403c16f",
-        "word_count": 4124,
+        "sha256": "7a4bab6c27361a95dbc065b237b39b6f9e31d32d09018ca776376014961c61f0",
+        "word_count": 4150,
         "verified_count": 1
       }
     },
@@ -14884,7 +14884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the server runbook",
-        "line_number": 139,
+        "line_number": 140,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -14898,7 +14898,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane hosting",
-        "line_number": 139,
+        "line_number": 140,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -14912,7 +14912,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 154,
+        "line_number": 155,
         "raw_target": "run-submission.md"
       }
     },
@@ -14926,7 +14926,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 154,
+        "line_number": 155,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -14940,7 +14940,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 154,
+        "line_number": 155,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -19080,7 +19080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 357,
+        "line_number": 361,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -19094,7 +19094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 420,
+        "line_number": 424,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

@@ -1,7 +1,5 @@
-"""Test support: drive `JobService` as the dispatcher and each `JobWorkflow` do.
-
-Tests assert on rows, so they need the step order, not a Temporal server; the
-workflow wiring itself is covered in `test_job_workflow.py`."""
+"""Test support: drive `JobService` in the dispatcher's and each `JobWorkflow`'s
+step order, without a Temporal server (`test_job_workflow.py` covers the wiring)."""
 
 from __future__ import annotations
 

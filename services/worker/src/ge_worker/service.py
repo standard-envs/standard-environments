@@ -1,6 +1,6 @@
 """The durable job service (SPEC 8.7).
 
-    submit -> queue -> run via JobRunner -> poll -> ingest -> ack
+    submit -> admit -> run via JobRunner -> poll -> ingest
 
 Read that as a division of labour, because it is the entire point of the
 module. **Harbor owns what happens inside a run**: fan-out across datasets ×
@@ -13,12 +13,8 @@ outlives the process that produced them.
 If you find scheduling logic, a retry policy for individual trials, or anything
 resembling a pass@k computation in this file, the seam has slipped (D11).
 
-**Restart behaviour, concretely.** `LocalHarborRunner` starts `harbor run` in
-its own session, so the child outlives us, and it writes `handle.json` before
-returning. We persist `external_ref` and `output_dir` in the same breath. On
-startup, `resume()` reads back every job still marked running and continues
-polling it. A deploy therefore costs one poll interval -- not a duplicated run,
-which is what re-queueing those jobs would produce.
+**Restart behaviour.** Each method here is one `JobWorkflow` activity, and the job
+row is its state: a restarted workflow re-derives its phase and polls the stored handle.
 
 **Metering is pre-flight.** `CostMeter.check_ceiling` runs before the runner is
 touched. Harbor reports spend after the fact; refusing beforehand is ours, and
@@ -252,6 +248,10 @@ logger = logging.getLogger(__name__)
 #: backfill command uploads whatever a poll gave up on.
 _SHIP_DEADLINE_SECONDS = 600.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
+#: From the claim: the group's intent follows a regional inspection capped at 5 s;
+#: after this a reservation with none (a refused group) acquires alone.
+_AWS_INTENT_WAIT_SECONDS = 10.0
+_AWS_ADMISSION_LOOK_SECONDS = 1.0
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
@@ -1630,6 +1630,7 @@ class JobService:
                 return job
             await self._capture_log_redaction_context(session, job, spec)
             await session.commit()
+            await self._await_admission_intent(job, runner)
             await session.refresh(job, attribute_names=["cancel_requested_at"])
             if job.cancel_requested_at is not None:
                 await self._finish_cancellation(session, job)
@@ -2180,6 +2181,20 @@ class JobService:
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
         await self._discard_grading_retry_wrapper(job)
+
+    async def _await_admission_intent(self, job: JobSubmission, runner: object) -> None:
+        """Launch on the dispatcher's group acquisition, not a solo one: wait for its
+        journaled intent, which lands after the capped regional inspection."""
+        journal = getattr(runner, "allocation_journal", None)
+        if journal is None or job.environment != RunnerEnvironment.AWSBATCH.value:
+            return
+        deadline = (job.started_at or datetime.now(UTC)) + timedelta(
+            seconds=_AWS_INTENT_WAIT_SECONDS
+        )
+        while await journal.lookup(job.job_id, "agent") is None:
+            if datetime.now(UTC) >= deadline:
+                return
+            await asyncio.sleep(_AWS_ADMISSION_LOOK_SECONDS)
 
     async def _require_launch_owner(
         self,

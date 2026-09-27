@@ -526,3 +526,50 @@ def test_invalid_aws_configuration_is_not_a_served_worker_lane(tmp_path):
     worker = JobService(Mock(), services, WorkerSettings(_env_file=None))
     assert worker._served_environments() == ["docker"]
     assert worker._remote_environments() == []
+
+
+async def test_an_aws_launch_waits_for_its_groups_acquisition_intent(isolated_engine):
+    """Devin, PR 503: a job woken by its 60 s fallback mid-admission must not start
+    an acquisition of its own; it launches on the group's journaled intent."""
+    lookups: list[bool] = []
+
+    class Journal:
+        async def lookup(self, job_id, phase):
+            lookups.append(len(lookups) >= 2)
+            return object() if lookups[-1] else None
+
+    class JournaledRunner(FakeRunner):
+        allocation_journal = Journal()
+
+        async def submit(self, spec):
+            assert lookups and lookups[-1], "submitted before the group's intent"
+            return await super().submit(spec)
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    remote = JournaledRunner()
+    job_id = uuid4()
+    async with factory() as session:
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.PENDING,
+                environment="awsbatch",
+                sandbox_vcpus=4,
+                sandbox_memory_mib=8192,
+                sandbox_disk_gib=100,
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                max_attempts=1,
+            )
+        )
+        await session.commit()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(runtime_index_batch=0, reconcile_interval_seconds=0),
+        )
+        service._sessionmaker = factory
+        service._services = replace(service._services, runners={"awsbatch": remote})
+    await drive(service)
+    assert [spec.job_id for spec in remote.submissions] == [job_id]
+    assert lookups == [False, False, True]

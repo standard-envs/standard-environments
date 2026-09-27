@@ -67,11 +67,8 @@ ADMISSIBLE_WAIT_REASONS = ("capacity", "studio_lane", "group_concurrency")
 
 
 class StaleRun(RuntimeError):
-    """The row now belongs to another workflow run than the one acting on it.
-
-    Raised rather than ignored: a run acting on a row it no longer owns is a
-    bug that otherwise shows up as duplicated work much later.
-    """
+    """The row now belongs to another workflow run than the one acting on it;
+    raised, since ignoring it shows up later as duplicated work."""
 
 
 def require_run(job: JobSubmission, run_id: str | None) -> None:

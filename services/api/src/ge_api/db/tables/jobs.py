@@ -9,11 +9,8 @@ Those are two different records that share one word, and merging them would put
 mutable operational state into a table whose whole justification is that it
 never changes.
 
-**Why the job state is a table.** `harbor run` is a process; if it dies, the
-job dies. Each row is driven by one Temporal `JobWorkflow`, but the row, not the
-workflow history, is the state machine: `workflow_run_id` names the owning
-chain and fences every write, so a lost server or a terminated workflow is
-recovered by starting a new chain from the row.
+**Why the job state is a table.** One Temporal `JobWorkflow` drives each row, but
+the row is the state machine: a lost workflow is recovered by a new chain from it.
 
 **Why the config is jsonb.** `harbor_job_config` is a Harbor `JobConfig` we pass
 through untouched (`JobSpec.harbor_job_config` is typed as a plain dict for the
