@@ -420,8 +420,10 @@ The benchmark-library card's **Show leaderboard** disclosure renders only the
 strict community leaderboard, which admits complete-publication rounds with a
 comparable persisted configuration identity. Each row averages one primary
 score per task for one completed round; later complete rounds retain their own
-ordinal. Individual completed graded runs remain on the benchmark detail page
-and do not turn the library card into an activity feed.
+ordinal. The disclosure also identifies the comparable incomplete round with
+the greatest task coverage and links every task it still needs. Individual
+completed graded runs remain on the benchmark detail page and do not turn the
+library card into an activity feed.
 
 The Tasks view can expand every task on the visible membership page at once.
 It keeps the **Show all graded runs** control beside the task table while the

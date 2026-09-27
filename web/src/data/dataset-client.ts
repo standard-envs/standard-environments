@@ -186,12 +186,27 @@ export interface DatasetLeaderboardRow {
   readonly importedTaskCount: number;
 }
 
+export interface DatasetLeaderboardMissingTask {
+  readonly taskId: string;
+  readonly name: string;
+}
+
+export interface DatasetLeaderboardProgress {
+  readonly configuration: EvaluationConfiguration;
+  readonly roundNumber: number;
+  readonly coveredTaskCount: number;
+  readonly taskCount: number;
+  readonly latestCompletedAt: string;
+  readonly missingTasks: readonly DatasetLeaderboardMissingTask[];
+}
+
 export interface DatasetLeaderboardPage {
   readonly items: readonly DatasetLeaderboardRow[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
   readonly taskCount: number;
+  readonly nearestIncompleteRound: DatasetLeaderboardProgress | null;
 }
 
 export interface DatasetLeaderboardQuery {
@@ -263,6 +278,17 @@ const datasetLeaderboardWireSchema = z.object({
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
   task_count: z.number().int().nonnegative(),
+  nearest_incomplete_round: z.object({
+    configuration: evaluationConfigurationWireSchema,
+    round_number: z.number().int().positive(),
+    covered_task_count: z.number().int().positive(),
+    task_count: z.number().int().positive(),
+    latest_completed_at: z.string().datetime({ offset: true }),
+    missing_tasks: z.array(z.object({
+      task_id: z.string().uuid(),
+      name: z.string().min(1),
+    })),
+  }).nullable().optional(),
 });
 
 function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummary {
@@ -546,6 +572,19 @@ export async function fetchDatasetLeaderboard(
     limit: page.limit,
     offset: page.offset,
     taskCount: page.task_count,
+    nearestIncompleteRound: page.nearest_incomplete_round ? {
+      configuration: evaluationConfigurationFromWire(
+        page.nearest_incomplete_round.configuration,
+      ),
+      roundNumber: page.nearest_incomplete_round.round_number,
+      coveredTaskCount: page.nearest_incomplete_round.covered_task_count,
+      taskCount: page.nearest_incomplete_round.task_count,
+      latestCompletedAt: page.nearest_incomplete_round.latest_completed_at,
+      missingTasks: page.nearest_incomplete_round.missing_tasks.map((task) => ({
+        taskId: task.task_id,
+        name: task.name,
+      })),
+    } : null,
     items: page.items.map((row) => ({
       configuration: evaluationConfigurationFromWire(row.configuration),
       roundNumber: row.round_number,

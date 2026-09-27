@@ -395,6 +395,7 @@ async def get_dataset_leaderboard(
         offset=offset,
         dataset_id=dataset_id,
         task_count=leaderboard.task_count,
+        nearest_incomplete_round=leaderboard.nearest_incomplete_round,
     )
 
 

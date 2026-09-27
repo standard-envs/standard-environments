@@ -1005,6 +1005,7 @@ describe("BenchmarkDetail", () => {
     const selectedRunResults = screen.getByRole("group", {
       name: "Selected task run results",
     });
+    expect(screen.getAllByRole("button", { name: "Show all graded runs" })).toHaveLength(1);
     await user.click(within(selectedRunResults).getByRole("button", {
       name: "Show all graded runs",
     }));

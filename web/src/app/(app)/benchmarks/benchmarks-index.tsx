@@ -9,6 +9,7 @@ import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
+  type DatasetLeaderboardProgress,
   knownLicense,
   type DatasetSummary,
 } from "@/data/dataset-client";
@@ -252,7 +253,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     ? `0 of ${page.total} completed rounds`
     : `${first}–${last} of ${page.total} completed rounds`;
   return (
-    <section aria-label="Completed benchmark rounds" className="mb-6">
+    <>
+      <section aria-label="Completed benchmark rounds" className="mb-6">
       <h3 className="mb-2 text-faint">Completed benchmark rounds</h3>
       {shown > 0 ? (
         <div className="overflow-x-auto">
@@ -316,6 +318,43 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           Next leaderboard
         </Button>
       </nav>
+      </section>
+      {page.nearestIncompleteRound ? (
+        <IncompleteRoundProgress progress={page.nearestIncompleteRound} />
+      ) : null}
+    </>
+  );
+}
+
+function IncompleteRoundProgress({ progress }: { progress: DatasetLeaderboardProgress }) {
+  const missingCount = progress.taskCount - progress.coveredTaskCount;
+  const configuration = progress.configuration;
+  return (
+    <section aria-label="Closest incomplete benchmark round">
+      <h3 className="mb-2 text-faint">Closest incomplete round</h3>
+      <p>
+        {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
+      </p>
+      <p className="mt-1 text-faint">
+        {configuration.modelProvider}/{configuration.modelName}
+        {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
+        {` · ${configuration.harness} ${configuration.harnessVersion}`}
+        {` · ${configuration.reasoningEffort} · round #${progress.roundNumber}`}
+      </p>
+      <details className="mt-2" open={missingCount <= 10}>
+        <summary className="cursor-pointer text-accent">
+          {missingCount} missing task{missingCount === 1 ? "" : "s"}
+        </summary>
+        <ul className="mt-2 space-y-1 pl-4">
+          {progress.missingTasks.map((task) => (
+            <li key={task.taskId}>
+              <Link className="underline" href={`/tasks/${task.taskId}`}>
+                {task.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </details>
     </section>
   );
 }

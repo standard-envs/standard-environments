@@ -158,6 +158,32 @@ describe("BenchmarksPage", () => {
       limit: 20,
       offset: 0,
       taskCount: 480,
+      nearestIncompleteRound: {
+        configuration: {
+          digest: `sha256:${"b".repeat(64)}`,
+          modelProvider: "anthropic",
+          modelName: "claude-sonnet-5",
+          modelQuantization: null,
+          harness: "claude-code",
+          harnessVersion: "2.1.266",
+          reasoningEffort: "xhigh",
+          agentOptions: { reasoning_effort: "xhigh" },
+          judge: {
+            backend: "claude-code",
+            model: "claude-haiku-4-5-20251001",
+            effort: "provider_default",
+            modelQuantization: null,
+          },
+        },
+        roundNumber: 2,
+        coveredTaskCount: 479,
+        taskCount: 480,
+        latestCompletedAt: "2026-09-23T10:00:00Z",
+        missingTasks: [{
+          taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+          name: "128-jr-1-f7f95d92",
+        }],
+      },
       items: [{
         configuration: {
           digest: `sha256:${"a".repeat(64)}`,
@@ -202,6 +228,11 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("1–1 of 1 completed rounds")).toBeInTheDocument();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Closest incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(
+      "href",
+      "/tasks/d0be0102-a79e-4db0-aea4-c4017e65d3c7",
+    );
     expect(activity).not.toHaveBeenCalled();
   });
 

@@ -2598,9 +2598,28 @@ class DatasetLeaderboardRow(BaseModel):
     imported_task_count: int = Field(ge=0)
 
 
+class DatasetLeaderboardMissingTaskRead(BaseModel):
+    """One task absent from the closest comparable round."""
+
+    task_id: UUID
+    name: str
+
+
+class DatasetLeaderboardProgressRead(BaseModel):
+    """The comparable incomplete round nearest to full dataset coverage."""
+
+    configuration: DatasetLeaderboardConfigurationRead
+    round_number: int = Field(ge=1)
+    covered_task_count: int = Field(ge=1)
+    task_count: int = Field(ge=1)
+    latest_completed_at: datetime
+    missing_tasks: list[DatasetLeaderboardMissingTaskRead]
+
+
 class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     dataset_id: UUID
     task_count: int = Field(ge=0)
+    nearest_incomplete_round: DatasetLeaderboardProgressRead | None = None
 
 
 class RunRead(BaseModel):

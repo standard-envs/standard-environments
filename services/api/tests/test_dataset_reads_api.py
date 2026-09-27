@@ -521,6 +521,16 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     empty = await client.get(url, headers=as_user(READER))
     assert empty.status_code == 200, empty.text
     assert empty.json()["items"] == []
+    progress = empty.json()["nearest_incomplete_round"]
+    assert (progress["covered_task_count"], progress["task_count"]) == (2, 3)
+    assert progress["round_number"] == 1
+    assert progress["configuration"]["harness_version"] == "1.0.0"
+    assert progress["missing_tasks"] == [
+        {
+            "task_id": str(memberships[2].task_id),
+            "name": memberships[2].harbor_name,
+        }
+    ]
 
     completing = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
     completing_trial = await _score(
@@ -853,7 +863,9 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
         entered.set()
         await release.wait()
         active -= 1
-        return SimpleNamespace(rows=[], total=0, task_count=0)
+        return SimpleNamespace(
+            rows=[], total=0, task_count=0, nearest_incomplete_round=None
+        )
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
     monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
