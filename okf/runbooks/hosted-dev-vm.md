@@ -9,8 +9,8 @@ tags: [hosting, workos, operations, gcp]
 verified:
   by: "controller"
   at: "2026-09-27T19:30:00Z"
-  details: "Acceptance now starts with an invitation sent from Settings → People; the WorkOS key the VM needs is the same WORKOS_API_KEY in control-plane.env."
-  method: "Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
+  details: "The hosted VM refuses gates and image builds (no docker worker) and runs dataset pipelines for the owner only."
+  method: "Invite friends (2026-09-25): read against the lane refusals in routers/tasks.py and routers/authoring.py and the pipeline owner check. Earlier: Invite friends (2026-09-25): read against routers/people.py invitation routes and infra/hosted-vm/env.example. Earlier: Written against scripts/build_hosted_image.py, images/*/Dockerfile, infra/hosted-vm/*, infra/control-plane/dev/hosted_vm.tf and mise.toml hosted-vm:deploy; build-script, next-config and Terraform tests green."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -104,3 +104,7 @@ the boot script, which writes both env files from Secret Manager and starts the 
   sections, launches with their own key, and a platform-funded launch is refused.
 - People shows the WorkOS deletion sync as current within 15 minutes.
 - A gcpbatch trial runs end to end; the docker lane shows the allowlist reason.
+
+## What the hosted VM does not run
+
+The VM has no docker worker, so task and draft gates and draft image builds answer 409 there; run them on the laptop stack. Dataset pipelines start for the owner only, because classification spends the owner's taxonomy key.

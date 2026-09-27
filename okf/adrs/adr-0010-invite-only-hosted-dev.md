@@ -96,3 +96,7 @@ an operator-level friend must not be able to spend them.
   submission keeps using the gcpbatch worker key from the vault.
 - The fingerprint salt stays at its default because the shared database's
   stored fingerprints were made with it.
+- Dataset pipelines start for the owner only outside `local`: classification
+  spends the owner's taxonomy key.
+- The VM has no docker worker, so gates and image builds are refused there and
+  stay on the laptop stack.

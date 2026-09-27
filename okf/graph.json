@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T19:36:11.330053+00:00",
+    "extracted_at": "2026-09-27T20:06:08.719641+00:00",
     "root_path": ".",
     "node_count": 412,
     "edge_count": 977,
@@ -330,8 +330,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f86a464f8e3c7a47f52007f436febb32e272ac29c9c8d64ff6f075f03e34b228",
-        "word_count": 482,
+        "sha256": "2a839e95fe5a27786b21a0230d4b116bfcca62231b4f5f654e24aa9cb45852f3",
+        "word_count": 519,
         "verified_count": 1
       }
     },
@@ -584,8 +584,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "649be70fa83d5564b9057c0c8096a6e6bc7bfd6d217037d9c09e05f6ef14c172",
-        "word_count": 8675,
+        "sha256": "f36487e46f17da39d4fcf5187165286bff0133868e4e68df9c4de8729c5bb3ad",
+        "word_count": 8714,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -949,13 +949,13 @@
       ],
       "description": "Frontend architecture for task authoring, bundle inspection, catalog administration, and live trajectory streaming.",
       "resource": "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx",
-      "timestamp": "2026-09-22T23:45:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ac39417775ff76eb11a81f7dcc354102b65d1c7580ed5af5c177397d5636a4fd",
-        "word_count": 917,
+        "sha256": "9649bb498d3198b0dffe25738b97cc2975d07ce3cefeb38dba94693715dae966",
+        "word_count": 978,
         "verified_count": 1
       }
     },
@@ -1036,8 +1036,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0f857ccfa8486657867e3a386f20844a645da71d85efe03478bad7beb324ccea",
-        "word_count": 2166,
+        "sha256": "ed32acfe76e25be8fe4b32cac26aa254e3a62174c511a55fe71ed095689795a9",
+        "word_count": 2205,
         "verified_count": 1
       }
     },
@@ -1644,8 +1644,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fb2a4c0e03049440bbc4551f89b3d8a9d2124fafce882f35e8c43e7fc8cb158a",
-        "word_count": 481,
+        "sha256": "53e1c0bb6eb4706064ca84048a4e050202a4e0a69464d7f57ea7fbfafe0b459e",
+        "word_count": 527,
         "verified_count": 1
       }
     },
@@ -1783,8 +1783,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3854a39c3dbcff476a633bc5aea11303a4fa4a8121565e8f6f158610c7ae5368",
-        "word_count": 2769,
+        "sha256": "aa9fa6dd2c1b537e6d64859b5fbdec40aa7cee2125c34cdd53de674f1ca441b9",
+        "word_count": 2789,
         "verified_count": 1
       }
     },
