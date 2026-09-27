@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T18:32:24.391349+00:00",
+    "extracted_at": "2026-09-27T18:49:00.375164+00:00",
     "root_path": ".",
     "node_count": 399,
     "edge_count": 949,
@@ -872,8 +872,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ea845354ddd1c0d7cf0e4e4f77b14efb5b8b0f6ac6e55d88d75ec40e991ef1af",
-        "word_count": 803,
+        "sha256": "7ee5cc85636be355b21276aeb3677f3beb56ac050f3801df34c05807e739058a",
+        "word_count": 819,
         "verified_count": 1
       }
     },
@@ -1699,13 +1699,13 @@
       ],
       "description": "Install, upgrade, reach, and recover the self-hosted Temporal server that runs every job workflow.",
       "resource": "infra/temporal/provision.sh",
-      "timestamp": "2026-09-25T20:00:00Z",
+      "timestamp": "2026-09-27T19:30:00Z",
       "stale_after": "2027-03-25T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "77182f20169d3e899c590b4a964181bdaf2288bc1753e398a693a8aa01e0e6f6",
-        "word_count": 416,
+        "sha256": "957590b047d28890c1aa21186850fe8eb9c61c583da27e48c979f5a0df62ceea",
+        "word_count": 419,
         "verified_count": 1
       }
     },
@@ -14884,7 +14884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the server runbook",
-        "line_number": 135,
+        "line_number": 136,
         "raw_target": "../runbooks/temporal-server.md"
       }
     },
@@ -14898,7 +14898,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane hosting",
-        "line_number": 135,
+        "line_number": 136,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -14912,7 +14912,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 150,
+        "line_number": 151,
         "raw_target": "run-submission.md"
       }
     },
@@ -14926,7 +14926,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 150,
+        "line_number": 151,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -14940,7 +14940,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 150,
+        "line_number": 151,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },

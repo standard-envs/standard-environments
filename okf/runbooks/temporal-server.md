@@ -8,15 +8,15 @@ tags:
   - temporal
   - gcp
   - cloud-sql
-timestamp: "2026-09-25T20:00:00Z"
+timestamp: "2026-09-27T19:30:00Z"
 status: stable
 sources:
   - "infra/temporal/README.md"
   - resource: "infra/control-plane/modules/temporal-server/main.tf"
 verified:
   by: "claude/temporal-job-execution"
-  at: "2026-09-25T20:00:00Z"
-  method: "Written from the applied module (18 resources, no change to existing ones) and two provisioning runs on ge-dev-temporal: the first created both schemas and the ge-dev namespace, the second printed no changes; a tampered sha256 stopped the run with exit 3 before install; the IAP tunnel answered cluster health SERVING; ge-dev-temporal has no CONNECT on ge."
+  at: "2026-09-27T19:30:00Z"
+  method: "PR 503 review (2026-09-27): provision.sh restarts the Cloud SQL proxy only when a file changed or the proxy is down, because temporal-server Requires= it and a restart took the server with it; verified live on ge-dev-temporal (a no-change run moved ActiveEnterTimestamp before the fix and left it unchanged after); First install step 3 now says a second run restarts nothing. Earlier: Written from the applied module (18 resources, no change to existing ones) and two provisioning runs on ge-dev-temporal: the first created both schemas and the ge-dev namespace, the second printed no changes; a tampered sha256 stopped the run with exit 3 before install; the IAP tunnel answered cluster health SERVING; ge-dev-temporal has no CONNECT on ge."
   status: pass
 stale_after: "2027-03-25"
 related:
@@ -62,7 +62,7 @@ own VPC whose only ingress rule admits Google's IAP range on 22, 7233 and 8080.
 3. `mise run temporal:provision`. It verifies every artifact against
    `release.toml`, installs the units, creates or upgrades both schemas with
    `temporal-sql-tool`, starts the server and creates namespace `ge-dev` (30-day
-   retention). A second run prints `no changes`.
+   retention). A second run prints `no changes` and restarts nothing.
 
 ## Reaching it
 
