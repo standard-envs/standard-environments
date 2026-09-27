@@ -1376,9 +1376,13 @@ def test_review_receipt_refuses_when_the_merge_base_is_unknown(tmp_path: Path) -
     assert head is None and "merge base" in refused
 
 
-def test_pre_push_runs_the_full_gate_for_unmapped_code(tmp_path: Path):
+@pytest.mark.parametrize(
+    "path",
+    ("newsvc/src/app.py", "newsvc/launch.sh", "newsvc/src/handler.js", "newsvc/a.mjs"),
+)
+def test_pre_push_runs_the_full_gate_for_unmapped_code(tmp_path: Path, path: str):
     """Actions runs no tests, so code outside every surface cannot lean on CI."""
-    calls, output = _hook_make_calls_for_change(tmp_path, "newsvc/src/app.py")
+    calls, output = _hook_make_calls_for_change(tmp_path, path)
 
     assert calls == ["contracts check"]
     assert "unmapped code" in output

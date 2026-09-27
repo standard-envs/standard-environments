@@ -24,7 +24,7 @@ WEB_SOURCE_TEST_SUFFIXES = (
     ".test.tsx",
 )
 ZERO_SHA = "0" * 40
-CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx"})
+CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 
 
