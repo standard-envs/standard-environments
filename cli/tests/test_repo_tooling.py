@@ -245,6 +245,7 @@ def _hook_make_calls_for_change(
     crash_hook: bool = False,
     review_receipt: Callable[[str, str], str] | None = _review_receipt,
     remote_ref: str = "refs/heads/topic",
+    fix_after_review: bool = False,
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -370,6 +371,12 @@ def _hook_make_calls_for_change(
         (repo / ".review" / f"{short}.json").write_text(
             review_receipt(head, merge_base)
         )
+    if fix_after_review:
+        changed_files[0].write_text("VALUE = 3\n", encoding="utf-8")
+        subprocess.run(["git", "commit", "-qam", "review fix"], cwd=repo, check=True)
+        head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+        ).strip()
     update = f"refs/heads/topic {head} {remote_ref} {previous}\n"
     if second_head is not None:
         update += f"refs/heads/other {second_head} refs/heads/other {head}\n"
@@ -1010,19 +1017,36 @@ def test_pre_push_refuses_a_first_push_without_a_review_receipt(tmp_path: Path):
     assert "CLAUDE.md Git rule 6" in output
 
 
-def test_pre_push_refuses_a_first_push_whose_review_left_a_p1(tmp_path: Path):
+def test_pre_push_accepts_one_review_whose_findings_were_fixed_after_it(
+    tmp_path: Path,
+):
+    """The review runs once: its commit precedes the fixes, and what it found
+    is fixed afterwards without another pass."""
     calls, output = _hook_make_calls_for_change(
         tmp_path,
         "services/api/src/ge_api/main.py",
         new_branch=True,
         review_receipt=lambda head, base: _review_receipt(
-            head, base, verdict="Ready with fixes", findings=({"severity": "P1"},)
+            head, base, verdict="Not ready", findings=({"severity": "P1"},)
         ),
+        fix_after_review=True,
+    )
+
+    assert calls == ["contracts lint-py type-py"]
+    assert "review receipt" not in output
+
+
+def test_pre_push_refuses_a_review_of_a_commit_the_push_lacks(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        new_branch=True,
+        review_receipt=lambda _head, base: _review_receipt("e" * 40, base),
         expect_success=False,
     )
 
     assert calls == []
-    assert "1 P0-P2 finding(s) remain" in output
+    assert "is not in this push" in output
 
 
 def test_pre_push_reads_the_receipt_checker_beside_the_hook(tmp_path: Path):
@@ -1151,89 +1175,51 @@ BASE = "b" * 40
         (_review_receipt(HEAD, BASE, subtype="error_max_turns"), "run failed"),
         (_review_receipt(HEAD, BASE, status="failed"), "did not complete"),
         (_review_receipt(HEAD, BASE, model="claude-sonnet-5"), "did not run on"),
-        (_review_receipt("e" * 40, BASE), "covers eeee"),
-        (_review_receipt(HEAD[:9], BASE), "covers ddddddddd,"),
+        (_review_receipt(HEAD[:9], BASE), "not a full commit SHA"),
         (_review_receipt(HEAD, "c" * 40), "is not the merge base"),
-        (_review_receipt(HEAD, BASE, verdict="Not ready"), "'Not ready'"),
-        (_review_receipt(HEAD, BASE, verdict="Looks fine"), "'Looks fine'"),
-        (
-            _review_receipt(HEAD, BASE, findings=({"severity": "P2"},)),
-            "1 P0-P2 finding(s) remain",
-        ),
-        (
-            _review_receipt(HEAD, BASE).replace(
-                '\\"findings\\": []', '\\"findings\\": null'
-            ),
-            "no findings list",
-        ),
-        (
-            _review_receipt(HEAD, BASE, findings=({"severity": "high"},)),
-            "no P0-P3 severity",
-        ),
-        (
-            _review_receipt(HEAD, BASE, findings=({"title": "unrated"},)),
-            "no P0-P3 severity",
-        ),
-        (
-            _review_receipt(
-                HEAD, BASE, findings=({"severity": "P1", "pre_existing": "false"},)
-            ),
-            "non-boolean pre_existing",
-        ),
+        (_review_receipt(BASE, BASE), "reviews no change"),
     ],
     ids=[
         "no-result",
         "max-turns",
         "failed-status",
         "not-opus",
-        "other-commit",
         "abbreviated-head",
         "other-base",
-        "not-ready",
-        "unknown-verdict",
-        "p2-left",
-        "no-findings-list",
-        "unknown-severity",
-        "no-severity",
-        "string-pre-existing",
+        "empty-branch",
     ],
 )
-def test_review_receipt_refuses_anything_short_of_a_clean_opus_review(
+def test_review_receipt_refuses_anything_but_a_complete_opus_review(
     tmp_path: Path, receipt: str, reason: str
 ) -> None:
     path = tmp_path / "receipt.json"
     path.write_text(receipt)
 
-    refused = _load_review_receipt().refusal(path, HEAD, BASE)
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
 
-    assert refused is not None and reason in refused
+    assert head is None and reason in refused
 
 
-def test_review_receipt_accepts_suggestions_and_failed_tool_calls(
+def test_review_receipt_accepts_any_verdict_and_failed_tool_calls(
     tmp_path: Path,
 ) -> None:
-    """P3 suggestions and pre-existing findings may remain, and a failed tool
-    call inside the review is not the review failing."""
+    """Findings are fixed after the one review, so they do not decide the receipt,
+    and a failed tool call inside the review is not the review failing."""
     path = tmp_path / "receipt.json"
     path.write_text(
-        _review_receipt(
-            HEAD,
-            BASE,
-            verdict="Ready with fixes",
-            findings=({"severity": "P3"}, {"severity": "P1", "pre_existing": True}),
-        )
+        _review_receipt(HEAD, BASE, verdict="Not ready", findings=({"severity": "P0"},))
     )
 
-    assert _load_review_receipt().refusal(path, HEAD, BASE) is None
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
 
 
 def test_review_receipt_refuses_when_the_merge_base_is_unknown(tmp_path: Path) -> None:
     path = tmp_path / "receipt.json"
     path.write_text(_review_receipt(HEAD, BASE))
 
-    refused = _load_review_receipt().refusal(path, HEAD, "")
+    head, refused = _load_review_receipt().reviewed_head(path, "")
 
-    assert refused is not None and "merge base" in refused
+    assert head is None and "merge base" in refused
 
 
 def test_pre_push_runs_the_full_gate_for_unmapped_code(tmp_path: Path):
