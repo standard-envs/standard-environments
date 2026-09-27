@@ -1,0 +1,28 @@
+# Pinned artifacts the Temporal VM installs (`provision.sh`); each at least 14 days old
+# when pinned (2026-09-25). A sha256 mismatch stops provisioning before install.
+
+[temporal_server]
+version = "1.31.2"
+url = "https://github.com/temporalio/temporal/releases/download/v1.31.2/temporal_1.31.2_linux_amd64.tar.gz"
+sha256 = "36d3227fbbc522409bd2ac259db58d23f190e83f55f1aebe85564190b34fae16"
+
+[temporal_ui]
+version = "2.53.3"
+url = "https://github.com/temporalio/ui-server/releases/download/v2.53.3/ui-server_2.53.3_linux_amd64.tar.gz"
+sha256 = "ec160cab0235f300444e66a68ca90599e21419c4294c6f11553fad4c60f634ad"
+
+[temporal_cli]
+version = "1.8.2"
+url = "https://github.com/temporalio/cli/releases/download/v1.8.2/temporal_cli_1.8.2_linux_amd64.tar.gz"
+sha256 = "d8421bda989e6514b4bdb4d63a9012a8a05a806892e881a5aad8510496349a94"
+
+# Google publishes no checksum file for this binary; recorded from its bucket.
+[cloud_sql_proxy]
+version = "2.25.0"
+url = "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.25.0/cloud-sql-proxy.linux.amd64"
+sha256 = "091a9a12eddab6c028b6c563a4f2dacd067e8f7689c25a3fb4afce397e1f0c60"
+
+[tailscale]
+version = "1.102.4"
+url = "https://pkgs.tailscale.com/stable/tailscale_1.102.4_amd64.tgz"
+sha256 = "50748df1045e60b5b695f19f4c56b0da36c019948b440fb456b6584a50f0d8b9"

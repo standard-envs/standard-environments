@@ -1,5 +1,5 @@
 """Invite friends: a `dev` role the owner grants, with admin reach and no owner rights.
-Revision ID: 470a1b2c3d4e. Revises: 466a1b2c3d4e."""
+Revision ID: 470a1b2c3d4e. Revises: 0a0bcd627c72."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "470a1b2c3d4e"
-down_revision: str | None = "466a1b2c3d4e"
+down_revision: str | None = "0a0bcd627c72"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

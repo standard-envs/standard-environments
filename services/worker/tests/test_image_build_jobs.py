@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import ANY
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -54,6 +53,7 @@ from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import claim, drive
 
 IMAGE_BUILD_KIND = "image_build"
 BASE_DIGEST = "sha256:" + "a" * 64
@@ -110,7 +110,6 @@ def _service(
             _Sessionmaker(session),
             services,
             WorkerSettings(
-                lease_seconds=60,
                 max_attempts=max_attempts,
                 retry_backoff_seconds=retry_backoff_seconds,
                 mcp_catalog_root=mcp_catalog_root,
@@ -249,15 +248,14 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, runner = _service(session, tmp_path, mcp_catalog_root=configured_catalog)
 
-    touched = await service.tick()
-    await service.tick()
+    touched = await drive(service)
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)
     assert touched == 1
     assert job.attempts == 1
     assert job.status is RunStatus.SUCCEEDED
-    assert job.lease_token is None
     assert row.status is ImageBuildStatus.BUILT
     assert row.built_image_id is not None
     assert row.build_error is None
@@ -291,7 +289,7 @@ async def test_running_image_build_publishes_scrubbed_incremental_progress(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path)
 
-    running = asyncio.create_task(service.tick())
+    running = asyncio.create_task(drive(service))
     await asyncio.wait_for(first_progress.wait(), timeout=2)
 
     assert job.output_dir is not None
@@ -340,7 +338,7 @@ async def test_running_image_build_publishes_scrubbed_incremental_progress(
     assert "event: failed" not in stream_response.text
 
     terminal_steps = read_steps(trial_dir)
-    await service.tick()
+    await drive(service)
     assert read_steps(trial_dir) == terminal_steps
 
 
@@ -365,8 +363,8 @@ async def test_worker_records_composition_failure_idempotently(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, runner = _service(session, tmp_path)
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)
@@ -410,13 +408,13 @@ async def test_worker_retries_transient_composition_without_losing_the_spec(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     await session.refresh(row)
     assert job.status is RunStatus.PENDING
     assert row.status is ImageBuildStatus.PENDING
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     await session.refresh(row)
     assert job.attempts == 2
@@ -450,7 +448,7 @@ async def test_image_build_stream_survives_retry_without_duplicate_steps(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     assert job.output_dir is not None
     trial_dir = Path(job.output_dir) / "image-build"
@@ -459,7 +457,7 @@ async def test_image_build_stream_survives_retry_without_duplicate_steps(
     assert pending.state is LiveStreamState.RUNNING
     assert [step["message"] for step in read_steps(trial_dir)] == ["attempt 1\n"]
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     assert job.status is RunStatus.SUCCEEDED
     terminal = read_meta(trial_dir)
@@ -496,7 +494,7 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
     await session.commit()
-    claimed = await store.claim(session, kinds=[IMAGE_BUILD_KIND])
+    claimed = await claim(session, kinds=[IMAGE_BUILD_KIND])
     assert claimed is not None
     await session.commit()
     real_commit = session.commit
@@ -511,11 +509,7 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
 
     monkeypatch.setattr(session, "commit", fail_terminal_commit)
     with pytest.raises(RuntimeError, match="terminal commit failed"):
-        await service.claim_and_launch(
-            session,
-            claimed_job=claimed,
-            check_ready=False,
-        )
+        await service.claim_and_launch(session, claimed_job=claimed)
 
     await session.rollback()
     await session.refresh(job)
@@ -526,9 +520,8 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
     assert pending.state is LiveStreamState.RUNNING
 
     monkeypatch.setattr(session, "commit", real_commit)
-    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.commit()
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     await session.refresh(row)
 
@@ -568,7 +561,7 @@ async def test_terminal_stream_recovers_after_post_commit_publication_crash(
     monkeypatch.setattr(
         worker_service, "finish_image_build_progress", lambda *a, **k: None
     )
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.SUCCEEDED
@@ -579,12 +572,12 @@ async def test_terminal_stream_recovers_after_post_commit_publication_crash(
     assert job.image_build_progress_terminalized_at is None
 
     monkeypatch.setattr(worker_service, "finish_image_build_progress", publish_terminal)
-    assert await service.tick() == 1
+    assert await drive(service) == 1
     await session.refresh(job)
     recovered = read_meta(trial_dir)
     assert recovered is not None and recovered.state is LiveStreamState.COMPLETE
     assert job.image_build_progress_terminalized_at is not None
-    assert await service.tick() == 0
+    assert await drive(service) == 0
 
 
 async def test_committed_cancelled_stream_is_recovered(
@@ -602,7 +595,7 @@ async def test_committed_cancelled_stream_is_recovered(
 
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, max_attempts=2)
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     assert job.output_dir is not None
     trial_dir = Path(job.output_dir) / "image-build"
@@ -613,7 +606,7 @@ async def test_committed_cancelled_stream_is_recovered(
     job.finished_at = datetime.now(UTC)
     job.available_at = datetime.now(UTC)
     await session.commit()
-    assert await service.tick() == 1
+    assert await drive(service) == 1
     await session.refresh(job)
     terminal = read_meta(trial_dir)
     assert terminal is not None and terminal.state is LiveStreamState.CANCELLED
@@ -646,16 +639,16 @@ async def test_failed_recovery_releases_row_lock_before_other_tick_lanes(
     reached_unrelated_lane = asyncio.Event()
     release_unrelated_lane = asyncio.Event()
 
-    async def block_cancellation_lane(*args, **kwargs):
+    async def block_retry_sweep(*args, **kwargs):
         del args, kwargs
         reached_unrelated_lane.set()
         await release_unrelated_lane.wait()
-        return None
+        return 0
 
-    monkeypatch.setattr(store, "claim_cancellation", block_cancellation_lane)
+    monkeypatch.setattr(JobService, "sweep_automatic_retries", block_retry_sweep)
     async with factory() as worker_session:
         service, _ = _service(worker_session, tmp_path)
-        running = asyncio.create_task(service.tick())
+        running = asyncio.create_task(drive(service))
         await asyncio.wait_for(reached_unrelated_lane.wait(), timeout=2)
         try:
             async with factory() as competitor:
@@ -705,7 +698,7 @@ async def test_failed_recovery_durably_schedules_maximum_backoff(
             retry_backoff_seconds=86_400,
         )
         before_tick = datetime.now(UTC)
-        assert await service.tick() == 0
+        assert await drive(service) == 0
         after_tick = datetime.now(UTC)
 
     async with factory() as verify:
@@ -731,7 +724,7 @@ async def test_failed_recovery_page_does_not_starve_later_stream(
 
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, max_attempts=2)
-    await service.tick()
+    await drive(service)
     await session.refresh(target)
     assert target.output_dir is not None
     trial_dir = Path(target.output_dir) / "image-build"
@@ -772,14 +765,14 @@ async def test_failed_recovery_page_does_not_starve_later_stream(
     monkeypatch.setattr(
         worker_image_build, "finish_image_build_progress", fail_broken_publications
     )
-    assert await service.tick() == 0
+    assert await drive(service) == 0
     await session.refresh(target)
     assert target.image_build_progress_terminalized_at is None
     still_running = read_meta(trial_dir)
     assert still_running is not None
     assert still_running.state is LiveStreamState.RUNNING
 
-    assert await service.tick() == 1
+    assert await drive(service) == 1
     await session.refresh(target)
     terminal = read_meta(trial_dir)
     assert terminal is not None and terminal.state is LiveStreamState.COMPLETE
@@ -807,7 +800,7 @@ async def test_failed_image_build_seals_its_progress_as_failed(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path)
 
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
 
     assert job.status is RunStatus.FAILED
@@ -881,17 +874,18 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
 
     try:
-        running = asyncio.create_task(worker.tick())
-        await asyncio.wait_for(started.wait(), timeout=2)
+        running = asyncio.create_task(drive(worker))
+        # Bounds, not assertions: a loaded full-suite run needs more than 2 s to launch.
+        await asyncio.wait_for(started.wait(), timeout=10)
         response = await client.post(
             f"/jobs/{job_id}/cancel", headers=as_user("dev-contributor")
         )
         assert response.status_code == 202
         if observed_in_composer:
-            await asyncio.wait_for(cancellation_seen.wait(), timeout=2)
+            await asyncio.wait_for(cancellation_seen.wait(), timeout=10)
         else:
             allow_finish.set()
-        assert await asyncio.wait_for(running, timeout=2) == 1
+        assert await asyncio.wait_for(running, timeout=10) == 1
 
         async with factory() as check:
             finished = await check.get(JobSubmission, job_id)
@@ -936,7 +930,7 @@ async def test_worker_refuses_component_when_review_is_no_longer_approved(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path)
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)
@@ -957,7 +951,7 @@ async def test_terminal_digest_mismatch_fails_the_referenced_spec(
     await session.flush()
     service, _ = _service(session, tmp_path, max_attempts=1)
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)
@@ -974,18 +968,16 @@ async def test_exhausted_expired_build_fails_its_spec_instead_of_sticking_pendin
     _, row, job = await _pending_spec_and_job(session, max_attempts=1)
     job.status = RunStatus.RUNNING
     job.attempts = 1
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
     service, _ = _service(session, tmp_path, max_attempts=1)
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)
     assert job.status is RunStatus.FAILED
     assert row.status is ImageBuildStatus.FAILED
-    assert row.build_error == "image build lease expired after 1 attempt(s)"
+    assert row.build_error == "image build interrupted after 1 attempt(s)"
 
 
 async def test_exhausted_image_build_stream_is_recovered_as_failed(
@@ -1003,7 +995,7 @@ async def test_exhausted_image_build_stream_is_recovered_as_failed(
 
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     assert job.output_dir is not None
     trial_dir = Path(job.output_dir) / "image-build"
@@ -1012,10 +1004,8 @@ async def test_exhausted_image_build_stream_is_recovered_as_failed(
 
     job.status = RunStatus.RUNNING
     job.attempts = 2
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.commit()
-    await service.tick()
+    await drive(service)
     await session.refresh(job)
     await session.refresh(row)
     assert job.status is RunStatus.FAILED
@@ -1024,7 +1014,7 @@ async def test_exhausted_image_build_stream_is_recovered_as_failed(
     assert still_running is not None
     assert still_running.state is LiveStreamState.RUNNING
 
-    assert await service.tick() == 1
+    assert await drive(service) == 1
     await session.refresh(job)
     terminal = read_meta(trial_dir)
     assert terminal is not None and terminal.state is LiveStreamState.FAILED
@@ -1041,18 +1031,16 @@ async def test_exhausted_expired_build_fails_referenced_spec_on_digest_mismatch(
     }
     job.status = RunStatus.RUNNING
     job.attempts = 1
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
     service, _ = _service(session, tmp_path, max_attempts=1)
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)
     assert job.status is RunStatus.FAILED
     assert row.status is ImageBuildStatus.FAILED
-    assert row.build_error == "image build lease expired after 1 attempt(s)"
+    assert row.build_error == "image build interrupted after 1 attempt(s)"
 
 
 async def test_a_submitter_suspended_during_compose_cancels_the_image_build(
@@ -1083,7 +1071,7 @@ async def test_a_submitter_suspended_during_compose_cancels_the_image_build(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, mcp_catalog_root=configured_catalog)
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)
@@ -1117,7 +1105,7 @@ async def test_a_suspended_submitter_leaves_the_shared_spec_recoverable(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, mcp_catalog_root=configured_catalog)
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)
@@ -1155,7 +1143,7 @@ async def test_a_composer_stopped_by_suspension_ends_cancelled_not_failed(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
     service, _ = _service(session, tmp_path, mcp_catalog_root=configured_catalog)
 
-    await service.tick()
+    await drive(service)
 
     await session.refresh(job)
     await session.refresh(row)

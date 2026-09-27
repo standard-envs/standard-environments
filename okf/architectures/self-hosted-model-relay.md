@@ -264,7 +264,7 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    `ServerKind.LLAMACPP` carry a lane ceiling at all; every other kind's
    `parallel_slots` stays null forever and is never gated. **PR 410 review
    round 1** (seven Codex findings, all fixed): before judging candidates
-   each tick, endpoints with a pending lane-bearing candidate get a live
+   each admission pass, endpoints with a pending lane-bearing candidate get a live
    `/v1/status` refresh (the stored `loaded`/`parallel_slots` facts are
    stale the moment the principal edits Studio's own UI), throttled to once
    per endpoint per `STUDIO_LANE_REFRESH_SECONDS` (30s) and best-effort

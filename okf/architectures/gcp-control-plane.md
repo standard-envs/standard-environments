@@ -143,9 +143,12 @@ and the temporary laptop proxy still needs persistent supervision. Follow the
 linked cutover runbook for restart requirements, evidence, and rollback artifacts.
 
 Database hosting is the foundation, not the whole Ticket 173 workload. Gateway,
-worker, API, Temporal/orchestrator, web identity, and laptop decommissioning
-land separately and consume the database outputs without changing its ownership
-boundary.
+worker, API, orchestrator, web identity, and laptop decommissioning land
+separately and consume the database outputs without changing its ownership
+boundary. The Temporal server has landed (`modules/temporal-server`): an e2-small
+VM in its own VPC, reached through IAP, with its `temporal` and
+`temporal_visibility` databases on `ge-dev-pg` under an IAM user that cannot
+connect to `ge` ([runbook](../runbooks/temporal-server.md)).
 
 
 ## Retained CLI evidence storage

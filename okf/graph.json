@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T20:38:41.681542+00:00",
+    "extracted_at": "2026-09-27T22:40:56.871204+00:00",
     "root_path": ".",
-    "node_count": 412,
-    "edge_count": 977,
-    "density": 0.00577,
+    "node_count": 415,
+    "edge_count": 987,
+    "density": 0.005745,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -185,14 +185,14 @@
         "reliability"
       ],
       "description": "Architectural Decision Record establishing Temporal as the primary workflow orchestration engine for asynchronous dataset conversion and distributed evaluation.",
-      "resource": "services/orchestrator/src/ge_orchestrator/run_workflow.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "resource": "services/worker/src/ge_worker/workflows/job_workflow.py",
+      "timestamp": "2026-09-25T20:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4f61b212c02ce11fd92f308e41a1091a28ee3c9482f44f42ea155105838b770f",
-        "word_count": 315,
+        "sha256": "242d8d7d08fbfeefb6da01d61451b52ed507532abe1854f268c6cc92b8c93a2f",
+        "word_count": 388,
         "verified_count": 1
       }
     },
@@ -299,13 +299,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-27T22:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "311a86512e7a851f4973b6978827fc9582179459a4c42136e1f6e6f917b28b6b",
-        "word_count": 1162,
+        "sha256": "b17e7a79b639ddead3e84f533e1fab2ea2a0a78fdc3b759bf07129aeb61d52c1",
+        "word_count": 1119,
         "verified_count": 1
       }
     },
@@ -499,8 +499,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "05128816cf6b304339bd843ba2f5d268da1cf3ea394639d18f75d86d58cf0f20",
-        "word_count": 2997,
+        "sha256": "869cd08f313a4c44810532a7b023c65cffa1428c31d4104c4b7f9865fbfb56e6",
+        "word_count": 2998,
         "verified_count": 1
       }
     },
@@ -584,8 +584,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f36487e46f17da39d4fcf5187165286bff0133868e4e68df9c4de8729c5bb3ad",
-        "word_count": 8714,
+        "sha256": "d5a41508bf06671defa148c3a50f58826b4d977a81aa44877d37a0b5e8315a5d",
+        "word_count": 8732,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -617,8 +617,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a80d3d530c54aa8d358d418b34318b989f30d6333a813ada217b6cabce550ac5",
-        "word_count": 995,
+        "sha256": "318e574a8e0b11a2d8d6b2b3d683c3549cd65e84138a5667ed3f948be0ccc204",
+        "word_count": 1029,
         "verified_count": 1
       }
     },
@@ -777,12 +777,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-27T22:00:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4b02030311f566d08be68a3bde05b7ba8407bcf28c8ff18bbf68e3335b22e666",
+        "sha256": "63cc18ee7af894d22267e85fa02a4f7600b9ebd6e76f910b5e1092c44dd2fc02",
         "word_count": 6498,
         "verified_count": 1
       }
@@ -800,15 +800,15 @@
         "okf",
         "integrity"
       ],
-      "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
+      "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-27T19:30:00Z",
+      "timestamp": "2026-09-27T22:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ba163c8cb5a14d4f905a0d58ffc49a817a6d0e45a774c9419a68a3608df0c93a",
-        "word_count": 8373,
+        "sha256": "130f34442e0e9dad2bfb42dd7a1e585ec160cbedf327adff6e6151232c45be25",
+        "word_count": 8170,
         "verified_count": 1
       }
     },
@@ -870,8 +870,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fd5d1f86f1523759add92c1ba4704142080058d649bae033a1fea23fae6471bb",
-        "word_count": 3951,
+        "sha256": "ea56bc72400aefcfe6dfc97b2af1272b2eee5f13f4f755c392003cb94faaa6d5",
+        "word_count": 3952,
         "verified_count": 1
       }
     },
@@ -891,15 +891,15 @@
         "distributed-systems",
         "retry-policy"
       ],
-      "description": "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue.",
-      "resource": "services/orchestrator/src/ge_orchestrator/main.py",
-      "timestamp": "2026-09-25T22:00:00Z",
+      "description": "Evaluation jobs, the job dispatcher, housekeeping Schedules and dataset workflows all run on one self-hosted Temporal server.",
+      "resource": "services/worker/src/ge_worker/workflows/job_workflow.py",
+      "timestamp": "2026-09-27T22:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7bca304eaa99a5ee4c5b0452fdc60cd8040a8be29ca629aa0f0e9c03206a8819",
-        "word_count": 305,
+        "sha256": "7e780aa8cd6a2df28dded8d99e2147fcc5daab07677928707220358ada0a2b87",
+        "word_count": 915,
         "verified_count": 1
       }
     },
@@ -926,8 +926,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "829ada68344da2a224a42bf0d638d20fb637d70daea742078fca63330c05344d",
-        "word_count": 3802,
+        "sha256": "7ae3d4e354b9e27175e7aac26ce8bb3a40185f93e2b80cdc8ef3ec16595ace59",
+        "word_count": 3803,
         "verified_count": 1
       }
     },
@@ -1618,8 +1618,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "70220f8a46fb462c893a65f1362793b5c595d76e973db08ea06ba76683201c8f",
-        "word_count": 2348,
+        "sha256": "5750a301c3d910e3ed2e3e717ec0132c332299a92f0a62d0845d284942162afc",
+        "word_count": 2353,
         "verified_count": 1
       }
     },
@@ -1673,8 +1673,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9ff4639a7b99e83e9fb935dd9d8e1698d7e15b9b08823bc7d0f8ea8b570fd80b",
-        "word_count": 2456,
+        "sha256": "85540e8e9a160445ec04be1315aa3f3a5f279a124cfae9e5081fef2649f0f60f",
+        "word_count": 2462,
         "verified_count": 1
       }
     },
@@ -1736,8 +1736,34 @@
       }
     },
     {
+      "id": "okf/runbooks/temporal-server.md",
+      "label": "Hosted Temporal Server",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/temporal-server.md",
+      "status": "stable",
+      "tags": [
+        "runbook",
+        "temporal",
+        "gcp",
+        "cloud-sql"
+      ],
+      "description": "Install, upgrade, reach, and recover the self-hosted Temporal server that runs every job workflow.",
+      "resource": "infra/temporal/provision.sh",
+      "timestamp": "2026-09-27T19:30:00Z",
+      "stale_after": "2027-03-25T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "fb55f7e9c6df01ea50a54bff989535fdd569a218f250fe324b8c5e2b5298090d",
+        "word_count": 560,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/runbooks/worker-loop.md",
-      "label": "Task Execution through the Internal Worker Queue",
+      "label": "Evaluation Jobs on Temporal Workflows",
       "concept_type": "runbook",
       "file_type": "okf_concept",
       "domain": "runbooks",
@@ -1748,17 +1774,17 @@
         "worker-queue",
         "job-submission",
         "trial-execution",
-        "postgres-lease"
+        "temporal"
       ],
-      "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
+      "description": "Operating the worker that runs every evaluation job as a Temporal workflow: queues, admission, recovery, cutover and rollback.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-23T23:30:00Z",
+      "timestamp": "2026-09-25T20:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "52103a5319dc545f2ed41891256ef1c616509c0698ffe2fdc3d45f06027af329",
-        "word_count": 3774,
+        "sha256": "122a94e0d5880a9a7ab437bba3cace41d86cba60de13fa0129f9ebb4f1e31f6d",
+        "word_count": 4163,
         "verified_count": 1
       }
     },
@@ -2389,17 +2415,17 @@
       "metadata": {}
     },
     {
-      "id": "services/orchestrator/src/ge_orchestrator/run_workflow.py",
-      "label": "Run Workflow",
+      "id": "services/worker/src/ge_worker/workflows/job_workflow.py",
+      "label": "Job Workflow",
       "concept_type": "SourceCode",
       "file_type": "source_code",
       "domain": "codebase",
-      "source_file": "services/orchestrator/src/ge_orchestrator/run_workflow.py",
+      "source_file": "services/worker/src/ge_worker/workflows/job_workflow.py",
       "status": "unverified",
       "tags": [
         "codebase"
       ],
-      "description": "Referenced target: services/orchestrator/src/ge_orchestrator/run_workflow.py",
+      "description": "Referenced target: services/worker/src/ge_worker/workflows/job_workflow.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -5353,25 +5379,6 @@
       "metadata": {}
     },
     {
-      "id": "services/orchestrator/src/ge_orchestrator/main.py",
-      "label": "Main",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "services/orchestrator/src/ge_orchestrator/main.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: services/orchestrator/src/ge_orchestrator/main.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": ".notes/planning/cloud-provider.md",
       "label": "Cloud Provider",
       "concept_type": "LegacyDoc",
@@ -7918,6 +7925,63 @@
       "metadata": {}
     },
     {
+      "id": "infra/temporal/README.md",
+      "label": "Readme",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/temporal/README.md",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/temporal/README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/control-plane/modules/temporal-server/main.tf",
+      "label": "Main",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/control-plane/modules/temporal-server/main.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/control-plane/modules/temporal-server/main.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/temporal/provision.sh",
+      "label": "Provision",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/temporal/provision.sh",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/temporal/provision.sh",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": ".notes/runbooks/worker-loop.md",
       "label": "Worker Loop",
       "concept_type": "LegacyDoc",
@@ -10269,14 +10333,14 @@
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
-      "target": "services/orchestrator/src/ge_orchestrator/run_workflow.py",
+      "target": "services/worker/src/ge_worker/workflows/job_workflow.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
       "metadata": {
-        "raw_target": "services/orchestrator/src/ge_orchestrator/run_workflow.py"
+        "raw_target": "services/worker/src/ge_worker/workflows/job_workflow.py"
       }
     },
     {
@@ -10305,6 +10369,20 @@
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
+      "target": "okf/runbooks/temporal-server.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "runbook",
+        "line_number": 73,
+        "raw_target": "../runbooks/temporal-server.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
       "target": "okf/architectures/temporal-orchestration.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -10313,7 +10391,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "orchestration architecture",
-        "line_number": 70,
+        "line_number": 83,
         "raw_target": "../architectures/temporal-orchestration.md"
       }
     },
@@ -13207,6 +13285,20 @@
     },
     {
       "source": "okf/architectures/gcp-control-plane.md",
+      "target": "okf/runbooks/temporal-server.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "runbook",
+        "line_number": 145,
+        "raw_target": "../runbooks/temporal-server.md"
+      }
+    },
+    {
+      "source": "okf/architectures/gcp-control-plane.md",
       "target": "okf/runbooks/hosted-dev-vm.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -13215,7 +13307,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the hosted dev VM runbook",
-        "line_number": 161,
+        "line_number": 164,
         "raw_target": "../runbooks/hosted-dev-vm.md"
       }
     },
@@ -15316,14 +15408,14 @@
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
-      "target": "services/orchestrator/src/ge_orchestrator/main.py",
+      "target": "services/worker/src/ge_worker/workflows/job_workflow.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
       "metadata": {
-        "raw_target": "services/orchestrator/src/ge_orchestrator/main.py"
+        "raw_target": "services/worker/src/ge_worker/workflows/job_workflow.py"
       }
     },
     {
@@ -15352,6 +15444,34 @@
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
+      "target": "okf/runbooks/temporal-server.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "the server runbook",
+        "line_number": 142,
+        "raw_target": "../runbooks/temporal-server.md"
+      }
+    },
+    {
+      "source": "okf/architectures/temporal-orchestration.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "control-plane hosting",
+        "line_number": 142,
+        "raw_target": "gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/architectures/temporal-orchestration.md",
       "target": "okf/architectures/run-submission.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -15360,7 +15480,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 72,
+        "line_number": 160,
         "raw_target": "run-submission.md"
       }
     },
@@ -15374,7 +15494,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 72,
+        "line_number": 160,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -15388,36 +15508,8 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 72,
+        "line_number": 160,
         "raw_target": "../runbooks/worker-loop.md"
-      }
-    },
-    {
-      "source": "okf/architectures/temporal-orchestration.md",
-      "target": "okf/architectures/dataset-loading-pipeline.md",
-      "relation": "references",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.8,
-      "provenance": "body:markdown_link",
-      "weight": 0.6,
-      "metadata": {
-        "text": "Dataset loading",
-        "line_number": 77,
-        "raw_target": "dataset-loading-pipeline.md"
-      }
-    },
-    {
-      "source": "okf/architectures/temporal-orchestration.md",
-      "target": "okf/architectures/gcp-control-plane.md",
-      "relation": "references",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.8,
-      "provenance": "body:markdown_link",
-      "weight": 0.6,
-      "metadata": {
-        "text": "Control-plane hosting",
-        "line_number": 77,
-        "raw_target": "gcp-control-plane.md"
       }
     },
     {
@@ -19509,6 +19601,90 @@
       }
     },
     {
+      "source": "okf/runbooks/temporal-server.md",
+      "target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/temporal-server.md",
+      "target": "infra/temporal/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/temporal/README.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/temporal-server.md",
+      "target": "infra/control-plane/modules/temporal-server/main.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/modules/temporal-server/main.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/temporal-server.md",
+      "target": "infra/temporal/provision.sh",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/temporal/provision.sh"
+      }
+    },
+    {
+      "source": "okf/runbooks/temporal-server.md",
+      "target": "okf/architectures/temporal-orchestration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/temporal-orchestration.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/temporal-server.md",
+      "target": "okf/architectures/gcp-control-plane.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/gcp-control-plane.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/temporal-server.md",
+      "target": "okf/runbooks/worker-loop.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/worker-loop.md"
+      }
+    },
+    {
       "source": "okf/runbooks/worker-loop.md",
       "target": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
       "relation": "depends_on",
@@ -19630,6 +19806,20 @@
     },
     {
       "source": "okf/runbooks/worker-loop.md",
+      "target": "okf/architectures/temporal-orchestration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Temporal orchestration",
+        "line_number": 47,
+        "raw_target": "../architectures/temporal-orchestration.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/worker-loop.md",
       "target": "okf/architectures/aws-batch.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -19638,7 +19828,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 59,
+        "line_number": 63,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -19652,7 +19842,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "direct harness qualification record",
-        "line_number": 82,
+        "line_number": 86,
         "raw_target": "../agents/qualification-2026-09-10.md"
       }
     },
@@ -19666,7 +19856,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 203,
+        "line_number": 207,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -19680,7 +19870,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 314,
+        "line_number": 363,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -19694,7 +19884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 377,
+        "line_number": 426,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

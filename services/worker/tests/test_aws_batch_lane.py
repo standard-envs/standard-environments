@@ -15,6 +15,7 @@ from ge_api.db.tables.jobs import JobSubmission
 from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import drive
 
 
 async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine):
@@ -62,7 +63,6 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine):
             FakeRunner(),
             WorkerSettings(
                 max_running_jobs=1,
-                max_running_remote_jobs=1,
                 max_launches_per_tick=1,
                 max_aws_launches_per_tick=500,
                 runtime_index_batch=0,
@@ -78,7 +78,8 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine):
         service._services = replace(
             service._services, runners={"awsbatch": remote}, settings=wide_settings
         )
-    await service.tick()
+    # Each admitted job's launch is its own activity, so they run at once.
+    await drive(service, concurrent_launches=True)
     assert {spec.job_id for spec in remote.submissions} == set(job_ids)
     assert all(
         spec.environment_kwargs["resources"]["vcpus"] == 4
@@ -114,6 +115,9 @@ async def test_aws_candidate_selection_obeys_its_own_tick_limit(isolated_engine,
                     "harbor_job_config": {"jobs": []},
                     "submitted_at": now,
                     "available_at": now,
+                    # What a waiting workflow leaves (`JobService.mark_waiting`).
+                    "workflow_run_id": f"test-run-{job_id}",
+                    "wait_reason": "capacity",
                 }
                 for job_id in job_ids
             ],
@@ -164,7 +168,7 @@ async def test_aws_running_jobs_are_capped_deployment_wide(isolated_engine):
             FakeRunner(),
             WorkerSettings(
                 max_running_jobs=100,
-                max_running_remote_jobs=100,
+                max_concurrent_vms=100,
                 max_launches_per_tick=100,
                 max_aws_launches_per_tick=500,
                 runtime_index_batch=0,
@@ -178,7 +182,7 @@ async def test_aws_running_jobs_are_capped_deployment_wide(isolated_engine):
             service._services, runners={"awsbatch": remote}, settings=new_settings
         )
         service._sessionmaker = factory
-    await service.tick()
+    await drive(service)
     async with factory() as session:
         running = await session.scalar(
             sa.select(sa.func.count())
@@ -272,8 +276,8 @@ async def test_real_aws_runner_refusal_is_acknowledged_without_a_retry_loop(
         )
         service._sessionmaker = factory
         service._services = replace(service._services, runners={"awsbatch": remote})
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
     async with factory() as session:
         job = await session.get(JobSubmission, job_id)
         assert job.status == RunStatus.FAILED
@@ -330,7 +334,7 @@ async def test_late_initial_group_jobs_get_a_fresh_acquisition_window(isolated_e
             runners={"awsbatch": SimpleNamespace(admit=admit)},
         )
         service.claim_and_launch = AsyncMock()
-    await service._launch_aws_jobs([job.job_id for job in jobs], set())
+    await service._admit_aws_groups([job.job_id for job in jobs])
     assert [deadline for _, deadline in admitted] == [None]
 
 
@@ -446,8 +450,8 @@ async def test_a_denied_fleet_request_fails_the_job_with_the_aws_code(
         )
         service._sessionmaker = factory
         service._services = replace(service._services, runners={"awsbatch": remote})
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
     async with factory() as session:
         job = await session.get(JobSubmission, job_id)
         assert job.status == RunStatus.FAILED
@@ -497,14 +501,13 @@ async def test_unready_aws_profile_leaves_pending_jobs_unclaimed(isolated_engine
         )
         service._sessionmaker = factory
         service._services = replace(service._services, runners={"awsbatch": unready})
-    await service.tick()
+    await drive(service)
     assert unready.readiness_checks == 1
     assert unready.submissions == []
     async with factory() as session:
         job = await session.get(JobSubmission, job_id)
         assert job.status == RunStatus.PENDING
         assert job.attempts == 0
-        assert job.lease_token is None
 
 
 def test_invalid_aws_configuration_is_not_a_served_worker_lane(tmp_path):
@@ -541,3 +544,50 @@ def test_a_lane_the_deployment_does_not_allow_is_not_claimed(tmp_path):
     )
 
     assert "docker" not in worker._served_environments()
+
+
+async def test_an_aws_launch_waits_for_its_groups_acquisition_intent(isolated_engine):
+    """Devin, PR 503: a job woken by its 60 s fallback mid-admission must not start
+    an acquisition of its own; it launches on the group's journaled intent."""
+    lookups: list[bool] = []
+
+    class Journal:
+        async def lookup(self, job_id, phase):
+            lookups.append(len(lookups) >= 2)
+            return object() if lookups[-1] else None
+
+    class JournaledRunner(FakeRunner):
+        allocation_journal = Journal()
+
+        async def submit(self, spec):
+            assert lookups and lookups[-1], "submitted before the group's intent"
+            return await super().submit(spec)
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    remote = JournaledRunner()
+    job_id = uuid4()
+    async with factory() as session:
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.PENDING,
+                environment="awsbatch",
+                sandbox_vcpus=4,
+                sandbox_memory_mib=8192,
+                sandbox_disk_gib=100,
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                max_attempts=1,
+            )
+        )
+        await session.commit()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(runtime_index_batch=0, reconcile_interval_seconds=0),
+        )
+        service._sessionmaker = factory
+        service._services = replace(service._services, runners={"awsbatch": remote})
+    await drive(service)
+    assert [spec.job_id for spec in remote.submissions] == [job_id]
+    assert lookups == [False, False, True]

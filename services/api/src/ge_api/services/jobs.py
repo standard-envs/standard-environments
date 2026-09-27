@@ -212,32 +212,46 @@ class JobSubmissionRefused(RuntimeError):
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
 
-def pending_publish_hold(source: JobSubmission) -> dict[str, Any]:
-    """The `JobSubmission` fields a replacement inherits from a source that
-    died while held on its image publish (422, Codex security PR 425): the
-    worker rechecks and remaps before launch instead of running bare tags."""
-    workflow_id = source.pending_image_publish_workflow_id
-    if workflow_id is None:
+async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
+    """The org whose images a held job waits on: its task's, or its draft's."""
+    if job.task_id is not None:
+        return await session.scalar(
+            sa.select(Task.org).where(Task.task_id == job.task_id)
+        )
+    return await session.scalar(
+        sa.select(TaskDraft.org)
+        .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
+        .join(
+            DraftRevisionRun, DraftRevisionRun.revision_id == DraftRevision.revision_id
+        )
+        .where(DraftRevisionRun.job_id == job.job_id)
+    )
+
+
+async def pending_publish_hold(
+    session: AsyncSession, source: JobSubmission
+) -> dict[str, Any]:
+    """A replacement of a source that died held on its image publish is held
+    too (422, Codex security PR 425), so the worker remaps before launch."""
+    if source.wait_reason != "image_publish":
         return {}
+    from ge_api.services.temporal_control import images_workflow_id
+
+    org = await publish_org(session, source)
     return {
-        "pending_image_publish_workflow_id": workflow_id,
-        "pending_image_publish_run_id": source.pending_image_publish_run_id,
-        "pending_image_publish_dataset": source.pending_image_publish_dataset,
-        "pending_image_publish_deadline_at": (
-            datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
+        "wait_reason": "image_publish",
+        "last_error": (
+            f"waiting for image publish {images_workflow_id(org)}" if org else None
         ),
-        "last_error": f"waiting for image publish {workflow_id}",
     }
 
 
 def sandbox_preflight_hold(source: JobSubmission) -> dict[str, Any]:
     """A replacement of a job still held on its deferred liveness probe (427)
     is held too, so the worker reprobes instead of launching unverified images."""
-    if source.sandbox_preflight_pending_at is None:
+    if source.wait_reason != "sandbox_preflight":
         return {}
-    return {
-        "sandbox_preflight_pending_at": datetime.now(UTC),
-    }
+    return {"wait_reason": "sandbox_preflight"}
 
 
 class ActiveJobInvariantError(RuntimeError):
@@ -1248,7 +1262,7 @@ async def retry_agent_job(
             )
             for row in source.sandbox_images
         ],
-        **pending_publish_hold(source),
+        **(await pending_publish_hold(session, source)),
         **sandbox_preflight_hold(source),
     )
     session.add(replacement)
@@ -2463,9 +2477,7 @@ async def submit_task_job(
     cheaperinference_byok_enabled: bool = False,
     model_effort: str | None = None,
     agent_options: Mapping[str, Any] | None = None,
-    pending_image_publish_workflow_id: str | None = None,
-    pending_image_publish_run_id: str | None = None,
-    pending_image_publish_dataset: str | None = None,
+    image_publish_workflow_id: str | None = None,
     sandbox_preflight_pending: bool = False,
     harness_versions: Mapping[str, str] | None = None,
     picked_harnesses: Collection[str] | None = None,
@@ -2473,12 +2485,8 @@ async def submit_task_job(
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
-    The three `pending_image_publish_*` arguments hold the job on a publish
-    `resolve_sandbox`/`resolve_run_group_sandboxes` already started (422)
-    instead of launching it; the worker clears them once the publish
-    completes and the images remap. `sandbox_preflight_pending` holds the job
-    on the worker's deferred registry liveness probe (427) instead of
-    running it in the submit request.
+    `image_publish_workflow_id` holds the job on the publish submit started
+    (422); `sandbox_preflight_pending` on the worker's registry probe (427).
     """
     normalized_targets = tuple(targets or ())
     if (
@@ -3035,20 +3043,16 @@ async def submit_task_job(
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
         max_attempts=max_attempts,
-        pending_image_publish_workflow_id=pending_image_publish_workflow_id,
-        pending_image_publish_run_id=pending_image_publish_run_id,
-        pending_image_publish_dataset=pending_image_publish_dataset,
-        pending_image_publish_deadline_at=(
-            datetime.now(UTC) + IMAGE_PUBLISH_WAIT_CEILING
-            if pending_image_publish_workflow_id is not None
+        wait_reason=(
+            "image_publish"
+            if image_publish_workflow_id is not None
+            else "sandbox_preflight"
+            if sandbox_preflight_pending
             else None
         ),
-        sandbox_preflight_pending_at=(
-            datetime.now(UTC) if sandbox_preflight_pending else None
-        ),
         last_error=(
-            f"waiting for image publish {pending_image_publish_workflow_id}"
-            if pending_image_publish_workflow_id is not None
+            f"waiting for image publish {image_publish_workflow_id}"
+            if image_publish_workflow_id is not None
             else None
         ),
     )

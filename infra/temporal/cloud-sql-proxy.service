@@ -1,0 +1,14 @@
+[Unit]
+Description=Cloud SQL Auth Proxy for the Temporal databases on ge-dev-pg
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=temporal
+EnvironmentFile=/etc/temporal/instance.env
+ExecStart=/opt/temporal/bin/cloud-sql-proxy --address 127.0.0.1 --port 5432 --auto-iam-authn ${INSTANCE_CONNECTION_NAME}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

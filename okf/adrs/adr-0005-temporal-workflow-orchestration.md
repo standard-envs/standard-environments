@@ -2,14 +2,17 @@
 type: adr
 title: "ADR-0005: Temporal Workflow Engine for Long-Running Operations"
 description: "Architectural Decision Record establishing Temporal as the primary workflow orchestration engine for asynchronous dataset conversion and distributed evaluation."
-resource: "services/orchestrator/src/ge_orchestrator/run_workflow.py"
+resource: "services/worker/src/ge_worker/workflows/job_workflow.py"
+covers:
+  - "services/orchestrator/src/ge_orchestrator/*.py"
+  - "services/worker/src/ge_worker/workflows/*.py"
 tags:
   - adr
   - temporal
   - workflows
   - orchestration
   - reliability
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-25T20:00:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -17,8 +20,8 @@ sources:
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  at: "2026-09-25T20:00:00Z"
+  method: "Temporal job execution (2026-09-25): resource moved from the deleted run_workflow.py stub to ge_worker/workflows/job_workflow.py and a 2026-09-25 implementation status added (job workflows, dispatcher admission, Schedules, lease loop deleted, self-hosted server); written against ge_worker/workflows/*.py, activities.py and schedules.py; the decision text is unchanged. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -64,6 +67,16 @@ We adopt **Temporal** (`services/orchestrator/`) as the central durable workflow
 ### Negative
 - Requires operating a Temporal cluster or local Temporal development server (`mise run temporal-dev`).
 - Developers must adhere to Temporal determinism constraints within workflow code.
+
+## Implementation status — 2026-09-25
+
+Evaluation jobs now run on Temporal. Each job row is driven by a `JobWorkflow`
+in `ge_worker`, a `JobDispatcherWorkflow` owns admission under the
+concurrent-VM cap, and housekeeping runs as Temporal Schedules; the PostgreSQL
+lease loop and the unregistered `RunWorkflow` stub are deleted. The row stays
+the read model and the state machine, so the workflow holds no scheduler state
+of its own. The server is self-hosted on `ge-dev-pg`
+([runbook](../runbooks/temporal-server.md)).
 
 ## Implementation status — 2026-09-05
 

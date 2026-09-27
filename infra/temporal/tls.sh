@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# mTLS for the hosted Temporal frontend: `init` puts the CA and server certificate in Secret
+# Manager once; `client <name> <dir>` mints one process's client certificate into <dir>.
+set -euo pipefail
+
+: "${PROJECT:?set PROJECT (the GCP project id)}"
+: "${TLS_SECRET_PREFIX:?set TLS_SECRET_PREFIX (terraform output temporal_tls_secret_prefix)}"
+SERVER_NAME="${SERVER_NAME:-ge-temporal}"
+p="${TLS_SECRET_PREFIX}"
+
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+umask 077
+
+# A failed lookup stops the run: reading it as "none yet" would mint a second CA.
+has_version() {
+  local found
+  found="$(gcloud secrets versions list "$1" --project "${PROJECT}" --verbosity=error \
+    --filter=state=enabled --limit=1 --format='value(name)')" || exit 1
+  [[ -n "${found}" ]]
+}
+put() { gcloud secrets versions add "$1" --project "${PROJECT}" --data-file="$2" >/dev/null; }
+get() { gcloud secrets versions access latest --secret "$1" --project "${PROJECT}" >"$2"; }
+
+# Sign <out>.pem and <out>-key.pem for CN <name> with the CA in the work dir.
+mint() {
+  local name="$1" out="$2" extensions="$3"
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${name}" \
+    -keyout "${out}-key.pem" -out "${work}/${name}.csr" 2>/dev/null
+  printf '%b' "${extensions}" >"${work}/${name}.ext"
+  openssl x509 -req -in "${work}/${name}.csr" -CA "${work}/ca.pem" -CAkey "${work}/ca-key.pem" \
+    -set_serial "0x$(openssl rand -hex 16)" -days 825 -extfile "${work}/${name}.ext" \
+    -out "${out}.pem" 2>/dev/null
+}
+
+leaf="basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+
+case "${1:-}" in
+  init)
+    if has_version "${p}-ca-cert"; then
+      echo "tls: CA already in ${p}-ca-cert"
+    else
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+        -subj "/CN=${p} CA" -keyout "${work}/ca-key.pem" -out "${work}/ca.pem" \
+        -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+      # The key first, so a CA certificate never exists without the key that signs for it.
+      put "${p}-ca-key" "${work}/ca-key.pem"
+      put "${p}-ca-cert" "${work}/ca.pem"
+      echo "tls: CA created"
+    fi
+    if has_version "${p}-server-cert"; then
+      echo "tls: server certificate already in ${p}-server-cert"
+    else
+      get "${p}-ca-cert" "${work}/ca.pem"
+      get "${p}-ca-key" "${work}/ca-key.pem"
+      # The server also dials its own frontend (system worker, UI, CLI), so it is a client too.
+      mint "${SERVER_NAME}" "${work}/server" "${leaf}extendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:${SERVER_NAME},DNS:localhost,IP:127.0.0.1\n"
+      put "${p}-server-key" "${work}/server-key.pem"
+      put "${p}-server-cert" "${work}/server.pem"
+      echo "tls: server certificate created for ${SERVER_NAME}"
+    fi
+    ;;
+  client)
+    name="${2:?usage: tls.sh client <name> <dir>}"
+    dir="${3:?usage: tls.sh client <name> <dir>}"
+    mkdir -p "${dir}"
+    dir="$(cd "${dir}" && pwd -P)"
+    get "${p}-ca-cert" "${work}/ca.pem"
+    get "${p}-ca-key" "${work}/ca-key.pem"
+    cp "${work}/ca.pem" "${dir}/ca.pem"
+    mint "${name}" "${dir}/${name}" "${leaf}extendedKeyUsage=clientAuth\n"
+    cat <<ENV
+GE_TEMPORAL__TLS_CA_FILE=${dir}/ca.pem
+GE_TEMPORAL__TLS_CERT_FILE=${dir}/${name}.pem
+GE_TEMPORAL__TLS_KEY_FILE=${dir}/${name}-key.pem
+GE_TEMPORAL__TLS_SERVER_NAME=${SERVER_NAME}
+ENV
+    ;;
+  *)
+    echo "usage: tls.sh init | tls.sh client <name> <dir>" >&2
+    exit 2
+    ;;
+esac

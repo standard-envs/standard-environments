@@ -1,7 +1,7 @@
 [project]
 name = "ge-worker"
 version = "0.1.0"
-description = "Durable job service: submit -> queue -> harbor run -> poll -> ingest."
+description = "Temporal worker for evaluation jobs: admit -> launch -> poll -> ingest."
 requires-python = ">=3.12"
 dependencies = [
     "ge-core",
@@ -16,6 +16,7 @@ dependencies = [
     # Price running previews from the same pinned catalog Harbor uses. The
     # completed trajectory remains authoritative.
     "litellm==1.97.0",
+    "temporalio==1.31.0",
 ]
 
 [build-system]

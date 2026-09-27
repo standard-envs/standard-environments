@@ -30,7 +30,11 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
-from ge_api.db.session import dispose_engine, get_sessionmaker
+from ge_api.db.session import (
+    dispose_engine,
+    get_sessionmaker,
+    set_dispatcher_waker,
+)
 from ge_api.routers import (
     agents,
     authoring,
@@ -79,6 +83,7 @@ from ge_api.services.model_catalogs import (
     schedule_platform_catalog_warm,
 )
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import build_object_storage, build_services
@@ -199,6 +204,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
 
+        set_dispatcher_waker(
+            TemporalDatasetWorkflowClient(core_settings.temporal).wake_dispatcher
+        )
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
             core_settings.environment_name,
@@ -208,6 +216,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         yield
     finally:
+        set_dispatcher_waker(None)
         await cancel_platform_catalog_warm(warm_tasks)
         try:
             if listener is not None:

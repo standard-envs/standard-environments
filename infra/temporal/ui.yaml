@@ -1,0 +1,11 @@
+temporalGrpcAddress: 127.0.0.1:7233
+host: 0.0.0.0
+port: 8080
+enableUi: true
+defaultNamespace: ge-dev
+tls:
+  caFile: /etc/temporal/tls/ca.pem
+  certFile: /etc/temporal/tls/server.pem
+  keyFile: /etc/temporal/tls/server-key.pem
+  serverName: ge-temporal
+  enableHostVerification: true

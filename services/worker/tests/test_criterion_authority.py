@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import shutil
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast, get_args
 from uuid import UUID, uuid4
@@ -359,8 +358,6 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "reference-staged-terminal"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.flush()
 
     runner = LocalHarborRunner(tmp_path / "runner-work")
@@ -368,7 +365,7 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         services,
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
 
     outcome = await service.poll(session, job)

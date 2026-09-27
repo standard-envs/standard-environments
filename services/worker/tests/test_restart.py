@@ -47,6 +47,7 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -58,6 +59,7 @@ import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from temporalio.testing import WorkflowEnvironment
 
 from ge_api.db.tables import (
     Agent,
@@ -128,7 +130,9 @@ def _write_stub_harbor(tmp_path: Path) -> Path:
     return binary
 
 
-def _worker_env(tmp_path: Path, database_url: str, harbor_bin: Path) -> dict[str, str]:
+def _worker_env(
+    tmp_path: Path, database_url: str, harbor_bin: Path, temporal_endpoint: str
+) -> dict[str, str]:
     """Everything the worker subprocess needs, and nothing it can inherit.
 
     `GE_DATA_DIR` moves the store, the bundle cache, and the runner's work
@@ -142,7 +146,10 @@ def _worker_env(tmp_path: Path, database_url: str, harbor_bin: Path) -> dict[str
             "GE_DATA_DIR": str(tmp_path / "data"),
             "GE_RUNNER__HARBOR_BIN": str(harbor_bin),
             "GE_WORKER_POLL_INTERVAL_SECONDS": "0.1",
-            "GE_WORKER_LEASE_SECONDS": "300",
+            "GE_TEMPORAL__ENDPOINT": temporal_endpoint,
+            "GE_TEMPORAL__NAMESPACE": "default",
+            # A SIGKILLed worker's poll is retried by the replacement this fast.
+            "GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS": "3",
             # The worker's own log goes to a file the test can print on failure.
             "GE_WORKER_LOG_LEVEL": "INFO",
         }
@@ -307,11 +314,22 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
     )
 
     harbor_bin = _write_stub_harbor(tmp_path)
-    env = _worker_env(tmp_path, database_url, harbor_bin)
-
-    first = _start_worker(tmp_path, env, "worker-1")
+    temporal_bin = shutil.which("temporal")
+    if temporal_bin is None:
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    temporal = await WorkflowEnvironment.start_local(
+        dev_server_existing_path=temporal_bin, ui=False
+    )
+    first: subprocess.Popen | None = None
     second: subprocess.Popen | None = None
     try:
+        env = _worker_env(
+            tmp_path,
+            database_url,
+            harbor_bin,
+            temporal.client.service_client.config.target_host,
+        )
+        first = _start_worker(tmp_path, env, "worker-1")
         await _enqueue(factory, job_id)
 
         # 1. The first worker claims and launches. `external_ref` is the pid of
@@ -352,7 +370,7 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
         adopted = await _wait_for(
             factory,
             job_id,
-            lambda j: j.lease_token is not None and j.status is RunStatus.RUNNING,
+            lambda j: j.workflow_run_id is not None and j.status is RunStatus.RUNNING,
             "the replacement worker to adopt the running job",
         )
 
@@ -423,3 +441,4 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
         release.write_text("go")
         await _cleanup(factory, job_id)
         await engine.dispose()
+        await temporal.shutdown()

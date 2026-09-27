@@ -69,7 +69,7 @@ def _run_isolated_pytest(tmp_path, source, dotenv, *args):
 def test_collection_ignores_invalid_operator_dotenv(tmp_path):
     (tmp_path / "fixture.env").write_text(
         "GE_API_DATABASE_POOL_SIZE=17\n"
-        "GE_WORKER_LEASE_SECONDS=37\n"
+        "GE_WORKER_MAX_ATTEMPTS=37\n"
         "GE_DATA_DIR=/fixture-data\n"
     )
     output = _run_isolated_pytest(
@@ -80,15 +80,15 @@ def test_collection_ignores_invalid_operator_dotenv(tmp_path):
         "from ge_worker.settings import WorkerSettings\n"
         "assert get_api_settings().database_pool_size == 10\n"
         "assert Settings().data_dir.as_posix() != '/operator-data'\n"
-        "assert WorkerSettings().lease_seconds == 300\n"
+        "assert WorkerSettings().max_attempts == 3\n"
         "assert ApiSettings(_env_file='fixture.env').database_pool_size == 17\n"
-        "assert WorkerSettings(_env_file='fixture.env').lease_seconds == 37\n"
+        "assert WorkerSettings(_env_file='fixture.env').max_attempts == 37\n"
         "assert Settings(_env_file='fixture.env').data_dir.as_posix() "
         "== '/fixture-data'\n"
         "def test_imported_app():\n"
         "    assert fastapi_app.title == 'general-environments API'\n",
         "GE_API_DATABASE_POOL_SIZE=invalid\n"
-        "GE_WORKER_LEASE_SECONDS=invalid\n"
+        "GE_WORKER_MAX_ATTEMPTS=invalid\n"
         "GE_DATA_DIR=/operator-data\n",
     )
     assert "1 passed" in output
@@ -97,7 +97,7 @@ def test_collection_ignores_invalid_operator_dotenv(tmp_path):
 def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
     (tmp_path / "fixture.env").write_text(
         "GE_API_DATABASE_POOL_SIZE=19\n"
-        "GE_WORKER_LEASE_SECONDS=39\n"
+        "GE_WORKER_MAX_ATTEMPTS=39\n"
         "GE_DATA_DIR=/fixture-data\n"
     )
     output = _run_isolated_pytest(
@@ -109,18 +109,18 @@ def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
         "from ge_worker.settings import WorkerSettings\n"
         "assert get_api_settings().database_pool_size == 17\n"
         "assert Settings().data_dir.as_posix() == '/operator-data'\n"
-        "assert WorkerSettings().lease_seconds == 37\n"
+        "assert WorkerSettings().max_attempts == 37\n"
         "@pytest.mark.live\n"
         "def test_live_settings():\n"
         "    assert ApiSettings().database_pool_size == 17\n"
         "    assert Settings().data_dir.as_posix() == '/operator-data'\n"
-        "    assert WorkerSettings().lease_seconds == 37\n"
+        "    assert WorkerSettings().max_attempts == 37\n"
         "    assert ApiSettings(_env_file='fixture.env').database_pool_size == 19\n"
-        "    assert WorkerSettings(_env_file='fixture.env').lease_seconds == 39\n"
+        "    assert WorkerSettings(_env_file='fixture.env').max_attempts == 39\n"
         "    assert Settings(_env_file='fixture.env').data_dir.as_posix() "
         "== '/fixture-data'\n",
         "GE_API_DATABASE_POOL_SIZE=17\n"
-        "GE_WORKER_LEASE_SECONDS=37\n"
+        "GE_WORKER_MAX_ATTEMPTS=37\n"
         "GE_DATA_DIR=/operator-data\n",
         "-m",
         "live",

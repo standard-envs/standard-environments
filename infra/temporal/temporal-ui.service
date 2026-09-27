@@ -1,0 +1,13 @@
+[Unit]
+Description=Temporal web UI
+After=temporal-server.service
+
+[Service]
+User=temporal
+WorkingDirectory=/etc/temporal-ui
+ExecStart=/opt/temporal/bin/ui-server --root /etc/temporal-ui --env production start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

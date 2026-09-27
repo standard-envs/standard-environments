@@ -9,14 +9,8 @@ Those are two different records that share one word, and merging them would put
 mutable operational state into a table whose whole justification is that it
 never changes.
 
-**Why the queue is a table.** `harbor run` is a process; if it dies, the job
-dies. `ge_core`'s `InMemoryQueue` documents itself as process-local and not
-durable, so a lab's 5,000-trial job would not survive a deploy. The lease
-columns here implement the same protocol the `JobQueue` port describes --
-lease rather than remove, explicit ack and nack, an expired lease becoming
-visible again -- against Postgres, where `SELECT ... FOR UPDATE SKIP LOCKED`
-makes it correct across many workers. Moving to Cloud Tasks later replaces the
-claim query, not the record.
+**Why the job state is a table.** One Temporal `JobWorkflow` drives each row, but
+the row is the state machine: a lost workflow is recovered by a new chain from it.
 
 **Why the config is jsonb.** `harbor_job_config` is a Harbor `JobConfig` we pass
 through untouched (`JobSpec.harbor_job_config` is typed as a plain dict for the
@@ -246,8 +240,7 @@ class JobSubmission(Base):
             "NOT (retry_of_job_id IS NOT NULL AND retry_of_trial_id IS NOT NULL)",
             name="one_retry_source",
         ),
-        # The claim query orders by this; without the index every poll scans
-        # the whole table, and the poll runs every second forever.
+        # The admission query orders by this; without it every pass scans the table.
         sa.Index(
             "ix_job_submissions_claimable",
             "kind",
@@ -266,6 +259,24 @@ class JobSubmission(Base):
             ),
         ),
         sa.Index("ix_job_submissions_status", "status"),
+        sa.CheckConstraint(
+            "orchestration IN ('temporal', 'external')", name="orchestration_known"
+        ),
+        sa.CheckConstraint(
+            "wait_reason IS NULL OR wait_reason IN ('image_publish', "
+            "'sandbox_preflight', 'capacity', 'studio_lane', 'group_concurrency', "
+            "'not_before')",
+            name="wait_reason_known",
+        ),
+        # The dispatcher's start pass: live rows that have no workflow yet.
+        sa.Index(
+            "ix_job_submissions_needs_workflow",
+            "submitted_at",
+            postgresql_where=sa.text(
+                "orchestration = 'temporal' AND workflow_run_id IS NULL "
+                "AND status IN ('pending'::run_status, 'running'::run_status)"
+            ),
+        ),
         sa.Index(
             "ix_job_submissions_task_recent_runs",
             "task_id",
@@ -328,17 +339,14 @@ class JobSubmission(Base):
     gateway_launch_retries: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=0, server_default="0"
     )
-    #: 422: set only while a `resolve_sandbox` local-only-image refusal is held
-    #: on the publish it started; the worker clears all three once it launches.
-    pending_image_publish_workflow_id: Mapped[str | None] = mapped_column(sa.Text)
-    pending_image_publish_run_id: Mapped[str | None] = mapped_column(sa.Text)
-    pending_image_publish_dataset: Mapped[str | None] = mapped_column(sa.Text)
-    pending_image_publish_deadline_at: Mapped[datetime | None] = mapped_column(
-        Timestamp
+    #: `external` rows record runs we did not launch; no workflow adopts them.
+    orchestration: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default="temporal", server_default="temporal"
     )
-    #: 427: submit deferred this gcpbatch job's registry liveness probe; the
-    #: worker clears it once the images are verified at claim.
-    sandbox_preflight_pending_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The `job-<job_id>` run driving this row; NULL means it needs one started.
+    workflow_run_id: Mapped[str | None] = mapped_column(sa.Text)
+    #: What a PENDING job waits on, for the API.
+    wait_reason: Mapped[str | None] = mapped_column(sa.Text)
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,
@@ -374,27 +382,22 @@ class JobSubmission(Base):
         Timestamp
     )
 
-    # --- lease protocol (mirrors the JobQueue port) -----------------------
+    # --- attempts and cancellation -------------------------------------------
     attempts: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="0"
     )
     max_attempts: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="3"
     )
-    #: Proves the acker is the current lessee. A worker that comes back from a
-    #: long GC pause must not be able to ack work someone else has taken over.
-    lease_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Durable user intent, separate from terminal status. A running job stays
     #: RUNNING until the worker proves shutdown and destroys credential files,
-    #: but a lease expiry must never turn this request back into spend.
+    #: but no restart or new workflow may turn this request back into spend.
     cancel_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    #: Marks a lease as cancellation-owned rather than a pre-launch capacity
-    #: reservation. Such leases are safely adoptable on subsequent ticks.
+    #: Cancellation has begun, so the dispatcher stops waking the row to deliver it.
     cancellation_started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Durable proof that Harbor itself is done. The public status remains
     #: RUNNING while result ingestion/bookkeeping is retried, but this marker
-    #: permanently removes the row from every launch/reclaim path.
+    #: permanently removes the row from every launch and launch-recovery path.
     terminal_status: Mapped[RunStatus | None] = mapped_column(
         pg_enum(RunStatus, "run_status")
     )

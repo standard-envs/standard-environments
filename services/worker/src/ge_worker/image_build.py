@@ -406,14 +406,14 @@ async def process_image_build(
     watcher: TrialWatcher,
     cancel_requested: Callable[[], Awaitable[bool]],
 ) -> LiveStreamState | None:
-    """Resolve, compose, record, and acknowledge one leased image-build job."""
+    """Resolve, compose, record, and acknowledge one admitted image-build job."""
     if job.kind != IMAGE_BUILD_KIND:
         raise ImageBuildJobError(
             f"cannot process job kind {job.kind!r} as an image build"
         )
-    lease_token = job.lease_token
-    if lease_token is None:
-        raise store.StaleLease(f"image_build job {job.job_id} is not leased")
+    run_id = job.workflow_run_id
+    if run_id is None:
+        raise store.StaleRun(f"image_build job {job.job_id} has no workflow run")
 
     row: ImageBuildSpec | None = None
     progress = _ImageBuildProgressStream(
@@ -446,8 +446,8 @@ async def process_image_build(
             stream_started = True
         except Exception:  # noqa: BLE001 -- telemetry cannot sink a build
             logger.warning("image-build progress initialization failed safely")
-        # Docker and certification can take minutes. The independent reservation
-        # heartbeat owns the lease while no database transaction is held here.
+        # Docker and certification can take minutes; the launch activity
+        # heartbeats Temporal while no database transaction is held here.
         await session.commit()
         result = await image_compose.compose_build_spec(
             spec,
@@ -460,11 +460,11 @@ async def process_image_build(
             )
 
         await session.refresh(
-            job, attribute_names=["lease_token", "status", "cancel_requested_at"]
+            job, attribute_names=["workflow_run_id", "status", "cancel_requested_at"]
         )
-        if job.lease_token != lease_token or job.status is not RunStatus.RUNNING:
-            raise store.StaleLease(
-                f"image_build job {job.job_id} lost its lease while composing"
+        if job.workflow_run_id != run_id or job.status is not RunStatus.RUNNING:
+            raise store.StaleRun(
+                f"image_build job {job.job_id} changed workflow run while composing"
             )
         if job.cancel_requested_at is not None or await cancel_requested():
             await store.ack(session, job, status=RunStatus.CANCELLED)
@@ -479,18 +479,18 @@ async def process_image_build(
         return LiveStreamState.COMPLETE if result.usable else LiveStreamState.FAILED
     except ComposeCancelled:
         await session.refresh(
-            job, attribute_names=["lease_token", "status", "cancel_requested_at"]
+            job, attribute_names=["workflow_run_id", "status", "cancel_requested_at"]
         )
-        if job.lease_token != lease_token or job.status is not RunStatus.RUNNING:
-            raise store.StaleLease(
-                f"image_build job {job.job_id} lost its lease while cancelling"
+        if job.workflow_run_id != run_id or job.status is not RunStatus.RUNNING:
+            raise store.StaleRun(
+                f"image_build job {job.job_id} changed workflow run while cancelling"
             ) from None
         # The composer also stops for a suspended submitter (Codex, PR 239).
         if job.cancel_requested_at is None and not await cancel_requested():
             raise
         await store.ack(session, job, status=RunStatus.CANCELLED)
         return LiveStreamState.CANCELLED
-    except store.StaleLease:
+    except store.StaleRun:
         raise
     except Exception as exc:
         if row is None and job.is_exhausted:

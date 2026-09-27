@@ -1,0 +1,139 @@
+"""infra/temporal/tls.sh against a fake `gcloud` whose secrets live in a temp dir."""
+
+from __future__ import annotations
+
+import os
+import socket
+import ssl
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "temporal" / "tls.sh"
+PREFIX = "ge-dev-temporal-tls"
+
+# `gcloud secrets versions {list,add,access}` as tls.sh calls them.
+FAKE_GCLOUD = """#!/usr/bin/env bash
+set -euo pipefail
+store="$FAKE_SECRETS"
+case "$3" in
+  list) [[ -f "$store/.denied" ]] && exit 1
+    [[ -f "$store/$4" ]] && echo 1 || true ;;
+  add) last="${*: -1}"; cp "${last#--data-file=}" "$store/$4" ;;
+  access) cat "$store/$6" ;;
+esac
+"""
+
+
+@pytest.fixture
+def run(tmp_path: Path):
+    store = tmp_path / "secrets"
+    store.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gcloud").write_text(FAKE_GCLOUD)
+    (bin_dir / "gcloud").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_SECRETS": str(store),
+        "PROJECT": "p",
+        "TLS_SECRET_PREFIX": PREFIX,
+    }
+
+    def _run(*args: str, ok: bool = True) -> str:
+        done = subprocess.run(
+            ["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True
+        )
+        assert (done.returncode == 0) is ok, done.stderr
+        return done.stdout
+
+    _run.store = store  # type: ignore[attr-defined]
+    return _run
+
+
+def _handshake(server_dir: Path, client: ssl.SSLContext) -> None:
+    """Accept one connection with the server certificate, requiring a client cert."""
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(server_dir / "server.pem", server_dir / "server-key.pem")
+    server.load_verify_locations(server_dir / "ca.pem")
+    server.verify_mode = ssl.CERT_REQUIRED
+    listener = socket.create_server(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    errors: list[BaseException] = []
+
+    def serve() -> None:
+        conn, _ = listener.accept()
+        try:
+            with server.wrap_socket(conn, server_side=True) as tls:
+                tls.recv(1)
+        except (ssl.SSLError, OSError) as error:
+            errors.append(error)
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    try:
+        with (
+            socket.create_connection(("127.0.0.1", port)) as raw,
+            client.wrap_socket(raw, server_hostname="ge-temporal") as tls,
+        ):
+            tls.sendall(b"x")
+            tls.recv(1)
+    finally:
+        thread.join(timeout=5)
+        listener.close()
+    if errors:
+        raise errors[0]
+
+
+def test_init_makes_the_ca_and_server_certificate_once(run) -> None:
+    first = run("init")
+    assert "CA created" in first and "server certificate created" in first
+    stored = {path.name: path.read_bytes() for path in run.store.iterdir()}
+    assert set(stored) == {
+        f"{PREFIX}-ca-cert",
+        f"{PREFIX}-ca-key",
+        f"{PREFIX}-server-cert",
+        f"{PREFIX}-server-key",
+    }
+
+    second = run("init")
+    assert "already" in second and "created" not in second
+    assert {path.name: path.read_bytes() for path in run.store.iterdir()} == stored
+
+
+def test_a_minted_client_passes_mutual_tls_and_a_bare_client_does_not(
+    run, tmp_path: Path
+) -> None:
+    run("init")
+    env_lines = run("client", "worker", str(tmp_path / "client"))
+    client_dir = tmp_path / "client"
+    assert sorted(path.name for path in client_dir.iterdir()) == [
+        "ca.pem",
+        "worker-key.pem",
+        "worker.pem",
+    ]
+    assert f"GE_TEMPORAL__TLS_CERT_FILE={client_dir.resolve()}/worker.pem" in env_lines
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    for name in ("ca-cert", "server-cert", "server-key"):
+        target = {"ca-cert": "ca.pem", "server-cert": "server.pem"}.get(
+            name, "server-key.pem"
+        )
+        (server_dir / target).write_bytes((run.store / f"{PREFIX}-{name}").read_bytes())
+
+    minted = ssl.create_default_context(cafile=client_dir / "ca.pem")
+    minted.load_cert_chain(client_dir / "worker.pem", client_dir / "worker-key.pem")
+    _handshake(server_dir, minted)
+
+    bare = ssl.create_default_context(cafile=client_dir / "ca.pem")
+    with pytest.raises((ssl.SSLError, ConnectionResetError, BrokenPipeError)):
+        _handshake(server_dir, bare)
+
+
+def test_a_failed_lookup_stops_init_before_it_mints_a_second_ca(run) -> None:
+    (run.store / ".denied").touch()
+    run("init", ok=False)
+    assert [path.name for path in run.store.iterdir()] == [".denied"]

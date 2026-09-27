@@ -1,0 +1,15 @@
+[Unit]
+Description=Temporal server (all services, one node)
+After=cloud-sql-proxy.service
+Requires=cloud-sql-proxy.service
+
+[Service]
+User=temporal
+WorkingDirectory=/etc/temporal
+ExecStart=/opt/temporal/bin/temporal-server --root /etc/temporal --config config --env production --allow-no-auth start
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

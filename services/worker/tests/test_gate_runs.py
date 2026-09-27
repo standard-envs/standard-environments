@@ -83,6 +83,7 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import claim, drive, launch_next
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
@@ -265,7 +266,7 @@ def make_service(session, runner, settings, *, storage=None, meter=None) -> JobS
 
 @pytest.fixture
 def worker_settings() -> WorkerSettings:
-    return WorkerSettings(lease_seconds=60, poll_interval_seconds=0.01)
+    return WorkerSettings(poll_interval_seconds=0.01)
 
 
 @pytest.fixture
@@ -300,7 +301,7 @@ async def run_gate(
         **kwargs,
     )
     for _ in range(4):  # bounded: a ladder is two rungs, never four
-        await service.tick()
+        await drive(service)
         if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
             break
     gate = await session.get(ValidityGateResult, task.task_id)
@@ -761,7 +762,7 @@ async def test_a_clean_nop_leaves_the_verdict_open_until_oracle_answers(
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
-    await service.tick()  # exactly one tick: the nop rung only
+    await drive(service)  # exactly one tick: the nop rung only
 
     gate = await session.get(ValidityGateResult, gated_task.task_id)
     await session.refresh(gate)
@@ -832,7 +833,7 @@ async def test_an_unaffordable_oracle_rung_voids_the_gate(
         storage=bundle_storage,
         meter=RefusingMeter(),
     )
-    await broke.tick()
+    await drive(broke)
     gate = await session.get(ValidityGateResult, gated_task.task_id)
     await session.refresh(gate)
 
@@ -1104,7 +1105,7 @@ async def test_a_pre_ladder_row_still_reads_both_rungs(
     run.rung = None  # as a pre-ladder row was stored
     await session.flush()
 
-    await service.tick()
+    await drive(service)
     await record_gate_result(session, job.job_id, run_status=RunStatus.SUCCEEDED)
 
     gate = await session.get(ValidityGateResult, gated_task.task_id)
@@ -1279,7 +1280,7 @@ async def test_nop_only_sweep_finishes_without_chaining_oracle(
         submitted_by="dev-contributor",
         oracle_authorized=False,
     )
-    await service.tick()
+    await drive(service)
 
     gate = await session.get(ValidityGateResult, gated_task.task_id)
     await session.refresh(gate)
@@ -1357,8 +1358,8 @@ async def test_completed_oracle_is_reused_when_nop_cleanup_retries(
         estimated_usd=0.25,
     )
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
     completed = await session.get(ValidityGateResult, gated_task.task_id)
     assert completed is not None
     await session.refresh(completed)
@@ -1369,7 +1370,7 @@ async def test_completed_oracle_is_reused_when_nop_cleanup_retries(
 
     # The nop job still owns cleanup and records its result once more. That
     # replay must reuse both the paid job and its already-terminal verdict.
-    await service.tick()
+    await drive(service)
     await session.refresh(completed)
 
     await session.refresh(gated_task)
@@ -1421,8 +1422,8 @@ async def test_durably_terminal_oracle_is_preserved_during_nop_cleanup_retry(
         estimated_usd=0.25,
     )
 
-    await service.tick()
-    await service.tick()
+    await drive(service)
+    await drive(service)
     await session.refresh(nop)
     await session.refresh(gated_task)
     oracle = await session.scalar(
@@ -1492,8 +1493,8 @@ async def test_a_gate_job_is_claimable_by_kind(
         estimated_usd=0.25,
     )
 
-    assert await store.claim(session, kinds=["harbor_run"]) is None
-    claimed = await store.claim(session, kinds=[GATE_KIND])
+    assert await claim(session, kinds=["harbor_run"]) is None
+    claimed = await claim(session, kinds=[GATE_KIND])
     assert claimed is not None and claimed.kind == GATE_KIND
 
 
@@ -1598,7 +1599,7 @@ async def test_the_bundle_is_materialised_before_harbor_is_launched(
         submitted_by="dev-contributor",
         estimated_usd=0.25,
     )
-    await service.claim_and_launch(session)
+    await launch_next(service, session)
 
     root = bundle_path(bundle_root, gated_task.archive_digest)
     assert (root / "task.toml").is_file()
@@ -1628,7 +1629,6 @@ async def _repoll_rung(
     written inside one transaction, and Postgres `now()` is transaction start,
     so the two timestamps are identical and "the latest job" is a coin flip.
     """
-    from uuid import uuid4
 
     statement = (
         sa.select(JobSubmission)
@@ -1640,7 +1640,6 @@ async def _repoll_rung(
     job = await session.scalar(statement)
     assert job is not None
     job.status = RunStatus.RUNNING
-    job.lease_token = uuid4()
     await session.flush()
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
     await service.poll(session, job)
@@ -1709,7 +1708,7 @@ async def test_concurrent_terminal_replays_leave_gate_history_and_projection_unc
                 estimated_usd=0.25,
             )
             for _ in range(4):
-                await service.tick()
+                await drive(service)
                 if await store.pending_count(setup, kinds=[GATE_KIND]) == 0:
                     break
             await setup.commit()
@@ -1918,7 +1917,7 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                 estimated_usd=0.25,
             )
             for _ in range(4):
-                await first_service.tick()
+                await drive(first_service)
                 if await store.pending_count(setup, kinds=[GATE_KIND]) == 0:
                     break
             author_job = JobSubmission(
@@ -2008,8 +2007,8 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                 finalizer_entered.set()
                 # First tick finalizes nop and queues oracle; the second
                 # finalizes oracle and appends the new complete history.
-                await service.tick()
-                await service.tick()
+                await drive(service)
+                await drive(service)
 
         submission_task = asyncio.create_task(submit_first())
         submission_ready = asyncio.create_task(submission_has_lock.wait())

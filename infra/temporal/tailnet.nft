@@ -1,0 +1,15 @@
+#!/usr/sbin/nft -f
+# The tailnet reaches the frontend on 7233 and nothing else: the UI has no login,
+# and membership, HTTP API and SSH stay on IAP. Reloading replaces only this table.
+table inet ge_tailnet
+delete table inet ge_tailnet
+table inet ge_tailnet {
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    iifname != "tailscale0" accept
+    ct state established,related accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    tcp dport 7233 accept
+    drop
+  }
+}
