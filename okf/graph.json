@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T20:06:08.719641+00:00",
+    "extracted_at": "2026-09-27T20:22:42.341936+00:00",
     "root_path": ".",
     "node_count": 412,
     "edge_count": 977,
@@ -325,13 +325,13 @@
       ],
       "description": "Friends sign in by invitation, the owner grants a dev role that stops short of platform spend, visitors browse benchmarks, and the control plane moves to one e2-medium VM.",
       "resource": "packages/ge-core/src/ge_core/ports/identity.py",
-      "timestamp": "2026-09-25T22:00:00Z",
+      "timestamp": "2026-09-27T21:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2a839e95fe5a27786b21a0230d4b116bfcca62231b4f5f654e24aa9cb45852f3",
-        "word_count": 519,
+        "sha256": "267d01016243a30f5944011f02b4ac2f94d39bc1988bffd3aa262dcaf8082e29",
+        "word_count": 593,
         "verified_count": 1
       }
     },
@@ -835,8 +835,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "996a730534c8081ff21f4cd4a8cfcad3635ce028450c1c33a60ee331ce616be7",
-        "word_count": 7566,
+        "sha256": "682f1eb512b962df26a3fc24c609b4c33f63995b6472de9f5b759867fb7e3c84",
+        "word_count": 7592,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -1783,8 +1783,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aa9fa6dd2c1b537e6d64859b5fbdec40aa7cee2125c34cdd53de674f1ca441b9",
-        "word_count": 2789,
+        "sha256": "11e5b1d8ec89112c66f7b011f2eaf3d0cd4c394a0d0632462b7baca25c22903b",
+        "word_count": 2799,
         "verified_count": 1
       }
     },

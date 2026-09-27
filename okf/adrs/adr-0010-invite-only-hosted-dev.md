@@ -8,7 +8,7 @@ tags:
   - identity
   - security
   - hosting
-timestamp: "2026-09-25T22:00:00Z"
+timestamp: "2026-09-27T21:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
@@ -23,8 +23,8 @@ sources:
   - "infra/hosted-vm/compose.yaml"
 verified:
   by: "controller"
-  at: "2026-09-25T22:00:00Z"
-  details: "Written with the invite-friends branch; each decision below names the code that carries it."
+  at: "2026-09-27T21:00:00Z"
+  details: "Re-read against identity.py after the rebase onto main: Role.DEV, is_admin and is_owner still match what the ADR says; adds the principal's 2026-09-27 dev-reach decision and the narrower visitor bridge."
   method: "Read against identity.py, platform_spend.py, user_roles.py, routers/people.py, deps.py get_optional_user, auth-config.ts isPublicPath, api-transport.ts forwardVisitorRequest, hosted_vm.tf and compose.yaml; API, web and Terraform suites green; images built and smoke-run on beast; no hosted deployment claimed."
   status: pass
 related:
@@ -70,7 +70,8 @@ an operator-level friend must not be able to spend them.
    credential resolves to no principal (`deps.OptionalUser`); a bad credential is
    still 401. Only the dataset list, facets, detail and leaderboard, and runs of
    completed, graded benchmark tasks answer a visitor. The web bridge forwards a
-   visitor's GET and HEAD with no identity and refuses every other method.
+   visitor's GET and HEAD to those reads alone (`isVisitorApiPath`), with no
+   identity, and answers anything else, `/docs` and `/health` included, with 401.
 4. **The control plane runs on one e2-medium Compute Engine VM.** Compose on
    host networking runs the API, worker, orchestrator, Temporal dev server, the
    Cloud SQL Auth Proxy and a deletion-sync loop; Caddy from Debian's packages
@@ -87,6 +88,12 @@ an operator-level friend must not be able to spend them.
   owner's platform keys and change roles.
 
 ## Consequences
+
+- A dev sees and may cancel any user's runs, the owner's included; that is the
+  admin reach this decision grants (principal, 2026-09-27). Spend stays apart:
+  outside `local` a dev never retries another user's run group, starts a dataset
+  pipeline, or launches on the platform keys, and every dev keeps their own
+  provider credentials in Settings, which no one else can see or use.
 
 - Friends' provider keys live in the file vault on the VM's data disk, which has
   a daily snapshot schedule. Moving the vault to Secret Manager is later work.
