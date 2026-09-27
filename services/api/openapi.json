@@ -18711,6 +18711,25 @@
     "/judges/models": {
       "get": {
         "operationId": "judgeModelCatalogs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Credential Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -18721,6 +18740,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Judge catalogs and source metadata, from the provider table",
