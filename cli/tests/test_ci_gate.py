@@ -162,7 +162,7 @@ def test_aggregate_accepts_only_expected_outcomes(
     python_selected, web_selected, python_result, web_result, passed
 ):
     gate = workflow()["jobs"]["full-tests"]
-    assert gate["if"] == "always()"
+    assert gate["if"] == "always() && github.event_name == 'workflow_dispatch'"
     assert set(gate["needs"]) == {"plan", "lint", "python-tests", "web-tests"}
     result = run_aggregate(
         PYTHON_SELECTED=python_selected,
@@ -171,6 +171,40 @@ def test_aggregate_accepts_only_expected_outcomes(
         WEB_RESULT=web_result,
     )
     assert (result.returncode == 0) == passed
+
+
+def test_tests_run_only_on_dispatch_and_main_pushes_mark_the_merge() -> None:
+    """Tests are paused to save Actions minutes; a push to main still concludes
+    CI with success, which migrate-database.yml chains on."""
+    config = workflow()
+    triggers = config.get("on", config.get(True))
+    assert set(triggers) == {"push", "workflow_dispatch"}
+    assert triggers["push"] == {"branches": ["main"]}
+    jobs = config["jobs"]
+    assert jobs["plan"]["if"] == "github.event_name == 'workflow_dispatch'"
+    assert jobs["python-tests"]["needs"] == "plan"
+    assert jobs["merged"]["if"] == "github.event_name == 'push'"
+    assert "needs" not in jobs["merged"]
+    migrate = yaml.safe_load(
+        (ROOT / ".github/workflows/migrate-database.yml").read_text()
+    )
+    assert migrate.get("on", migrate.get(True))["workflow_run"]["workflows"] == ["CI"]
+
+
+def test_contracts_run_the_okf_checks_the_paused_lint_job_ran() -> None:
+    """With Actions tests paused, `make contracts` in the pre-push gate is where
+    OKF validation and the impact policy still run."""
+    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
+    recipe = recipe.partition("\n\n")[0]
+
+    assert (
+        "ge-okf validate okf/ --profile ge-graph --strict --external-root .notes"
+        in recipe
+    )
+    assert (
+        "ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main"
+        in recipe
+    )
 
 
 def run_aggregate(**overrides):
@@ -305,3 +339,49 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
     with pytest.raises(subprocess.CalledProcessError):
         main()
     assert not output.exists()
+
+
+def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
+    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
+    recipe = recipe.partition("\n\n")[0]
+
+    assert "terraform -chdir=infra/litellm/gcp init -backend=false -input=false" in (
+        recipe
+    )
+    assert "terraform -chdir=infra/litellm/gcp test -no-color" in recipe
+
+
+def _contracts_recipe() -> list[str]:
+    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
+    return [line.strip() for line in recipe.partition("\n\n")[0].splitlines()]
+
+
+def test_contracts_run_the_okf_freshness_comparison_the_paused_lint_job_ran() -> None:
+    assert (
+        "uv run ge-okf freshness okf/ --no-strict --external-root .notes "
+        "--base origin/main" in _contracts_recipe()
+    )
+
+
+def test_shared_contracts_skip_terraform_on_a_tree_without_the_module(
+    tmp_path: Path,
+) -> None:
+    """The shared hook runs this recipe against older pushed trees, which may
+    predate infra/litellm/gcp; Terraform exits 1 on a missing -chdir."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "terraform"
+    fake.write_text('#!/bin/sh\ntest -d "${1#-chdir=}"\n')
+    fake.chmod(0o755)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    lines = [line for line in _contracts_recipe() if "terraform" in line]
+
+    assert len(lines) == 2
+    for line in lines:
+        result = subprocess.run(
+            ["sh", "-c", line],
+            cwd=tree,
+            env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        )
+        assert result.returncode == 0, line

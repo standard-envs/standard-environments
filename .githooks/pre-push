@@ -7,6 +7,11 @@ case "${GE_PRE_PUSH_FULL-0}" in
 esac
 
 repo_root=$(git rev-parse --show-toplevel)
+# With an absolute core.hooksPath (as on the principal's clone) every worktree runs
+# this one hook, so its scripts are found beside it rather than in the worktree.
+tooling="$(cd "$(dirname "$0")/.." && pwd)/scripts"
+review_checker="$tooling/review_receipt.py"
+classifier="$tooling/run_touched_tests.py"
 git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
 remote_name=${1:-origin}
 cd "$repo_root"
@@ -45,8 +50,19 @@ trap 'exit 143' TERM
 updates_file=$(mktemp "$git_common_dir/ge-prepush-updates.XXXXXX")
 test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
 cat >"$updates_file"
+# A branch's first push carries its Opus review receipt (CLAUDE.md Git rule 6).
+zero_sha=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha remote_ref remote_sha; do
+  case $remote_ref in refs/heads/*) ;; *) continue ;; esac
+  [ "$remote_sha" = "$zero_sha" ] && [ "$local_sha" != "$zero_sha" ] || continue
+  base=$(git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true)
+  if ! python3 "$review_checker" .review "$local_sha" "$base"; then
+    echo "pre-push: run the ce-code-review command in CLAUDE.md Git rule 6 once on this branch" >&2
+    exit 1
+  fi
+done <"$updates_file"
 scope_known=false
-if python3 scripts/run_touched_tests.py \
+if python3 "$classifier" \
   --collect "$remote_name" "$updates_file" "$test_paths_file"; then
   scope_known=true
 fi
@@ -55,7 +71,7 @@ if [ "$scope_known" = false ] && [ "$full_gate" = 0 ]; then
   echo "pre-push: cannot establish the PR base; fetch the remote default branch or use GE_PRE_PUSH_FULL=1 git push" >&2
   exit 1
 fi
-if [ "$full_gate" = 0 ] && ! python3 scripts/run_touched_tests.py --has-paths "$test_paths_file"; then
+if [ "$full_gate" = 0 ] && ! python3 "$classifier" --has-paths "$test_paths_file"; then
   echo "pre-push: no application test surface changed; skipping verification gate"
   exit 0
 fi
@@ -82,11 +98,11 @@ else
   exit 1
 fi
 run_gate() {
-  if [ -f scripts/run_touched_tests.py ]; then
+  if [ -f "$classifier" ]; then
     if [ "$full_gate" = 1 ]; then
-      exec python3 scripts/run_touched_tests.py --run-gate --full "$test_paths_file"
+      exec python3 "$classifier" --run-gate --full "$test_paths_file"
     fi
-    exec python3 scripts/run_touched_tests.py --run-gate "$test_paths_file"
+    exec python3 "$classifier" --run-gate "$test_paths_file"
   fi
   # Explicit full mode can still validate an older checkout without the classifier.
   exec make contracts check

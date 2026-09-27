@@ -1,0 +1,82 @@
+"""Whether a ce-code-review receipt clears a branch's first push (CLAUDE.md Git rule 6).
+
+Usage: review_receipt.py <review-dir> <pushed-sha> <merge-base>; exits 1 with why."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+REVIEW_MODEL = "claude-opus-5-5"
+# The review runs once and its findings are fixed after it (Git rule 8), so a
+# receipt for any commit the push contains counts, whatever it found.
+
+
+def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
+    try:
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, f"no readable review receipt at {receipt}"
+    events = data if isinstance(data, list) else [data]
+    results = [e for e in events if isinstance(e, dict) and e.get("type") == "result"]
+    if not results:
+        return None, "the review never finished"
+    final = results[-1]
+    if final.get("subtype") != "success" or final.get("is_error") is not False:
+        return None, "the review run failed"
+    if not any(str(m).startswith(REVIEW_MODEL) for m in final.get("modelUsage") or {}):
+        return None, f"the review did not run on {REVIEW_MODEL}"
+    try:
+        report = json.loads(final.get("result") or "")
+    except ValueError:
+        return None, "the review report is not JSON"
+    if not isinstance(report, dict) or report.get("status") != "complete":
+        return None, "the review did not complete"
+    scope = report.get("scope") or {}
+    head = str(scope.get("head_sha") or "")
+    if len(head) != 40:
+        return None, f"the review covers {head or 'no commit'}, not a full commit SHA"
+    if head == base:
+        return None, "the review reviews no change: its head is the merge base"
+    if not base or str(scope.get("base") or "") != base:
+        return None, (
+            f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
+        )
+    return head, ""
+
+
+def _contains(sha: str, head: str) -> bool:
+    ancestry = ["git", "merge-base", "--is-ancestor", head, sha]
+    return subprocess.run(ancestry, capture_output=True).returncode == 0
+
+
+def refusal(review_dir: Path, sha: str, base: str) -> str | None:
+    receipts = sorted(review_dir.glob("*.json"))
+    if not receipts:
+        return f"no readable review receipt in {review_dir}"
+    reasons = []
+    for receipt in receipts:
+        head, why = reviewed_head(receipt, base)
+        if head is not None and _contains(sha, head) and _contains(head, base):
+            return None
+        if head is not None and not why:
+            why = f"{head} is not in this push or is not ahead of the merge base"
+        reasons.append(f"{receipt.name}: {why}")
+    return "no review receipt covers this push (" + "; ".join(reasons) + ")"
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 4:
+        print(__doc__, file=sys.stderr)
+        return 2
+    reason = refusal(Path(argv[1]), argv[2], argv[3])
+    if reason is None:
+        return 0
+    print(f"pre-push: {reason}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

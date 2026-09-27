@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -181,6 +182,47 @@ def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite:
     )
 
 
+def _review_receipt(
+    head: str,
+    base: str = "0" * 40,
+    *,
+    verdict: str = "Ready to merge",
+    findings: tuple[dict, ...] = (),
+    model: str = "claude-opus-5-5",
+    subtype: str = "success",
+    status: str = "complete",
+) -> str:
+    """The event array `claude -p --output-format json` writes with verbose on,
+    ending in the result event whose `result` is the ce-code-review JSON."""
+    report = {
+        "status": status,
+        "verdict": verdict,
+        "scope": {"base": base, "head_sha": head},
+        "findings": list(findings),
+    }
+    return json.dumps(
+        [
+            {"type": "system", "subtype": "init", "model": model},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use"}]}},
+            {
+                "type": "user",
+                "message": {
+                    "content": [
+                        {"type": "tool_result", "is_error": True, "content": "exit 1"}
+                    ]
+                },
+            },
+            {
+                "type": "result",
+                "subtype": subtype,
+                "is_error": subtype != "success",
+                "modelUsage": {model: {"inputTokens": 1}},
+                "result": json.dumps(report),
+            },
+        ]
+    )
+
+
 def _hook_make_calls_for_change(
     tmp_path: Path,
     relative_paths: str | tuple[str, ...],
@@ -201,6 +243,10 @@ def _hook_make_calls_for_change(
     fail_command: str | None = None,
     overlap_during: str | None = None,
     crash_hook: bool = False,
+    review_receipt: Callable[[str, str], str] | None = _review_receipt,
+    remote_ref: str = "refs/heads/topic",
+    fix_after_review: bool = False,
+    base_file_text: dict[str, str] | None = None,
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -215,19 +261,21 @@ def _hook_make_calls_for_change(
     shutil.copy2(Path(__file__).parents[2] / ".githooks" / "pre-push", hook)
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
-    shutil.copy2(
-        Path(__file__).parents[2] / "scripts" / "run_touched_tests.py",
-        scripts_dir / "run_touched_tests.py",
-    )
+    for script in ("run_touched_tests.py", "review_receipt.py"):
+        shutil.copy2(
+            Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
+        )
     paths = (relative_paths,) if isinstance(relative_paths, str) else relative_paths
     changed_files = [repo / relative_path for relative_path in paths]
     for relative_path, changed_file in zip(paths, changed_files, strict=True):
         changed_file.parent.mkdir(parents=True, exist_ok=True)
         if relative_path not in append_paths:
             changed_file.write_text("VALUE = 1\n", encoding="utf-8")
-    for changed_file in (repo / path for path in extra_base_paths):
+    for path in extra_base_paths:
+        changed_file = repo / path
         changed_file.parent.mkdir(parents=True, exist_ok=True)
-        changed_file.write_text("VALUE = 1\n", encoding="utf-8")
+        text = (base_file_text or {}).get(path, "VALUE = 1\n")
+        changed_file.write_text(text, encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True)
     base = subprocess.check_output(
@@ -312,7 +360,27 @@ def _hook_make_calls_for_change(
         )
         fake_command.chmod(0o755)
     previous = "0" * 40 if new_branch else remote_tip
-    update = f"refs/heads/topic {head} refs/heads/topic {previous}\n"
+    if review_receipt is not None:
+        short = subprocess.check_output(
+            ["git", "rev-parse", "--short", head], cwd=repo, text=True
+        ).strip()
+        (repo / ".review").mkdir(exist_ok=True)
+        merge_base = subprocess.run(
+            ["git", "merge-base", head, "refs/remotes/origin/main"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        (repo / ".review" / f"{short}.json").write_text(
+            review_receipt(head, merge_base)
+        )
+    if fix_after_review:
+        changed_files[0].write_text("VALUE = 3\n", encoding="utf-8")
+        subprocess.run(["git", "commit", "-qam", "review fix"], cwd=repo, check=True)
+        head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+        ).strip()
+    update = f"refs/heads/topic {head} {remote_ref} {previous}\n"
     if second_head is not None:
         update += f"refs/heads/other {second_head} refs/heads/other {head}\n"
     hook_env = (
@@ -673,12 +741,24 @@ def test_pre_push_runs_only_the_owning_python_surface(
     ]
 
 
+@pytest.mark.parametrize(
+    "path", ("infra/gcpbatch/main.tf", "infra/litellm/config.yaml")
+)
+def test_pre_push_runs_the_suites_that_read_infrastructure(tmp_path: Path, path: str):
+    """ge-core tests enforce bucket and proxy invariants on these files, and the
+    dependency-policy test reads infra/*."""
+    calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert "<packages/ge-core/tests> <cli/tests>" in calls[-1]
+
+
 def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
+    """Web files carry OKF coverage too, so a web-only push runs `contracts`."""
     calls, _output = _hook_make_calls_for_change(
         tmp_path, "web/src/screen.tsx", capture_all=True
     )
     assert calls == [
-        "make <lint-web>",
+        "make <contracts> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
         "pnpm <--dir> <web> <exec> <vitest> <run>",
     ]
@@ -750,14 +830,15 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     )
 
 
-def test_pre_push_unmapped_path_reports_ci_coverage_without_forcing_full_gate(
+def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
     tmp_path: Path,
 ):
     calls, output = _hook_make_calls_for_change(
         tmp_path, "new-surface/input.data", capture_all=True
     )
     assert calls == ["make <contracts> <lint>"]
-    assert "complete behavioral coverage runs in CI" in output
+    assert "no test surface for ['new-surface/input.data']" in output
+    assert "runs in CI" not in output
 
 
 def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
@@ -933,6 +1014,399 @@ def test_pre_push_clone_lock_survives_hook_crash_during_selected_tests(tmp_path:
 
 def test_pre_push_scopes_first_push_against_remote_main(tmp_path: Path):
     calls, output = _hook_make_calls_for_change(tmp_path, ".gitignore", new_branch=True)
+    assert calls == []
+    assert "no application test surface" in output
+
+
+def test_pre_push_refuses_a_first_push_without_a_review_receipt(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        new_branch=True,
+        review_receipt=None,
+        expect_success=False,
+    )
+
+    assert calls == []
+    assert "no readable review receipt" in output
+    assert "CLAUDE.md Git rule 6" in output
+
+
+def test_pre_push_accepts_one_review_whose_findings_were_fixed_after_it(
+    tmp_path: Path,
+):
+    """The review runs once: its commit precedes the fixes, and what it found
+    is fixed afterwards without another pass."""
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        new_branch=True,
+        review_receipt=lambda head, base: _review_receipt(
+            head, base, verdict="Not ready", findings=({"severity": "P1"},)
+        ),
+        fix_after_review=True,
+    )
+
+    assert calls == ["contracts lint-py type-py"]
+    assert "review receipt" not in output
+
+
+def test_pre_push_refuses_a_review_of_a_commit_the_push_lacks(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        new_branch=True,
+        review_receipt=lambda _head, base: _review_receipt("e" * 40, base),
+        expect_success=False,
+    )
+
+    assert calls == []
+    assert "is not in this push" in output
+
+
+def test_pre_push_reads_the_receipt_checker_beside_the_hook(tmp_path: Path):
+    """core.hooksPath points every worktree at one hook; a branch cut before the
+    checker existed must still get the checker's verdict, not a missing file."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    (tooling / "scripts").mkdir()
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    shutil.copy2(
+        root / "scripts" / "review_receipt.py",
+        tooling / "scripts" / "review_receipt.py",
+    )
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "README.md").write_text("old branch\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-qm", "b"],
+        cwd=repo,
+        check=True,
+    )
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/old {head.strip()} refs/heads/old {'0' * 40}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ | {"GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 1
+    assert "no readable review receipt" in result.stderr
+
+
+def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
+    """A branch cut before the classifier existed is still gated by the one
+    shared hook's classifier, not refused for a missing file."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    (tooling / "scripts").mkdir()
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    for script in ("run_touched_tests.py", "review_receipt.py"):
+        shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "README.md").write_text("old branch\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=repo, check=True)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    subprocess.run(
+        ["git", "update-ref", "refs/remotes/origin/main", base.strip()],
+        cwd=repo,
+        check=True,
+    )
+    (repo / "cli" / "tests").mkdir(parents=True)
+    (repo / "cli" / "tests" / "test_old.py").write_text("VALUE = 1\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "change"], cwd=repo, check=True)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "commands.log"
+    for command in ("make", "uv", "pnpm"):
+        (bin_dir / command).write_text(
+            f'#!/bin/sh\necho {command} "$@" >> {log}\n', encoding="utf-8"
+        )
+        (bin_dir / command).chmod(0o755)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/old {head.strip()} refs/heads/old {base.strip()}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ
+        | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "cli/tests/test_old.py" in log.read_text()
+
+
+@pytest.mark.parametrize(
+    ("paths", "first_call"),
+    (
+        (("okf/architectures/note.md",), "make <contracts>"),
+        (
+            ("okf/architectures/note.md", "web/src/screen.tsx"),
+            "make <contracts> <lint-web>",
+        ),
+    ),
+)
+def test_pre_push_validates_okf_notes_without_the_test_suites(
+    tmp_path: Path, paths: tuple[str, ...], first_call: str
+):
+    calls, output = _hook_make_calls_for_change(tmp_path, paths, capture_all=True)
+
+    assert calls[0] == first_call
+    assert "no application test surface" not in output
+    assert not any("ge-okf/tests" in call or "cli/tests" in call for call in calls)
+
+
+def test_pre_push_runs_the_suites_that_name_a_changed_script(tmp_path: Path):
+    """A root script's behavioural tests live in its owner's suite, not cli/tests."""
+    parity = "services/worker/tests/test_verifier_parity.py"
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "scripts/build_verifier_image.py",
+        capture_all=True,
+        extra_base_paths=(parity,),
+        base_file_text={
+            parity: 'SCRIPT = ROOT / "scripts" / "build_verifier_image.py"\n'
+        },
+    )
+
+    assert "<cli/tests> <services/worker/tests>" in calls[-1]
+    assert "<packages/ge-core/tests>" not in calls[-1]
+
+
+@pytest.mark.parametrize(
+    ("path", "reader", "text", "root"),
+    (
+        (
+            ".github/workflows/migrate-database.yml",
+            "packages/ge-core/tests/test_database_migration_workflow.py",
+            'WORKFLOW = ROOT / ".github/workflows/migrate-database.yml"\n',
+            "packages/ge-core/tests",
+        ),
+        (
+            "images/verifier/Dockerfile",
+            "services/worker/tests/test_verifier_parity.py",
+            'VERIFIER = REPO_ROOT / "images" / "verifier" / "Dockerfile"\n',
+            "services/worker/tests",
+        ),
+        (
+            "Makefile",
+            "packages/ge-core/tests/test_storage_removal_guard.py",
+            'SCANNED = ("Dockerfile*", "Makefile")\n',
+            "packages/ge-core/tests",
+        ),
+    ),
+)
+def test_pre_push_runs_the_suites_whose_tests_read_a_changed_file(
+    tmp_path: Path, path: str, reader: str, text: str, root: str
+):
+    """Tooling, workflow and image files are read by owner suites; a test names
+    one by its path, its pathlib parts, or a root file's quoted name."""
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        capture_all=True,
+        extra_base_paths=(reader,),
+        base_file_text={reader: text},
+    )
+
+    assert f"<{root}>" in calls[-1]
+
+
+def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
+    tmp_path: Path,
+):
+    """A branch cut before contracts gained the OKF checks still gets them from
+    the Makefile beside the shared hook."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    (tooling / "scripts").mkdir()
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    for script in ("run_touched_tests.py", "review_receipt.py"):
+        shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
+    (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "Makefile").write_text("contracts:\n\tuv lock --check\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=repo, check=True)
+    base = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+    subprocess.run(
+        ["git", "update-ref", "refs/remotes/origin/main", base], cwd=repo, check=True
+    )
+    (repo / "okf").mkdir()
+    (repo / "okf" / "note.md").write_text("# Note\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "note"], cwd=repo, check=True)
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "commands.log"
+    (bin_dir / "make").write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    (bin_dir / "make").chmod(0o755)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/old {head} refs/heads/old {base}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ
+        | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().splitlines() == [
+        "contracts",
+        f"-f {tooling / 'Makefile'} contracts",
+    ]
+
+
+def test_review_receipt_refuses_a_review_behind_the_merge_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale review of a commit main already had, then a rebase onto main,
+    covers none of the branch diff even though the push contains it."""
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    shas = []
+    for name in ("stale", "main", "branch"):
+        (tmp_path / name).write_text(name)
+        subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+        subprocess.run([*git, "commit", "-qm", name], cwd=tmp_path, check=True)
+        shas.append(
+            subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True
+            ).strip()
+        )
+    stale, main, pushed = shas
+    review = tmp_path / ".review"
+    review.mkdir()
+    (review / "stale.json").write_text(_review_receipt(stale, main))
+    monkeypatch.chdir(tmp_path)
+
+    refused = _load_review_receipt().refusal(review, pushed, main)
+
+    assert refused is not None and "is not ahead of the merge base" in refused
+
+
+def _load_review_receipt():
+    path = Path(__file__).parents[2] / "scripts" / "review_receipt.py"
+    spec = importlib.util.spec_from_file_location("review_receipt", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+HEAD = "d" * 40
+BASE = "b" * 40
+
+
+@pytest.mark.parametrize(
+    ("receipt", "reason"),
+    [
+        ("[]", "never finished"),
+        (_review_receipt(HEAD, BASE, subtype="error_max_turns"), "run failed"),
+        (_review_receipt(HEAD, BASE, status="failed"), "did not complete"),
+        (_review_receipt(HEAD, BASE, model="claude-sonnet-5"), "did not run on"),
+        (_review_receipt(HEAD[:9], BASE), "not a full commit SHA"),
+        (_review_receipt(HEAD, "c" * 40), "is not the merge base"),
+        (_review_receipt(BASE, BASE), "reviews no change"),
+    ],
+    ids=[
+        "no-result",
+        "max-turns",
+        "failed-status",
+        "not-opus",
+        "abbreviated-head",
+        "other-base",
+        "empty-branch",
+    ],
+)
+def test_review_receipt_refuses_anything_but_a_complete_opus_review(
+    tmp_path: Path, receipt: str, reason: str
+) -> None:
+    path = tmp_path / "receipt.json"
+    path.write_text(receipt)
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and reason in refused
+
+
+def test_review_receipt_accepts_any_verdict_and_failed_tool_calls(
+    tmp_path: Path,
+) -> None:
+    """Findings are fixed after the one review, so they do not decide the receipt,
+    and a failed tool call inside the review is not the review failing."""
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(HEAD, BASE, verdict="Not ready", findings=({"severity": "P0"},))
+    )
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
+
+
+def test_review_receipt_refuses_when_the_merge_base_is_unknown(tmp_path: Path) -> None:
+    path = tmp_path / "receipt.json"
+    path.write_text(_review_receipt(HEAD, BASE))
+
+    head, refused = _load_review_receipt().reviewed_head(path, "")
+
+    assert head is None and "merge base" in refused
+
+
+@pytest.mark.parametrize(
+    "path",
+    ("newsvc/src/app.py", "newsvc/launch.sh", "newsvc/src/handler.js", "newsvc/a.mjs"),
+)
+def test_pre_push_runs_the_full_gate_for_unmapped_code(tmp_path: Path, path: str):
+    """Actions runs no tests, so code outside every surface cannot lean on CI."""
+    calls, output = _hook_make_calls_for_change(tmp_path, path)
+
+    assert calls == ["contracts check"]
+    assert "unmapped code" in output
+    assert "runs in CI" not in output
+
+
+def test_pre_push_does_not_ask_a_new_tag_for_a_review(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        ".gitignore",
+        new_branch=True,
+        review_receipt=None,
+        remote_ref="refs/tags/pre-squash-164",
+    )
+
+    assert calls == []
+    assert "review receipt" not in output
+
+
+def test_pre_push_follow_up_pushes_need_no_review_receipt(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path, ".gitignore", review_receipt=None
+    )
+
     assert calls == []
     assert "no application test surface" in output
 
