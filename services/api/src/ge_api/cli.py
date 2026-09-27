@@ -39,7 +39,6 @@ import logging
 import math
 import os
 import re
-import secrets
 import subprocess
 import sys
 import tempfile
@@ -53,7 +52,6 @@ from uuid import UUID, uuid4
 
 import httpx
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import (
@@ -63,7 +61,6 @@ from ge_api.db.session import (
     session_scope,
 )
 from ge_api.db.tables import (
-    Contributor,
     JobSubmission,
     Task,
     TaskTaxonomyAssignment,
@@ -214,6 +211,7 @@ from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     resolve_trial_artifacts,
 )
+from ge_api.services.user_roles import RoleChangeRefused, set_role
 from ge_api.services.verifier_details_backfill import backfill_verifier_details
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
@@ -234,7 +232,6 @@ from ge_core.config import IdentityBackend, Settings, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
-from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
@@ -1149,7 +1146,7 @@ def build_parser() -> argparse.ArgumentParser:
     users_sub = users.add_subparsers(dest="users_command", required=True)
     set_role = users_sub.add_parser("set-role", help="Change an existing user's role.")
     set_role.add_argument("user_id")
-    set_role.add_argument("role", choices=["contributor", "lab", "admin"])
+    set_role.add_argument("role", choices=[role.value for role in Role])
 
     api_key = users_sub.add_parser("api-key", help="Issue or revoke API keys.")
     api_key_sub = api_key.add_subparsers(dest="api_key_command", required=True)
@@ -4230,56 +4227,13 @@ async def _run_credentials_list(args: argparse.Namespace) -> int:
     return 0
 
 
-async def _provision_contributor(session: AsyncSession, user_id: str) -> None:
-    """Mirrors first-login provisioning. Retries under a savepoint because
-    `handle` is unique on its own and independent of `user_id` (Codex, PR 276)."""
-    handle = user_id
-    for _ in range(3):
-        try:
-            async with session.begin_nested():
-                await session.execute(
-                    pg_insert(Contributor)
-                    .values(
-                        user_id=user_id,
-                        handle=handle,
-                        status=ContributorStatus.QUALIFYING,
-                    )
-                    .on_conflict_do_nothing(index_elements=["user_id"])
-                )
-            return
-        except sa.exc.IntegrityError as exc:
-            if getattr(exc.orig, "sqlstate", None) != "23505":
-                raise
-            handle = f"{user_id}-{secrets.token_hex(2)}"
-    raise RuntimeError(f"could not allocate a contributor handle for {user_id!r}")
-
-
 async def _run_users_set_role(args: argparse.Namespace) -> int:
-    async with session_scope() as session:
-        user = await session.get(User, args.user_id)
-        if user is None:
-            print(f"error: no user {args.user_id!r}", file=sys.stderr)
-            return 2
-        if not user.is_active:
-            print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
-            return 2
-        # A tombstone leaves `is_active` untouched; the locked read on this same
-        # session serialises with reconcile() and never starves the pool (PR 276).
-        if (
-            await DatabasePrincipalRepository.locked_principal(session, args.user_id)
-            is None
-        ):
-            print(
-                f"error: {args.user_id!r} has a deleted identity and cannot "
-                "be granted a role",
-                file=sys.stderr,
-            )
-            return 2
-        before = user.role
-        new_role = Role(args.role)
-        user.role = new_role
-        if new_role is Role.CONTRIBUTOR:
-            await _provision_contributor(session, user.user_id)
+    try:
+        async with session_scope() as session:
+            before = await set_role(session, args.user_id, Role(args.role))
+    except RoleChangeRefused as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(f"{args.user_id}: {before.value} -> {args.role}")
     return 0
 

@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from ge_api.deps import Admin, ApiConfig, CurrentUser, DbSession
+from ge_api.deps import Admin, ApiConfig, CoreServices, CurrentUser, DbSession
 from ge_api.schemas import (
     DatasetCatalogSyncRead,
     DatasetPipelineDefinitionRead,
@@ -34,6 +34,7 @@ from ge_api.services.dataset_pipelines import (
     request_cancel,
     start_run,
 )
+from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, may_spend_platform
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import get_settings
 
@@ -155,10 +156,13 @@ async def cancel_dataset_pipeline_run(
 async def create_dataset_pipeline_run(
     principal: Admin,
     session: DbSession,
+    services: CoreServices,
     workflow: WorkflowClient,
     definition_id: UUID,
     body: DatasetPipelineRunCreate | None = None,
 ) -> DatasetPipelineRunRead:
+    if not may_spend_platform(principal, services.settings):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, PLATFORM_SPEND_REFUSAL)
     try:
         run = await start_run(
             session,

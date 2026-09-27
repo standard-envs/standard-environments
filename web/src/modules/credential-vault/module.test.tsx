@@ -27,7 +27,7 @@ import type { CredentialVaultConfig } from "./manifest";
  * `debugValue` rendered into the page.
  */
 
-const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true };
+const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true, isOwner: true };
 
 function config(overrides: Partial<CredentialVaultConfig> = {}): CredentialVaultConfig {
   return credentialVaultConfigSchema.parse(overrides);

@@ -204,3 +204,15 @@ async def test_capabilities_are_separate_from_roles() -> None:
     # Admin holds everything implicitly -- it is us, and enumerating our own
     # grants is bookkeeping with no reader.
     assert admin.has(Capability.CAN_REVIEW)
+
+
+async def test_a_dev_has_admin_reach_but_is_not_the_owner() -> None:
+    identity = DevHeaderIdentity()
+
+    dev = await identity.principal_for("dev-dev")
+    admin = await identity.principal_for("dev-admin")
+
+    assert dev.role is Role.DEV
+    assert dev.is_admin and not dev.is_owner
+    assert dev.has(Capability.CAN_REVIEW)
+    assert admin.is_admin and admin.is_owner

@@ -13,10 +13,11 @@ vi.mock("next/headers", () => ({
 vi.mock("@/lib/api-transport", () => ({
   forwardAuthenticatedRequest: vi.fn(async () => new Response("oidc-ok")),
   forwardDevHeaderRequest: vi.fn(async () => new Response("dev-ok")),
+  forwardVisitorRequest: vi.fn(async () => new Response("visitor-ok")),
 }));
 
 import { withAuth } from "@workos-inc/authkit-nextjs";
-import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
+import { forwardAuthenticatedRequest, forwardDevHeaderRequest, forwardVisitorRequest } from "@/lib/api-transport";
 import { GET } from "./route";
 
 afterEach(() => {
@@ -41,14 +42,15 @@ it("forwards through the OIDC bridge with the session's bearer token", async () 
   expect(forwardDevHeaderRequest).not.toHaveBeenCalled();
 });
 
-it("returns 401 without forwarding when there is no WorkOS session", async () => {
+it("hands a request with no WorkOS session to the visitor bridge, never with a token", async () => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
   vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
-  const { request: req, context } = request("tasks");
+  const { request: req, context } = request("datasets");
 
   const response = await GET(req, context);
 
-  expect(response.status).toBe(401);
+  expect(await response.text()).toBe("visitor-ok");
+  expect(forwardVisitorRequest).toHaveBeenCalledWith(req, ["datasets"], expect.anything());
   expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
 });
 

@@ -164,6 +164,22 @@ fi
 terraform apply ge-dev.tfplan
 '''
 
+[tasks."hosted-vm:deploy"]
+description = "Copy the compose stack to the hosted VM and restart it; deploy.env names the image digests"
+shell = "bash -c"
+run = '''
+set -euo pipefail
+deploy_env="${GE_HOSTED_DEPLOY_ENV:?set GE_HOSTED_DEPLOY_ENV to the filled deploy.env}"
+tf=(terraform -chdir=infra/control-plane/dev output -raw)
+vm="$("${tf[@]}" hosted_vm_name)"
+zone="$("${tf[@]}" hosted_vm_zone)"
+gcloud compute scp --zone "${zone}" --tunnel-through-iap \
+  infra/hosted-vm/compose.yaml infra/hosted-vm/Caddyfile "${deploy_env}" "${vm}:/tmp/"
+gcloud compute ssh "${vm}" --zone "${zone}" --tunnel-through-iap --command "$(printf \
+  'sudo install -d /opt/ge && sudo install -m 0644 /tmp/compose.yaml /tmp/Caddyfile /opt/ge/ && sudo install -m 0600 /tmp/%s /opt/ge/deploy.env && sudo google_metadata_script_runner startup' \
+  "$(basename "${deploy_env}")")"
+'''
+
 [tasks."control-plane:db:prepare"]
 description = "Resolve protected GE dev Cloud SQL outputs before IAM impersonation"
 run = "infra/control-plane/scripts/prepare_database_target.sh"

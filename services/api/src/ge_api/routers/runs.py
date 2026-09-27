@@ -35,7 +35,7 @@ from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from ge_api.deps import ApiConfig, CurrentUser, DbSession
+from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     Page,
     RunRead,
@@ -68,7 +68,7 @@ ACTIVE_STATUSES = (RunStatus.PENDING, RunStatus.RUNNING)
 
 @router.get("", response_model=Page[RunRead], summary="Search runs")
 async def list_runs_route(
-    principal: CurrentUser,
+    principal: OptionalUser,
     session: DbSession,
     settings: ApiConfig,
     status: Annotated[
@@ -157,7 +157,7 @@ async def list_runs_route(
         submitted_by=submitted_by,
         q=q,
         since=since,
-        include_purged=include_purged,
+        include_purged=include_purged and principal is not None,
         sort=sort,
         order=order,
         limit=limit,

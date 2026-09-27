@@ -1,0 +1,67 @@
+# The hosted dev stack on one VM (invite friends, KTD6). Host networking: web and
+# API bind loopback, and only Caddy on the host answers 80/443. `deploy.env`
+# names the images by digest; the two env files come from Secret Manager at boot.
+name: ge
+
+x-control-plane: &control-plane
+  image: ${GE_CONTROL_PLANE_IMAGE:?set in deploy.env}
+  network_mode: host
+  restart: unless-stopped
+  env_file: /etc/ge/control-plane.env
+  volumes:
+    - /mnt/ge-data:/data
+    - /run/ge-cloudsql:/cloudsql
+
+services:
+  cloud-sql-proxy:
+    <<: *control-plane
+    command:
+      - cloud-sql-proxy
+      - --unix-socket=/cloudsql
+      - --auto-iam-authn
+      - ${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}
+
+  temporal:
+    <<: *control-plane
+    command:
+      - scripts/temporal-dev.sh
+      - server
+      - start-dev
+      - --db-filename=/data/temporal/temporal.db
+      - --ip=127.0.0.1
+      - --namespace=default
+      - --headless
+
+  api:
+    <<: *control-plane
+    depends_on: [cloud-sql-proxy]
+    command: [uvicorn, "ge_api.main:app", --host=127.0.0.1, --port=8001]
+
+  worker:
+    <<: *control-plane
+    depends_on: [cloud-sql-proxy]
+    command: [python, -m, ge_worker.main]
+
+  orchestrator:
+    <<: *control-plane
+    depends_on: [cloud-sql-proxy, temporal]
+    command: [python, -m, ge_orchestrator.main]
+
+  # A failed pass logs and waits for the next; People shows the sync as stale.
+  identity-sync:
+    <<: *control-plane
+    depends_on: [cloud-sql-proxy]
+    entrypoint: [sh, -c]
+    command:
+      - >-
+        while :; do
+        python services/api/scripts/reconcile_workos_identities.py;
+        sleep "$${GE_API_IDENTITY_SYNC_INTERVAL_SECONDS:?set in control-plane.env}";
+        done
+
+  web:
+    image: ${GE_WEB_IMAGE:?set in deploy.env}
+    network_mode: host
+    restart: unless-stopped
+    env_file: /etc/ge/web.env
+    depends_on: [api]

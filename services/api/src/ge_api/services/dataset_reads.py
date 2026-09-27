@@ -102,7 +102,7 @@ def _publication_join() -> sa.Select[tuple[CanonicalDatasetPublication, Dataset]
 
 async def list_publications(
     session: AsyncSession,
-    principal: Principal,
+    principal: Principal | None,
     *,
     limit: int,
     offset: int,
@@ -182,7 +182,7 @@ async def list_publications(
 
 
 async def get_publication(
-    session: AsyncSession, principal: Principal, dataset_id: UUID
+    session: AsyncSession, principal: Principal | None, dataset_id: UUID
 ) -> PublicationDetail | None:
     """One publication with its approved component bindings, or None."""
     row = (
@@ -208,7 +208,7 @@ async def get_publication(
     )
 
 
-def _scored_run_count(principal: Principal) -> sa.ScalarSelect[int]:
+def _scored_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
     """The same completed-grade eligibility used by benchmark task results."""
     exact_member = (
         sa.exists()
@@ -252,7 +252,7 @@ async def publication_exists(session: AsyncSession, dataset_id: UUID) -> bool:
 
 async def list_publication_tasks(
     session: AsyncSession,
-    principal: Principal,
+    principal: Principal | None,
     dataset_id: UUID,
     *,
     limit: int,

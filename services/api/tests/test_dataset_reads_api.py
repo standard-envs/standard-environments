@@ -1558,6 +1558,50 @@ async def test_list_datasets_keeps_only_the_current_publication_per_name(
         assert response.status_code == 200
 
 
+@pytest.fixture
+def visitors(api_app):
+    """No default fixture user, so a request without a credential is a visitor."""
+    from dataclasses import replace
+
+    from ge_core.adapters.dev_identity import DevHeaderIdentity
+    from ge_core.config import IdentitySettings
+
+    api_app.state.services = replace(
+        api_app.state.services,
+        identity=DevHeaderIdentity(IdentitySettings(dev_default_user_id=None)),
+    )
+
+
+async def test_a_visitor_reads_the_benchmark_index_detail_and_leaderboard(
+    client, two_publications, visitors
+) -> None:
+    alpha = two_publications["alpha"]
+    signed_in = await client.get("/datasets", headers=as_user(READER))
+
+    listing = await client.get("/datasets")
+    facets = await client.get("/datasets/facets")
+    detail = await client.get(f"/datasets/{alpha}")
+    board = await client.get(f"/datasets/{alpha}/leaderboard")
+    board_as_reader = await client.get(
+        f"/datasets/{alpha}/leaderboard", headers=as_user(READER)
+    )
+
+    for response in (listing, facets, detail, board):
+        assert response.status_code == 200, response.text
+    assert [row["dataset_id"] for row in listing.json()["items"]] == [
+        row["dataset_id"] for row in signed_in.json()["items"]
+    ]
+    assert board.json() == board_as_reader.json()
+
+
+async def test_a_visitor_cannot_list_a_benchmarks_tasks(
+    client, two_publications, visitors
+) -> None:
+    response = await client.get(f"/datasets/{two_publications['alpha']}/tasks")
+
+    assert response.status_code == 401, response.text
+
+
 async def test_list_datasets_requires_a_principal(client, two_publications) -> None:
     """An unresolvable identity gets 401, not a page of publications.
 

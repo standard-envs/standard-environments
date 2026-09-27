@@ -8,7 +8,7 @@ import type { ModuleCapabilities } from "../types";
 import { instructionEditorConfigSchema } from "./manifest";
 import InstructionEditor from "./module";
 
-const CAPS: ModuleCapabilities = { canWrite: true, canReview: false, isAdmin: false };
+const CAPS: ModuleCapabilities = { canWrite: true, canReview: false, isAdmin: false, isOwner: false };
 
 describe("InstructionEditor unsaved navigation guard", () => {
   it("shares only the narrow authoring document contract", () => {

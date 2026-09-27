@@ -9,7 +9,9 @@
 
 /* ── Identity (SPEC §6.2, D2) ─────────────────────────────────────────── */
 
-export type Role = "contributor" | "lab" | "admin";
+/** `dev` is a friend the owner promoted: admin reach, not the owner (`admin`). */
+export const ROLES = ["contributor", "lab", "dev", "admin"] as const;
+export type Role = (typeof ROLES)[number];
 
 export interface Identity {
   /** Opaque internal id. Provider subjects live elsewhere, per SPEC D2. */
@@ -18,6 +20,8 @@ export interface Identity {
   readonly role: Role;
   /** Reviewing is a capability, not a role (SPEC §6.2). */
   readonly canReview: boolean;
+  /** Nobody is signed in: benchmarks are readable and everything else asks for sign-in. */
+  readonly visitor?: boolean;
 }
 
 /* ── Credentials (SPEC §5.3c, §8.4j — the vault) ──────────────────────── */
@@ -784,6 +788,7 @@ export type ComparisonGateRunErrorCode =
   | "credential_conflict"
   | "gate_run_refused"
   | "platform_revalidation_unavailable"
+  | "lane_refused"
   | "stale_revision"
   | "unknown";
 

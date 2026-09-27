@@ -21,13 +21,19 @@ const noSubscription = () => () => {};
  * admin, which is what removes the entire subrole system.
  */
 export function capabilitiesFor(identity: Identity): ModuleCapabilities {
-  const isAdmin = identity.role === "admin";
+  if (identity.visitor) return { canWrite: false, canReview: false, isAdmin: false, isOwner: false };
+  const isOwner = identity.role === "admin";
+  const isAdmin = isOwner || identity.role === "dev";
   return {
     canWrite: isAdmin || identity.role === "contributor",
     canReview: isAdmin || identity.canReview,
     isAdmin,
+    isOwner,
   };
 }
+
+/** Whoever opens a public page without a session. */
+export const VISITOR: Identity = { userId: "", displayName: "Visitor", role: "contributor", canReview: false, visitor: true };
 
 /** Supply server-verified metadata without exposing session tokens. */
 export function IdentityProvider({ children, initialIdentity }: { children: ReactNode; initialIdentity?: Identity }) {

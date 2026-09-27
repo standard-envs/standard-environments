@@ -8,6 +8,8 @@ import type { DatasetSummary } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+import { IdentityProvider, VISITOR } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 
 import BenchmarksPage from "./page";
@@ -485,5 +487,40 @@ describe("BenchmarksPage", () => {
     expect(
       await screen.findByText("No published benchmarks are visible."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("BenchmarksPage for a visitor", () => {
+  it("shows the leaderboard and run activity, sends task links to sign-in and makes no member reads", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
+      total: 0, limit: 20, offset: 0, taskCount: 480, items: [],
+    });
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({ total: 1, limit: 20, offset: 0, items: [completedRun()] });
+    const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage");
+    const active = vi.spyOn(runsApi, "fetchActiveRuns");
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch");
+    const groups = vi.spyOn(runGroupsApi, "fetchRunGroups");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+
+    render(
+      <QueryClientProvider client={client}>
+        <IdentityProvider initialIdentity={VISITOR}>
+          <BenchmarksPage />
+        </IdentityProvider>
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+
+    const task = await screen.findByRole("link", { name: "apex-agents/world131-ib-05" });
+    expect(task).toHaveAttribute(
+      "href",
+      `/auth/sign-in?returnTo=${encodeURIComponent("/tasks/00000001-ccea-4887-b7f7-d8e53cd0d2f3/inspect")}`,
+    );
+    expect(corpus).not.toHaveBeenCalled();
+    expect(active).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+    expect(groups).not.toHaveBeenCalled();
   });
 });

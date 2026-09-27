@@ -1,0 +1,181 @@
+"""Build and push the hosted VM's images from a clean checkout, pinned by digest.
+
+One row per image in `IMAGES`. `control-plane` stages the API, worker and
+orchestrator wheels plus their locked requirements (harbor from its pinned
+fork, as the batch runner does); `web` stages the Next app from `git archive`.
+Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
+
+    uv run python scripts/build_hosted_image.py control-plane
+    uv run python scripts/build_hosted_image.py web --print
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from build_batch_runner_image import (
+    DirtyCheckout,
+    _refuse_if_dirty,
+    digest_from_metadata,
+    harbor_fork_pin,
+    stage_harbor_wheels,
+)
+
+from ge_core.runner_code import workspace_members
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+#: The services the control-plane image runs; their workspace members come along.
+CONTROL_PLANE_PACKAGES = ("ge-api", "ge-worker", "ge-orchestrator")
+_EXPORT = ("export", "--frozen", "--no-hashes", "--no-dev", "--no-header")
+
+
+def _archive(context: Path, *paths: str) -> None:
+    """Extract `paths` at HEAD into `context`, so untracked files never ship."""
+    blob = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "archive", "--format=tar", "HEAD", *paths],
+        check=True,
+        capture_output=True,
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(blob)) as archive:
+        archive.extractall(context, filter="data")
+
+
+def control_plane_export(*extra: str) -> str:
+    packages = [arg for name in CONTROL_PLANE_PACKAGES for arg in ("--package", name)]
+    return subprocess.run(
+        ["uv", *_EXPORT, *packages, *extra],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def _stage_control_plane(context: Path) -> None:
+    stage = context / "stage"
+    stage.mkdir()
+    stage_harbor_wheels(harbor_fork_pin(), stage)
+    for member in workspace_members(control_plane_export()):
+        subprocess.run(
+            ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage)],
+            cwd=REPO_ROOT / member,
+            check=True,
+        )
+    (stage / "requirements.txt").write_text(
+        control_plane_export(
+            "--no-emit-workspace",
+            "--no-emit-package",
+            "harbor",
+            "--no-emit-package",
+            "harbor-rewardkit",
+        )
+    )
+    app = context / "app"
+    app.mkdir()
+    _archive(app, "scripts/temporal-dev.sh", "services/api/scripts")
+
+
+def _stage_web(context: Path) -> None:
+    _archive(context, "web", "packages/ge-core/src/ge_core/sensitive-key-policy.json")
+
+
+@dataclass(frozen=True)
+class HostedImage:
+    repository: str
+    dockerfile: Path
+    stage: Callable[[Path], None]
+
+
+IMAGES: dict[str, HostedImage] = {
+    "control-plane": HostedImage(
+        "control-plane",
+        REPO_ROOT / "images" / "control-plane" / "Dockerfile",
+        _stage_control_plane,
+    ),
+    "web": HostedImage("web", REPO_ROOT / "images" / "web" / "Dockerfile", _stage_web),
+}
+
+
+def build_command(
+    image: HostedImage, tag: str, source_commit: str, context: Path, *, push: bool
+) -> list[str]:
+    command = [
+        "docker",
+        "buildx",
+        "build",
+        "--platform",
+        "linux/amd64",
+        "--tag",
+        tag,
+        "--file",
+        str(image.dockerfile),
+        "--build-arg",
+        f"GE_SOURCE_COMMIT={source_commit}",
+    ]
+    if push:
+        command += ["--metadata-file", str(context / "metadata.json"), "--push"]
+    else:
+        command.append("--load")
+    return [*command, str(context)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", choices=sorted(IMAGES))
+    parser.add_argument("--registry", default=DEFAULT_REGISTRY)
+    parser.add_argument("--image-version", default=None)
+    parser.add_argument("--print", dest="print_only", action="store_true")
+    parser.add_argument("--no-push", action="store_true")
+    parser.add_argument("--allow-dirty", action="store_true")
+    args = parser.parse_args(argv)
+
+    image = IMAGES[args.image]
+    source_commit = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    tag = (
+        f"{args.registry}/{image.repository}:{args.image_version or source_commit[:12]}"
+    )
+    if args.print_only:
+        print(json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2))
+        return 0
+    try:
+        _refuse_if_dirty(allow_dirty=args.allow_dirty)
+    except DirtyCheckout as exc:
+        raise SystemExit(str(exc)) from exc
+
+    with tempfile.TemporaryDirectory(prefix=f"{image.repository}-ctx-") as tmp:
+        context = Path(tmp)
+        image.stage(context)
+        push = not args.no_push
+        command = build_command(image, tag, source_commit, context, push=push)
+        print(shlex.join(command), flush=True)
+        status = subprocess.call(command)
+        if status != 0:
+            return status
+        if not push:
+            print(f"loaded {tag}")
+            return 0
+        pushed = digest_from_metadata(context / "metadata.json", tag)
+        if pushed is None:
+            raise SystemExit(f"pushed {tag} but buildx reported no digest")
+        print(f"pushed {pushed}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

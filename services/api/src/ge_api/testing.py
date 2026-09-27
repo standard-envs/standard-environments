@@ -375,6 +375,7 @@ async def users(session: AsyncSession) -> dict[str, str]:
                 display_name="Dev Reviewer",
             ),
             User(user_id="dev-lab", role=Role.LAB, display_name="Dev Lab"),
+            User(user_id="dev-dev", role=Role.DEV, display_name="Dev Friend"),
             User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"),
         ]
     )
@@ -401,6 +402,7 @@ async def users(session: AsyncSession) -> dict[str, str]:
         "contributor": "dev-contributor",
         "reviewer": "dev-reviewer",
         "lab": "dev-lab",
+        "dev": "dev-dev",
         "admin": "dev-admin",
     }
 
@@ -552,6 +554,17 @@ async def client(api_app) -> AsyncIterator[httpx.AsyncClient]:  # noqa: F821
         transport=transport, base_url="http://testserver"
     ) as client:
         yield client
+
+
+def allow_only_lanes(api_app, *lanes: str) -> None:  # noqa: ANN001
+    """Set the app's deployment lane allowlist, as the hosted VM does."""
+    services = api_app.state.services
+    runner = services.settings.runner.model_copy(
+        update={"allowed_lanes": frozenset(lanes)}
+    )
+    api_app.state.services = replace(
+        services, settings=services.settings.model_copy(update={"runner": runner})
+    )
 
 
 def as_user(user_id: str) -> dict[str, str]:

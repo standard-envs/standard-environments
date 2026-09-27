@@ -576,3 +576,30 @@ async def test_manifest_identity_mismatch_is_refused_without_enqueue(
     assert "identity" in response.json()["detail"]
     _assert_private(response)
     assert await _gate_row_counts(session) == (0, 0, 0)
+
+
+async def test_a_draft_gate_is_refused_on_a_deployment_without_its_lane(
+    client, api_app, session, users
+) -> None:
+    """Second review P2: a hosted draft gate queued on docker and hung PENDING."""
+    from ge_api.testing import allow_only_lanes
+
+    draft = await _create_draft(client, users, name="lane-refused")
+    credential = await _quality_credential(session, users)
+    allow_only_lanes(api_app, "gcpbatch")
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json={
+            **_gate_request(draft["current"]["revision_id"]),
+            "credential_id": str(credential.credential_id),
+        },
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "lane_refused"
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(ValidityGateRun))
+        == 0
+    )

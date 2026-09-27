@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - control-plane
   - database
-timestamp: "2026-09-20T14:44:14Z"
+timestamp: "2026-09-25T22:00:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
@@ -21,9 +21,9 @@ sources:
 covers:
   - "infra/control-plane/**"
 verified:
-  by: "terraform/1.16.0"
-  at: "2026-09-20T14:44:14Z"
-  method: "2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
+  by: "controller"
+  at: "2026-09-25T22:00:00Z"
+  method: "Invite friends (2026-09-25): read against hosted_vm.tf, variables.tf, outputs.tf and tests/hosted_vm.tftest.hcl; terraform validate and test (3 runs) pass; nothing applied. Earlier: 2026-09-20 (PR 444): recorded that the local source's CONNECTION LIMIT 0 fence had lapsed (read datconnlimit -1 on the dev host), what was verified and done about it, and that the application no longer has a default database; the fence and the rename were checked with psql on the dev host, not inferred. Earlier: PR 426 r2 (2026-09-17T16:06:06Z): the pending job finds the last applied migration from the environment's deployment records, so no-op runs cost no API requests; PR 426 (2026-09-17T15:12:20Z): the migrate workflow also runs on CI completion for main when the tested commit added a migration, gated by a pending job; the trust policy accepts workflow_dispatch or workflow_run; dispatch remains for reruns; then as before: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -158,3 +158,7 @@ An optional `GE_API_PROTECTED_EVIDENCE_STORAGE__*` override can select an existi
 store. No additional bucket or database migration is required. Worker storage
 permissions do not establish agent access: sandbox mounts, injected credentials,
 and task configuration determine what an agent receives.
+
+## Hosted dev VM (2026-09-25)
+
+`hosted_vm.tf` declares one e2-medium Debian 12 VM running as the runtime account, a pd-balanced data disk with a daily snapshot policy, a static IP, firewall rules for 80/443 from anywhere and 22 from the IAP range only, OS Login, and two env-file secrets whose versions the operator adds. It is gated on `hosted_vm_enabled` (default false). See [the hosted dev VM runbook](../runbooks/hosted-dev-vm.md).

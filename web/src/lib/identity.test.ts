@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Identity, Role } from "@/contracts";
 
-import { capabilitiesFor } from "./identity";
+import { VISITOR, capabilitiesFor } from "./identity";
 
 /**
  * `capabilitiesFor` is the single translation between "who you are" and "what
@@ -17,20 +17,23 @@ function identity(role: Role, canReview: boolean): Identity {
 
 describe("capabilitiesFor", () => {
   it.each([
-    // role          canReview  canWrite  canReview(out)  isAdmin
-    ["contributor", false, true, false, false],
-    ["contributor", true, true, true, false],
-    ["lab", false, false, false, false],
-    ["lab", true, false, true, false],
-    ["admin", false, true, true, true],
-    ["admin", true, true, true, true],
+    // role          canReview  canWrite  canReview(out)  isAdmin  isOwner
+    ["contributor", false, true, false, false, false],
+    ["contributor", true, true, true, false, false],
+    ["lab", false, false, false, false, false],
+    ["lab", true, false, true, false, false],
+    ["dev", false, true, true, true, false],
+    ["dev", true, true, true, true, false],
+    ["admin", false, true, true, true, true],
+    ["admin", true, true, true, true, true],
   ] as const)(
-    "%s with canReview=%s -> write %s / review %s / admin %s",
-    (role, canReview, expectedWrite, expectedReview, expectedAdmin) => {
+    "%s with canReview=%s -> write %s / review %s / admin %s / owner %s",
+    (role, canReview, expectedWrite, expectedReview, expectedAdmin, expectedOwner) => {
       expect(capabilitiesFor(identity(role, canReview))).toEqual({
         canWrite: expectedWrite,
         canReview: expectedReview,
         isAdmin: expectedAdmin,
+        isOwner: expectedOwner,
       });
     },
   );
@@ -50,5 +53,11 @@ describe("capabilitiesFor", () => {
   /** Admin is unconditional -- an admin row with a stale flag still reviews. */
   it("grants an admin review regardless of the stored flag", () => {
     expect(capabilitiesFor(identity("admin", false)).canReview).toBe(true);
+  });
+});
+
+describe("a visitor", () => {
+  it("holds no capability at all", () => {
+    expect(capabilitiesFor(VISITOR)).toEqual({ canWrite: false, canReview: false, isAdmin: false, isOwner: false });
   });
 });

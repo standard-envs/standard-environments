@@ -186,18 +186,19 @@ class JobActivities:
     @activity.defn(name="dispatch_start_workflows")
     @boundary
     async def start_workflows(self) -> int:
-        """Start a workflow for each row that has none; a repeat start is a no-op."""
+        """Start a workflow for each row that has none; a repeat start is a no-op.
+        A lane the deployment's allowlist leaves out stays unowned here."""
+        query = sa.select(JobSubmission.job_id, JobSubmission.environment).where(
+            JobSubmission.orchestration == "temporal",
+            JobSubmission.workflow_run_id.is_(None),
+            JobSubmission.status.in_(_ACTIVE),
+        )
+        if (allowed := self._service.allowed_lanes) is not None:
+            query = query.where(JobSubmission.environment.in_(allowed))
         async with self._service.sessionmaker() as session:
             rows = (
                 await session.execute(
-                    sa.select(JobSubmission.job_id, JobSubmission.environment)
-                    .where(
-                        JobSubmission.orchestration == "temporal",
-                        JobSubmission.workflow_run_id.is_(None),
-                        JobSubmission.status.in_(_ACTIVE),
-                    )
-                    .order_by(JobSubmission.submitted_at)
-                    .limit(_PASS_LIMIT)
+                    query.order_by(JobSubmission.submitted_at).limit(_PASS_LIMIT)
                 )
             ).all()
 

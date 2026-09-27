@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Identity } from "@/contracts";
-import { IdentityProvider } from "@/lib/identity";
+import { IdentityProvider, VISITOR } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 
 import { AppShell } from "./app-shell";
@@ -78,5 +78,32 @@ describe("AppShell narrow-screen controls", () => {
     expect(screen.queryByText("contributor")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Switch identity role/)).not.toBeInTheDocument();
     expect(screen.getByText("Alice")).toBeInTheDocument();
+  });
+});
+
+describe("AppShell for a visitor", () => {
+  it("offers sign-in and sends every page but Benchmarks through it", () => {
+    render(
+      <IdentityProvider initialIdentity={VISITOR}>
+        <AppShell><p>workspace</p></AppShell>
+      </IdentityProvider>,
+    );
+
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/sign-in?returnTo=%2Ftasks");
+    expect(screen.getByRole("link", { name: "Benchmarks" })).toHaveAttribute("href", "/benchmarks");
+    expect(screen.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/auth/sign-in?returnTo=%2Ftasks");
+    expect(screen.getByRole("link", { name: "Runs" })).toHaveAttribute("href", "/auth/sign-in?returnTo=%2Fruns");
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Review" })).toBeNull();
+  });
+
+  it("takes a visitor's logo click to the benchmarks, not a private page", () => {
+    render(
+      <IdentityProvider initialIdentity={VISITOR}>
+        <AppShell><p>workspace</p></AppShell>
+      </IdentityProvider>,
+    );
+
+    expect(screen.getByRole("link", { name: /general environments/ })).toHaveAttribute("href", "/benchmarks");
   });
 });

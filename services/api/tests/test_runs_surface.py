@@ -376,6 +376,86 @@ async def _page(client, who: str, query: str = "") -> dict:
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture
+def visitors(api_app):
+    """No default fixture user, so a request without a credential is a visitor."""
+    from dataclasses import replace
+
+    from ge_core.adapters.dev_identity import DevHeaderIdentity
+    from ge_core.config import IdentitySettings
+
+    api_app.state.services = replace(
+        api_app.state.services,
+        identity=DevHeaderIdentity(IdentitySettings(dev_default_user_id=None)),
+    )
+
+
+async def test_a_visitor_sees_only_completed_graded_runs_of_benchmark_tasks(
+    client, session, corpus, visitors
+) -> None:
+    bench_succeeded = await _run(
+        session,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW - timedelta(minutes=30),
+    )
+    await _stats(session, bench_succeeded, cost_usd=0.9)
+    bench_trial = await _trial(
+        session,
+        job=bench_succeeded,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.5},
+    )
+    # Both finished and attested, so only visibility separates them.
+    for trial in (bench_trial, corpus["succeeded_trial"]):
+        trial.finished_at = NOW
+        trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    await session.flush()
+
+    response = await client.get("/runs")
+
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert _ids(page) == {str(bench_succeeded.job_id)}
+    assert page["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/runs/active", "/tasks", "/settings/credentials", "/run-groups"],
+)
+async def test_a_visitor_is_refused_everything_outside_the_benchmark_reads(
+    client, corpus, visitors, path
+) -> None:
+    response = await client.get(path)
+
+    assert response.status_code == 401, response.text
+
+
+async def test_a_visitor_cannot_open_a_trial(client, corpus, visitors) -> None:
+    response = await client.get(f"/trials/{corpus['succeeded_trial'].trial_id}")
+
+    assert response.status_code == 401, response.text
+
+
+async def test_a_bad_credential_is_refused_rather_than_read_as_a_visitor(
+    client, corpus, visitors
+) -> None:
+    response = await client.get("/runs", headers={"Authorization": "Bearer nope"})
+
+    assert response.status_code == 401, response.text
+
+
+async def test_a_signed_in_readers_runs_are_unchanged_by_the_visitor_route(
+    client, corpus, visitors
+) -> None:
+    page = await _page(client, STRANGER)
+
+    assert str(corpus["bench_failed"].job_id) in _ids(page)
+
+
 async def test_runs_and_trials_responses_stay_out_of_shared_caches(
     client, corpus
 ) -> None:
