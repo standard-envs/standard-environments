@@ -7531,6 +7531,107 @@ async def test_oauth_launch_with_two_non_default_api_keys_enumerates_with_its_oa
     assert seen == [oauth_id]
 
 
+_ANTHROPIC_UNSCOPED_KEY_REFUSAL = (
+    b'{"type":"error","error":{"type":"invalid_request_error","message":"This API '
+    b"key is not scoped to a workspace, so this request must include the "
+    b'anthropic-workspace-id header with the ID of the workspace."}}'
+)
+
+
+def _anthropic_catalog_by_kind(request: httpx.Request) -> httpx.Response:
+    """Anthropic's answers as recorded 2026-09-27: an organization-level key is
+    refused with 400, and an OAuth subscription token lists its models."""
+    if "x-api-key" in request.headers:
+        return httpx.Response(400, content=_ANTHROPIC_UNSCOPED_KEY_REFUSAL)
+    return httpx.Response(
+        200,
+        json={
+            "data": [
+                {
+                    "type": "model",
+                    "id": "claude-sonnet-5",
+                    "display_name": "Claude Sonnet 5",
+                    "created_at": "2026-08-01T00:00:00Z",
+                }
+            ],
+            "has_more": False,
+            "first_id": "claude-sonnet-5",
+            "last_id": "claude-sonnet-5",
+        },
+    )
+
+
+def _anthropic_catalogs(api_app, gateway: object | None = None) -> object:
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+
+    def claude_code(provider, secret_store, *, refresh_seconds, platform_key):
+        return AnthropicModelsCatalog(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            platform_key=platform_key,
+            transport=httpx.AsyncClient(
+                transport=httpx.MockTransport(_anthropic_catalog_by_kind)
+            ),
+        )
+
+    return build_model_catalog_service(
+        gateway if gateway is not None else object(),  # type: ignore[arg-type]
+        secret_store=api_app.state.services.secrets,
+        http_adapters={"claude-code": claude_code},
+    )
+
+
+async def _anthropic_key_and_subscription(client) -> dict[str, str]:
+    ids = {}
+    for kind, secret in (
+        ("api_key", "sk-ant-api03-" + "K1mZ7pLx" * 8),
+        ("oauth_subscription", "sk-ant-oat01-" + "A9x_Kd3" * 8),
+    ):
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": kind,
+                "label": f"anthropic {kind}",
+                "secret": secret,
+            },
+            headers=as_user("dev-contributor"),
+        )
+        assert created.status_code == 201, created.text
+        ids[kind] = created.json()["credential_id"]
+    return ids
+
+
+async def test_a_subscription_launch_survives_a_sibling_key_the_provider_refuses(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The API key enumerates first; an unscoped organization key makes that list
+    unavailable, so admission lists with the subscription that launches."""
+    from ge_api.deps import get_model_catalogs
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    service = _anthropic_catalogs(api_app)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        ids = await _anthropic_key_and_subscription(client)
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["claude-code"],
+                "credential_id": ids["oauth_subscription"],
+                "models": ["anthropic/claude-sonnet-5"],
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 202, response.text
+
+
 async def test_an_oauth_launch_is_admitted_from_its_cli_list_when_the_key_is_rejected(
     client, api_app, session, task, tmp_path
 ) -> None:

@@ -9,15 +9,21 @@ reason, never a stale pretend-list.
 from __future__ import annotations
 
 from dataclasses import replace
+from uuid import UUID
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
-from ge_api.services.credentials import list_credentials
+from ge_api.services.credentials import credential_health, list_credentials
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
-from ge_api.services.model_catalogs import credential_scope, surface_catalogs
+from ge_api.services.model_catalogs import (
+    credential_scope,
+    selected_account_catalog,
+    surface_catalogs,
+)
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.models.model_providers import (
     AccessMode,
     CatalogSource,
@@ -116,6 +122,7 @@ async def judge_model_catalogs(
     catalogs: ModelCatalogs,
     services: CoreServices,
     request: Request,
+    credential_id: UUID | None = None,
 ) -> JudgeCatalogRead:
     await reprobe_stale_endpoints(
         session,
@@ -149,6 +156,20 @@ async def judge_model_catalogs(
     )
     for provider in platform_judges:
         served[provider.id] = await _platform_judge_catalog(provider, services)
+    # The judge credential the caller picked lists its own sources, as on the
+    # roster: another key picked for the whole path, or refused, never hides it.
+    selected = next((c for c in credentials if c.credential_id == credential_id), None)
+    if selected is not None and credential_health(selected) in RUNNABLE_HEALTH:
+        for provider in catalogs.providers_for(ModelSurface.JUDGE):
+            if (
+                provider not in platform_judges
+                and provider.credential_provider is selected.provider
+                and selected.kind in provider.catalog_credential_kinds
+                and served[provider.id].credential_id != selected.credential_id
+            ):
+                served[provider.id] = await selected_account_catalog(
+                    session, catalogs, provider, selected
+                )
     sources = []
     for provider in catalogs.providers_for(ModelSurface.JUDGE):
         catalog = served[provider.id]

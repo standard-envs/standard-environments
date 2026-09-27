@@ -7,6 +7,7 @@ import json
 import httpx
 import pytest
 from test_agents_roster import (
+    _NoOpenRouterGateway,
     _register,
     _service_with_fake_claude,
     _service_with_fake_codex,
@@ -16,6 +17,7 @@ from test_credential_models_api import (
     _register_cheaperinference_credential,
     _service_with_real_cheaperinference,
 )
+from test_jobs_api import _anthropic_catalogs
 
 from ge_api.testing import as_user
 from ge_core.models.model_providers import (
@@ -152,6 +154,52 @@ async def test_claude_oauth_judge_serves_the_live_cli_catalog(
         "fable",
         "fable[1m]",
     ]
+
+
+async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
+    api_app, client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The API key enumerates first for the whole path; when Anthropic refuses it
+    (an unscoped organization key), the judge credential picked lists its own."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="api_key",
+        label="organization key",
+        secret="sk-ant-api03-" + "K1mZ7pLx" * 8,
+    )
+    subscription = await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="oauth_subscription",
+        label="claude subscription",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+    )
+    service = _anthropic_catalogs(api_app, _NoOpenRouterGateway())
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        unselected = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+        selected = await client.get(
+            "/judges/models",
+            params={"credential_id": subscription},
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    def claude(response: httpx.Response) -> dict:
+        assert response.status_code == 200, response.text
+        return next(s for s in response.json()["sources"] if s["id"] == "claude-code")
+
+    assert claude(unselected)["reason"] == "provider_unavailable"
+    assert claude(selected)["state"] == "live"
+    assert [m["slug"] for m in claude(selected)["models"]] == ["claude-sonnet-5"]
 
 
 async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(

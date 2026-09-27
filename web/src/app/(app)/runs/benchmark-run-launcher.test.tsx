@@ -1441,6 +1441,52 @@ describe("BenchmarkRunLauncher", () => {
       await screen.findByText(/shared across the 2 compared versions/),
     ).toBeVisible();
   });
+  it("lists the judge models of the picked judge credential, past a refused sibling", async () => {
+    // The unscoped listing ran on another key the provider refused; the picked
+    // credential's own listing is what the judge model picker must show.
+    vi.mocked(api.fetchJudgeCatalog).mockImplementation(async (_signal, credentialId) =>
+      credentialId === JUDGE_CREDENTIAL_ID
+        ? JUDGE_SOURCES
+        : [
+            {
+              ...JUDGE_SOURCES[0]!,
+              state: "unavailable",
+              reason: "provider_unavailable",
+              models: [],
+            },
+          ],
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+
+    expect(
+      await screen.findByRole("option", { name: "gpt-5.6-sol" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/catalog unavailable/)).not.toBeInTheDocument();
+    expect(api.fetchJudgeCatalog).toHaveBeenCalledWith(
+      expect.anything(),
+      JUDGE_CREDENTIAL_ID,
+    );
+  });
   it("offers the max-concurrency control when only the judge rides a subscription (433 review)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
@@ -2417,20 +2463,24 @@ describe("BenchmarkRunLauncher", () => {
   });
 
   it("blocks launch when a catalog refresh removes the selected judge model", async () => {
-    vi.mocked(api.fetchJudgeCatalog)
-      .mockResolvedValueOnce(JUDGE_SOURCES)
-      .mockResolvedValue([
-        {
-          ...JUDGE_SOURCES[0],
-          models: [
+    // Every listing, the picked credential's included, changes only on refresh.
+    let refreshed = false;
+    vi.mocked(api.fetchJudgeCatalog).mockImplementation(async () =>
+      refreshed
+        ? [
             {
-              slug: "gpt-5.7-sol",
-              efforts: ["low"],
-              defaultEffort: "low",
+              ...JUDGE_SOURCES[0]!,
+              models: [
+                {
+                  slug: "gpt-5.7-sol",
+                  efforts: ["low"],
+                  defaultEffort: "low",
+                },
+              ],
             },
-          ],
-        },
-      ]);
+          ]
+        : JUDGE_SOURCES,
+    );
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -2466,6 +2516,7 @@ describe("BenchmarkRunLauncher", () => {
     );
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
 
+    refreshed = true;
     await act(async () => {
       await view.client.invalidateQueries({
         queryKey: ["judge-catalog", "dev-contributor"],
@@ -2481,20 +2532,24 @@ describe("BenchmarkRunLauncher", () => {
   });
 
   it("blocks launch when a catalog refresh removes the selected judge effort", async () => {
-    vi.mocked(api.fetchJudgeCatalog)
-      .mockResolvedValueOnce(JUDGE_SOURCES)
-      .mockResolvedValue([
-        {
-          ...JUDGE_SOURCES[0],
-          models: [
+    // Every listing, the picked credential's included, changes only on refresh.
+    let refreshed = false;
+    vi.mocked(api.fetchJudgeCatalog).mockImplementation(async () =>
+      refreshed
+        ? [
             {
-              slug: "gpt-5.6-sol",
-              efforts: ["low"],
-              defaultEffort: "low",
+              ...JUDGE_SOURCES[0]!,
+              models: [
+                {
+                  slug: "gpt-5.6-sol",
+                  efforts: ["low"],
+                  defaultEffort: "low",
+                },
+              ],
             },
-          ],
-        },
-      ]);
+          ]
+        : JUDGE_SOURCES,
+    );
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -2534,6 +2589,7 @@ describe("BenchmarkRunLauncher", () => {
     );
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
 
+    refreshed = true;
     await act(async () => {
       await view.client.invalidateQueries({
         queryKey: ["judge-catalog", "dev-contributor"],

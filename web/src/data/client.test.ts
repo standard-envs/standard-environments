@@ -261,6 +261,19 @@ afterEach(() => {
 });
 
 describe("fetchJudgeCatalog", () => {
+  it("asks for the picked judge credential's own listing", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ sources: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.fetchJudgeCatalog(undefined, "cred-7");
+
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(
+      /\/judges\/models\?credential_id=cred-7$/,
+    );
+  });
+
   it("preserves the catalog default and supported Codex efforts", async () => {
     vi.stubGlobal(
       "fetch",

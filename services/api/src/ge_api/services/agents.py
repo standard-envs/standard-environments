@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -38,6 +37,7 @@ from ge_api.services.model_catalogs import (
     credential_ref,
     credential_scope,
     rejected_elsewhere,
+    selected_account_catalog,
     surface_catalogs,
 )
 from ge_api.settings import CredentialModelCatalog
@@ -361,26 +361,7 @@ async def _native_catalog_for(
         # Account-scoped catalog (PR 379 review): enumerate with this credential,
         # not with the one `credential_scope` picked for the whole path; a sibling
         # key the provider rejected never hides this choice's list (Codex, 391 r3).
-        served_row = await catalogs.catalog(
-            row.id,
-            credential=credential_ref(selected),
-            freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
-        )
-        # Same recheck as surface_catalogs: provider I/O held no DB lock, so a
-        # revocation during the fetch must not surface through this catalog.
-        await session.refresh(selected)
-        if (
-            credential_health(selected) not in RUNNABLE_HEALTH
-            and not row.catalog_public
-        ):
-            served_row = replace(
-                served_row,
-                freshness=CatalogFreshness.UNAVAILABLE,
-                models=(),
-                fresh_until=None,
-                stale_until=None,
-                reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
-            )
+        served_row = await selected_account_catalog(session, catalogs, row, selected)
     if served_row is not None:
         return _live_catalog(served_row, list(served_row.models))
     static = catalog_by_credential_path.get((selected.provider, selected.kind))

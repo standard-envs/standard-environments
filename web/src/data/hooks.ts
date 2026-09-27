@@ -82,7 +82,11 @@ export const queryKeys = {
   credentialOptions: (devUserId: string) =>
     ["credential-options", devUserId] as const,
   endpoints: (devUserId: string) => ["endpoints", devUserId] as const,
-  judgeCatalog: (devUserId: string) => ["judge-catalog", devUserId] as const,
+  // The credential is a suffix, so the bare key still invalidates every listing.
+  judgeCatalog: (devUserId: string, credentialId = "") =>
+    credentialId
+      ? (["judge-catalog", devUserId, credentialId] as const)
+      : (["judge-catalog", devUserId] as const),
   agents: (devUserId: string) => ["agents", devUserId] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
   launchTask: (taskId: string, devUserId: string) =>
@@ -597,10 +601,10 @@ export function useAgentRoster(devUserId: string) {
 
 /** Judge model catalogs — codex, agy and claude all enumerated live from the
     account. The server caches the live query. */
-export function useJudgeCatalog(devUserId: string) {
+export function useJudgeCatalog(devUserId: string, credentialId = "") {
   return useQuery({
-    queryKey: queryKeys.judgeCatalog(devUserId),
-    queryFn: ({ signal }) => api.fetchJudgeCatalog(signal),
+    queryKey: queryKeys.judgeCatalog(devUserId, credentialId),
+    queryFn: ({ signal }) => api.fetchJudgeCatalog(signal, credentialId),
     staleTime: 60_000,
   });
 }
