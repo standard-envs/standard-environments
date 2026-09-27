@@ -3430,6 +3430,26 @@
         "title": "DatasetLeaderboardJudgeConfigurationRead",
         "type": "object"
       },
+      "DatasetLeaderboardMissingTaskRead": {
+        "description": "One task absent from the closest comparable round.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "name"
+        ],
+        "title": "DatasetLeaderboardMissingTaskRead",
+        "type": "object"
+      },
       "DatasetLeaderboardPage": {
         "properties": {
           "dataset_id": {
@@ -3447,6 +3467,16 @@
           "limit": {
             "title": "Limit",
             "type": "integer"
+          },
+          "nearest_incomplete_round": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "offset": {
             "title": "Offset",
@@ -3471,6 +3501,51 @@
           "task_count"
         ],
         "title": "DatasetLeaderboardPage",
+        "type": "object"
+      },
+      "DatasetLeaderboardProgressRead": {
+        "description": "The comparable incomplete round nearest to full dataset coverage.",
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/DatasetLeaderboardConfigurationRead"
+          },
+          "covered_task_count": {
+            "minimum": 1.0,
+            "title": "Covered Task Count",
+            "type": "integer"
+          },
+          "latest_completed_at": {
+            "format": "date-time",
+            "title": "Latest Completed At",
+            "type": "string"
+          },
+          "missing_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLeaderboardMissingTaskRead"
+            },
+            "title": "Missing Tasks",
+            "type": "array"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "task_count": {
+            "minimum": 1.0,
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configuration",
+          "round_number",
+          "covered_task_count",
+          "task_count",
+          "latest_completed_at",
+          "missing_tasks"
+        ],
+        "title": "DatasetLeaderboardProgressRead",
         "type": "object"
       },
       "DatasetLeaderboardRow": {
