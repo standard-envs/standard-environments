@@ -244,6 +244,8 @@ function CredentialRow({
             Make default
           </Button>
         ) : null}
+        {/* Revoked rows stay read-only as before (main had no rename control);
+            relabelling one is API-only, since this form replaces live keys. */}
         {allowEdit && !revoked ? (
           <Button
             variant="ghost"
