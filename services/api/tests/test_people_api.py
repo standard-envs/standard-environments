@@ -399,3 +399,52 @@ async def test_a_workos_body_of_the_wrong_shape_is_503_not_500(
         503,
         "WorkOS returned an unreadable invitation",
     )
+
+
+async def test_pending_invitations_follow_the_workos_cursor(
+    api_app, client, users
+) -> None:
+    """Review residual: a single page of 100 dropped older pending invitations."""
+    _, listing = _recorded("list")
+    _, revoked = _recorded("revoke")
+    first = {
+        **listing,
+        "data": [{**revoked, "id": "invitation_01OLDREVOKED"}],
+        "list_metadata": {"before": None, "after": "invitation_01OLDREVOKED"},
+    }
+    pages: list[dict[str, str]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        pages.append(dict(request.url.params))
+        return httpx.Response(200, json=first if len(pages) == 1 else listing)
+
+    api_app.state.workos_invitations = WorkOSInvitations(
+        _KEY, transport=httpx.MockTransport(handle)
+    )
+    response = await client.get("/admin/people/invitations", headers=as_user(OWNER))
+
+    assert [each["id"] for each in response.json()] == [_INVITE]
+    assert pages == [
+        {"limit": "100"},
+        {"limit": "100", "after": "invitation_01OLDREVOKED"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(302, headers={"location": "https://elsewhere.example"}),
+        httpx.Response(200, content=b"x" * 1_000_001),
+    ],
+    ids=["redirect", "oversized"],
+)
+async def test_a_redirect_or_an_oversized_body_is_503(
+    api_app, client, users, answer
+) -> None:
+    api_app.state.workos_invitations = WorkOSInvitations(
+        _KEY, transport=httpx.MockTransport(lambda request: answer)
+    )
+
+    response = await client.get("/admin/people/invitations", headers=as_user(OWNER))
+
+    assert response.status_code == 503

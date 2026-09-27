@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 _API = "https://api.workos.com/user_management/invitations"
 _MAX_BODY = 1_000_000
+_MAX_PAGES = 10
 _ID_PATTERN = r"^invitation_[A-Za-z0-9]+$"
 
 
@@ -50,14 +51,25 @@ class WorkOSInvitations:
         return _invitation(await self._request("POST", _API, json={"email": email}))
 
     async def pending(self) -> list[Invitation]:
-        document = await self._request("GET", _API, params={"limit": "100"})
-        rows = document.get("data")
-        if not isinstance(rows, list):
-            raise InvitationsUnavailable(
-                "WorkOS returned an unreadable invitation list"
+        """Every pending invitation, following WorkOS's `after` cursor page by page."""
+        pending: list[Invitation] = []
+        params = {"limit": "100"}
+        for _ in range(_MAX_PAGES):
+            document = await self._request("GET", _API, params=params)
+            rows = document.get("data")
+            if not isinstance(rows, list):
+                raise InvitationsUnavailable(
+                    "WorkOS returned an unreadable invitation list"
+                )
+            pending.extend(
+                each for each in map(_invitation, rows) if each.state == "pending"
             )
-        invitations = [_invitation(row) for row in rows]
-        return [each for each in invitations if each.state == "pending"]
+            metadata = document.get("list_metadata")
+            after = metadata.get("after") if isinstance(metadata, dict) else None
+            if not isinstance(after, str) or not after:
+                return pending
+            params = {"limit": "100", "after": after}
+        raise InvitationsUnavailable("WorkOS invitation list exceeds the page limit")
 
     async def resend(self, invitation_id: str) -> Invitation:
         return _invitation(
