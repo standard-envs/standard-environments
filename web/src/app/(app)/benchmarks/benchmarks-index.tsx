@@ -17,11 +17,9 @@ import {
   useDatasetLeaderboard,
   useDatasets,
 } from "@/data/hooks";
-import { useRuns } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
-import { CompletedRunsTable } from "./completed-runs-table";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
@@ -222,10 +220,9 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   return (
     <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
       <p className="mb-3 text-faint">
-        The leaderboard ranks complete benchmark snapshots. Individual completed graded runs are listed separately by date and do not affect the ranking.
+        Each completed round uses one score per task and ranks by its mean score.
       </p>
       <CompleteSnapshotLeaderboard datasetId={datasetId} />
-      <CompletedRunActivity datasetId={datasetId} />
     </div>
   );
 }
@@ -252,17 +249,17 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const first = shown === 0 ? 0 : page.offset + 1;
   const last = page.offset + shown;
   const pageSummary = shown === 0
-    ? `0 of ${page.total} complete snapshots`
-    : `${first}–${last} of ${page.total} complete snapshots`;
+    ? `0 of ${page.total} completed rounds`
+    : `${first}–${last} of ${page.total} completed rounds`;
   return (
-    <section aria-label="Complete benchmark snapshots" className="mb-6">
-      <h3 className="mb-2 text-faint">Complete benchmark snapshots</h3>
+    <section aria-label="Completed benchmark rounds" className="mb-6">
+      <h3 className="mb-2 text-faint">Completed benchmark rounds</h3>
       {shown > 0 ? (
         <div className="overflow-x-auto">
           <table aria-label="Benchmark leaderboard" className="w-full text-left">
             <thead className="text-faint">
               <tr>
-                {["Score", "Model", "Harness", "Reasoning", "Judge", "Options", "Snapshot", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => (
+                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => (
                   <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
                 ))}
               </tr>
@@ -308,7 +305,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           </table>
         </div>
       ) : (
-        <p className="py-2 text-faint">No complete comparable snapshots yet.</p>
+        <p className="py-2 text-faint">No completed benchmark rounds yet.</p>
       )}
       <nav aria-label="Leaderboard pages" className="flex items-center justify-end gap-2 px-2 pt-3 text-faint">
         <span>{pageSummary}</span>
@@ -317,64 +314,6 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
         </Button>
         <Button size="sm" disabled={shown === 0 || last >= page.total} onClick={() => setOffset(page.offset + page.limit)}>
           Next leaderboard
-        </Button>
-      </nav>
-    </section>
-  );
-}
-
-function CompletedRunActivity({ datasetId }: { datasetId: string }) {
-  const { identity } = useIdentity();
-  const [offset, setOffset] = useState(0);
-  const pageSize = 20;
-  const runs = useRuns(identity.userId, {
-    dataset: datasetId,
-    gradedOnly: true,
-    sort: "submitted_at",
-    order: "desc",
-    limit: pageSize,
-    offset,
-  });
-  if (runs.isPending) {
-    return <p className="py-3 text-faint">Loading completed run activity…</p>;
-  }
-  if (runs.error) {
-    return <p role="alert" className="py-3 text-err">{runs.error.message}</p>;
-  }
-  if (!runs.data) {
-    return <p className="py-3 text-faint">Completed graded run activity unavailable.</p>;
-  }
-  const page = runs.data;
-  const shown = page.items.length;
-  const first = shown === 0 ? 0 : page.offset + 1;
-  const last = page.offset + shown;
-  const pageSummary = `${first}–${last} of ${page.total}`;
-  return (
-    <section aria-label="Completed graded run activity">
-      <h3 className="mb-2 text-faint">Completed graded run activity</h3>
-      {shown > 0 ? (
-        <CompletedRunsTable runs={page.items} ariaLabel="Completed graded run activity" showTask />
-      ) : (
-        <p className="py-2 text-faint">No completed graded runs yet.</p>
-      )}
-      <nav
-        aria-label="Completed run activity pages"
-        className="flex items-center justify-end gap-2 px-2 pt-3 text-faint"
-      >
-        <span>{pageSummary}</span>
-        <Button
-          size="sm"
-          disabled={page.offset === 0}
-          onClick={() => setOffset(Math.max(0, page.offset - page.limit))}
-        >
-          Previous activity
-        </Button>
-        <Button
-          size="sm"
-          disabled={shown === 0 || last >= page.total}
-          onClick={() => setOffset(page.offset + page.limit)}
-        >
-          Next activity
         </Button>
       </nav>
     </section>

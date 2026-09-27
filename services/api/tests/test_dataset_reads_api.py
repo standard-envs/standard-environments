@@ -498,7 +498,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
             job,
             task,
             seed=f"first-{index}",
-            value=0.8,
+            value=(0.2, 0.8)[index],
             config_version="1.0.0",
             finished_at=first_time,
             cost_usd=1.0 if index == 0 else None,
@@ -528,7 +528,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         completing,
         tasks[2],
         seed="first-2",
-        value=0.8,
+        value=1.0,
         config_version="1.0.0",
         finished_at=first_time,
         cost_usd=3.0,
@@ -559,7 +559,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         regrade,
         tasks[0],
         seed="first-0-regrade",
-        value=0.8,
+        value=0.2,
         config_version="1.0.0",
         finished_at=first_time,
         cost_usd=1.0,
@@ -573,7 +573,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
         second_regrade,
         tasks[0],
         seed="first-0-second-regrade",
-        value=0.8,
+        value=0.2,
         config_version="1.0.0",
         finished_at=first_time + timedelta(days=3),
         cost_usd=1.0,
@@ -613,7 +613,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert (page["task_count"], page["total"]) == (3, 3)
     first, second, third = page["items"]
     assert first["round_number"] == 1
-    assert first["score"] == pytest.approx(0.8)
+    assert first["score"] == pytest.approx(2 / 3)
     assert first["configuration"]["harness_version"] == "1.0.0"
     assert first["configuration"]["reasoning_effort"] == "high"
     assert first["configuration"]["digest"].startswith("sha256:")

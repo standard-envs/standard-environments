@@ -64,6 +64,7 @@ covers:
   - "web/src/data/runs-client.ts"
   - "web/src/data/runs-hooks.ts"
   - "web/src/data/hooks.ts"
+  - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
   - "web/src/data/trial-stream.ts"
   - "web/src/app/(app)/runs/runs-activity.tsx"
   - "web/src/app/(app)/runs/runs-surface.tsx"
@@ -415,16 +416,16 @@ The benchmark detail page labels its second task-taxonomy axis Capability in
 the facet group and task table. This display change leaves completed-grade
 selection and run projections unchanged.
 
-The benchmark-library card's **Show leaderboard** disclosure keeps two read-only
-views separate. The ranked table uses the strict community leaderboard endpoint,
-which admits only complete-publication snapshots with a comparable persisted
-configuration identity. A second, unranked activity table pages all completed
-graded runs for the dataset through `GET /runs`, ordered by submission time. It
-shows task, model, harness, reasoning, configuration status, grade, trials, cost,
-runtime, date, and trial links without treating individual task results as a
-benchmark ranking.
+The benchmark-library card's **Show leaderboard** disclosure renders only the
+strict community leaderboard, which admits complete-publication rounds with a
+comparable persisted configuration identity. Each row averages one primary
+score per task for one completed round; later complete rounds retain their own
+ordinal. Individual completed graded runs remain on the benchmark detail page
+and do not turn the library card into an activity feed.
 
 The Tasks view can expand every task on the visible membership page at once.
+It keeps the **Show all graded runs** control beside the task table while the
+run launcher is open, so selecting tasks does not hide the bulk result view.
 Its first pages come from one bounded `POST /runs/by-tasks` read: the server
 applies the same visibility and completed-grade predicate per requested task,
 fetches one look-ahead row to report `has_more`, and caps both task count and

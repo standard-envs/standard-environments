@@ -975,7 +975,7 @@ describe("BenchmarkDetail", () => {
     );
   });
 
-  it("shows every graded run on the visible page without selecting tasks", async () => {
+  it("keeps show-all graded runs beside the table while tasks are selected", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const tasks = [task(1), task(2)];
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -1001,13 +1001,19 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
+    const selectedRunResults = screen.getByRole("group", {
+      name: "Selected task run results",
+    });
+    await user.click(within(selectedRunResults).getByRole("button", {
+      name: "Show all graded runs",
+    }));
 
     expect(await screen.findAllByRole("table", { name: "Completed graded runs" })).toHaveLength(2);
     expect(batch).toHaveBeenCalledTimes(1);
     expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 5, expect.anything());
     expect(individual).not.toHaveBeenCalled();
-    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeInTheDocument();
 
