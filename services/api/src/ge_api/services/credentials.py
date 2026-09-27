@@ -1561,6 +1561,8 @@ async def resolve_for_run(
         raise CredentialUnusable(unusable_reason(credential, health))
 
     secret: str | None = None
+    # A readable blob is the key this launch read the row for; an edit committing
+    # after that read is ordered after the launch, as a re-check could be too.
     with contextlib.suppress(SecretNotFound):
         secret = await store.get(credential.secret_ref)
     # An edit deletes the blob it replaced once it commits; follow the row until
