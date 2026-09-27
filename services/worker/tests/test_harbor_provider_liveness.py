@@ -12,7 +12,7 @@ import threading
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -672,8 +672,6 @@ async def test_r11_worker_blocks_admission_while_quarantine_is_retained(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "reference-staged-terminal"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.flush()
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
@@ -681,7 +679,7 @@ async def test_r11_worker_blocks_admission_while_quarantine_is_retained(
             build_services(Settings()),
             runner=LocalHarborRunner(tmp_path / "runner-work"),
         ),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
 
     writer = (
@@ -967,7 +965,7 @@ async def test_r12_terminal_worker_resumes_bounded_quarantine_gc_before_ack(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Terminal cleanup heartbeats across bounded passes without another launch."""
+    """Terminal cleanup resumes across bounded passes without another launch."""
 
     harbor_result = json.loads((FIXTURE / "result.json").read_text())
     job = await store.enqueue(
@@ -1006,40 +1004,31 @@ async def test_r12_terminal_worker_resumes_bounded_quarantine_gc_before_ack(
     monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
 
     ack_calls: list[UUID] = []
-    heartbeat_calls: list[UUID] = []
     submit_calls: list[JobSpec] = []
     real_ack = store.ack
-    real_heartbeat = store.heartbeat
 
     async def counted_ack(*args: Any, **kwargs: Any) -> None:
         ack_calls.append(args[1].job_id)
         await real_ack(*args, **kwargs)
-
-    async def counted_heartbeat(*args: Any, **kwargs: Any) -> None:
-        heartbeat_calls.append(args[1].job_id)
-        await real_heartbeat(*args, **kwargs)
 
     async def counted_submit(spec: JobSpec):
         submit_calls.append(spec)
         raise AssertionError("terminal GC must not relaunch Harbor")
 
     monkeypatch.setattr(store, "ack", counted_ack)
-    monkeypatch.setattr(store, "heartbeat", counted_heartbeat)
     monkeypatch.setattr(runner, "submit", counted_submit)
 
     job.status = RunStatus.RUNNING
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "reference-staged-terminal"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     attempts_before = job.attempts
     terminalization_attempts_before = job.terminalization_attempts
     await session.flush()
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
 
     before = _tree_entry_count(quarantine)
@@ -1053,7 +1042,6 @@ async def test_r12_terminal_worker_resumes_bounded_quarantine_gc_before_ack(
     assert 0 < before - after_first <= 64
     assert quarantine.is_dir()
     assert ack_calls == []
-    assert heartbeat_calls == [job.job_id]
 
     outcomes = [first]
     for _ in range(10):
@@ -1066,7 +1054,6 @@ async def test_r12_terminal_worker_resumes_bounded_quarantine_gc_before_ack(
     assert outcomes[-1].status is RunStatus.SUCCEEDED
     assert not state_path.exists()
     assert ack_calls == [job.job_id]
-    assert len(heartbeat_calls) >= 2
     assert submit_calls == []
     assert job.attempts == attempts_before
     assert job.terminalization_attempts == terminalization_attempts_before
@@ -1118,38 +1105,29 @@ async def _terminal_gc_case(
     monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
 
     ack_calls: list[tuple[UUID, RunStatus]] = []
-    heartbeat_calls: list[UUID] = []
     submit_calls: list[JobSpec] = []
     real_ack = store.ack
-    real_heartbeat = store.heartbeat
 
     async def counted_ack(*args: Any, **kwargs: Any) -> None:
         ack_calls.append((args[1].job_id, kwargs["status"]))
         await real_ack(*args, **kwargs)
-
-    async def counted_heartbeat(*args: Any, **kwargs: Any) -> None:
-        heartbeat_calls.append(args[1].job_id)
-        await real_heartbeat(*args, **kwargs)
 
     async def counted_submit(spec: JobSpec):
         submit_calls.append(spec)
         raise AssertionError("terminal cleanup must not relaunch Harbor")
 
     monkeypatch.setattr(store, "ack", counted_ack)
-    monkeypatch.setattr(store, "heartbeat", counted_heartbeat)
     monkeypatch.setattr(runner, "submit", counted_submit)
 
     job.status = RunStatus.RUNNING
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "reference-staged-terminal"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.flush()
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
     return SimpleNamespace(
         job=job,
@@ -1159,7 +1137,6 @@ async def _terminal_gc_case(
         states=states,
         ops=ops,
         ack_calls=ack_calls,
-        heartbeat_calls=heartbeat_calls,
         submit_calls=submit_calls,
     )
 
@@ -1194,7 +1171,6 @@ async def test_r12_zero_progress_cleanup_exhausts_terminalization_attempts(
     assert outcomes[-1].error == "runtime cleanup made no progress"
     assert marker.read_bytes() == b"not-empty\n"
     assert case.ack_calls == [(case.job.job_id, RunStatus.FAILED)]
-    assert len(case.heartbeat_calls) == case.job.max_attempts - 1
     assert case.submit_calls == []
     assert case.job.attempts == attempts_before
 
@@ -1225,7 +1201,6 @@ async def test_r12_provider_blocked_cleanup_can_resume_before_exhaustion(
     assert case.job.terminalization_attempts == 1
     assert marker.read_bytes() == b"retain-while-live\n"
     assert case.ack_calls == []
-    assert case.heartbeat_calls == [case.job.job_id]
 
     case.states[AGENT_SESSION] = "absent"
     case.states[VERIFIER_SESSION] = "absent"

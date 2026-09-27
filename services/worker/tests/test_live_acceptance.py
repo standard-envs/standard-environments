@@ -27,6 +27,7 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import launch_next
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 FIXTURE = (
@@ -195,7 +196,7 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
     worker = JobService(
         _Sessionmaker(session),
         services,
-        WorkerSettings(lease_seconds=60, poll_interval_seconds=0.01),
+        WorkerSettings(poll_interval_seconds=0.01),
     )
     job_id: UUID | None = None
     stream_request: asyncio.Task | None = None
@@ -207,7 +208,7 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         )
         assert submitted.status_code == 202, submitted.text
         job_id = UUID(submitted.json()["job_id"])
-        job = await worker.claim_and_launch(session)
+        job = await launch_next(worker, session)
         assert job is not None and job.job_id == job_id
         assert staged == [
             {"python:3.12-slim": f"{CENTRAL_REPOSITORY}/python@sha256:{'5' * 64}"}

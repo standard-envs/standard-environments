@@ -84,6 +84,7 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import drive
 
 OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
@@ -331,7 +332,6 @@ def _service(session, runner, storage) -> JobService:
         _Sessionmaker(),
         services,
         WorkerSettings(
-            lease_seconds=60,
             poll_interval_seconds=0.01,
             max_launches_per_tick=1,
             max_running_jobs=1,
@@ -406,7 +406,7 @@ async def _drive_ladder(
         credential_id=credential.credential_id,
     )
     for _ in range(6):
-        await service.tick()
+        await drive(service)
         if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
             break
     return runner, result.job
@@ -1616,7 +1616,7 @@ async def test_pending_quality_child_is_the_idempotent_active_draft_workflow(
 
     quality = None
     for _ in range(6):
-        await service.tick()
+        await drive(service)
         quality = await session.scalar(
             sa.select(DraftQualityCheckRun).where(
                 DraftQualityCheckRun.revision_id == draft.current_revision_id
@@ -1661,7 +1661,7 @@ async def test_active_oracle_replay_requires_the_original_quality_allocation(
         credential_id=credential.credential_id,
     )
     await contract.enqueue(session, draft.draft_id, **request)
-    await service.tick()
+    await drive(service)
     oracle = await session.scalar(
         sa.select(JobSubmission)
         .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
@@ -1699,7 +1699,7 @@ async def test_legacy_draft_oracle_without_quality_allocation_fails_closed(
         credential_id=credential.credential_id,
     )
     for _ in range(4):
-        await service.tick()
+        await drive(service)
 
     gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
     assert gate is not None and gate.outcome is GateOutcome.VOID
@@ -2032,7 +2032,7 @@ async def test_draft_trials_do_not_auto_resolve_an_existing_task_by_same_digest(
         credential_id=(await _quality_credential(session)).credential_id,
     )
 
-    await service.tick()
+    await drive(service)
 
     trial = await session.scalar(
         sa.select(Trial).where(Trial.job_id == queued.job.job_id)

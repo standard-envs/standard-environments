@@ -7,7 +7,6 @@ import os
 import shutil
 from collections import Counter
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -434,15 +433,13 @@ async def test_r10a_end_observation_rejects_post_end_artifact_mutation(
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "reference-staged-terminal"
     job.output_dir = str(staged.output_dir)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.flush()
 
     runner = LocalHarborRunner(tmp_path / "runner-work")
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
 
     outcome = await service.poll(session, job)

@@ -1,0 +1,363 @@
+"""Temporal activities over `JobService` steps: open, lock, check, call, commit."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import functools
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from typing import Any, cast
+from uuid import UUID
+
+import sqlalchemy as sa
+from temporalio import activity
+from temporalio.client import Client, WorkflowExecutionStatus
+from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.exceptions import ApplicationError
+from temporalio.service import RPCError, RPCStatusCode
+
+from ge_api.db.tables import JobSubmission
+from ge_core.config import TemporalSettings
+from ge_core.lanes import task_queue_for
+from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub
+from ge_worker.schema_gate import WorkerFailFast
+from ge_worker.service import JobService
+from ge_worker.store import StaleRun
+from ge_worker.workflows.payloads import JobInput, JobState, JobStep
+
+logger = logging.getLogger(__name__)
+
+#: Rows started, signalled or checked per dispatcher or reconcile pass.
+_PASS_LIMIT = 500
+#: Temporal RPCs one pass keeps in flight at once.
+FAN_OUT = 20
+_HEARTBEAT_EVERY = 30.0
+_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
+
+async def _fan_out[T](items: Sequence[T], act: Callable[[T], Awaitable[bool]]) -> int:
+    """Run `act` over `items`, at most `FAN_OUT` at once; how many returned True."""
+    gate = asyncio.Semaphore(FAN_OUT)
+
+    async def bounded(item: T) -> bool:
+        async with gate:
+            return await act(item)
+
+    return sum(await asyncio.gather(*(bounded(item) for item in items)))
+
+
+#: Set when an activity hits a fault only a restart clears (stale schema
+#: state); `main` then stops serving and exits with the first cause.
+fail_fast = asyncio.Event()
+fail_fast_causes: list[WorkerFailFast] = []
+
+
+def job_workflow_id(job_id: UUID | str) -> str:
+    return f"job-{job_id}"
+
+
+def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+    """Only a scrubbed message and type reach history: no cause, no raw text."""
+
+    @functools.wraps(fn)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            async with heartbeating():
+                return await fn(*args, **kwargs)
+        except (ApplicationError, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            kind = type(exc).__name__
+            if isinstance(exc, WorkerFailFast):
+                fail_fast_causes.append(exc)
+                fail_fast.set()
+            # Shape-scrubbed on purpose: the same failure's `last_error` (store.nack)
+            # keeps the raw text, so operator-only history is the stricter record; a
+            # registered-secret scrub needs the job's material, which this lacks.
+            message = scrub(f"{kind}: {exc}")
+            logger.warning("activity %s failed: %s", fn.__name__, message)
+            raise ApplicationError(
+                message,
+                type="stale_run" if isinstance(exc, StaleRun) else kind,
+                non_retryable=isinstance(exc, StaleRun),
+            ) from None
+
+    return wrapper
+
+
+@contextlib.asynccontextmanager
+async def heartbeating() -> AsyncIterator[None]:
+    """Heartbeat while a step runs; a dead worker's step retries on its timeout."""
+    if not activity.in_activity():
+        yield
+        return
+    timeout = activity.info().heartbeat_timeout
+    every = min(_HEARTBEAT_EVERY, timeout.total_seconds() / 4) if timeout else 30.0
+
+    async def beat() -> None:
+        while True:
+            activity.heartbeat()
+            await asyncio.sleep(every)
+
+    task = asyncio.create_task(beat())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+class JobActivities:
+    def __init__(
+        self,
+        service: JobService,
+        client: Client,
+        temporal: TemporalSettings,
+        *,
+        host_queue: str,
+    ) -> None:
+        self._service = service
+        self._client = client
+        self._temporal = temporal
+        #: This host's `ge_core.lanes.host_task_queue`, resolved once at startup.
+        self._host_queue = host_queue
+
+    # -- one job's steps --------------------------------------------------------
+
+    @activity.defn(name="job_bind")
+    @boundary
+    async def bind(self, step: JobStep) -> bool:
+        return await self._service.bind(UUID(step.job_id), step.run_id)
+
+    @activity.defn(name="job_state")
+    @boundary
+    async def state(self, step: JobStep) -> JobState:
+        return await self._service.job_state(UUID(step.job_id), step.run_id)
+
+    @activity.defn(name="job_mark_waiting")
+    @boundary
+    async def mark_waiting(self, step: JobStep) -> None:
+        await self._service.mark_waiting(UUID(step.job_id), step.run_id)
+
+    @activity.defn(name="job_prepare")
+    @boundary
+    async def prepare(self, step: JobStep) -> None:
+        job_id = UUID(step.job_id)
+        while (delay := await self._service.prepare(job_id, step.run_id)) is not None:
+            await asyncio.sleep(delay)
+
+    @activity.defn(name="job_launch")
+    @boundary
+    async def launch(self, step: JobStep) -> None:
+        await self._service.launch(UUID(step.job_id), step.run_id)
+
+    @activity.defn(name="job_recover_launch")
+    @boundary
+    async def recover_launch(self, step: JobStep) -> None:
+        await self._service.recover_launch(UUID(step.job_id), step.run_id)
+
+    @activity.defn(name="job_poll")
+    @boundary
+    async def poll(self, step: JobStep) -> None:
+        interval = self._service.poll_interval_seconds
+        while await self._service.poll_once(UUID(step.job_id), step.run_id):
+            await asyncio.sleep(interval)
+
+    @activity.defn(name="job_terminalize")
+    @boundary
+    async def terminalize(self, step: JobStep) -> None:
+        await self._service.terminalize(UUID(step.job_id), step.run_id)
+
+    @activity.defn(name="job_cancel")
+    @boundary
+    async def cancel(self, step: JobStep) -> None:
+        await self._service.cancel(UUID(step.job_id), step.run_id)
+
+    @activity.defn(name="job_finish")
+    @boundary
+    async def finish(self, step: JobStep) -> None:
+        await self._service.finish(UUID(step.job_id), step.run_id)
+
+    # -- the dispatcher's pass --------------------------------------------------
+
+    @activity.defn(name="dispatch_start_workflows")
+    @boundary
+    async def start_workflows(self) -> int:
+        """Start a workflow for each row that has none; a repeat start is a no-op."""
+        async with self._service.sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    sa.select(JobSubmission.job_id, JobSubmission.environment)
+                    .where(
+                        JobSubmission.orchestration == "temporal",
+                        JobSubmission.workflow_run_id.is_(None),
+                        JobSubmission.status.in_(_ACTIVE),
+                    )
+                    .order_by(JobSubmission.submitted_at)
+                    .limit(_PASS_LIMIT)
+                )
+            ).all()
+
+        async def start(row: sa.Row[tuple[UUID, str]]) -> bool:
+            job_id, environment = row
+            try:
+                await self._client.start_workflow(
+                    "JobWorkflow",
+                    JobInput(
+                        job_id=str(job_id),
+                        heartbeat_seconds=self._service.heartbeat_seconds,
+                    ),
+                    id=job_workflow_id(job_id),
+                    task_queue=task_queue_for(
+                        environment, self._temporal, self._host_queue
+                    ),
+                    id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                )
+            except (RPCError, KeyError) as exc:
+                # The row stays unowned, so the next pass tries again.
+                logger.warning("start job-%s failed: %s", job_id, scrub(str(exc)))
+                return False
+            return True
+
+        return await _fan_out(rows, start)
+
+    @activity.defn(name="dispatch_deliver_cancellations")
+    @boundary
+    async def deliver_cancellations(self) -> int:
+        """Wake each owned row whose cancellation has not started yet."""
+        async with self._service.sessionmaker() as session:
+            job_ids = list(
+                await session.scalars(
+                    sa.select(JobSubmission.job_id)
+                    .where(
+                        JobSubmission.workflow_run_id.is_not(None),
+                        JobSubmission.cancel_requested_at.is_not(None),
+                        JobSubmission.cancellation_started_at.is_(None),
+                        JobSubmission.status.in_(_ACTIVE),
+                    )
+                    .limit(_PASS_LIMIT)
+                )
+            )
+        return await self._wake(job_ids)
+
+    @activity.defn(name="dispatch_admit")
+    @boundary
+    async def admit(self) -> int:
+        return await self._wake(await self._service.admit())
+
+    async def _wake(self, job_ids: list[UUID]) -> int:
+        async def wake(job_id: UUID) -> bool:
+            try:
+                await self._client.get_workflow_handle(job_workflow_id(job_id)).signal(
+                    "wake"
+                )
+            except RPCError as exc:
+                # The 60s fallback in the workflow, or the orphan reconciler, covers it.
+                if exc.status is not RPCStatusCode.NOT_FOUND:
+                    logger.warning("wake job-%s failed: %s", job_id, scrub(exc.message))
+                return False
+            return True
+
+        return await _fan_out(job_ids, wake)
+
+    # -- scheduled housekeeping -------------------------------------------------
+
+    async def reconcile_orphans(self) -> int:
+        """Release rows whose workflow is gone, so the dispatcher restarts them;
+        every owned row is checked, a page at a time."""
+        released = 0
+        after: UUID | None = None
+        while True:
+            async with self._service.sessionmaker() as session:
+                owned = (
+                    await session.execute(
+                        sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
+                        .where(
+                            JobSubmission.orchestration == "temporal",
+                            JobSubmission.workflow_run_id.is_not(None),
+                            JobSubmission.status.in_(_ACTIVE),
+                            *(() if after is None else (JobSubmission.job_id > after,)),
+                        )
+                        .order_by(JobSubmission.job_id)
+                        .limit(_PASS_LIMIT)
+                    )
+                ).all()
+            if not owned:
+                return released
+            released += await _fan_out(owned, self._release_orphan)
+            after = owned[-1][0]
+
+    async def _release_orphan(self, row: sa.Row[tuple[UUID, str | None]]) -> bool:
+        job_id, run_id = row
+        if await self._workflow_running(job_id):
+            return False
+        async with self._service.sessionmaker() as session:
+            result = cast(
+                sa.CursorResult[Any],
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(
+                        JobSubmission.job_id == job_id,
+                        JobSubmission.workflow_run_id == run_id,
+                    )
+                    .values(workflow_run_id=None)
+                ),
+            )
+            await session.commit()
+        if not result.rowcount:
+            return False
+        logger.warning("job %s had no running workflow; released", job_id)
+        return True
+
+    @activity.defn(name="housekeeping")
+    @boundary
+    async def housekeeping(self, name: str) -> None:
+        """One named sweep from `schedules.housekeeping`, run by its Schedule."""
+        owner = self if name == "reconcile_orphans" else self._service
+        await getattr(owner, name)()
+
+    async def _workflow_running(self, job_id: UUID) -> bool:
+        try:
+            description = await self._client.get_workflow_handle(
+                job_workflow_id(job_id)
+            ).describe()
+        except RPCError as exc:
+            if exc.status is RPCStatusCode.NOT_FOUND:
+                return False
+            raise
+        return description.status is WorkflowExecutionStatus.RUNNING
+
+    def all(self) -> list[Callable[..., Any]]:
+        return [
+            self.bind,
+            self.state,
+            self.mark_waiting,
+            self.prepare,
+            self.launch,
+            self.recover_launch,
+            self.poll,
+            self.terminalize,
+            self.cancel,
+            self.finish,
+            self.start_workflows,
+            self.deliver_cancellations,
+            self.admit,
+            self.housekeeping,
+        ]
+
+
+#: Activities every job's queue serves are named `job_*`; the rest run on control.
+JOB_ACTIVITY_PREFIX = "job_"
+
+__all__ = [
+    "JOB_ACTIVITY_PREFIX",
+    "JobActivities",
+    "boundary",
+    "fail_fast",
+    "fail_fast_causes",
+    "heartbeating",
+    "job_workflow_id",
+]

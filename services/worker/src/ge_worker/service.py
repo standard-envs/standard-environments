@@ -1,6 +1,6 @@
 """The durable job service (SPEC 8.7).
 
-    submit -> queue -> run via JobRunner -> poll -> ingest -> ack
+    submit -> admit -> run via JobRunner -> poll -> ingest
 
 Read that as a division of labour, because it is the entire point of the
 module. **Harbor owns what happens inside a run**: fan-out across datasets ×
@@ -13,12 +13,8 @@ outlives the process that produced them.
 If you find scheduling logic, a retry policy for individual trials, or anything
 resembling a pass@k computation in this file, the seam has slipped (D11).
 
-**Restart behaviour, concretely.** `LocalHarborRunner` starts `harbor run` in
-its own session, so the child outlives us, and it writes `handle.json` before
-returning. We persist `external_ref` and `output_dir` in the same breath. On
-startup, `resume()` reads back every job still marked running and continues
-polling it. A deploy therefore costs one poll interval -- not a duplicated run,
-which is what re-queueing those jobs would produce.
+**Restart behaviour.** Each method here is one `JobWorkflow` activity, and the job
+row is its state: a restarted workflow re-derives its phase and polls the stored handle.
 
 **Metering is pre-flight.** `CostMeter.check_ceiling` runs before the runner is
 touched. Harbor reports spend after the fact; refusing beforehand is ours, and
@@ -33,7 +29,7 @@ import inspect
 import logging
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -43,6 +39,8 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import ORMExecuteState, Session
+from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.tables import (
     CostAttribution,
@@ -95,10 +93,12 @@ from ge_api.services.job_logs import (
     lane_output_storage_for,
 )
 from ge_api.services.jobs import (
+    IMAGE_PUBLISH_WAIT_CEILING,
     WORKER_LOCAL_ENVIRONMENTS,
     bounded_tree_digest,
     prepare_grading_retry,
     prepare_task_job,
+    publish_org,
     shipped_regrade_root,
 )
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
@@ -117,7 +117,10 @@ from ge_api.services.sandbox import (
 )
 from ge_api.services.studio_control import StudioLoadJob
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
-from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.services.temporal_control import (
+    TemporalDatasetWorkflowClient,
+    images_workflow_id,
+)
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
     prepare_trial_analysis,
@@ -148,6 +151,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
+from ge_core.lanes import VM_LANES
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
@@ -204,13 +208,13 @@ from ge_worker.image_build import (
     recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import PlacementDecisionObserver
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,
 )
 from ge_worker.schema_gate import (
-    WorkerFailFast,
     WorkerRestartRequired,
     assert_database_schema_current,
     is_schema_programming_error,
@@ -225,6 +229,14 @@ from ge_worker.studio_admission import (
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
 
+#: The `JobService` method that takes one look at each PREPARE hold.
+PREPARE_STEPS = {
+    "image_publish": "_check_image_publish",
+    "sandbox_preflight": "_prepare_sandbox_preflight",
+}
+#: How often a publish still running is looked at again.
+IMAGE_PUBLISH_LOOK_SECONDS = 10.0
+
 
 class GatewayUnreachableFromLane(RuntimeError):
     """The lane's containers cannot dial the configured gateway address."""
@@ -236,6 +248,10 @@ logger = logging.getLogger(__name__)
 #: backfill command uploads whatever a poll gave up on.
 _SHIP_DEADLINE_SECONDS = 600.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
+#: From the claim: the group's intent follows a regional inspection capped at 5 s;
+#: after this a reservation with none (a refused group) acquires alone.
+_AWS_INTENT_WAIT_SECONDS = 10.0
+_AWS_ADMISSION_LOOK_SECONDS = 1.0
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
@@ -537,7 +553,6 @@ class JobService:
             ):
                 runner.registry_credentials.lock = RegistryRefreshLock(sessionmaker)
         self._trial_watcher = trial_watcher or TrialWatcher()
-        self._last_reconcile_at: float | None = None
         #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
         self._gateway_release_backoff: dict[UUID, float] = {}
         #: 422: built lazily, one client for every held job's poll.
@@ -631,21 +646,16 @@ class JobService:
         if row.gateway_id != lifecycle.gateway_id and row.token_id is None:
             raise RuntimeError("gateway route manager is unavailable")
         if row.token_id is None:
-            expected_lease_token = job.lease_token
+            expected_run_id = job.workflow_run_id
             locked_job = await session.scalar(
                 sa.select(JobSubmission)
                 .where(JobSubmission.job_id == job.job_id)
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
-            if (
-                locked_job is None
-                or expected_lease_token is None
-                or locked_job.lease_token != expected_lease_token
-            ):
-                raise store.StaleLease(
-                    f"lease lost before gateway activation: {job.job_id}"
-                )
+            if locked_job is None:
+                raise store.StaleRun(f"job {job.job_id} vanished before activation")
+            store.require_run(locked_job, expected_run_id)
             current_route = await session.scalar(
                 sa.select(JobGatewayRoute)
                 .where(JobGatewayRoute.job_id == job.job_id)
@@ -832,10 +842,7 @@ class JobService:
         """Rotate subscription tokens before they expire; failures log, never raise.
         Once per reconcile interval; a refused credential rests for six hours."""
         now = time.monotonic()
-        if now < getattr(self, "_next_credential_sweep_at", 0.0):
-            return 0
         interval = float(self._settings.reconcile_interval_seconds)
-        self._next_credential_sweep_at = now + interval
         backoff: dict[UUID, float] = getattr(self, "_credential_backoff", {})
         self._credential_backoff = {k: v for k, v in backoff.items() if v > now}
         try:
@@ -913,17 +920,9 @@ class JobService:
         return [name for name in self._services.runners if name != local]
 
     async def _maybe_reconcile_remote_lanes(self, session: AsyncSession) -> None:
-        """Sweep every registered remote lane on its interval (121)."""
-        interval = self._settings.reconcile_interval_seconds
-        if interval <= 0 or not self._services.runners:
+        """Sweep every registered remote lane on its interval (121); `0` disables."""
+        if self._settings.reconcile_interval_seconds <= 0 or not self._services.runners:
             return
-        now = time.monotonic()
-        if (
-            self._last_reconcile_at is not None
-            and now - self._last_reconcile_at < interval
-        ):
-            return
-        self._last_reconcile_at = now
         for environment, runner in self._services.runners.items():
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
@@ -1284,65 +1283,19 @@ class JobService:
         )
         self._last_capacity_exhausted_warning_at = now
 
-    async def _heartbeat_reservation(
-        self, job_id: UUID, lease_token: UUID, stop: asyncio.Event
-    ) -> None:
-        """Keep a committed capacity reservation live through slow launch IO."""
-        interval = max(0.1, self._settings.lease_seconds / 3)
-        while True:
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=interval)
-                return
-            except TimeoutError:
-                pass
-            try:
-                async with self._sessionmaker() as heartbeat_session:
-                    job = await heartbeat_session.get(JobSubmission, job_id)
-                    if (
-                        job is None
-                        or job.status is not RunStatus.RUNNING
-                        or job.lease_token != lease_token
-                    ):
-                        return
-                    await store.heartbeat(
-                        heartbeat_session,
-                        job,
-                        lease_seconds=self._settings.lease_seconds,
-                    )
-                    await heartbeat_session.commit()
-            except Exception:  # noqa: BLE001 -- next interval can recover
-                logger.exception("could not heartbeat launch reservation %s", job_id)
-
     async def claim_and_launch(
         self,
         session: AsyncSession,
         *,
-        claimed_job: JobSubmission | None = None,
-        check_ready: bool = True,
-        cancellation_attempts: set[UUID] | None = None,
-    ) -> JobSubmission | None:
-        """Take one job off the queue and hand it to Harbor.
+        claimed_job: JobSubmission,
+        run_id: str | None = None,
+    ) -> JobSubmission:
+        """Hand one admitted reservation to Harbor.
 
         The handle is persisted immediately after launch and before anything
         else can fail. That ordering is the durability guarantee: a crash one
-        instruction later leaves a job we can still find. When supplied,
-        ``cancellation_attempts`` receives jobs handled through cancellation so
-        the caller cannot adopt and retry them again in the same tick.
+        instruction later leaves a job we can still find.
         """
-        if check_ready and not await self._runner_ready():
-            return None
-
-        job = claimed_job
-        if job is None:
-            job = await store.claim(
-                session,
-                kinds=self._settings.kinds,
-                environments=self._served_environments(),
-                lease_seconds=self._settings.lease_seconds,
-            )
-        if job is None:
-            return None
-
         # The capacity reservation is committed before slow materialisation.
         # Re-read immediately before launch work so cancellation committed in
         # the reservation window wins. Do not retain a row lock across bundle
@@ -1350,14 +1303,12 @@ class JobService:
         # promptly while a large bundle is starting.
         job = await session.scalar(
             sa.select(JobSubmission)
-            .where(JobSubmission.job_id == job.job_id)
+            .where(JobSubmission.job_id == claimed_job.job_id)
             .execution_options(populate_existing=True)
         )
         if job is None:
-            return None
+            return claimed_job
         if job.cancel_requested_at is not None:
-            if cancellation_attempts is not None:
-                cancellation_attempts.add(job.job_id)
             await self._finish_cancellation(session, job)
             return job
         # Suspension stops queued execution and spend; terminal on the first
@@ -1371,22 +1322,6 @@ class JobService:
                 failure_retryable=False,
                 failure_stage=_retry_failure_stage(job),
             )
-            return job
-
-        # A job held on the registry liveness probe submit deferred (427):
-        # resolve it before touching bundles or credentials, never launch
-        # while it waits. Checked ahead of the 422 publish hold because a
-        # preflight-pending job never has a publish workflow yet.
-        if job.sandbox_preflight_pending_at is not None and (
-            await self._resolve_sandbox_preflight(session, job)
-        ):
-            return job
-
-        # A job held on the image publish it started (422): recheck it before
-        # touching bundles or credentials, and never launch while it waits.
-        if job.pending_image_publish_workflow_id is not None and (
-            await self._recheck_image_publish(session, job)
-        ):
             return job
 
         # Image composition shares the durable queue and lease protocol, but it
@@ -1417,7 +1352,7 @@ class JobService:
                     watcher=self._trial_watcher,
                     cancel_requested=image_cancel_requested,
                 )
-            except store.StaleLease:
+            except store.StaleRun:
                 raise
             except Exception as exc:  # noqa: BLE001 -- durable retry boundary
                 logger.exception("failed to compose image for job %s", job.job_id)
@@ -1480,10 +1415,7 @@ class JobService:
                     before_recovery=commit_analysis_claim,
                 )
             else:
-                if job.environment not in {
-                    RunnerEnvironment.GCPBATCH.value,
-                    RunnerEnvironment.AWSBATCH.value,
-                }:
+                if job.environment not in REMOTE_PHASE_LANES:
                     await prepare_task_job(
                         job,
                         storage=self._services.storage,
@@ -1515,8 +1447,6 @@ class JobService:
         # second read prevents a launch whenever intent is already durable.
         await session.refresh(job, attribute_names=["cancel_requested_at"])
         if job.cancel_requested_at is not None:
-            if cancellation_attempts is not None:
-                cancellation_attempts.add(job.job_id)
             await self._finish_cancellation(session, job)
             return job
 
@@ -1613,7 +1543,7 @@ class JobService:
             gateway_runtime = await self._gateway_runtime(session, job)
             if job.gateway_launch_retries:
                 job.gateway_launch_retries = 0
-        except store.StaleLease:
+        except store.StaleRun:
             raise
         except Exception as exc:  # noqa: BLE001 -- missing route material refuses launch
             transient = isinstance(exc, LiteLlmProxyError) and not isinstance(
@@ -1700,13 +1630,15 @@ class JobService:
                 return job
             await self._capture_log_redaction_context(session, job, spec)
             await session.commit()
+            await self._await_admission_intent(job, runner)
             await session.refresh(job, attribute_names=["cancel_requested_at"])
             if job.cancel_requested_at is not None:
-                if cancellation_attempts is not None:
-                    cancellation_attempts.add(job.job_id)
                 await self._finish_cancellation(session, job)
                 return job
+            await self._require_launch_owner(session, job, run_id, lock=False)
             handle = await self._with_observer(job, runner, runner.submit, spec)
+        except store.StaleRun:
+            raise
         except PlacementDecisionUnresolvable as exc:
             await self._nack(
                 session,
@@ -1770,6 +1702,16 @@ class JobService:
             return job
 
         job.terminalization_attempts = 0
+        try:
+            await self._require_launch_owner(session, job, run_id, lock=True)
+        except store.StaleRun:
+            # The new owner's launch recovery finds this runtime as after a crash.
+            logger.warning(
+                "job %s changed owner during launch; ref=%s left to its recovery",
+                job.job_id,
+                handle.external_ref,
+            )
+            raise
         await store.record_handle(
             session,
             job,
@@ -1789,8 +1731,6 @@ class JobService:
             job.last_error = _OWNER_INACTIVE_ERROR
             await session.flush()
         if job.cancel_requested_at is not None:
-            if cancellation_attempts is not None:
-                cancellation_attempts.add(job.job_id)
             await self._finish_cancellation(session, job)
         logger.info(
             "launched job %s ref=%s output=%s",
@@ -1839,10 +1779,9 @@ class JobService:
 
     async def _resolve_sandbox_preflight(
         self, session: AsyncSession, job: JobSubmission
-    ) -> bool:
+    ) -> None:
         """427: probe the images frozen at submit (never re-resolve a mapping);
-        the probe fails open within 30 s. True when this claim is spent: a dead
-        image failed the job, or the tick's one probe is already spent (432)."""
+        the probe fails open within 30 s. A dead image fails the PENDING job."""
         started = time.monotonic()
         frozen = {row.reference: row.registry_reference for row in job.sandbox_images}
         liveness = image_liveness_from_settings(
@@ -1860,7 +1799,7 @@ class JobService:
         if stale:
             task = await session.get(Task, job.task_id) if job.task_id else None
             dataset = task.org if task is not None else "<dataset>"
-            await store.fail_unstarted_launch(
+            await store.fail_pending(
                 session,
                 job,
                 error=(
@@ -1871,60 +1810,62 @@ class JobService:
                 failure_reason="sandbox_preflight_failed",
                 failure_retryable=False,
             )
-            return True
-        job.sandbox_preflight_pending_at = None
+            return
+        # Cleared, not "capacity": only the ADMIT step (`mark_waiting`) admits.
+        job.wait_reason = None
         job.last_error = None
         await session.flush()
-        return False
 
-    async def _recheck_image_publish(
-        self, session: AsyncSession, job: JobSubmission
-    ) -> bool:
-        """One tick of 422's held-job wait: True when this claim is spent (deferred or
-        failed), False once images are mapped and the same claim goes on to launch."""
-        workflow_id = job.pending_image_publish_workflow_id
-        assert workflow_id is not None
-        dataset = job.pending_image_publish_dataset or "the dataset"
+    def _images_client(self) -> TemporalDatasetWorkflowClient:
         if self._image_publish_client is None:
             self._image_publish_client = TemporalDatasetWorkflowClient(
                 self._services.settings.temporal
             )
-        try:
-            publish_status = await self._image_publish_client.poll_images(
-                workflow_id, run_id=job.pending_image_publish_run_id
-            )
-        except Exception as exc:  # noqa: BLE001 -- a Temporal outage must not strand the claim
-            # CodeRabbit r1: the poll escaping here left the job RUNNING with a
-            # spent attempt until the lease expired.
-            await store.defer_unstarted_launch(
+        return self._image_publish_client
+
+    async def _check_image_publish(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> float | None:
+        """One look at 422's wait: start or join the dataset's images workflow;
+        seconds until the next look, or None once the job no longer waits."""
+        dataset = await publish_org(session, job)
+        if dataset is None:
+            await store.fail_pending(
                 session,
                 job,
-                error=(
-                    f"image publish {workflow_id} poll failed: "
-                    f"{type(exc).__name__}: {exc}"
-                ),
-                retry_in_seconds=self._settings.retry_backoff_seconds,
+                error="image publish wait has no dataset to publish",
+                failure_reason="image_publish_failed",
+                failure_retryable=False,
             )
-            return True
+            return None
+        client = self._images_client()
+        workflow_id = images_workflow_id(dataset)
+        try:
+            try:
+                publish_status = await client.poll_images(workflow_id)
+            except RPCError as exc:
+                if exc.status is not RPCStatusCode.NOT_FOUND:
+                    raise
+                await client.start_images(dataset)
+                publish_status = await client.poll_images(workflow_id)
+        except Exception as exc:  # noqa: BLE001 -- a Temporal outage must not strand the job
+            job.last_error = (
+                f"image publish for {dataset!r} unreachable: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            await session.flush()
+            return self._settings.retry_backoff_seconds
         # 472: the ceiling bounds a publish still in flight (or one being restarted),
         # never a completed one; a job queued behind quota past it still launches.
-        past_deadline = (
-            job.pending_image_publish_deadline_at is not None
-            and datetime.now(UTC) >= job.pending_image_publish_deadline_at
-        )
-        # A held run that failed for an outage may already be superseded by another
-        # job's successful restart of the same workflow id (PR 453 review).
-        superseded = (
-            publish_status.done
-            and publish_status.failed
-            and publish_status.retryable
-            and await self._newer_publish_succeeded(workflow_id)
-        )
+        # From submit on purpose (458): a restart never extends it, and a replacement
+        # is a new row whose own submit starts it, as the pre-Temporal hold did.
+        deadline = job.submitted_at + IMAGE_PUBLISH_WAIT_CEILING
+        past_deadline = datetime.now(UTC) >= deadline
         if past_deadline and (
             not publish_status.done
-            or (publish_status.failed and publish_status.retryable and not superseded)
+            or (publish_status.failed and publish_status.retryable)
         ):
-            await store.fail_unstarted_launch(
+            await store.fail_pending(
                 session,
                 job,
                 error=(
@@ -1934,31 +1875,35 @@ class JobService:
                 failure_reason="image_publish_timeout",
                 failure_retryable=False,
             )
-            return True
+            return None
         if not publish_status.done:
-            await store.defer_unstarted_launch(
-                session,
-                job,
-                error=f"waiting for image publish {workflow_id}",
-                retry_in_seconds=self._settings.retry_backoff_seconds,
-            )
-            return True
+            job.last_error = f"waiting for image publish {workflow_id}"
+            await session.flush()
+            return IMAGE_PUBLISH_LOOK_SECONDS
         cause = shape_scrub(publish_status.error or "")[:1000]
         if publish_status.failed and publish_status.retryable:
-            if not superseded:
-                return await self._restart_image_publish(
-                    session, job, workflow_id, cause
-                )
-        elif publish_status.failed:
+            error = f"image publish {workflow_id} failed ({cause}); "
+            delay = IMAGE_PUBLISH_LOOK_SECONDS
+            try:
+                await client.start_images(dataset)
+            except Exception as exc:  # noqa: BLE001 -- the next look tries again
+                error += f"restart failed: {type(exc).__name__}: {exc}"
+                delay = self._settings.retry_backoff_seconds
+            else:
+                error += "started again"
+            job.last_error = error
+            await session.flush()
+            return delay
+        if publish_status.failed:
             # Not retryable as a job: a bare clone would launch unresolved tags.
-            await store.fail_unstarted_launch(
+            await store.fail_pending(
                 session,
                 job,
                 error=f"image publish {workflow_id} failed: {cause}",
                 failure_reason="image_publish_failed",
                 failure_retryable=False,
             )
-            return True
+            return None
         digest: str | None = None
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
@@ -1980,7 +1925,7 @@ class JobService:
             await registry_image_map(session, local_refs) if local_refs else ({}, [])
         )
         if digest is None or unmapped:
-            await store.fail_unstarted_launch(
+            await store.fail_pending(
                 session,
                 job,
                 error=(
@@ -1991,7 +1936,7 @@ class JobService:
                 failure_reason="image_publish_incomplete",
                 failure_retryable=False,
             )
-            return True
+            return None
         for reference, registry in mapping.items():
             session.add(
                 JobSandboxImage(
@@ -2000,55 +1945,17 @@ class JobService:
                     registry_reference=registry,
                 )
             )
-        job.pending_image_publish_workflow_id = None
-        job.pending_image_publish_run_id = None
-        job.pending_image_publish_dataset = None
-        job.pending_image_publish_deadline_at = None
+        job.wait_reason = None
         job.last_error = None
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
-        return False
+        return None
 
-    async def _newer_publish_succeeded(self, workflow_id: str) -> bool:
-        """Many held jobs share one failed run id; once one of them restarted the
-        publish and it finished, the rest launch from it and start nothing."""
-        assert self._image_publish_client is not None
-        try:
-            latest = await self._image_publish_client.poll_images(workflow_id)
-        except Exception:  # noqa: BLE001 -- unknown is not success; the restart decides
-            return False
-        return latest.done and not latest.failed
-
-    async def _restart_image_publish(
-        self,
-        session: AsyncSession,
-        job: JobSubmission,
-        workflow_id: str,
-        cause: str | None,
-    ) -> bool:
-        """Start the publish again and hold the job on the new run. A replacement
-        inherits its source's failed run (`pending_publish_hold`) and recovers here."""
-        assert self._image_publish_client is not None
-        dataset = job.pending_image_publish_dataset
-        error = f"image publish {workflow_id} failed ({cause}); "
-        try:
-            if dataset is None:
-                raise ValueError("the held job names no dataset")
-            started = await self._image_publish_client.start_images(
-                dataset, force=workflow_id.split("/")[1:2] == ["force"]
-            )
-        except Exception as exc:  # noqa: BLE001 -- a Temporal outage must not strand the claim
-            error += f"restart failed: {type(exc).__name__}: {exc}"
-        else:
-            job.pending_image_publish_run_id = started.run_id
-            error += "started again"
-        await store.defer_unstarted_launch(
-            session,
-            job,
-            error=error,
-            retry_in_seconds=self._settings.retry_backoff_seconds,
-        )
-        return True
+    async def _prepare_sandbox_preflight(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> float | None:
+        await self._resolve_sandbox_preflight(session, job)
+        return None
 
     @staticmethod
     async def _owner_suspended(session: AsyncSession, job: JobSubmission) -> bool:
@@ -2145,9 +2052,7 @@ class JobService:
             job.last_error = (
                 f"{error}; runtime cleanup deferred: shutdown is not proven"
             )
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
+            await session.flush()
             return
         await self._finish_exhausted_launch_cleanup(
             session,
@@ -2190,9 +2095,7 @@ class JobService:
                 f"{launch_error}; runtime cleanup incomplete; "
                 "launch failure finalization will resume"
             )
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
+            await session.flush()
             return
 
         job.terminalization_attempts += 1
@@ -2218,7 +2121,7 @@ class JobService:
                 failure_stage=failure_stage,
             )
             return
-        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
+        await session.flush()
 
     async def _lane_output_storage(
         self, job: JobSubmission, phase: str
@@ -2279,6 +2182,37 @@ class JobService:
         await self._release_gateway_route(job)
         await self._discard_grading_retry_wrapper(job)
 
+    async def _await_admission_intent(self, job: JobSubmission, runner: object) -> None:
+        """Launch on the dispatcher's group acquisition, not a solo one: wait for its
+        journaled intent, which lands after the capped regional inspection."""
+        journal = getattr(runner, "allocation_journal", None)
+        if journal is None or job.environment != RunnerEnvironment.AWSBATCH.value:
+            return
+        deadline = (job.started_at or datetime.now(UTC)) + timedelta(
+            seconds=_AWS_INTENT_WAIT_SECONDS
+        )
+        while await journal.lookup(job.job_id, "agent") is None:
+            if datetime.now(UTC) >= deadline:
+                return
+            await asyncio.sleep(_AWS_ADMISSION_LOOK_SECONDS)
+
+    async def _require_launch_owner(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        run_id: str | None,
+        *,
+        lock: bool,
+    ) -> None:
+        """Fence a launch on the chain that was admitted; `lock` holds the row
+        until commit, so it is never taken across `runner.submit`."""
+        if run_id is None:
+            return
+        await session.refresh(
+            job, attribute_names=["workflow_run_id"], with_for_update=lock or None
+        )
+        store.require_run(job, run_id)
+
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
         state = await self._runtime_state(job)
@@ -2309,27 +2243,15 @@ class JobService:
     async def _recover_uncommitted_local_handle(
         self, session: AsyncSession, job: JobSubmission
     ) -> bool:
-        """Recover a runner handle written before the database commit.
-
-        LocalRunner durably writes ``handle.json`` before returning from
-        ``submit``. A worker crash can therefore lose the subsequent database
-        update while Harbor keeps running or completes. Only expired leases
-        call this method, so a second worker never interferes with a live
-        pre-launch reservation.
-
-        ``True`` means the row was handled and must not enter ordinary reclaim.
-        A malformed or identity-mismatched durable handle is handled by
-        heartbeat too: uncertainty is never permission to launch again.
-        """
+        """Adopt the ``handle.json`` a crash left uncommitted (launch recovery only);
+        True means handled, not requeued; an unreadable handle is never relaunched."""
         if job.external_ref is not None:
             return False
         durable, invalid = self._read_valid_durable_handle(job)
         if durable is None and not invalid:
             return False
         if invalid:
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
+            await session.flush()
             return True
         assert durable is not None
 
@@ -2382,9 +2304,7 @@ class JobService:
             )
         runtime_state = await self._runtime_state(job)
         if runtime_state is RuntimeState.UNKNOWN:
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
+            await session.flush()
             return PollOutcome(
                 job_id=job.job_id,
                 status=RunStatus.RUNNING,
@@ -2396,9 +2316,7 @@ class JobService:
         if runtime_state is RuntimeState.INACTIVE:
             rehydrated, invalid_handle = self._read_valid_durable_handle(job)
             if invalid_handle:
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2423,23 +2341,19 @@ class JobService:
             # terminal result through the ordinary ingest path.
             try:
                 current = await self._runner_status(job, rehydrated or handle)
-            except Exception as exc:  # noqa: BLE001 -- retry under the lease
+            except Exception as exc:  # noqa: BLE001 -- the job's workflow runs the step again
                 logger.exception(
                     "terminal status check failed during cancellation for %s",
                     job.job_id,
                 )
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
                     error=f"terminal status unproven: {type(exc).__name__}: {exc}",
                 )
             if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2459,11 +2373,9 @@ class JobService:
         ):
             try:
                 cancelled = await self._runner_cancel(job, handle)
-            except Exception as exc:  # noqa: BLE001 -- retry under the lease
+            except Exception as exc:  # noqa: BLE001 -- the job's workflow runs the step again
                 logger.exception("cancellation failed for job %s", job.job_id)
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2478,9 +2390,7 @@ class JobService:
                     session, job, handle, cancelled
                 )
             if cancelled.status is not RunStatus.CANCELLED:
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2491,9 +2401,7 @@ class JobService:
         if not cleanup.complete:
             if cleanup.progressed:
                 job.terminalization_attempts = 0
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -2532,7 +2440,6 @@ class JobService:
                 status=RunStatus.CANCELLED,
                 error=error,
             )
-        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
         await session.commit()
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
 
@@ -3074,9 +2981,7 @@ class JobService:
         if not cleanup.complete:
             if cleanup.progressed:
                 job.terminalization_attempts = 0
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -3185,6 +3090,66 @@ class JobService:
                 type(exc).__name__,
             )
 
+    @contextlib.asynccontextmanager
+    async def _owned_session(
+        self, job_id: UUID, run_id: str
+    ) -> AsyncIterator[AsyncSession]:
+        """A step's session whose every commit that wrote re-locks the row and
+        raises `StaleRun` once another chain owns it, so no stale write lands."""
+        async with self._sessionmaker() as session:
+            sync = session.sync_session
+            wrote = False
+
+            def note_flush(*_: object) -> None:
+                nonlocal wrote
+                wrote = True
+
+            def note_dml(state: ORMExecuteState) -> None:
+                nonlocal wrote
+                wrote = wrote or not state.is_select
+
+            def fence(_: Session) -> None:
+                nonlocal wrote
+                if not wrote:
+                    return
+                owner = sync.execute(
+                    sa.select(JobSubmission.workflow_run_id)
+                    .where(JobSubmission.job_id == job_id)
+                    .with_for_update()
+                ).scalar_one_or_none()
+                wrote = False
+                if owner != run_id:
+                    raise store.StaleRun(
+                        f"job {job_id} is not owned by workflow run {run_id}"
+                    )
+
+            hooks = (
+                ("after_flush", note_flush),
+                ("do_orm_execute", note_dml),
+                ("before_commit", fence),
+            )
+            for name, hook in hooks:
+                sa.event.listen(sync, name, hook)
+            try:
+                yield session
+            finally:
+                for name, hook in hooks:
+                    sa.event.remove(sync, name, hook)
+
+    async def _relock_owned(
+        self, session: AsyncSession, job_id: UUID, run_id: str | None
+    ) -> JobSubmission | None:
+        """The row locked again for this run, or None once another run owns it."""
+        row = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if row is None or row.workflow_run_id != run_id:
+            return None
+        return row
+
     async def _claim_and_finish_observed_terminal(
         self,
         session: AsyncSession,
@@ -3192,20 +3157,14 @@ class JobService:
         handle: RunHandle,
         current: RunHandle,
     ) -> PollOutcome:
-        """Commit terminal proof, then exclusively own its result processing."""
-        expected_lease_token = job.lease_token
+        """Commit terminal proof, then own its result processing under this run."""
+        run_id = job.workflow_run_id
         if job.terminal_status is None:
             job.terminal_status = current.status
             job.terminal_error = current.error
             _checkpoint_runner_classification(job, current)
             await session.commit()
-        claimed = await store.claim_terminalization(
-            session,
-            kinds=self._settings.kinds,
-            job_id=job.job_id,
-            expected_lease_token=expected_lease_token,
-            lease_seconds=self._settings.lease_seconds,
-        )
+        claimed = await self._relock_owned(session, job.job_id, run_id)
         if claimed is None:
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
         remembered = _terminal_handle_from_row(claimed, current)
@@ -3219,7 +3178,6 @@ class JobService:
         job.last_error = error
         if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
-        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
         await session.commit()
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
 
@@ -3231,21 +3189,16 @@ class JobService:
         *,
         cause: BaseException | None = None,
     ) -> PollOutcome:
-        """Rollback partial ingest and reacquire the exact terminal lease."""
+        """Roll back partial ingest and relock the row for this run."""
         job_id = job.job_id
-        expected_lease_token = job.lease_token
+        run_id = job.workflow_run_id
         await session.rollback()
-        claimed = await store.claim_terminalization(
-            session,
-            kinds=self._settings.kinds,
-            job_id=job_id,
-            expected_lease_token=expected_lease_token,
-            lease_seconds=self._settings.lease_seconds,
-        )
+        claimed = await self._relock_owned(session, job_id, run_id)
         if claimed is None:
             return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
         if cause is not None and is_schema_programming_error(cause):
-            await store.park_terminalization(session, claimed, error=error)
+            claimed.terminalization_attempts += 1
+            claimed.last_error = error
             await session.commit()
             await assert_database_schema_current(self._sessionmaker)
             raise WorkerRestartRequired(error)
@@ -3271,9 +3224,7 @@ class JobService:
                 )
             except Exception as exc:  # noqa: BLE001 -- retry bookkeeping lane
                 logger.exception("gate failure bookkeeping failed for %s", job.job_id)
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
+                await session.flush()
                 return PollOutcome(
                     job_id=job.job_id,
                     status=RunStatus.RUNNING,
@@ -3712,9 +3663,8 @@ class JobService:
                 current.external_ref
             )  # placement moved; survive a host loss
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
+            # A moved placement handle is durable before the next look.
+            await session.flush()
             self._schedule_live_preview(job)
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
 
@@ -3728,31 +3678,6 @@ class JobService:
         return outcome
 
     # -- the loop --------------------------------------------------------
-
-    async def resume(self) -> list[UUID]:
-        """Re-adopt jobs that were running when this process last stopped.
-
-        Called once at startup, before the loop. Harbor's process outlived us;
-        adopting it is a poll, whereas re-queueing it would be a second run
-        against the same output directory.
-        """
-        async with self._sessionmaker() as session:
-            jobs = await store.adopt_running(
-                session,
-                kinds=self._settings.kinds,
-                environments=self._served_environments(),
-            )
-            for job in jobs:
-                # The row is legitimately running, but its lease token belongs
-                # to a process that no longer exists -- and `heartbeat` and
-                # `ack` both require a live one. Issue a fresh token so this
-                # worker can finish what the last one started.
-                await _release(session, job, self._settings.lease_seconds)
-            await session.commit()
-            resumed = [job.job_id for job in jobs]
-        if resumed:
-            logger.info("resumed %d running job(s): %s", len(resumed), resumed)
-        return resumed
 
     def _log_studio_waits(self, wait_reasons: dict[UUID, str]) -> None:
         """INFO once per job per reason change (415); no `last_error` column
@@ -3890,9 +3815,7 @@ class JobService:
             .outerjoin(running, running.c.group_id == membership.c.group_id)
             .where(
                 JobSubmission.environment == RunnerEnvironment.AWSBATCH.value,
-                JobSubmission.status == RunStatus.PENDING,
-                JobSubmission.available_at <= datetime.now(UTC),
-                JobSubmission.cancel_requested_at.is_(None),
+                *store.claim_readiness_conditions(datetime.now(UTC)),
                 JobSubmission.kind.in_(self._settings.kinds),
             )
             .subquery()
@@ -3936,9 +3859,9 @@ class JobService:
             )
         )
 
-    async def _launch_aws_jobs(
-        self, job_ids: list[UUID], cancellation_attempts: set[UUID]
-    ) -> None:
+    async def _admit_aws_groups(self, job_ids: list[UUID]) -> None:
+        """Acquire AWS capacity for just-admitted jobs, one call per run group.
+        Each job's own `launch` step submits it afterwards."""
         from ge_api.db.tables.run_groups import RunGroup, RunGroupAttemptExecution
         from ge_core.aws_batch.models import Resources
 
@@ -4003,222 +3926,327 @@ class JobService:
                     for (group_id, retry), jobs in groups.items()
                 )
             )
-        semaphore = asyncio.Semaphore(self._services.settings.awsbatch.api_concurrency)
 
-        async def launch(job_id: UUID) -> None:
-            async with semaphore, self._sessionmaker() as launch_session:
-                job = await launch_session.get(JobSubmission, job_id)
-                if job is None or job.status is not RunStatus.RUNNING:
-                    return
-                await self.claim_and_launch(
-                    launch_session,
-                    claimed_job=job,
-                    check_ready=False,
-                    cancellation_attempts=cancellation_attempts,
-                )
-                await launch_session.commit()
+    @property
+    def sessionmaker(self) -> async_sessionmaker[AsyncSession]:
+        return self._sessionmaker
 
-        outcomes = await asyncio.gather(
-            *(launch(job_id) for job_id in job_ids), return_exceptions=True
-        )
-        for job_id, outcome in zip(job_ids, outcomes, strict=True):
-            if isinstance(outcome, BaseException):
-                logger.error(
-                    "AWS launch interrupted for %s: %s", job_id, type(outcome).__name__
-                )
+    @property
+    def poll_interval_seconds(self) -> float:
+        return self._settings.poll_interval_seconds
 
-    async def _poll_aws_jobs(self, job_ids: list[UUID]) -> int:
-        if self._services.runner_for(RunnerEnvironment.AWSBATCH.value) is None:
-            return 0
-        semaphore = asyncio.Semaphore(self._services.settings.awsbatch.api_concurrency)
+    @property
+    def heartbeat_seconds(self) -> float:
+        return self._settings.activity_heartbeat_seconds
 
-        async def poll_one(job_id: UUID) -> int:
-            async with semaphore, self._sessionmaker() as poll_session:
-                # NO KEY UPDATE: the grader allocation journal inserts rows
-                # keyed on this job while the poll runs (FK takes KEY SHARE).
-                job = await poll_session.scalar(
-                    sa.select(JobSubmission)
-                    .where(
-                        JobSubmission.job_id == job_id,
-                        JobSubmission.status == RunStatus.RUNNING,
-                        JobSubmission.cancel_requested_at.is_(None),
-                    )
-                    .with_for_update(skip_locked=True, key_share=True)
-                )
-                if job is None:
-                    return 0
-                await self.poll(poll_session, job)
-                await poll_session.commit()
-                return 1
+    # -- one job's steps, each run by its JobWorkflow as an activity ----------
 
-        outcomes = await asyncio.gather(
-            *(poll_one(job_id) for job_id in job_ids), return_exceptions=True
-        )
-        for job_id, outcome in zip(job_ids, outcomes, strict=True):
-            if isinstance(outcome, BaseException):
-                logger.error(
-                    "AWS poll interrupted for %s: %s", job_id, type(outcome).__name__
-                )
-        return sum(outcome for outcome in outcomes if isinstance(outcome, int))
-
-    async def tick(self) -> int:
-        """One pass: reclaim, launch, poll. Returns work items touched.
-
-        Split out from `run_forever` so tests can drive the loop
-        deterministically instead of sleeping and hoping.
-        """
-        touched = 0
+    async def bind(self, job_id: UUID, run_id: str) -> bool:
+        """Claim an unowned row for this workflow chain; False when another owns it."""
         async with self._sessionmaker() as session:
-            # A prior worker may have committed terminal status before revoke.
-            # Commit that cleanup before touching unrelated queue work.
-            swept_routes = await self._sweep_terminal_gateway_routes(session)
-            if swept_routes:
+            row = await session.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if row is None or row.orchestration != "temporal":
+                return False
+            if row.workflow_run_id is None:
+                row.workflow_run_id = run_id
+                # A dead chain's `capacity` would admit this row before the new chain's
+                # ADMIT step; only `mark_waiting` makes a row admissible again.
+                if (
+                    row.status is RunStatus.PENDING
+                    and row.wait_reason in store.ADMISSIBLE_WAIT_REASONS
+                ):
+                    row.wait_reason = None
+            await session.commit()
+            return row.workflow_run_id == run_id
+
+    async def job_state(self, job_id: UUID, run_id: str) -> JobState:
+        """The phase a job's row is in now; a row this chain lost is DONE for it."""
+        async with self._sessionmaker() as session:
+            row = await session.get(JobSubmission, job_id, populate_existing=True)
+            if row is not None and row.workflow_run_id != run_id:
+                row = None
+            return phase_of(row, datetime.now(UTC))
+
+    async def mark_waiting(self, job_id: UUID, run_id: str) -> None:
+        """A PENDING row with nothing left to prepare now waits for capacity."""
+        async with self._owned_session(job_id, run_id) as session:
+            row = await self._relock_owned(session, job_id, run_id)
+            if (
+                row is not None
+                and row.status is RunStatus.PENDING
+                and row.wait_reason is None
+            ):
+                row.wait_reason = "capacity"
+            await session.commit()
+
+    async def prepare(self, job_id: UUID, run_id: str) -> float | None:
+        """One look at a PENDING row's hold: seconds until the next look, or None
+        once it waits no longer."""
+        async with self._owned_session(job_id, run_id) as session:
+            row = await self._relock_owned(session, job_id, run_id)
+            delay = None
+            if (
+                row is not None
+                and row.status is RunStatus.PENDING
+                and row.cancel_requested_at is None
+                and row.wait_reason is not None
+                and row.wait_reason in PREPARE_WAIT_REASONS
+            ):
+                step = getattr(self, PREPARE_STEPS[row.wait_reason])
+                delay = await step(session, row)
+            await session.commit()
+            return delay
+
+    async def launch(self, job_id: UUID, run_id: str) -> None:
+        """Submit the reservation this run was just admitted for."""
+        async with self._owned_session(job_id, run_id) as session:
+            row = await self._relock_owned(session, job_id, run_id)
+            launchable = (
+                row is not None
+                and row.status is RunStatus.RUNNING
+                and row.external_ref is None
+                and row.terminal_status is None
+            )
+            # Release the row lock before bundle IO and runner.submit.
+            await session.commit()
+            if not launchable:
+                return
+            assert row is not None
+            await self.claim_and_launch(session, claimed_job=row, run_id=run_id)
+            await session.commit()
+
+    async def recover_launch(self, job_id: UUID, run_id: str) -> None:
+        """A reservation this run did not just launch: adopt its handle, wait
+        while its runtime may be live, fail it when spent, or requeue it."""
+        async with self._owned_session(job_id, run_id) as session:
+            job = await self._relock_owned(session, job_id, run_id)
+            if (
+                job is None
+                or job.status is not RunStatus.RUNNING
+                or job.external_ref is not None
+                or job.terminal_status is not None
+                or job.cancel_requested_at is not None
+            ):
                 await session.commit()
-                touched += swept_routes
-            touched += await purge_revoked_job_log_contexts(
+                return
+            if await self._recover_uncommitted_local_handle(session, job):
+                await session.commit()
+                return
+            if await self._runtime_may_be_live(job):
+                await session.commit()
+                return
+            if job.attempts >= job.max_attempts:
+                # Discard before failing: a failed row is terminal, and nothing
+                # else would clean up a live OAuth bundle left on disk.
+                error = job.last_error or (
+                    f"image build interrupted after {job.attempts} attempt(s)"
+                    if job.kind == IMAGE_BUILD_KIND
+                    else "launch failed"
+                )
+                await fail_exhausted_image_build(session, job, error=error)
+                await self._finish_exhausted_launch_cleanup(
+                    session,
+                    job,
+                    error=error,
+                    failure_reason="runner_transport",
+                    failure_retryable=True,
+                    failure_stage=_retry_failure_stage(job),
+                    cleanup=await self._discard_run_secrets(job),
+                )
+            else:
+                store.requeue_interrupted_launch(job)
+            await session.commit()
+
+    async def poll_once(self, job_id: UUID, run_id: str) -> bool:
+        """One status look at a launched runtime; True while it is still running."""
+        async with self._owned_session(job_id, run_id) as session:
+            row = await session.get(JobSubmission, job_id, populate_existing=True)
+            if (
+                row is None
+                or row.workflow_run_id != run_id
+                or row.status is not RunStatus.RUNNING
+                or row.external_ref is None
+                or row.terminal_status is not None
+                or row.cancel_requested_at is not None
+            ):
+                return False
+            outcome = await self.poll(session, row)
+            # Polling may ingest, remove credentials, and acknowledge a
+            # terminal job: its own durable boundary.
+            await session.commit()
+            if outcome.status is not RunStatus.RUNNING:
+                return False
+            # A fresh read: a poll that rolled back has expired `row`.
+            current = (
+                await session.execute(
+                    sa.select(
+                        JobSubmission.status,
+                        JobSubmission.terminal_status,
+                        JobSubmission.cancel_requested_at,
+                        JobSubmission.workflow_run_id,
+                    ).where(JobSubmission.job_id == job_id)
+                )
+            ).one_or_none()
+            return (
+                current is not None
+                and current.status is RunStatus.RUNNING
+                and current.terminal_status is None
+                and current.cancel_requested_at is None
+                and current.workflow_run_id == run_id
+            )
+
+    async def terminalize(self, job_id: UUID, run_id: str) -> None:
+        """Collect, ingest and gate a row Harbor already finished."""
+        async with self._owned_session(job_id, run_id) as session:
+            terminal = await self._relock_owned(session, job_id, run_id)
+            if (
+                terminal is None
+                or terminal.status is not RunStatus.RUNNING
+                or terminal.terminal_status is None
+            ):
+                await session.commit()
+                return
+            handle = RunHandle(
+                job_id=terminal.job_id,
+                status=RunStatus.RUNNING,
+                external_ref=terminal.external_ref,
+                output_dir=Path(terminal.output_dir) if terminal.output_dir else None,
+                started_at=terminal.started_at,
+            )
+            current = _terminal_handle_from_row(terminal, handle)
+            outcome = await self._finish_terminal(session, terminal, handle, current)
+            self._retire_live_if_terminal(terminal, outcome)
+            await session.commit()
+
+    async def cancel(self, job_id: UUID, run_id: str) -> None:
+        """Prove shutdown, destroy credentials, and terminalize a request."""
+        async with self._owned_session(job_id, run_id) as session:
+            job = await self._relock_owned(session, job_id, run_id)
+            if (
+                job is None
+                or job.cancel_requested_at is None
+                or job.status not in (RunStatus.PENDING, RunStatus.RUNNING)
+            ):
+                await session.commit()
+                return
+            job.status = RunStatus.RUNNING
+            if job.wait_reason not in PREPARE_WAIT_REASONS:
+                job.wait_reason = None
+            job.cancellation_started_at = job.cancellation_started_at or datetime.now(
+                UTC
+            )
+            outcome = await self._finish_cancellation(session, job)
+            self._retire_live_if_terminal(job, outcome)
+            await session.commit()
+
+    async def finish(self, job_id: UUID, run_id: str) -> None:
+        """After a terminal status: release a route the terminal path could not,
+        and evaluate this row's automatic run-group retry."""
+        async with self._owned_session(job_id, run_id) as session:
+            row = await session.get(JobSubmission, job_id, populate_existing=True)
+            if row is None or row.workflow_run_id != run_id:
+                return
+            await self._release_gateway_route(row)
+            await session.commit()
+            if row.status is RunStatus.FAILED:
+                await self._schedule_automatic_retries(session, source_job_ids=[job_id])
+            await session.commit()
+
+    # -- housekeeping, each run by a Temporal Schedule --------------------------
+
+    async def sweep_gateway_routes(self) -> int:
+        async with self._sessionmaker() as session:
+            swept = await self._sweep_terminal_gateway_routes(session)
+            await session.commit()
+            return swept
+
+    async def purge_log_contexts(self) -> int:
+        async with self._sessionmaker() as session:
+            purged = await purge_revoked_job_log_contexts(
                 session, self._services.secrets
             )
             await session.commit()
+            return purged
+
+    async def refresh_credentials(self) -> int:
+        async with self._sessionmaker() as session:
             refreshed = await self._refresh_expiring_credentials(session)
-            # Release per-credential refresh locks before unrelated queue work.
             await session.commit()
-            touched += refreshed
+            return refreshed
+
+    async def index_task_runtime(self) -> int:
+        async with self._sessionmaker() as session:
             indexed = await self._index_task_runtime(session)
-            if indexed:
-                await session.commit()
-                touched += indexed
-            if IMAGE_BUILD_KIND in self._settings.kinds:
-                recovered_streams = await recover_terminal_image_build_progress(
-                    session,
-                    watcher=self._trial_watcher,
-                    retry_in_seconds=self._settings.retry_backoff_seconds,
-                )
-                await session.commit()
-                if recovered_streams:
-                    touched += recovered_streams
-            # Cancellation is its own queue lane and takes precedence over
-            # ordinary lease recovery. In particular, an UNKNOWN pre-handle
-            # runtime must not be heartbeated out of cancellation eligibility.
-            # A defensive lease keeps other workers out during this attempt;
-            # no-handle requests remain eligible on the next tick so UNKNOWN
-            # can eventually become INACTIVE without ever being relaunched.
-            attempted_cancellations: set[UUID] = set()
-            for _ in range(self._settings.max_cancellations_per_tick):
-                cancellation = await store.claim_cancellation(
-                    session,
-                    kinds=self._settings.kinds,
-                    environments=self._served_environments(),
-                    exclude_job_ids=attempted_cancellations,
-                    lease_seconds=self._settings.lease_seconds,
-                )
-                if cancellation is None:
-                    break
-                attempted_cancellations.add(cancellation.job_id)
-                outcome = await self._finish_cancellation(session, cancellation)
-                self._retire_live_if_terminal(cancellation, outcome)
-                if outcome.status is RunStatus.RUNNING:
-                    # A finite lane must not let the oldest UNKNOWN runtime
-                    # consume every tick forever. The durable schedule gives
-                    # later requests a turn without permitting a concurrent
-                    # takeover or reopening launch spend.
-                    cancellation.available_at = datetime.now(UTC) + timedelta(
-                        seconds=self._settings.retry_backoff_seconds
-                    )
-                # Cleanup and external cancellation are irreversible. Give
-                # each claimed job its own durable boundary so a later job's
-                # ingest rollback cannot undo this acknowledgement/backoff.
-                await session.commit()
-                touched += 1
+            await session.commit()
+            return indexed
 
-            # Harbor is already terminal for these rows. This lane owns only
-            # collect/ingest/gate bookkeeping and is exclusively leased before
-            # external IO; ordinary adoption and lease reclaim exclude it.
-            attempted_terminalizations: set[UUID] = set()
-            for _ in range(100):
-                terminal = await store.claim_terminalization(
-                    session,
-                    kinds=self._settings.kinds,
-                    exclude_job_ids=attempted_terminalizations,
-                    lease_seconds=self._settings.lease_seconds,
-                )
-                if terminal is None:
-                    break
-                attempted_terminalizations.add(terminal.job_id)
-                handle = RunHandle(
-                    job_id=terminal.job_id,
-                    status=RunStatus.RUNNING,
-                    external_ref=terminal.external_ref,
-                    output_dir=(
-                        Path(terminal.output_dir) if terminal.output_dir else None
-                    ),
-                    started_at=terminal.started_at,
-                )
-                current = _terminal_handle_from_row(terminal, handle)
-                outcome = await self._finish_terminal(
-                    session, terminal, handle, current
-                )
-                self._retire_live_if_terminal(terminal, outcome)
-                # The retry path may roll back an aborted transaction, but it
-                # must never roll back an earlier job's trials or terminal ack.
-                await session.commit()
-                touched += 1
-
-            automatic_retries = await schedule_automatic_run_group_retries(
+    async def recover_image_build_progress(self) -> int:
+        if IMAGE_BUILD_KIND not in self._settings.kinds:
+            return 0
+        async with self._sessionmaker() as session:
+            recovered = await recover_terminal_image_build_progress(
                 session,
-                now=datetime.now(UTC),
-                limit=self._settings.max_run_group_retry_sources_per_tick,
-                gateway_route_lifecycle=self._services.gateway_route_lifecycle,
-                # Unattended retries must not requeue a GC'd image (PR 230 review).
-                image_liveness=image_liveness_from_settings(
-                    get_api_settings(), self._services.settings
-                ),
+                watcher=self._trial_watcher,
+                retry_in_seconds=self._settings.retry_backoff_seconds,
             )
             await session.commit()
-            touched += automatic_retries.evaluated
-            if automatic_retries.evaluated:
-                logger.info(
-                    "automatic run-group retry evaluated=%d created=%d exhausted=%d "
-                    "refused=%d",
-                    automatic_retries.evaluated,
-                    automatic_retries.created,
-                    automatic_retries.exhausted,
-                    automatic_retries.refused,
-                )
+            return recovered
 
-            # Discard before reclaiming: `reclaim_expired` marks an exhausted
-            # job FAILED, which is terminal and nothing else cleans up after.
-            # A worker killed after launch would otherwise leave a live OAuth
-            # bundle on disk permanently -- the same accumulation `poll` closes
-            # on the ordinary path.
-            for job in await store.expiring_leases(session):
-                if await self._recover_uncommitted_local_handle(session, job):
-                    touched += 1
-                    continue
-                if await self._runtime_may_be_live(job):
-                    await store.heartbeat(
-                        session, job, lease_seconds=self._settings.lease_seconds
-                    )
-                    touched += 1
-                    continue
-                if job.attempts >= job.max_attempts:
-                    error = job.last_error or (
-                        f"image build lease expired after {job.attempts} attempt(s)"
-                        if job.kind == IMAGE_BUILD_KIND
-                        else "launch failed"
-                    )
-                    await fail_exhausted_image_build(session, job, error=error)
-                    await self._finish_exhausted_launch_cleanup(
-                        session,
-                        job,
-                        error=error,
-                        failure_reason="runner_transport",
-                        failure_retryable=True,
-                        failure_stage=_retry_failure_stage(job),
-                        cleanup=await self._discard_run_secrets(job),
-                    )
-                    touched += 1
-            touched += await store.reclaim_expired(session)
+    async def reconcile_remote_lanes(self) -> None:
+        async with self._sessionmaker() as session:
+            await self._maybe_reconcile_remote_lanes(session)
+            await session.commit()
 
+    async def sweep_automatic_retries(self) -> int:
+        """Failed sources their own `finish` skipped (a sibling held the group) or
+        never saw (rows from before the move); each workflow tries its own first."""
+        async with self._sessionmaker() as session:
+            evaluated = await self._schedule_automatic_retries(session)
+            await session.commit()
+            return evaluated
+
+    async def _schedule_automatic_retries(
+        self, session: AsyncSession, *, source_job_ids: list[UUID] | None = None
+    ) -> int:
+        """Evaluate failed group sources; returns how many were evaluated."""
+        result = await schedule_automatic_run_group_retries(
+            session,
+            now=datetime.now(UTC),
+            limit=self._settings.max_run_group_retry_sources_per_tick,
+            gateway_route_lifecycle=self._services.gateway_route_lifecycle,
+            # Unattended retries must not requeue a GC'd image (PR 230 review).
+            image_liveness=image_liveness_from_settings(
+                get_api_settings(), self._services.settings
+            ),
+            source_job_ids=source_job_ids,
+        )
+        if result.evaluated:
+            logger.info(
+                "automatic run-group retry evaluated=%d created=%d exhausted=%d "
+                "refused=%d",
+                result.evaluated,
+                result.created,
+                result.exhausted,
+                result.refused,
+            )
+        return result.evaluated
+
+    async def sweep_live_previews(self) -> None:
+        async with self._sessionmaker() as session:
+            await self._sweep_live_previews(session)
+            await session.commit()
+
+    # -- admission, run by the dispatcher ---------------------------------------
+
+    async def admit(self) -> list[UUID]:
+        """One admission pass: reserve capacity for waiting rows up to every
+        cap, acquire AWS group capacity, and return the admitted job ids."""
+        async with self._sessionmaker() as session:
             reservations: list[JobSubmission] = []
             harbor_kinds = [
                 kind for kind in self._settings.kinds if kind != IMAGE_BUILD_KIND
@@ -4242,9 +4270,8 @@ class JobService:
             )
             if claim_kinds:
                 # Serialize only count-and-claim. Claimed RUNNING rows are the
-                # durable capacity reservations another worker counts; commit
-                # them before bundle IO or runner.submit so the advisory lock
-                # never starves heartbeats or serializes external work.
+                # durable capacity reservations every pass counts; commit them
+                # before any launch so the advisory lock serializes no external work.
                 await session.execute(
                     sa.text(
                         "SELECT pg_advisory_xact_lock("
@@ -4263,19 +4290,17 @@ class JobService:
                     if runner_ready
                     else [k for k in claim_kinds if k == IMAGE_BUILD_KIND]
                 )
-                cap_remote = 0
-                if remote:
-                    running_remote = await store.running_count(
-                        session, kinds=self._settings.kinds, environments=remote
-                    )
-                    # fr39K: a no-job quota wait holds no lane slot, so one
-                    # contributor's paced group cannot starve the shared cap.
-                    running_remote -= await store.quota_waiting_count(
-                        session, kinds=self._settings.kinds, environments=remote
-                    )
-                    cap_remote = max(
-                        0, self._settings.max_running_remote_jobs - running_remote
-                    )
+                # One ceiling over every lane whose running job holds a VM, whatever
+                # its kind: a VM another kind holds is still one of the deployment's.
+                vm_lanes = sorted(VM_LANES)
+                running_vms = await store.running_count(session, environments=vm_lanes)
+                # fr39K: a no-job quota wait holds no VM, so one contributor's
+                # paced group cannot starve the shared ceiling.
+                running_vms -= await store.quota_waiting_count(
+                    session, environments=vm_lanes
+                )
+                cap_vms = max(0, self._settings.max_concurrent_vms - running_vms)
+                cap_remote = cap_vms if remote else 0
                 await self._warn_if_capacity_exhausted(
                     session,
                     running_count=running_local,
@@ -4311,7 +4336,6 @@ class JobService:
                             session,
                             kinds=local_kinds,
                             environments=[local],
-                            lease_seconds=self._settings.lease_seconds,
                             exclude_job_ids=blocked_job_ids,
                         )
                         if claimed is not None:
@@ -4321,16 +4345,15 @@ class JobService:
                             session,
                             kinds=claim_kinds,
                             environments=remote,
-                            lease_seconds=self._settings.lease_seconds,
                             exclude_job_ids=blocked_job_ids,
                         )
                         if claimed is not None:
                             cap_remote -= 1
+                            cap_vms -= 1
                     if claimed is None:
                         break
                     _reserve_admitted_trials(claimed)
                     reservations.append(claimed)
-                    touched += 1
 
                 if aws_ready:
                     running_aws = await store.running_count(
@@ -4338,11 +4361,15 @@ class JobService:
                         kinds=self._settings.kinds,
                         environments=[RunnerEnvironment.AWSBATCH.value],
                     )
-                    # Deployment-wide cap across every group (229d); the
+                    # The lane's own cap (229d) inside the VM ceiling; the
                     # per-group ceiling above is unrelated and stays.
                     cap_aws = max(
                         0,
-                        self._services.settings.awsbatch.max_running_jobs - running_aws,
+                        min(
+                            cap_vms,
+                            self._services.settings.awsbatch.max_running_jobs
+                            - running_aws,
+                        ),
                     )
                     eligible_aws = [
                         job_id
@@ -4355,147 +4382,24 @@ class JobService:
                             session,
                             kinds=claim_kinds,
                             environments=[RunnerEnvironment.AWSBATCH.value],
-                            lease_seconds=self._settings.lease_seconds,
                             job_ids=eligible_aws,
                         )
                         if claimed is None:
                             break
                         _reserve_admitted_trials(claimed)
                         reservations.append(claimed)
-                        touched += 1
 
                 await session.commit()
 
-            heartbeat_guards: dict[UUID, tuple[asyncio.Event, asyncio.Task[None]]] = {}
-            for job in reservations:
-                if job.lease_token is None:
-                    continue
-                stop = asyncio.Event()
-                heartbeat_guards[job.job_id] = (
-                    stop,
-                    asyncio.create_task(
-                        self._heartbeat_reservation(job.job_id, job.lease_token, stop)
-                    ),
-                )
-            try:
-                aws_jobs = [
-                    job
-                    for job in reservations
-                    if job.environment == RunnerEnvironment.AWSBATCH.value
-                ]
-                if aws_jobs:
-                    await self._launch_aws_jobs(
-                        [job.job_id for job in aws_jobs], attempted_cancellations
-                    )
-                for job in reservations:
-                    guard = heartbeat_guards.get(job.job_id)
-                    try:
-                        if job.environment != RunnerEnvironment.AWSBATCH.value:
-                            await self.claim_and_launch(
-                                session,
-                                claimed_job=job,
-                                check_ready=False,
-                                cancellation_attempts=attempted_cancellations,
-                            )
-                    except BaseException:
-                        if guard is not None:
-                            guard[0].set()
-                        # Release any row lock taken while materialising or
-                        # recording this launch before its independent
-                        # heartbeat is awaited.
-                        await session.rollback()
-                        if guard is not None:
-                            await guard[1]
-                            heartbeat_guards.pop(job.job_id, None)
-                        raise
-
-                    if guard is not None:
-                        guard[0].set()
-                    # Persist the handle (or nack) and release this job's row
-                    # lock one launch at a time. Later reservations continue
-                    # heartbeating while they wait for their turn.
-                    await session.commit()
-                    if guard is not None:
-                        await guard[1]
-                        heartbeat_guards.pop(job.job_id, None)
-            finally:
-                # Cancellation or a database error may leave reservations we
-                # never reached. Do not leak their heartbeat tasks.
-                if heartbeat_guards:
-                    await session.rollback()
-                for stop, _ in heartbeat_guards.values():
-                    stop.set()
-                if heartbeat_guards:
-                    await asyncio.gather(
-                        *(task for _, task in heartbeat_guards.values()),
-                        return_exceptions=True,
-                    )
-
-            await self._maybe_reconcile_remote_lanes(session)
-
-            # Include the jobs launched above, while retaining adoption of
-            # durable RUNNING rows from before this worker/tick.
-            running = await store.adopt_running(
-                session,
-                kinds=self._settings.kinds,
-                exclude_job_ids=attempted_cancellations,
-            )
-            aws_running = [
+            admitted = [job.job_id for job in reservations]
+            aws_admitted = [
                 job.job_id
-                for job in running
+                for job in reservations
                 if job.environment == RunnerEnvironment.AWSBATCH.value
             ]
-            # Plain values, not ORM rows: a rollback inside one poll expires every
-            # row loaded above and the next read would lazy-load (MissingGreenlet).
-            local_running = [
-                (job.job_id, job.cancel_requested_at is not None)
-                for job in running
-                if job.environment != RunnerEnvironment.AWSBATCH.value
-            ]
-            await session.commit()
-            if aws_running:
-                touched += await self._poll_aws_jobs(aws_running)
-            for job_id, cancel_requested in local_running:
-                if cancel_requested:
-                    if (
-                        len(attempted_cancellations)
-                        >= self._settings.max_cancellations_per_tick
-                    ):
-                        continue
-                    attempted_cancellations.add(job_id)
-                row = await session.get(JobSubmission, job_id)
-                if row is None:
-                    continue
-                if sa.inspect(row).expired:  # an earlier poll rolled back
-                    await session.refresh(row)
-                await self.poll(session, row)
-                # Polling may ingest, remove credentials, and acknowledge a
-                # terminal job.  Give each job its own durable boundary so a
-                # later heartbeat/database failure cannot roll those effects
-                # back after external cleanup has already happened.
-                await session.commit()
-                touched += 1
-
-            await self._sweep_live_previews(session)
-            await session.commit()
-        return touched
-
-    async def run_forever(self, stop: asyncio.Event | None = None) -> None:
-        await self.resume()
-        stop = stop or asyncio.Event()
-        while not stop.is_set():
-            try:
-                await self.tick()
-            except WorkerFailFast:
-                raise
-            except Exception:  # noqa: BLE001 -- the loop must outlive one bad tick
-                logger.exception("worker tick failed; continuing")
-            try:
-                await asyncio.wait_for(
-                    stop.wait(), timeout=self._settings.poll_interval_seconds
-                )
-            except TimeoutError:
-                continue
+        if aws_admitted:
+            await self._admit_aws_groups(aws_admitted)
+        return admitted
 
     async def close(self) -> None:
         # 423: a load cut off here reads as unloaded, so the next start reloads.
@@ -4530,19 +4434,3 @@ def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:
     """Upper-cased once, as the runner sends it to Batch and the quota metric reads."""
     return str(kwargs.get("provisioning_model") or settings.provisioning_model).upper()
-
-
-async def _release(
-    session: AsyncSession, job: JobSubmission, lease_seconds: int
-) -> None:
-    """Give an adopted job a fresh lease token.
-
-    Only used on resume: the row is legitimately running, but its lease belongs
-    to a process that no longer exists.
-    """
-    from datetime import UTC, datetime, timedelta
-    from uuid import uuid4
-
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=lease_seconds)
-    await session.flush()

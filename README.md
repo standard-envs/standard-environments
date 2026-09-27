@@ -49,12 +49,13 @@ real-login and production-authorization gates are still open
       ┌────────▼──────────────────────┐
       │ api  (FastAPI)                │──── Cloud SQL (ge-dev-pg):
       └───────┬───────────────┬───────┘     control-plane state
-              │ PostgreSQL    │ Temporal
-              │ job queue     │
+              │ job rows +    │ Temporal
+              │ Temporal      │
       ┌───────▼───────┐  ┌────▼─────────────┐
-      │ worker        │  │ orchestrator     │  dataset publish and
-      │ harbor run,   │  │ (Temporal        │  image workflows
-      │ poll, ingest  │  │  workflows)      │
+      │ worker (job   │  │ orchestrator     │  dataset publish and
+      │ workflows):   │  │ (Temporal        │  image workflows
+      │ run, poll,    │  │  workflows)      │
+      │ ingest        │  │                  │
       └───────┬───────┘  └──────────────────┘
               │ one lane per run
       ┌───────┼─────────────────────┐
@@ -73,7 +74,7 @@ real-login and production-authorization gates are still open
 | --- | --- | --- |
 | Web | `web/` | Next.js 16 and React 19 app: task workbench, benchmarks, runs and live trials, review, catalog, agent registry, and settings (credential vault, self-hosted servers). Panels are modules under `web/src/modules/`. |
 | API | `services/api/` | FastAPI backend: bundle ingest, task index, run submission, trials, review pipeline, catalog, settings. Owns the Alembic migrations. |
-| Worker | `services/worker/` | Durable job service. It claims jobs from the PostgreSQL queue under leases, launches `harbor run` on the chosen lane, polls, and ingests evidence idempotently. |
+| Worker | `services/worker/` | Durable job service. A Temporal `JobWorkflow` per job row admits it under the concurrent-VM ceiling, launches `harbor run` on the chosen lane, polls, and ingests evidence idempotently. |
 | Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and image publication. |
 | Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
 | CLI | `cli/` | `ge`: a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`ge task init/validate`, `ge run`, `ge grade`, `ge doctor`, `ge registry …`). It does not call the API. |
@@ -182,7 +183,7 @@ Each task logs to `logs/<service>-<date>.log` as well as the terminal.
 | --- | --- |
 | `mise run dev` | API on `127.0.0.1:8001` with reload |
 | `mise run web` | Web on `localhost:3000`, pointed at the API |
-| `mise run worker` | Job worker, needed to execute runs |
+| `mise run worker` | Job worker, needed to execute runs; it needs `mise run temporal` |
 | `mise run temporal` | Temporal dev server on `:7233`, UI on `:8233` |
 | `mise run orchestrator` | Temporal workers for dataset workflows |
 | `mise run litellm` | Local LiteLLM gateway on `:4000` |
@@ -264,7 +265,7 @@ Good starting points:
 | Platform LiteLLM gateway | [platform-gateway](okf/architectures/platform-gateway.md), [Cloud Run runbook](okf/runbooks/platform-gateway-cloud-run.md) |
 | Self-hosted model servers | [self-hosted-model-relay](okf/architectures/self-hosted-model-relay.md), [connect a server](okf/runbooks/connect-self-hosted-server.md) |
 | GCP control plane and Cloud SQL | [gcp-control-plane](okf/architectures/gcp-control-plane.md) |
-| Temporal and the worker queue | [temporal-orchestration](okf/architectures/temporal-orchestration.md), [worker-loop](okf/runbooks/worker-loop.md) |
+| Temporal and the job workflows | [temporal-orchestration](okf/architectures/temporal-orchestration.md), [worker-loop](okf/runbooks/worker-loop.md) |
 | Dataset conversion and import | [dataset-loading-pipeline](okf/architectures/dataset-loading-pipeline.md), [benchmark onboarding](okf/runbooks/benchmark-onboarding.md) |
 | Storage | [content-addressed-storage](okf/architectures/content-addressed-storage.md) |
 | Web consoles | [ui-lab-consoles](okf/architectures/ui-lab-consoles.md) |

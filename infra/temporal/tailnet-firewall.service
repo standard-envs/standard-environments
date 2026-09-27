@@ -1,0 +1,11 @@
+[Unit]
+Description=Tailnet ingress limited to the Temporal frontend
+Before=tailscaled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/temporal/tailnet.nft
+
+[Install]
+WantedBy=multi-user.target

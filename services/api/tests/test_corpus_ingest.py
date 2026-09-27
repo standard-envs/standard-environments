@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     Dataset,
     EnvironmentImage,
     Job,
+    JobSubmission,
     Listing,
     Model,
     RegistryComponent,
@@ -567,6 +568,9 @@ async def test_job_and_trials_land_with_promoted_stats(
     # `pass_at_k` stays in the payload rather than becoming a column: Harbor
     # computes it, and a column would invite us to recompute and disagree.
     assert "evals" in job.harbor_payload["stats"]
+    # A run we did not launch is a record; no Temporal workflow may adopt it.
+    submission = await session.get(JobSubmission, job.job_id)
+    assert submission.orchestration == "external"
 
     trial = await session.scalar(sa.select(Trial))
     assert trial.task_digest == digest

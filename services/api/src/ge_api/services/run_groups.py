@@ -1404,8 +1404,7 @@ async def _run_group_reads(
             JobSubmission.last_error,
             JobSubmission.environment,
             JobSubmission.external_ref,
-            JobSubmission.sandbox_preflight_pending_at,
-            JobSubmission.pending_image_publish_workflow_id,
+            JobSubmission.wait_reason,
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
         .join(
@@ -1547,8 +1546,7 @@ async def _run_group_reads(
         last_error,
         environment,
         external_ref,
-        sandbox_preflight_pending_at,
-        pending_image_publish_workflow_id,
+        wait_reason,
     ) in children:
         _, statuses = child_states.setdefault(
             (group_id, task_id), (representative_job_id, [])
@@ -1560,8 +1558,8 @@ async def _run_group_reads(
             environment,
             status,
             external_ref,
-            preflight_pending=sandbox_preflight_pending_at is not None,
-            publish_pending=pending_image_publish_workflow_id is not None,
+            preflight_pending=wait_reason == "sandbox_preflight",
+            publish_pending=wait_reason == "image_publish",
         )
         child_phase_stages.setdefault((group_id, task_id), []).append(execution_stage)
         if execution_stage is not None:

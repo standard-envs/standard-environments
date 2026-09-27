@@ -31,6 +31,7 @@ from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
 from ge_worker.studio_admission import StudioTickAdmission
+from ge_worker.testing import drive
 
 
 def _digest(seed: str) -> str:
@@ -167,6 +168,9 @@ async def _seed_capped_group(
             sandbox_region="us-east1" if environment == "gcpbatch" else None,
             harbor_job_config={"n_attempts": n_attempts, "agents": [{"name": "nop"}]},
             max_attempts=3,
+            # A waiting workflow's shape (`JobService.mark_waiting`).
+            workflow_run_id=f"test-run-{uuid4()}",
+            wait_reason="capacity",
         )
         session.add(job)
         await session.flush()
@@ -441,7 +445,6 @@ async def test_a_group_blocked_job_releases_its_studio_lane_to_a_younger_job(
 async def test_a_requeued_claim_drops_its_admission_stamp(session, users) -> None:
     """Codex (PR 433): the stamp is one tick's admission, so a transient
     launch failure must not pin the job to that reduced trial count."""
-    from datetime import UTC, datetime, timedelta
 
     from ge_worker import store as worker_store
 
@@ -452,8 +455,6 @@ async def test_a_requeued_claim_drops_its_admission_stamp(session, users) -> Non
     job.harbor_job_config = {**job.harbor_job_config, "n_concurrent_trials": 1}
     job.status = RunStatus.RUNNING
     job.attempts = 1
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=5)
     await session.flush()
 
     await worker_store.nack(session, job, error="runner unavailable")
@@ -465,7 +466,6 @@ async def test_a_requeued_claim_drops_its_admission_stamp(session, users) -> Non
 async def test_a_deferred_launch_drops_its_admission_stamp(session, users) -> None:
     """CodeRabbit (PR 433): `defer_unstarted_launch` requeues too, so it must
     not leave the last tick's reduced trial count behind either."""
-    from datetime import UTC, datetime, timedelta
 
     from ge_worker import store as worker_store
 
@@ -476,8 +476,6 @@ async def test_a_deferred_launch_drops_its_admission_stamp(session, users) -> No
     job.harbor_job_config = {**job.harbor_job_config, "n_concurrent_trials": 1}
     job.status = RunStatus.RUNNING
     job.attempts = 1
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=5)
     await session.flush()
 
     await worker_store.defer_unstarted_launch(
@@ -488,10 +486,9 @@ async def test_a_deferred_launch_drops_its_admission_stamp(session, users) -> No
     assert "n_concurrent_trials" not in job.harbor_job_config
 
 
-async def test_a_reclaimed_lease_drops_its_admission_stamp(session, users) -> None:
-    """CodeRabbit (PR 433): a lease that expires returns the job to the queue,
+async def test_a_requeued_launch_drops_its_admission_stamp(session, users) -> None:
+    """CodeRabbit (PR 433): an interrupted launch returns the job to the queue,
     and that path must clear the stamp the same way `nack` does."""
-    from datetime import UTC, datetime, timedelta
 
     from ge_worker import store as worker_store
 
@@ -503,11 +500,10 @@ async def test_a_reclaimed_lease_drops_its_admission_stamp(session, users) -> No
     job.status = RunStatus.RUNNING
     job.attempts = 1
     job.max_attempts = 3
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) - timedelta(minutes=1)
     await session.flush()
 
-    assert await worker_store.reclaim_expired(session) >= 1
+    worker_store.requeue_interrupted_launch(job)
+    await session.flush()
 
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
@@ -549,7 +545,7 @@ async def test_a_cap_of_two_never_lets_a_third_trial_claim(
     before = await pending_count()
     max_admitted_in_one_tick = 0
     for _ in range(len(jobs) + 2):
-        await service.tick()
+        await drive(service)
         after = await pending_count()
         admitted_this_tick = before - after
         max_admitted_in_one_tick = max(max_admitted_in_one_tick, admitted_this_tick)

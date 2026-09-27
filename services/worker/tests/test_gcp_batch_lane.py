@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from uuid import uuid4
 
 from ge_api.db.tables.jobs import JobSubmission
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import apply_provider_metadata
+from ge_worker.testing import claim, drive
 
 
 async def _enqueue(session, environment: str) -> JobSubmission:
@@ -31,14 +31,14 @@ async def test_claim_leaves_unserved_lanes_for_another_worker(session, users) ->
     batch = await _enqueue(session, "gcpbatch")
     local = await _enqueue(session, "docker")
 
-    claimed = await store.claim(session, environments=["docker"])
+    claimed = await claim(session, environments=["docker"])
     assert claimed is not None and claimed.job_id == local.job_id
     await session.commit()
 
-    assert await store.claim(session, environments=["docker"]) is None
+    assert await claim(session, environments=["docker"]) is None
     await session.commit()
 
-    claimed = await store.claim(session, environments=["docker", "gcpbatch"])
+    claimed = await claim(session, environments=["docker", "gcpbatch"])
     assert claimed is not None and claimed.job_id == batch.job_id
     assert claimed.environment_kwargs == {"project_id": "p", "region": "r"}
 
@@ -108,26 +108,6 @@ async def test_the_task_org_selects_the_dataset_template(session, users) -> None
     assert await store.task_org(session, await _enqueue(session, "docker")) is None
 
 
-async def test_unserved_lanes_are_not_adopted_cancelled_or_terminalized(
-    session, users
-) -> None:
-    batch = await _enqueue(session, "gcpbatch")
-    batch.status = RunStatus.RUNNING
-    batch.external_ref = "{}"
-    await session.flush()
-
-    assert await store.adopt_running(session, environments=["docker"]) == []
-    adopted = await store.adopt_running(session, environments=["docker", "gcpbatch"])
-    assert [j.job_id for j in adopted] == [batch.job_id]
-
-    batch.cancel_requested_at = datetime.now(UTC)
-    await session.flush()
-    assert await store.claim_cancellation(session, environments=["docker"]) is None
-    assert await store.claim_terminalization(session, environments=["docker"]) is None
-    claimed = await store.claim_cancellation(session, environments=["gcpbatch"])
-    assert claimed is not None and claimed.job_id == batch.job_id
-
-
 async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) -> None:
     """Batch jobs hold slots for a VM lifetime; they get their own cap (121)."""
     from dataclasses import replace
@@ -138,19 +118,18 @@ async def test_a_full_local_cap_still_claims_remote_lane_jobs(session, users) ->
 
     runner = FakeRunner()
     remote_runner = FakeRunner()
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, runner, settings)
     service._services = replace(service._services, runners={"gcpbatch": remote_runner})
 
     local_running = await _enqueue(session, "docker")
     local_running.status = RunStatus.RUNNING
+    local_running.external_ref = "4242"  # launched: it holds the local slot
     await _enqueue(session, "docker")
     batch = await _enqueue(session, "gcpbatch")
     await session.flush()
 
-    await service.tick()
+    await drive(service)
     assert [spec.job_id for spec in remote_runner.submissions] == [batch.job_id]
     assert runner.submissions == []
 
@@ -166,9 +145,7 @@ async def test_a_runner_classified_capacity_failure_keeps_its_reason(
 
     from ge_worker.settings import WorkerSettings
 
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, FakeRunner(), settings)
     service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
     job = await _enqueue(session, "gcpbatch")
@@ -201,9 +178,7 @@ async def test_a_quota_paced_capacity_failure_keeps_its_retryable_reason(
 
     from ge_worker.settings import WorkerSettings
 
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, FakeRunner(), settings)
     service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
     job = await _enqueue(session, "gcpbatch")
@@ -237,9 +212,7 @@ async def test_a_prompt_no_capacity_refusal_keeps_its_retryable_reason(
 
     from ge_worker.settings import WorkerSettings
 
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, FakeRunner(), settings)
     service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
     job = await _enqueue(session, "gcpbatch")
@@ -268,9 +241,7 @@ async def test_an_unclassified_failed_handle_still_reports_missing_results(
 
     from ge_worker.settings import WorkerSettings
 
-    settings = WorkerSettings(
-        lease_seconds=60, poll_interval_seconds=0.01, max_running_jobs=1
-    )
+    settings = WorkerSettings(poll_interval_seconds=0.01, max_running_jobs=1)
     service = make_service(session, FakeRunner(), settings)
     job = await _enqueue(session, "docker")
 
@@ -281,3 +252,73 @@ async def test_an_unclassified_failed_handle_still_reports_missing_results(
     assert job.failure_stage == "agent"
     assert job.failure_reason == "run_result_missing"
     assert job.failure_retryable is False
+
+
+async def test_a_zero_reconcile_interval_never_sweeps_the_estate(
+    session, users
+) -> None:
+    """`reconcile_interval_seconds=0` disables the provider-first sweep (121): a
+    worker on a copied database must never delete jobs it cannot see."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_worker.settings import WorkerSettings
+
+    class SweepingRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.sweeps = 0
+
+        async def reconcile(self, active, known):
+            self.sweeps += 1
+            return None
+
+    remote = SweepingRunner()
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(reconcile_interval_seconds=0)
+    )
+    service._services = replace(service._services, runners={"gcpbatch": remote})
+
+    await service.reconcile_remote_lanes()
+
+    assert remote.sweeps == 0
+
+
+async def test_the_vm_ceiling_counts_vms_every_kind_holds(session, users) -> None:
+    """Devin, PR 503: `max_concurrent_vms` is deployment-wide, so a VM another
+    kind holds counts against it even for a dispatcher serving other kinds."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
+    from ge_worker.settings import WorkerSettings
+    from ge_worker.testing import make_admissible
+
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        WorkerSettings(kinds=["harbor_run"], max_concurrent_vms=1),
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    other_kind = await _enqueue(session, "gcpbatch")
+    other_kind.kind = "validity_gate"
+    other_kind.status = RunStatus.RUNNING
+    # `GcpBatchHandle.model_dump_json()`, as `GcpBatchRunner.submit` records it.
+    other_kind.external_ref = GcpBatchHandle(
+        job_id=other_kind.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        phase=BatchPhase.AGENT,
+        agent=PhaseRecord(job_name="ge-x-agent", state="RUNNING"),
+    ).model_dump_json()
+    waiting = await _enqueue(session, "gcpbatch")
+    await make_admissible(session)
+    await session.commit()
+
+    assert await service.admit() == []
+    await session.refresh(waiting)
+    assert waiting.status is RunStatus.PENDING

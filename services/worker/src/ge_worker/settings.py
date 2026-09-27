@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,11 +46,14 @@ class WorkerSettings(BaseSettings):
     #: Reviewed MCP components mounted into this worker deployment.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
 
-    #: How long a claim is valid before the sweeper reclaims it. Comfortably
-    #: longer than a poll interval: a lease that can expire between two polls
-    #: of a healthy worker would have jobs stolen from underneath it.
-    lease_seconds: int = 300
-    poll_interval_seconds: float = 2.0
+    #: Task queues this process serves (`main`); one process may serve all three.
+    serves: list[Literal["shared", "host", "control"]] = ["shared", "host", "control"]
+    #: How often a launched job's runtime status is read by its poll activity.
+    poll_interval_seconds: float = Field(default=10.0, gt=0)
+    #: Poll activities one process runs at once: one per running job it serves.
+    max_concurrent_activities: int = Field(default=1000, gt=0)
+    #: How long a long step may go unheard before Temporal retries it elsewhere.
+    activity_heartbeat_seconds: float = Field(default=120.0, gt=0)
     #: Bounded so one tick cannot launch a hundred Harbor processes at once and
     #: take the host down. Throughput comes from more workers, not a bigger
     #: batch.
@@ -57,10 +61,6 @@ class WorkerSettings(BaseSettings):
     max_aws_launches_per_tick: int = Field(default=500, gt=0, le=10000)
     #: Failed group source jobs evaluated atomically per tick.
     max_run_group_retry_sources_per_tick: int = Field(default=16, gt=0, le=100)
-    #: Runner cancellation can wait through graceful and forced shutdown. Keep
-    #: a single tick bounded so a cancellation backlog cannot stall launches
-    #: and polling for minutes at a time.
-    max_cancellations_per_tick: int = Field(default=4, gt=0)
     #: Bound and parallelize terminal key cleanup so one proxy outage cannot
     #: stall cancellation, polling, and launch lanes for a whole tick.
     max_gateway_releases_per_tick: int = Field(default=8, gt=0, le=32)
@@ -70,9 +70,9 @@ class WorkerSettings(BaseSettings):
     #: Workers serialize count-and-claim through a database advisory lock;
     #: without it, the per-tick bound merely ramps toward an unbounded total.
     max_running_jobs: int = Field(default=4, gt=0)
-    #: Separate cap for remote lanes (`gcpbatch`): a Batch job holds a slot for
-    #: its whole VM lifetime and must not starve local docker launches (121).
-    max_running_remote_jobs: int = Field(default=16, gt=0)
+    #: Evaluation VMs running at once across every `uses_vm` lane (`ge_core.lanes`).
+    #: A safety ceiling: quota pacing, group caps and Studio lanes throttle first.
+    max_concurrent_vms: int = Field(default=100, gt=0)
     #: Attempts at the *job* level -- launching Harbor, collecting its output.
     #: Retries of individual trials are Harbor's (`max_retries`), and adding a
     #: second retry policy here would multiply with theirs.

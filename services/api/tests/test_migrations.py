@@ -19,7 +19,7 @@ import re
 import time
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from queue import Queue
 from uuid import uuid4
 
@@ -4195,3 +4195,287 @@ def test_harness_version_checks_are_named_and_added_without_a_blocking_scan(
         )
     engine.dispose()
     assert validated == dict.fromkeys(names, True)
+
+
+def test_temporal_job_execution_migration_backfills_from_row_shape(
+    migrated_database: str,
+) -> None:
+    """Row shapes are the writers': `ingest._ensure_submission` (never leased),
+    `store.claim` (leased reservation), and `submit_task_job`'s 422/427 holds."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    corpus, reserved, held, preflight = (uuid4() for _ in range(4))
+    insert = sa.text(
+        "INSERT INTO job_submissions (job_id, kind, status, environment, "
+        "harbor_job_config, attempts, lease_token, lease_expires_at, "
+        "pending_image_publish_workflow_id, pending_image_publish_run_id, "
+        "pending_image_publish_dataset, sandbox_preflight_pending_at) VALUES "
+        "(:job_id, 'harbor_run', CAST(:status AS run_status), :environment, "
+        "'{}', :attempts, :lease, :lease_at, :publish, :publish_run, "
+        ":publish_dataset, :preflight_at)"
+    )
+    now = datetime.now(UTC)
+    base = {
+        "environment": "docker",
+        "attempts": 0,
+        "lease": None,
+        "lease_at": None,
+        "publish": None,
+        "publish_run": None,
+        "publish_dataset": None,
+        "preflight_at": None,
+    }
+    try:
+        command.downgrade(config, "466a1b2c3d4e")
+        with engine.begin() as connection:
+            connection.execute(insert, {**base, "job_id": corpus, "status": "running"})
+            connection.execute(
+                insert,
+                {
+                    **base,
+                    "job_id": reserved,
+                    "status": "running",
+                    "environment": "gcpbatch",
+                    "attempts": 1,
+                    "lease": uuid4(),
+                    "lease_at": now,
+                },
+            )
+            connection.execute(
+                insert,
+                {
+                    **base,
+                    "job_id": held,
+                    "status": "pending",
+                    "publish": "dataset-images/plain/or-clarify",
+                    "publish_run": "run-1",
+                    "publish_dataset": "plain/or-clarify",
+                },
+            )
+            connection.execute(
+                insert,
+                {**base, "job_id": preflight, "status": "pending", "preflight_at": now},
+            )
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            rows = {
+                row.job_id: row
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT job_id, orchestration, workflow_run_id, wait_reason "
+                        "FROM job_submissions WHERE job_id IN "
+                        "(:a, :b, :c, :d)"
+                    ),
+                    {"a": corpus, "b": reserved, "c": held, "d": preflight},
+                )
+            }
+        assert rows[corpus].orchestration == "external"
+        assert rows[reserved].orchestration == "temporal"
+        assert all(row.workflow_run_id is None for row in rows.values())
+        assert rows[held].wait_reason == "image_publish"
+        assert rows[preflight].wait_reason == "sandbox_preflight"
+
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "UPDATE job_submissions SET wait_reason = 'someday' "
+                    "WHERE job_id = :job_id"
+                ),
+                {"job_id": held},
+            )
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id IN (:a, :b, :c, :d)"),
+                {"a": corpus, "b": reserved, "c": held, "d": preflight},
+            )
+        engine.dispose()
+
+
+def test_temporal_job_execution_downgrade_restores_the_image_publish_hold(
+    database_url: str,
+) -> None:
+    """The old worker gates a held job only on `pending_image_publish_workflow_id`;
+    `submit_task_job` wrote `images_workflow_id(org)` of the task or the draft."""
+    task_id, held, draft_held = uuid4(), uuid4(), uuid4()
+    draft_id, revision_id = uuid4(), uuid4()
+    harbor_digest = "sha256:" + "c" * 64
+    submitted_at = datetime(2026, 9, 25, 12, 0, tzinfo=UTC)
+    job = sa.text(
+        "INSERT INTO job_submissions (job_id, kind, status, environment, "
+        "harbor_job_config, task_id, submitted_at, wait_reason) VALUES "
+        "(:job_id, 'harbor_run', 'pending'::run_status, 'gcpbatch', '{}', "
+        ":task_id, :submitted_at, 'image_publish')"
+    )
+    with temporary_migrated_database(database_url, purpose="hold-downgrade") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) VALUES "
+                        "('hold-migration', 'admin'::role)"
+                    )
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO tasks "
+                        "(task_id, org, name, version, digest, state, provenance, "
+                        "contributor_id, title) VALUES "
+                        "(:task_id, 'or-clarify', 'held', 1, :digest, "
+                        "'draft'::review_state, "
+                        "'benchmark_reference'::task_provenance, "
+                        "'hold-migration', 'Hold migration')"
+                    ),
+                    {"task_id": task_id, "digest": "sha256:" + "b" * 64},
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO task_drafts "
+                        "(draft_id, contributor_id, org, name, current_revision_id) "
+                        "VALUES (:draft_id, 'hold-migration', 'authoring', 'held', "
+                        ":rev)"
+                    ),
+                    {"draft_id": draft_id, "rev": revision_id},
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO draft_revisions (revision_id, draft_id, sequence, "
+                        "manifest_digest, harbor_digest, created_by) VALUES "
+                        "(:rev, :draft_id, 1, :digest, :digest, 'hold-migration')"
+                    ),
+                    {"rev": revision_id, "draft_id": draft_id, "digest": harbor_digest},
+                )
+                for job_id, owner in ((held, task_id), (draft_held, None)):
+                    connection.execute(
+                        job,
+                        {
+                            "job_id": job_id,
+                            "task_id": owner,
+                            "submitted_at": submitted_at,
+                        },
+                    )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO draft_revision_runs (job_id, revision_id, digest) "
+                        "VALUES (:job_id, :rev, :digest)"
+                    ),
+                    {"job_id": draft_held, "rev": revision_id, "digest": harbor_digest},
+                )
+            command.downgrade(config, "466a1b2c3d4e")
+
+            with engine.connect() as connection:
+                rows = {
+                    row.job_id: row
+                    for row in connection.execute(
+                        sa.text(
+                            "SELECT job_id, "
+                            "pending_image_publish_workflow_id AS workflow_id, "
+                            "pending_image_publish_run_id AS run_id, "
+                            "pending_image_publish_dataset AS dataset, "
+                            "pending_image_publish_deadline_at AS deadline_at "
+                            "FROM job_submissions WHERE job_id IN (:a, :b)"
+                        ),
+                        {"a": held, "b": draft_held},
+                    )
+                }
+            for job_id, org in ((held, "or-clarify"), (draft_held, "authoring")):
+                assert rows[job_id].workflow_id == f"dataset-images/plain/{org}"
+                assert rows[job_id].run_id is None
+                assert rows[job_id].dataset == org
+                assert rows[job_id].deadline_at == submitted_at + timedelta(minutes=45)
+        finally:
+            engine.dispose()
+
+
+def test_temporal_job_execution_downgrade_refuses_a_hold_it_cannot_rebuild(
+    migrated_database: str,
+) -> None:
+    """A held row with neither task nor draft run would come back unheld."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    orphan = uuid4()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions (job_id, kind, status, environment, "
+                    "harbor_job_config, wait_reason) VALUES (:job_id, 'harbor_run', "
+                    "'pending'::run_status, 'gcpbatch', '{}', 'image_publish')"
+                ),
+                {"job_id": orphan},
+            )
+        with pytest.raises(RuntimeError, match="image publish"):
+            command.downgrade(config, "466a1b2c3d4e")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
+                {"job_id": orphan},
+            )
+        engine.dispose()
+
+
+def test_temporal_job_execution_downgrade_returns_admitted_reservations_to_leases(
+    migrated_database: str,
+) -> None:
+    """Main's worker reclaims a RUNNING row with no handle only through an expired
+    lease; an `external` corpus row (never launched) must stay untouched."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    admitted, corpus = uuid4(), uuid4()
+    insert = sa.text(
+        "INSERT INTO job_submissions (job_id, kind, status, environment, "
+        "harbor_job_config, attempts, orchestration, workflow_run_id) VALUES "
+        "(:job_id, 'harbor_run', 'running'::run_status, 'gcpbatch', '{}', "
+        ":attempts, :orchestration, :owner)"
+    )
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                insert,
+                {
+                    "job_id": admitted,
+                    "attempts": 1,
+                    "orchestration": "temporal",
+                    "owner": "run-1",
+                },
+            )
+            connection.execute(
+                insert,
+                {
+                    "job_id": corpus,
+                    "attempts": 0,
+                    "orchestration": "external",
+                    "owner": None,
+                },
+            )
+        command.downgrade(config, "466a1b2c3d4e")
+
+        with engine.connect() as connection:
+            leases = {
+                row.job_id: row
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT job_id, lease_token, lease_expires_at "
+                        "FROM job_submissions WHERE job_id IN (:a, :b)"
+                    ),
+                    {"a": admitted, "b": corpus},
+                )
+            }
+        assert leases[admitted].lease_token is not None
+        assert leases[admitted].lease_expires_at is not None
+        assert leases[corpus].lease_token is None
+        assert leases[corpus].lease_expires_at is None
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id IN (:a, :b)"),
+                {"a": admitted, "b": corpus},
+            )
+        engine.dispose()

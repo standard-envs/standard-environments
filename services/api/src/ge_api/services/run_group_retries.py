@@ -602,12 +602,12 @@ async def recover_run_group_results(
     )
     recovered: list[UUID] = []
     for source in sources:
-        # The worker's terminalization lane claims RUNNING rows with a terminal status.
+        # A job workflow terminalizes a RUNNING row that has a terminal status.
         source.status = RunStatus.RUNNING
         source.finished_at = None
         source.terminalization_attempts = 0
-        source.lease_token = None
-        source.lease_expires_at = None
+        # Its workflow ended with the FAILED row; the dispatcher starts a new one.
+        source.workflow_run_id = None
         source.last_error = None
         # A succeeded proof's only error is the extraction complaint being redone.
         source.terminal_error = None
@@ -909,6 +909,7 @@ def _build_frozen_replacement(
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
     credentials: Sequence[tuple[CredentialRole, UUID]] | None = None,
     max_budget_usd: float | None = None,
+    publish_hold: Mapping[str, Any] | None = None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -974,7 +975,7 @@ def _build_frozen_replacement(
             )
             for row in source.sandbox_images
         ],
-        **pending_publish_hold(source),
+        **(publish_hold or {}),
         **sandbox_preflight_hold(source),
     )
 
@@ -1283,6 +1284,7 @@ async def _create_run_group_attempt_replacement(
             gateway_route_lifecycle,
             credentials,
             max_budget_usd=await user_spend_cap_usd(session, source.submitted_by),
+            publish_hold=await pending_publish_hold(session, source),
         )
     )
     attempt_number = current.attempt_number + 1
@@ -1657,8 +1659,10 @@ async def schedule_automatic_run_group_retries(
     limit: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
+    source_job_ids: Sequence[UUID] | None = None,
 ) -> AutomaticRetryBatchResult:
-    """Evaluate a bounded batch of failed source jobs atomically."""
+    """Evaluate a bounded batch of failed source jobs atomically; `source_job_ids`
+    narrows it to those rows (a job's workflow evaluates its own)."""
     if type(limit) is not int or limit < 1 or limit > 100:
         raise ValueError("automatic retry batch limit must be between 1 and 100")
     eligible_current = sa.exists(
@@ -1680,10 +1684,16 @@ async def schedule_automatic_run_group_retries(
             RunGroupAttemptExecution.automatic_retry_decision.is_(None),
         )
     )
+    scope = (
+        [JobSubmission.job_id.in_(list(source_job_ids))]
+        if source_job_ids is not None
+        else []
+    )
     source_job_ids = tuple(
         await session.scalars(
             sa.select(JobSubmission.job_id)
             .where(
+                *scope,
                 JobSubmission.status == RunStatus.FAILED,
                 JobSubmission.cancel_requested_at.is_(None),
                 JobSubmission.failure_retryable.is_(True),

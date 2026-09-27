@@ -414,14 +414,8 @@ async def _fan_out_group(
                     cheaperinference_byok_enabled=(
                         services.settings.cheaperinference_byok_enabled
                     ),
-                    pending_image_publish_workflow_id=(
+                    image_publish_workflow_id=(
                         pending.workflow_id if pending is not None else None
-                    ),
-                    pending_image_publish_run_id=(
-                        pending.run_id if pending is not None else None
-                    ),
-                    pending_image_publish_dataset=(
-                        pending.dataset if pending is not None else None
                     ),
                     sandbox_preflight_pending=preflight_pending,
                     harness_versions=frozen_versions,

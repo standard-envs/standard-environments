@@ -53,7 +53,6 @@ import stat
 import sys
 import textwrap
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -257,13 +256,11 @@ async def _terminal_job(session, tmp_path: Path):
     job.terminal_status = RunStatus.SUCCEEDED
     job.external_ref = "already-paid-terminal-run"
     job.output_dir = str(host.output)
-    job.lease_token = uuid4()
-    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.commit()
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
         replace(build_services(Settings()), runner=runner),
-        WorkerSettings(lease_seconds=60),
+        WorkerSettings(),
     )
     return job, host, runner, service
 

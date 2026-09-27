@@ -728,6 +728,7 @@ def _submission(
         task_id=task_id,
         status=status,
         terminal_status=status,
+        orchestration="external",
         environment="docker",
         harbor_job_config=_safe_job_config(payload),
         attempts=1,

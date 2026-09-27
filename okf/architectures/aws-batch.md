@@ -103,7 +103,7 @@ Absent `run.parallelism`, every requested execution is eligible together, and
 the lane's slot ceiling (`GE_AWSBATCH__MAX_GROUP_SLOTS`, 128 by default) refuses a
 group whose physical executions would exceed it before any job exists. A
 positive explicit limit creates deliberate waves. AWS dispatch uses its own
-per-tick cap (500 by default), independent SQL sessions with bounded parallel SDK
+per-admission-pass cap (`max_aws_launches_per_tick`, 500 by default), independent SQL sessions with bounded parallel SDK
 work, and one persisted acquisition deadline for the initial group. The single-task
 jobs endpoint accepts exactly one AWS execution; run groups fan out.
 

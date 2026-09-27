@@ -124,14 +124,14 @@ a non-admin is refused at submit; an admin's job is held on the publish (below).
 
 Since 422 an admin submission whose *only* refusal is local-only images is not
 refused when the publish workflow starts: the job (or that task's children in a
-run group) is created `PENDING` with `pending_image_publish_*` set and
-`last_error = "waiting for image publish <workflow id>"`. The worker polls the
-workflow on each claim (`poll_images`, one RPC), remaps the bundle's images from
-`environment_images` once it completes and launches in the same claim, and fails
-the job with the resubmit text after `IMAGE_PUBLISH_WAIT_CEILING` (45 minutes) only
-while the publish is still running or being restarted (472): the deadline is stamped
-at submit, and a job that sat queued behind quota past it launches once its publish
-has completed.
+run group) is created `PENDING` with `wait_reason = 'image_publish'` and
+`last_error = "waiting for image publish <workflow id>"`. Its job workflow waits in
+the prepare step, reading the latest run of `images_workflow_id(<org>)` (the task's or the draft's, `jobs.publish_org`)
+(`poll_images`, one RPC), remaps the bundle's images from `environment_images` once
+it completes and then waits for capacity. It fails the job with the resubmit text
+after `IMAGE_PUBLISH_WAIT_CEILING` (45 minutes from submit) only while the publish is
+still running or being restarted (472): a job queued behind quota past it launches
+once its publish has completed.
 Non-admins and any other refusal reason still get the submit-time refusal above.
 
 A failed workflow is read to the activity's own error (ticket 458). Temporal wraps

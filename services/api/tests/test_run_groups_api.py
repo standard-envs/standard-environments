@@ -1182,10 +1182,7 @@ async def test_automatic_retry_of_a_child_that_died_while_held_keeps_the_hold(
         JobSubmission, UUID(response.json()["children"][0]["job_id"])
     )
     assert source is not None
-    source.pending_image_publish_workflow_id = "dataset-images/plain/example"
-    source.pending_image_publish_run_id = "run-7"
-    source.pending_image_publish_dataset = "example"
-    source.pending_image_publish_deadline_at = datetime.now(UTC)
+    source.wait_reason = "image_publish"
     source.status = RunStatus.FAILED
     source.failure_stage = "agent"
     source.failure_reason = "runner_transport"
@@ -1200,16 +1197,15 @@ async def test_automatic_retry_of_a_child_that_died_while_held_keeps_the_hold(
     assert current is not None and current.job_id != source.job_id
     replacement = await session.get(JobSubmission, current.job_id)
     assert replacement is not None
-    assert (
-        replacement.pending_image_publish_workflow_id == "dataset-images/plain/example"
+    from ge_api.db.tables import Task
+
+    org = await session.scalar(
+        sa.select(Task.org).where(Task.task_id == replacement.task_id)
     )
-    assert replacement.pending_image_publish_run_id == "run-7"
-    assert replacement.pending_image_publish_dataset == "example"
-    assert replacement.pending_image_publish_deadline_at is not None
-    assert replacement.pending_image_publish_deadline_at > datetime.now(UTC)
+    assert replacement.wait_reason == "image_publish"
     assert (
         replacement.last_error
-        == "waiting for image publish dataset-images/plain/example"
+        == f"waiting for image publish dataset-images/plain/{org}"
     )
 
 
@@ -2142,11 +2138,11 @@ async def test_a_run_whose_vm_succeeded_is_recovered_without_a_new_job(
     assert response.json()["recovered_job_ids"] == [str(source.job_id)]
 
     await session.refresh(source)
-    # Exactly what `store.claim_terminalization` scans for.
+    # Exactly what a new workflow enters TERMINALIZE on, once one is started.
     assert source.status is RunStatus.RUNNING
     assert source.terminal_status is RunStatus.SUCCEEDED
     assert source.terminalization_attempts == 0
-    assert source.lease_token is None and source.finished_at is None
+    assert source.workflow_run_id is None and source.finished_at is None
     # Walk, 2026-09-18: the recovered runs succeeded but still showed this text,
     # because the lane re-stamps `last_error` from the terminal proof's error.
     assert source.terminal_error is None and source.last_error is None
@@ -7572,6 +7568,10 @@ async def test_aws_waves_are_explicit_and_capacity_retries_follow_group_budget(
     )
     service = object.__new__(JobService)
     service._settings = WorkerSettings(kinds=["harbor_run"])
+    # Each job's workflow marks it waiting for capacity before admission.
+    from ge_worker.testing import make_admissible
+
+    await make_admissible(session)
     first_wave = await service._aws_claimable_ids(session)
     assert len(first_wave) == 2
     for job in jobs:
@@ -8598,8 +8598,8 @@ async def test_a_task_whose_publish_started_is_held_while_its_siblings_launch(
         assert job is not None
         assert job.status is RunStatus.PENDING
         assert job.environment == "gcpbatch"
-        held.setdefault(job.task_id, job.pending_image_publish_workflow_id is not None)
-        assert held[job.task_id] == (job.pending_image_publish_workflow_id is not None)
+        held.setdefault(job.task_id, job.wait_reason == "image_publish")
+        assert held[job.task_id] == (job.wait_reason == "image_publish")
     assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
 
 
@@ -8671,8 +8671,8 @@ async def test_a_deferred_liveness_task_is_held_while_its_siblings_launch(
         assert job is not None
         assert job.status is RunStatus.PENDING
         assert job.environment == "gcpbatch"
-        held.setdefault(job.task_id, job.sandbox_preflight_pending_at is not None)
-        assert held[job.task_id] == (job.sandbox_preflight_pending_at is not None)
+        held.setdefault(job.task_id, job.wait_reason == "sandbox_preflight")
+        assert held[job.task_id] == (job.wait_reason == "sandbox_preflight")
         # 427 Codex: the hold is a stage, never a run error.
         assert job.last_error is None
     assert held == {tasks[0].task_id: False, tasks[1].task_id: True}
@@ -8754,7 +8754,7 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
         assert child["stage"] == "checking_images"
         job = await session.get(JobSubmission, UUID(child["job_id"]))
         assert job is not None
-        assert job.sandbox_preflight_pending_at is not None
+        assert job.wait_reason == "sandbox_preflight"
     finally:
         api_app.state.image_liveness = None
 

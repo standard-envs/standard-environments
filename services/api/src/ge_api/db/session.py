@@ -12,20 +12,81 @@ mysterious `MissingGreenlet` rather than what it is.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
+from sqlalchemy import event, inspect
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import Session
 
 from ge_api.settings import ApiSettings, get_api_settings
 
+logger = logging.getLogger(__name__)
+
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
+_waker: Callable[[], Awaitable[None]] | None = None
+_wakes: set[asyncio.Task[None]] = set()
+#: Changes to these `job_submissions` columns are what the job dispatcher acts on.
+_WAKE_COLUMNS = frozenset(
+    {"cancel_requested_at", "workflow_run_id", "status", "available_at"}
+)
+_WAKE_KEY = "ge_wake_job_dispatcher"
+
+
+def set_dispatcher_waker(waker: Callable[[], Awaitable[None]] | None) -> None:
+    """The process's `wake` signal to the job dispatcher; None turns it off."""
+    global _waker
+    _waker = waker
+
+
+@event.listens_for(Session, "after_flush")
+def _note_job_changes(session: Session, _context: Any) -> None:
+    from ge_api.db.tables import JobSubmission
+
+    for row in (*session.new, *session.dirty):
+        if not isinstance(row, JobSubmission):
+            continue
+        state = inspect(row)
+        if row in session.new or any(
+            state.attrs[name].history.has_changes() for name in _WAKE_COLUMNS
+        ):
+            session.info[_WAKE_KEY] = True
+            return
+
+
+@event.listens_for(Session, "after_rollback")
+def _forget_job_changes(session: Session) -> None:
+    session.info.pop(_WAKE_KEY, None)
+
+
+@event.listens_for(Session, "after_commit")
+def _wake_after_commit(session: Session) -> None:
+    """The row is the outbox: a lost wake costs one dispatcher fallback pass."""
+    if not session.info.pop(_WAKE_KEY, False) or _waker is None:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_wake(_waker))
+    _wakes.add(task)
+    task.add_done_callback(_wakes.discard)
+
+
+async def _wake(waker: Callable[[], Awaitable[None]]) -> None:
+    try:
+        await waker()
+    except Exception as exc:  # noqa: BLE001 -- the dispatcher's fallback pass covers it
+        logger.warning("job dispatcher wake failed: %s: %s", type(exc).__name__, exc)
 
 
 def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
