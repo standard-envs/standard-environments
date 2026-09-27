@@ -20,7 +20,7 @@ sources:
 verified:
   by: "claude/temporal-job-execution"
   at: "2026-09-25T20:00:00Z"
-  method: "PR 503 Devin round (2026-09-27): an AWS launch waits up to 10 s for its group's journaled intent (service.py _await_admission_intent, test_an_aws_launch_waits_for_its_groups_acquisition_intent red then green); worker suite 880 passed. Earlier: Rewritten against the branch code: ge_worker/workflows/{job_workflow,dispatcher,housekeeping,payloads}.py, activities.py, phases.py, schedules.py, main.py, ge_core/lanes.py, ge_api/db/session.py wake hook, and infra/temporal. Worker suite 849 passed on a fresh ge_test_temporal; live proof against the hosted server on a disposable ge-dev-pg copy recorded in the PR."
+  method: "mTLS (2026-09-27): API, worker and orchestrator connect through temporal_control.connect_temporal with the GE_TEMPORAL__TLS_* certificate (test_temporal_control red then green); live e2e on 2026-09-27 from this worktree over the tailnet (ge-temporal:7233) with per-process client certificates, a disposable copy of ge-dev-pg migrated to 0a0bcd627c72 and namespace ge-e2e (both deleted after): gcpbatch job SUCCEEDED with one agent and one grader Batch job; docker job SUCCEEDED on the host queue; a job cancelled before capacity and one cancelled with its agent VM RUNNING both ended CANCELLED (agent Batch job CANCELLED, no grader); SIGKILL of the worker while the agent was SCHEDULED, then restart, ended SUCCEEDED attempts=1 with one Batch pair; all eight housekeeping Schedules ran through the server's system worker. A second docker task failed on a missing local verifier base image (environment, not the change). Earlier: PR 503 Devin round (2026-09-27): an AWS launch waits up to 10 s for its group's journaled intent (service.py _await_admission_intent, test_an_aws_launch_waits_for_its_groups_acquisition_intent red then green); worker suite 880 passed. Earlier: Rewritten against the branch code: ge_worker/workflows/{job_workflow,dispatcher,housekeeping,payloads}.py, activities.py, phases.py, schedules.py, main.py, ge_core/lanes.py, ge_api/db/session.py wake hook, and infra/temporal. Worker suite 849 passed on a fresh ge_test_temporal; live proof against the hosted server on a disposable ge-dev-pg copy recorded in the PR."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -140,7 +140,10 @@ carry identities and non-secret facts only. A recorded history
 Self-hosted open-source Temporal 1.31.2 on the `ge-dev-temporal` VM, with
 history and visibility in `temporal` and `temporal_visibility` on `ge-dev-pg`
 through the Cloud SQL Auth Proxy (IAM login). Namespace `ge-dev`, 30-day
-retention. See [the server runbook](../runbooks/temporal-server.md) and
+retention. The frontend requires mTLS: the API, worker and orchestrator connect
+through `ge_api.services.temporal_control.connect_temporal`, which presents the
+`GE_TEMPORAL__TLS_*` certificate when set and connects in plaintext otherwise
+(the local dev server). See [the server runbook](../runbooks/temporal-server.md) and
 [control-plane hosting](gcp-control-plane.md).
 
 ## Run groups and retries

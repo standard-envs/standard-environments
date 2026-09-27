@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from pathlib import Path
 from typing import NamedTuple
 from uuid import UUID
 
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
+from temporalio.service import TLSConfig
 
 from ge_api.services.dataset_images import CONNECTIVITY_ERRORS
 from ge_core.config import TemporalSettings
@@ -56,6 +58,25 @@ def images_workflow_id(dataset: str, *, force: bool = False) -> str:
     return f"dataset-images/{'force' if force else 'plain'}/{dataset}"
 
 
+async def connect_temporal(settings: TemporalSettings, *, lazy: bool = False) -> Client:
+    """Every process's Temporal client, presenting its certificate when TLS is set."""
+    tls: TLSConfig | bool = False
+    if settings.tls_ca_file or settings.tls_cert_file:
+        tls = TLSConfig(
+            server_root_ca_cert=_read(settings.tls_ca_file),
+            domain=settings.tls_server_name,
+            client_cert=_read(settings.tls_cert_file),
+            client_private_key=_read(settings.tls_key_file),
+        )
+    return await Client.connect(
+        settings.endpoint, namespace=settings.namespace, tls=tls, lazy=lazy
+    )
+
+
+def _read(path: Path | None) -> bytes | None:
+    return path.read_bytes() if path else None
+
+
 class TemporalDatasetWorkflowClient:
     def __init__(
         self, settings: TemporalSettings, *, client: Client | None = None
@@ -66,11 +87,7 @@ class TemporalDatasetWorkflowClient:
         self._connect_lock = asyncio.Lock()
 
     async def _connect(self) -> Client:
-        candidate = await Client.connect(
-            self._settings.endpoint,
-            namespace=self._settings.namespace,
-            lazy=True,
-        )
+        candidate = await connect_temporal(self._settings, lazy=True)
         healthy = await candidate.service_client.check_health(
             timeout=timedelta(seconds=3)
         )

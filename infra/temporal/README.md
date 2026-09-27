@@ -13,7 +13,9 @@ databases on `ge-dev-pg`. The design is ADR-0005 and
 | `release.toml` | pinned server, UI, CLI, Cloud SQL proxy and Tailscale artifacts, each with its sha256 |
 | `config.yaml` | server config: 512 history shards (fixed for the cluster's life), the proxy on loopback, frontend on `:7233` |
 | `ui.yaml` | web UI on `:8080`, default namespace `ge-dev` |
-| `*.service` | systemd units: `cloud-sql-proxy`, `temporal-server`, `temporal-ui`, `tailscaled` |
+| `*.service` | systemd units: `cloud-sql-proxy`, `temporal-server`, `temporal-ui`, `tailscaled`, `tailnet-firewall` |
+| `tls.sh` | the mTLS CA and server certificate in Secret Manager (`init`), and one client certificate per process (`client`) |
+| `tailnet.nft` | the tailnet reaches the frontend on 7233 and nothing else |
 | `provision.sh` | idempotent install or upgrade on the VM; a checksum mismatch stops it before install |
 | `grant_temporal.sql` | the migrator's grants on the two databases, plus the `btree_gin` extension visibility needs |
 
@@ -30,6 +32,7 @@ mise run temporal:provision               # second run prints "no changes"
 mise run temporal:tunnel                  # frontend on localhost:17233
 ```
 
-Access is IAP until the tailnet key exists: add a version to the
-`ge-dev-temporal-tailscale-authkey` secret and re-run `temporal:provision`; the
-VM then joins the tailnet as `ge-temporal`.
+The frontend requires a client certificate: `tls.sh init` once, then
+`tls.sh client <name> <dir>` per process, as `okf/runbooks/temporal-server.md`
+shows. The VM is on the tailnet as `ge-temporal` (key in
+`ge-dev-temporal-tailscale-authkey`), and IAP reaches it too.

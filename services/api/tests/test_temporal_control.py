@@ -272,3 +272,50 @@ async def test_a_failed_publish_reports_the_classified_cause_and_whether_to_wait
     assert (status.done, status.failed) == (True, True)
     assert status.error == f"{code}: {detail}"
     assert status.retryable is waits
+
+
+async def test_a_client_presents_its_certificate_when_tls_is_configured(
+    monkeypatch, tmp_path
+) -> None:
+    """The hosted frontend refuses a connection without a client certificate."""
+    for name, body in (("ca.pem", b"ca"), ("worker.pem", b"cert"), ("key.pem", b"key")):
+        (tmp_path / name).write_bytes(body)
+    seen: dict[str, object] = {}
+
+    async def connect(endpoint, **kwargs):
+        seen.update(kwargs, endpoint=endpoint)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    settings = TemporalSettings(
+        endpoint="ge-temporal:7233",
+        namespace="ge-dev",
+        tls_ca_file=tmp_path / "ca.pem",
+        tls_cert_file=tmp_path / "worker.pem",
+        tls_key_file=tmp_path / "key.pem",
+        tls_server_name="ge-temporal",
+    )
+
+    await temporal_control.connect_temporal(settings)
+
+    tls = seen["tls"]
+    assert seen["endpoint"] == "ge-temporal:7233" and seen["namespace"] == "ge-dev"
+    assert tls.server_root_ca_cert == b"ca" and tls.domain == "ge-temporal"
+    assert tls.client_cert == b"cert" and tls.client_private_key == b"key"
+
+
+async def test_a_client_without_tls_settings_connects_in_plaintext(monkeypatch) -> None:
+    seen: dict[str, object] = {}
+
+    async def connect(endpoint, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    await temporal_control.connect_temporal(TemporalSettings(), lazy=True)
+    assert seen["tls"] is False and seen["lazy"] is True
+
+
+def test_tls_settings_need_the_certificate_and_key_together(tmp_path) -> None:
+    with pytest.raises(ValueError, match="together"):
+        TemporalSettings(tls_cert_file=tmp_path / "worker.pem")

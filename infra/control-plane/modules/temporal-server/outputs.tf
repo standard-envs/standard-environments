@@ -17,3 +17,11 @@ output "database_user" {
 output "tailscale_authkey_secret" {
   value = google_secret_manager_secret.tailscale_authkey.secret_id
 }
+
+output "tls_secret_prefix" {
+  value = local.tls_secret_prefix
+}
+
+output "tls_secrets_server_reads" {
+  value = [for name, grant in google_secret_manager_secret_iam_member.server_reads_tls : "${local.tls_secret_prefix}-${name}"]
+}

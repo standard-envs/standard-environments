@@ -38,6 +38,27 @@ persistence:
         maxConnLifetime: "1h"
 
 global:
+  # mTLS on the frontend: every client, the UI and the server's own system worker
+  # present a certificate signed by the CA that `tls.sh init` made.
+  tls:
+    frontend:
+      server:
+        certFile: /etc/temporal/tls/server.pem
+        keyFile: /etc/temporal/tls/server-key.pem
+        requireClientAuth: true
+        clientCaFiles:
+          - /etc/temporal/tls/ca.pem
+      client:
+        serverName: ge-temporal
+        rootCaFiles:
+          - /etc/temporal/tls/ca.pem
+    systemWorker:
+      certFile: /etc/temporal/tls/server.pem
+      keyFile: /etc/temporal/tls/server-key.pem
+      client:
+        serverName: ge-temporal
+        rootCaFiles:
+          - /etc/temporal/tls/ca.pem
   membership:
     maxJoinDuration: 30s
     broadcastAddress: "127.0.0.1"
@@ -52,7 +73,7 @@ services:
     rpc:
       grpcPort: 7233
       membershipPort: 6933
-      # The VPC admits only IAP; the tailnet reaches it over tailscale0.
+      # The VPC admits only IAP; tailnet.nft lets the tailnet reach 7233 alone.
       bindOnIP: "0.0.0.0"
       httpPort: 7243
   matching:

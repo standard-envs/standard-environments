@@ -25,3 +25,7 @@ output "temporal_database_user" {
 output "temporal_tailscale_authkey_secret" {
   value = module.temporal_server.tailscale_authkey_secret
 }
+
+output "temporal_tls_secret_prefix" {
+  value = module.temporal_server.tls_secret_prefix
+}

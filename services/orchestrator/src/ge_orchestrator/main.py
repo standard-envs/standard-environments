@@ -6,9 +6,9 @@ import asyncio
 import logging
 import signal
 
-from temporalio.client import Client
 from temporalio.worker import Worker
 
+from ge_api.services.temporal_control import connect_temporal
 from ge_core.config import get_settings
 
 from .dataset_activities import DatasetActivities
@@ -25,7 +25,7 @@ async def run() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
     )
-    client = await Client.connect(settings.endpoint, namespace=settings.namespace)
+    client = await connect_temporal(settings)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):

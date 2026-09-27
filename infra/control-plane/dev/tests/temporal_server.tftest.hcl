@@ -25,4 +25,13 @@ run "temporal_server_contract" {
     condition     = length(module.temporal_server.tailscale_authkey_secret) > 0
     error_message = "The tailnet key has a Secret Manager home the VM can read."
   }
+
+  assert {
+    condition = (
+      module.temporal_server.tls_secret_prefix == "ge-dev-temporal-tls"
+      && contains(module.temporal_server.tls_secrets_server_reads, "ge-dev-temporal-tls-server-key")
+      && !contains(module.temporal_server.tls_secrets_server_reads, "ge-dev-temporal-tls-ca-key")
+    )
+    error_message = "The VM reads its own certificate and key, never the CA key that mints client certificates."
+  }
 }

@@ -86,7 +86,8 @@ gcloud compute scp --recurse --tunnel-through-iap --zone "$zone" infra/temporal 
 gcloud compute ssh "$vm" --tunnel-through-iap --zone "$zone" --command \
   "cd ~/temporal && sudo INSTANCE_CONNECTION_NAME=$($tf instance_connection_name) \
    DATABASE_USER=$($tf temporal_database_user) \
-   TAILSCALE_SECRET=$($tf temporal_tailscale_authkey_secret) ./provision.sh"
+   TAILSCALE_SECRET=$($tf temporal_tailscale_authkey_secret) \
+   TLS_SECRET_PREFIX=$($tf temporal_tls_secret_prefix) ./provision.sh"
 """
 
 [tasks."temporal:tunnel"]

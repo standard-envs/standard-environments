@@ -4,7 +4,15 @@ locals {
   iap_source_range    = "35.235.240.0/20"
   database_user       = trimsuffix(google_service_account.server.email, ".gserviceaccount.com")
   tailscale_secret_id = "${local.name}-tailscale-authkey"
-  temporal_databases  = toset(["temporal", "temporal_visibility"])
+  tls_secret_prefix   = "${local.name}-tls"
+  # `infra/temporal/tls.sh init` fills these; the VM reads all but the CA key.
+  tls_secrets = {
+    ca-cert     = true
+    ca-key      = false
+    server-cert = true
+    server-key  = true
+  }
+  temporal_databases = toset(["temporal", "temporal_visibility"])
   labels = {
     ge-managed = "true"
     ge-env     = var.environment_name
@@ -64,6 +72,25 @@ resource "google_secret_manager_secret" "tailscale_authkey" {
 resource "google_secret_manager_secret_iam_member" "server_reads_tailscale_authkey" {
   project   = var.project_id
   secret_id = google_secret_manager_secret.tailscale_authkey.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.server.email}"
+}
+
+resource "google_secret_manager_secret" "tls" {
+  for_each  = local.tls_secrets
+  project   = var.project_id
+  secret_id = "${local.tls_secret_prefix}-${each.key}"
+  labels    = local.labels
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "server_reads_tls" {
+  for_each  = { for name, server_reads in local.tls_secrets : name => server_reads if server_reads }
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.tls[each.key].secret_id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.server.email}"
 }

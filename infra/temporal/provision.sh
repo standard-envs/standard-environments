@@ -7,6 +7,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 : "${INSTANCE_CONNECTION_NAME:?set INSTANCE_CONNECTION_NAME (project:region:instance)}"
 : "${DATABASE_USER:?set DATABASE_USER (the Temporal IAM database user)}"
 : "${TAILSCALE_SECRET:?set TAILSCALE_SECRET (Secret Manager id of the tailnet auth key)}"
+: "${TLS_SECRET_PREFIX:?set TLS_SECRET_PREFIX (Secret Manager prefix that tls.sh init filled)}"
 NAMESPACE="${NAMESPACE:-ge-dev}"
 RETENTION="${RETENTION:-720h}"
 
@@ -65,6 +66,32 @@ proxy="$(fetch cloud_sql_proxy)" || exit 3
 place "${proxy}" "${bin}/cloud-sql-proxy" 0755
 install_from_tarball tailscale tailscale
 install_from_tarball tailscale tailscaled
+if ! command -v nft >/dev/null; then
+  apt-get update -qq >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables >/dev/null
+  changed "nftables"
+fi
+
+# The frontend refuses clients without a certificate from this CA, so it cannot start without them.
+tls=/etc/temporal/tls
+install -d -m 0750 -o temporal -g temporal "${tls}"
+secret_file() {
+  local secret="$1" target="$2" mode="$3" fetched
+  fetched="$(mktemp)"
+  if ! gcloud secrets versions access latest --secret "${secret}" >"${fetched}" 2>/dev/null; then
+    rm -f "${fetched}"
+    echo "no version in ${secret}; run infra/temporal/tls.sh init first" >&2
+    exit 6
+  fi
+  if ! cmp -s "${fetched}" "${target}" 2>/dev/null; then
+    install -m "${mode}" -o temporal -g temporal "${fetched}" "${target}"
+    changed "${target}"
+  fi
+  rm -f "${fetched}"
+}
+secret_file "${TLS_SECRET_PREFIX}-ca-cert" "${tls}/ca.pem" 0444
+secret_file "${TLS_SECRET_PREFIX}-server-cert" "${tls}/server.pem" 0444
+secret_file "${TLS_SECRET_PREFIX}-server-key" "${tls}/server-key.pem" 0400
 
 rendered="$(mktemp)"
 python3 -c 'import sys; print(open(sys.argv[1]).read().replace("${DATABASE_USER}", sys.argv[2]), end="")' \
@@ -120,11 +147,25 @@ if (( changes > 0 )) || ! systemctl is-active --quiet temporal-server; then
 fi
 wait_for_port 7233
 
-cli() { "${bin}/temporal" --address 127.0.0.1:7233 "$@"; }
+cli() {
+  "${bin}/temporal" --address 127.0.0.1:7233 --tls-ca-path "${tls}/ca.pem" \
+    --tls-cert-path "${tls}/server.pem" --tls-key-path "${tls}/server-key.pem" \
+    --tls-server-name ge-temporal "$@"
+}
 for _ in $(seq 1 30); do cli operator cluster health >/dev/null 2>&1 && break; sleep 2; done
 if ! cli operator namespace describe --namespace "${NAMESPACE}" >/dev/null 2>&1; then
   cli operator namespace create --namespace "${NAMESPACE}" --retention "${RETENTION}"
   changed "namespace ${NAMESPACE}"
+fi
+
+# Before the join, so the tailnet never sees more than 7233.
+before="$(cat /etc/temporal/tailnet.nft 2>/dev/null || true)"
+place "${here}/tailnet.nft" /etc/temporal/tailnet.nft 0644
+place "${here}/tailnet-firewall.service" /etc/systemd/system/tailnet-firewall.service 0644
+systemctl daemon-reload
+systemctl enable tailnet-firewall >/dev/null 2>&1
+if [[ "${before}" != "$(cat /etc/temporal/tailnet.nft)" ]] || ! systemctl is-active --quiet tailnet-firewall; then
+  systemctl restart tailnet-firewall
 fi
 
 # The tailnet join waits for an operator to add the key's first version.

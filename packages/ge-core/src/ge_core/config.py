@@ -227,6 +227,18 @@ class TemporalSettings(BaseModel):
     # Off by default: auto image publish runs a dataset's build.sh on the build
     # host, so an operator opts in only once builds are isolated (ticket 175).
     dataset_auto_publish_images: bool = False
+    #: mTLS for a frontend that requires client certificates; unset is plaintext.
+    tls_ca_file: Path | None = None
+    tls_cert_file: Path | None = None
+    tls_key_file: Path | None = None
+    #: The name on the server certificate, when the endpoint is a tunnel or an IP.
+    tls_server_name: str | None = None
+
+    @model_validator(mode="after")
+    def _client_identity_is_whole(self) -> TemporalSettings:
+        if (self.tls_cert_file is None) != (self.tls_key_file is None):
+            raise ValueError("tls_cert_file and tls_key_file are set together")
+        return self
 
 
 class RetiredLiteLlmGatewaySettings(BaseModel):

@@ -29,7 +29,10 @@ from ge_api.db.session import (
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
-from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.services.temporal_control import (
+    TemporalDatasetWorkflowClient,
+    connect_temporal,
+)
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
@@ -92,7 +95,7 @@ async def run() -> None:
     )
     await warm_runner_code(services.runners)
     service = JobService(sessionmaker, services, settings)
-    client = await Client.connect(temporal.endpoint, namespace=temporal.namespace)
+    client = await connect_temporal(temporal)
     # Rows this process adds or changes (retries, releases) wake the dispatcher.
     set_dispatcher_waker(
         TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher

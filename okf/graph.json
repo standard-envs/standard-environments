@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T19:19:38.036333+00:00",
+    "extracted_at": "2026-09-27T21:17:33.352589+00:00",
     "root_path": ".",
     "node_count": 399,
     "edge_count": 949,
@@ -872,8 +872,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d2a93cfcd7b38fc40ac622883cadcc41188d762356e989672bba80168fbffbb3",
-        "word_count": 867,
+        "sha256": "2fbc44bde7fbdffc94b2dcb34f3d775d272675c39477a21743ca180b70e0f80c",
+        "word_count": 895,
         "verified_count": 1
       }
     },
@@ -1704,8 +1704,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "957590b047d28890c1aa21186850fe8eb9c61c583da27e48c979f5a0df62ceea",
-        "word_count": 419,
+        "sha256": "fb55f7e9c6df01ea50a54bff989535fdd569a218f250fe324b8c5e2b5298090d",
+        "word_count": 560,
         "verified_count": 1
       }
     },
@@ -1731,8 +1731,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7a4bab6c27361a95dbc065b237b39b6f9e31d32d09018ca776376014961c61f0",
-        "word_count": 4150,
+        "sha256": "122a94e0d5880a9a7ab437bba3cace41d86cba60de13fa0129f9ebb4f1e31f6d",
+        "word_count": 4163,
         "verified_count": 1
       }
     },
@@ -14912,7 +14912,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 155,
+        "line_number": 158,
         "raw_target": "run-submission.md"
       }
     },
@@ -14926,7 +14926,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 155,
+        "line_number": 158,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -14940,7 +14940,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 155,
+        "line_number": 158,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -19080,7 +19080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 361,
+        "line_number": 363,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -19094,7 +19094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 424,
+        "line_number": 426,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
