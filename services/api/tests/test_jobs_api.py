@@ -67,7 +67,7 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.settings import ApiSettings, get_api_settings
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import allow_only_lanes, as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
@@ -8108,16 +8108,6 @@ async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
     assert retried.json()["detail"] == PLATFORM_SPEND_REFUSAL
 
 
-def _allow_only_gcpbatch(api_app) -> None:
-    services = api_app.state.services
-    runner = services.settings.runner.model_copy(
-        update={"allowed_lanes": frozenset({"gcpbatch"})}
-    )
-    api_app.state.services = replace(
-        services, settings=services.settings.model_copy(update={"runner": runner})
-    )
-
-
 async def test_a_regrade_of_a_docker_trial_is_refused_off_the_allowed_lanes(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -8126,7 +8116,7 @@ async def test_a_regrade_of_a_docker_trial_is_refused_off_the_allowed_lanes(
         client, api_app, session, task, tmp_path, suffix="lane-regrade"
     )
     assert source.environment == "docker"
-    _allow_only_gcpbatch(api_app)
+    allow_only_lanes(api_app, "gcpbatch")
 
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
@@ -8156,7 +8146,7 @@ async def test_an_agent_retry_of_a_docker_job_is_refused_off_the_allowed_lanes(
     source.failure_retryable = True
     source.finished_at = datetime.now(UTC)
     await session.flush()
-    _allow_only_gcpbatch(api_app)
+    allow_only_lanes(api_app, "gcpbatch")
 
     retried = await client.post(
         f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")

@@ -788,6 +788,7 @@ export type ComparisonGateRunErrorCode =
   | "credential_conflict"
   | "gate_run_refused"
   | "platform_revalidation_unavailable"
+  | "lane_refused"
   | "stale_revision"
   | "unknown";
 

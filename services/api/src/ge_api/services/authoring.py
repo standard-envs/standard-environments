@@ -128,6 +128,7 @@ type AuthoringActionCode = Literal[
     "gate_run_refused",
     "platform_revalidation_unavailable",
     "required_app_credentials_unsupported",
+    "lane_refused",
 ]
 
 

@@ -556,6 +556,17 @@ async def client(api_app) -> AsyncIterator[httpx.AsyncClient]:  # noqa: F821
         yield client
 
 
+def allow_only_lanes(api_app, *lanes: str) -> None:  # noqa: ANN001
+    """Set the app's deployment lane allowlist, as the hosted VM does."""
+    services = api_app.state.services
+    runner = services.settings.runner.model_copy(
+        update={"allowed_lanes": frozenset(lanes)}
+    )
+    api_app.state.services = replace(
+        services, settings=services.settings.model_copy(update={"runner": runner})
+    )
+
+
 def as_user(user_id: str) -> dict[str, str]:
     """Headers that authenticate as one of the dev fixtures (D2)."""
     return {"X-Dev-User": user_id}

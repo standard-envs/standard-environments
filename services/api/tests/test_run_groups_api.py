@@ -67,7 +67,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
     read_run_group_attempt_slots,
 )
-from ge_api.testing import as_user
+from ge_api.testing import allow_only_lanes, as_user
 from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.config import Settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
@@ -9903,23 +9903,11 @@ async def test_a_retry_runs_the_frozen_version_after_a_newer_release_lands(
     )
 
 
-def _allow_only_gcpbatch(api_app) -> None:
-    from ge_core.config import RunnerEnvironment
-
-    services = api_app.state.services
-    runner = services.settings.runner.model_copy(
-        update={"allowed_lanes": frozenset({RunnerEnvironment.GCPBATCH})}
-    )
-    api_app.state.services = replace(
-        services, settings=services.settings.model_copy(update={"runner": runner})
-    )
-
-
 async def test_a_gcpbatch_only_deployment_refuses_a_docker_group_before_it_exists(
     client, api_app, session, users, monkeypatch
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
-    _allow_only_gcpbatch(api_app)
+    allow_only_lanes(api_app, "gcpbatch")
     probed: list[str] = []
 
     async def daemon() -> None:
@@ -9946,7 +9934,7 @@ async def test_a_gcpbatch_only_deployment_refuses_a_docker_group_before_it_exist
 async def test_lane_readiness_names_the_deployment_allowlist(
     client, api_app, monkeypatch
 ) -> None:
-    _allow_only_gcpbatch(api_app)
+    allow_only_lanes(api_app, "gcpbatch")
     monkeypatch.setattr(
         "ge_api.services.run_group_lanes.preflight_reasons",
         lambda *_args, **_kwargs: [],
@@ -9985,7 +9973,7 @@ async def test_an_operator_retry_of_a_docker_group_is_refused_off_the_allowed_la
     source.failure_reason = "bundle_unavailable"
     source.failure_retryable = True
     await session.flush()
-    _allow_only_gcpbatch(api_app)
+    allow_only_lanes(api_app, "gcpbatch")
 
     response = await client.post(
         f"/run-groups/{created.json()['group_id']}/retry",

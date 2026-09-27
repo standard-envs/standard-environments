@@ -1407,7 +1407,8 @@
           "credential_conflict",
           "gate_run_refused",
           "platform_revalidation_unavailable",
-          "required_app_credentials_unsupported"
+          "required_app_credentials_unsupported",
+          "lane_refused"
         ],
         "type": "string"
       },
