@@ -1903,6 +1903,44 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
   });
 
+  it("reports a failed listing for the picked judge credential and holds launch", async () => {
+    vi.mocked(api.fetchJudgeCatalog).mockImplementation(async (_signal, credentialId) => {
+      if (credentialId === JUDGE_CREDENTIAL_ID) {
+        throw new Error("picked credential listing failed");
+      }
+      return JUDGE_SOURCES;
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "judge credential" }),
+      JUDGE_CREDENTIAL_ID,
+    );
+
+    expect(
+      await screen.findByText(
+        "Failed to load judge catalog: picked credential listing failed",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+  });
+
   it("reports a judge catalog failure and retries that resource", async () => {
     vi.mocked(api.fetchJudgeCatalog)
       .mockRejectedValueOnce(new Error("judge catalog unavailable"))

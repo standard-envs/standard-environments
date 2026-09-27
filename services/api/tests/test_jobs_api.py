@@ -7632,6 +7632,63 @@ async def test_a_subscription_launch_survives_a_sibling_key_the_provider_refuses
     assert response.status_code == 202, response.text
 
 
+async def test_a_subscription_revoked_during_the_fallback_listing_is_refused(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The fallback re-list is provider I/O with no DB lock, so admission rechecks
+    the launching credential after it, as the roster and the judge picker do."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    ids: dict[str, str] = {}
+
+    async def revoke_while_listing(request: httpx.Request) -> httpx.Response:
+        if "x-api-key" not in request.headers:
+            await session.execute(
+                sa.update(UserCredential)
+                .where(UserCredential.credential_id == UUID(ids["oauth_subscription"]))
+                .values(revoked_at=datetime.now(UTC))
+            )
+        return _anthropic_catalog_by_kind(request)
+
+    def claude_code(provider, secret_store, *, refresh_seconds, platform_key):
+        return AnthropicModelsCatalog(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            platform_key=platform_key,
+            transport=httpx.AsyncClient(
+                transport=httpx.MockTransport(revoke_while_listing)
+            ),
+        )
+
+    service = build_model_catalog_service(
+        object(),  # type: ignore[arg-type]
+        secret_store=api_app.state.services.secrets,
+        http_adapters={"claude-code": claude_code},
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        ids.update(await _anthropic_key_and_subscription(client))
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["claude-code"],
+                "credential_id": ids["oauth_subscription"],
+                "models": ["anthropic/claude-sonnet-5"],
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 409, response.text
+    assert "claude-code catalog credential_unusable" in response.text
+
+
 async def test_an_oauth_launch_is_admitted_from_its_cli_list_when_the_key_is_rejected(
     client, api_app, session, task, tmp_path
 ) -> None:

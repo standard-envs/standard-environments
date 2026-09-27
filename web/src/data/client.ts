@@ -866,9 +866,7 @@ export interface JudgeSourceCatalog {
 }
 
 /** Every judge source with its models and metadata, from the provider table
-    (138.A) — openrouter included, credential-scoped server-side. The client
-    holds zero model data and zero provider mappings of its own. A picked judge
-    credential lists its own sources, as the roster does for an agent's. */
+    (138.A); a picked judge credential lists the sources it can enumerate. */
 export async function fetchJudgeCatalog(
   signal?: AbortSignal,
   credentialId = "",

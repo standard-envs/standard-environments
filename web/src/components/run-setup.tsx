@@ -717,10 +717,17 @@ export function useJudgeSetup(devUserId: string) {
       }),
     [devUserId, queryClient],
   );
+  // The picked credential's listing gates launch like the unscoped one.
+  const pickedPending = judgeCredentialId !== "" && selectedCatalog.data === undefined;
   const judgeCatalogLoading =
-    judgeCatalog.data === undefined && judgeCatalog.isFetching;
+    (judgeCatalog.data === undefined && judgeCatalog.isFetching) ||
+    (pickedPending && selectedCatalog.isFetching);
   const judgeCatalogError =
-    judgeCatalog.data === undefined ? judgeCatalog.error : null;
+    judgeCatalog.data === undefined
+      ? judgeCatalog.error
+      : pickedPending
+        ? selectedCatalog.error
+        : null;
   const judgeCatalogRefusal = judgeCatalogLoading
     ? "Wait for the judge catalog to load."
     : judgeCatalogError

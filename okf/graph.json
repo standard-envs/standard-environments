@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-27T23:25:27.172734+00:00",
+    "extracted_at": "2026-09-27T23:37:19.048400+00:00",
     "root_path": ".",
     "node_count": 399,
     "edge_count": 949,
@@ -776,13 +776,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-27T23:25:21Z",
+      "timestamp": "2026-09-27T23:37:16Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a501b6c952d437ab7d4cd899a6445c6aa8aa544cef5df5f3ad31ccec1806b80b",
-        "word_count": 8206,
+        "sha256": "824bad702ec82b367eb71d47d686aaa85584be655f109c5400bf1d172c5344c5",
+        "word_count": 8229,
         "verified_count": 1
       }
     },
@@ -13892,7 +13892,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 511,
+        "line_number": 513,
         "raw_target": "run-outcome-classification.md",
         "reference_count": 2
       }
@@ -13907,7 +13907,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 512,
+        "line_number": 514,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -13922,7 +13922,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 513,
+        "line_number": 515,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -13936,7 +13936,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 513,
+        "line_number": 515,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -13950,7 +13950,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 536,
+        "line_number": 538,
         "raw_target": "aws-batch.md"
       }
     },
@@ -13964,7 +13964,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 635,
+        "line_number": 637,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13978,7 +13978,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harness release catalog",
-        "line_number": 829,
+        "line_number": 831,
         "raw_target": "harness-release-catalog.md"
       }
     },
