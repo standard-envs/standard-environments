@@ -238,14 +238,24 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         from ge_api.deps import get_session
 
         class _NoCloseSession:
+            # The route's authorization lookup is a turn too; its close() ends it.
+            held = True
+
             def __getattr__(self, name):
                 return getattr(session, name)
 
             async def close(self) -> None:
-                return None
+                if self.held:
+                    self.held = False
+                    session_turn.release()
 
         async def stream_session():
-            yield _NoCloseSession()
+            await session_turn.acquire()
+            request_session = _NoCloseSession()
+            try:
+                yield request_session
+            finally:
+                await request_session.close()
 
         api_app.dependency_overrides[get_session] = stream_session
         stream_request = asyncio.create_task(
