@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import subprocess
@@ -218,14 +219,32 @@ def python_surface(path: str) -> str | None:
     return None
 
 
-def _suites_naming(stem: str) -> list[str]:
-    roots = [Path("cli/tests"), *sorted(Path().glob("*/*/tests"))]
-    return [
-        str(root)
+@functools.cache
+def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
+    roots = [Path(tree, "cli/tests"), *sorted(Path(tree).glob("*/*/tests"))]
+    return tuple(
+        (str(root.relative_to(tree)), test.read_text(errors="ignore"))
         for root in roots
-        if root.parts[0] in {"cli", "packages", "services"}
-        and any(stem in test.read_text(errors="ignore") for test in root.rglob("*.py"))
+        if root.relative_to(tree).parts[0] in {"cli", "packages", "services"}
+        for test in sorted(root.rglob("*.py"))
+    )
+
+
+def _suites_naming(path: str) -> list[str]:
+    # A test names a file by its path, its pathlib parts, a root file's quoted
+    # name, or (for a script) its stem.
+    parts = Path(path).parts
+    names = {path, " / ".join(f'"{part}"' for part in parts)}
+    if len(parts) == 1:
+        names.add(f'"{path}"')
+    if path.startswith("scripts/"):
+        names.add(Path(path).stem)
+    found = [
+        root
+        for root, text in _suite_texts(str(Path.cwd()))
+        if any(name in text for name in names)
     ]
+    return list(dict.fromkeys(found))
 
 
 def _run_shared_contracts() -> None:
@@ -249,13 +268,12 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
         elif path.startswith("web/"):
             web = True
         elif path == "Makefile" or path.startswith(
-            (".githooks/", ".github/", "scripts/", "okf/")
+            (".githooks/", ".github/", "scripts/", "okf/", "images/")
         ):
             python_roots.append("cli/tests")
             if path.startswith("okf/"):
                 python_roots.append("packages/ge-okf/tests")
-            if path.startswith("scripts/"):
-                python_roots.extend(_suites_naming(Path(path).stem))
+            python_roots.extend(_suites_naming(path))
         elif path.startswith("infra/"):
             # These are the suites that read infra files; infra/litellm/*.py has no
             # suite of its own, so the full gate adds nothing and `lint` covers it.

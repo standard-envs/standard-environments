@@ -1187,6 +1187,45 @@ def test_pre_push_runs_the_suites_that_name_a_changed_script(tmp_path: Path):
     assert "<packages/ge-core/tests>" not in calls[-1]
 
 
+@pytest.mark.parametrize(
+    ("path", "reader", "text", "root"),
+    (
+        (
+            ".github/workflows/migrate-database.yml",
+            "packages/ge-core/tests/test_database_migration_workflow.py",
+            'WORKFLOW = ROOT / ".github/workflows/migrate-database.yml"\n',
+            "packages/ge-core/tests",
+        ),
+        (
+            "images/verifier/Dockerfile",
+            "services/worker/tests/test_verifier_parity.py",
+            'VERIFIER = REPO_ROOT / "images" / "verifier" / "Dockerfile"\n',
+            "services/worker/tests",
+        ),
+        (
+            "Makefile",
+            "packages/ge-core/tests/test_storage_removal_guard.py",
+            'SCANNED = ("Dockerfile*", "Makefile")\n',
+            "packages/ge-core/tests",
+        ),
+    ),
+)
+def test_pre_push_runs_the_suites_whose_tests_read_a_changed_file(
+    tmp_path: Path, path: str, reader: str, text: str, root: str
+):
+    """Tooling, workflow and image files are read by owner suites; a test names
+    one by its path, its pathlib parts, or a root file's quoted name."""
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        capture_all=True,
+        extra_base_paths=(reader,),
+        base_file_text={reader: text},
+    )
+
+    assert f"<{root}>" in calls[-1]
+
+
 def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     tmp_path: Path,
 ):
