@@ -96,4 +96,14 @@ describe("AppShell for a visitor", () => {
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Review" })).toBeNull();
   });
+
+  it("takes a visitor's logo click to the benchmarks, not a private page", () => {
+    render(
+      <IdentityProvider initialIdentity={VISITOR}>
+        <AppShell><p>workspace</p></AppShell>
+      </IdentityProvider>,
+    );
+
+    expect(screen.getByRole("link", { name: /general environments/ })).toHaveAttribute("href", "/benchmarks");
+  });
 });

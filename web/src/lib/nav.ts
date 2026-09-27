@@ -1,5 +1,6 @@
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Identity } from "@/contracts";
+import { isPublicPath, signInHref } from "@/lib/auth-config";
 
 /**
  * ONE route tree (SPEC §6.2). No role segments, no second copy of a page for
@@ -11,8 +12,6 @@ import type { Identity } from "@/contracts";
 export interface NavItem {
   href: string;
   label: string;
-  /** A visitor may open it; every other item sends a visitor to sign in. */
-  public?: boolean;
   visible: (identity: Identity, capabilities: ModuleCapabilities) => boolean;
 }
 
@@ -29,7 +28,6 @@ export const NAV: readonly NavItem[] = [
     // would hide the surface without hiding the data.
     href: "/benchmarks",
     label: "Benchmarks",
-    public: true,
     visible: always,
   },
   {
@@ -79,4 +77,13 @@ export function visibleNav(
   capabilities: ModuleCapabilities,
 ): readonly NavItem[] {
   return NAV.filter((item) => item.visible(identity, capabilities));
+}
+
+/** Where a link goes for this identity: a visitor reaches only public paths directly. */
+export function navHref(identity: Identity, href: string): string {
+  return identity.visitor && !isPublicPath(href) ? signInHref(href) : href;
+}
+
+export function homeHref(identity: Identity): string {
+  return identity.visitor ? "/benchmarks" : "/tasks";
 }
